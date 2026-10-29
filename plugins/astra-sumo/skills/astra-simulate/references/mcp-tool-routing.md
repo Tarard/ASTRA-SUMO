@@ -41,7 +41,7 @@ does not turn `review_required`, `blocked`, or an incomplete result into success
 
 ## Tool Profiles
 
-Plugin-launched MCP sessions default to the 10-tool `default` profile. The
+Plugin-launched MCP sessions default to the 11-tool `default` profile. The
 `legacy` profile is an explicit compatibility mode for the 73 historical tool
 names. Use this mapping when the session exposes only the default tools:
 
@@ -55,6 +55,7 @@ names. Use this mapping when the session exposes only the default tools:
 | `astra.signal.classify` | `sumo_signal_device_profile_classify` |
 | `astra.network.audit` | `sumo_network_topology_audit`, `sumo_network_connection_mode_audit`, and `sumo_network_overlapping_junction_audit` |
 | `astra.network.compare` | `sumo_network_connection_mode_regression_audit` |
+| `astra.network.import_matsim` | none; the CLI is `astra network import-matsim` |
 | `astra.demand.audit` | `sumo_detector_count_audit` |
 | `astra.review.create` | `sumo_network_review_html` |
 | `astra.netedit.open/observe/act/close` | `sumo_netedit_session` operations |

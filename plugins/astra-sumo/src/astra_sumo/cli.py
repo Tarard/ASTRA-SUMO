@@ -27,6 +27,7 @@ from .mcp_contract_tools import (
     astra_netedit_open,
     astra_network_audit,
     astra_network_compare,
+    astra_network_import_matsim,
     astra_place_resolve,
     astra_preflight,
     astra_review_create,
@@ -122,7 +123,7 @@ def _exit_code(result: AstraToolResult | dict[str, Any]) -> int:
     if not isinstance(status, str) or not status.strip():
         return 3
     status = status.strip().lower()
-    if status in {"pass", "ok", "success", "complete", "ready"}:
+    if status in {"pass", "ok", "success", "complete", "ready", "measured", "no_effect"}:
         return 0
     if status in {"error", "fail", "failed", "invalid", "timeout"} or (
         status.startswith("blocked")
@@ -239,6 +240,25 @@ def _build_parser() -> argparse.ArgumentParser:
     routeability.add_argument("--max-end", type=int, default=2400)
     routeability.add_argument("--timeout-seconds", type=float, default=240.0)
     _add_output_argument(routeability)
+    import_matsim = network_sub.add_parser(
+        "import-matsim",
+        help="Import a MATSim network_v2 file into SUMO without losing a value, with a roundtrip check.",
+    )
+    import_matsim.add_argument("network_file")
+    import_matsim.add_argument("output_dir", help="New or empty output directory.")
+    import_matsim.add_argument("--name", default="network", help="File stem for the generated files.")
+    import_matsim.add_argument("--boundary", help="GeoJSON polygon to cut the network to.")
+    import_matsim.add_argument("--boundary-crs", default="EPSG:4326")
+    import_matsim.add_argument(
+        "--rule", choices=("touch", "inside"), default="touch",
+        help="touch: a node inside or the segment crosses the boundary; inside: both nodes inside.",
+    )
+    import_matsim.add_argument("--exclude-modes", help="Comma list, e.g. pt: drop links whose modes are all listed.")
+    import_matsim.add_argument("--network-crs", help="CRS when the network has no coordinateReferenceSystem.")
+    import_matsim.add_argument("--mode-map", help="JSON {matsim_mode: [SUMO vClass, ...]} overriding defaults.")
+    import_matsim.add_argument("--internal-links", action="store_true", help="Build junction-internal lanes.")
+    import_matsim.add_argument("--roundabouts-guess", action="store_true", help="Let netconvert guess roundabouts.")
+    _add_output_argument(import_matsim)
     movements = network_sub.add_parser("movement-probes", help="Test every declared official movement through its full internal lane chain.")
     movements.add_argument("candidate_manifest")
     movements.add_argument("output_dir")
@@ -458,6 +478,23 @@ def _dispatch(args: argparse.Namespace) -> int:
                 args.candidate_net_file,
                 args.output_dir,
                 prefix=args.prefix,
+            ),
+            json_output=json_output,
+        )
+    if args.command == "network" and args.network_command == "import-matsim":
+        return _emit(
+            astra_network_import_matsim(
+                args.network_file,
+                args.output_dir,
+                name=args.name,
+                boundary_file=args.boundary,
+                boundary_crs=args.boundary_crs,
+                rule=args.rule,
+                exclude_modes=args.exclude_modes.split(",") if args.exclude_modes else None,
+                network_crs=args.network_crs,
+                mode_map_file=args.mode_map,
+                internal_links=args.internal_links,
+                roundabouts_guess=args.roundabouts_guess,
             ),
             json_output=json_output,
         )

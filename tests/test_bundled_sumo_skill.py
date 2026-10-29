@@ -13,6 +13,7 @@ EXPECTED_REFERENCES = {
         "composable-signal-device-classification.md",
         "hamburg-five-intersection-aerial-workflow.md",
         "hamburg-count-calibration-workflow.md",
+        "matsim-to-sumo-import.md",
         "model-osm-detectors.md",
         "osm-source-patterns.md",
         "osm-to-sumo-workflow.md",

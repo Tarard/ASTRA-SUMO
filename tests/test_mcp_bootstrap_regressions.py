@@ -93,11 +93,11 @@ def test_bootstrap_uses_the_plugin_local_script_lock() -> None:
     assert Path(command[script_index + 1]).resolve() == RUNNER
 
 
-def test_mcp_config_starts_default_profile_with_exactly_ten_tools() -> None:
+def test_mcp_config_starts_default_profile_with_exactly_eleven_tools() -> None:
     tool_names = anyio.run(_list_tools, PLUGIN)
 
-    assert len(tool_names) == 10
-    assert len(set(tool_names)) == 10
+    assert len(tool_names) == 11
+    assert len(set(tool_names)) == 11
 
 
 def test_cached_plugin_copy_starts_without_repository_parents(tmp_path: Path) -> None:
@@ -107,5 +107,5 @@ def test_cached_plugin_copy_starts_without_repository_parents(tmp_path: Path) ->
 
     tool_names = anyio.run(_list_tools, cached_plugin)
 
-    assert len(tool_names) == 10
-    assert len(set(tool_names)) == 10
+    assert len(tool_names) == 11
+    assert len(set(tool_names)) == 11
