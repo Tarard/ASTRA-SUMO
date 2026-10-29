@@ -23,6 +23,7 @@ Read only the references that help with the current task.
 | Topic | Reference |
 |---|---|
 | OSM-to-SUMO construction and cleanup | `references/osm-to-sumo-workflow.md` |
+| MATSim network import | `references/matsim-to-sumo-import.md` |
 | OSM import and source patterns | `references/osm-source-patterns.md` |
 | OSM fragmentation and road-axis reconstruction | `references/osm-way-fragmentation-and-road-axis-reconstruction.md` |
 | Road arms and lane connections | `references/road-arm-and-connection-classification.md` |
@@ -33,7 +34,7 @@ Read only the references that help with the current task.
 
 ## Available ASTRA Support
 
-ASTRA workflows and checks can help with OSM construction, intersection classification, signal classification, network audit, network comparison, road-design review, and Hamburg reconstruction. Use them when they reduce work or uncertainty. The agent may also reason directly from code, files, SUMO tools, or source material when that is more appropriate.
+ASTRA workflows and checks can help with OSM construction, lossless MATSim network import, intersection classification, signal classification, network audit, network comparison, road-design review, and Hamburg reconstruction. Use them when they reduce work or uncertainty. The agent may also reason directly from code, files, SUMO tools, or source material when that is more appropriate.
 
 ## Output
 

@@ -19,6 +19,7 @@ DEFAULT_TOOL_NAMES = [
     "astra.signal.classify",
     "astra.network.audit",
     "astra.network.compare",
+    "astra.network.import_matsim",
     "astra.demand.audit",
     "astra.review.create",
 ]

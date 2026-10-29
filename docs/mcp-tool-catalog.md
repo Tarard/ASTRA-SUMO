@@ -6,11 +6,11 @@ ASTRA provides a focused default MCP profile and an explicit legacy compatibilit
 
 The server supports three profiles selected with `create_server(profile=...)` or `ASTRA_MCP_PROFILE`:
 
-- `default` (default): the 10-tool core surface:
+- `default` (default): the 11-tool core surface:
   `astra.preflight`, `astra.config.inspect`, `astra.run.compare`,
   `astra.place.resolve`, `astra.intersection.classify`, `astra.signal.classify`,
-  `astra.network.audit`, `astra.network.compare`, `astra.demand.audit`,
-  `astra.review.create`.
+  `astra.network.audit`, `astra.network.compare`, `astra.network.import_matsim`,
+  `astra.demand.audit`, `astra.review.create`.
 - `legacy`: all 73 historical tools listed below. Select this profile explicitly for compatibility.
 - `netedit`: the four-tool observation loop:
   `astra.netedit.open`, `astra.netedit.observe`, `astra.netedit.act`,
@@ -142,6 +142,49 @@ fields: `output_dir`, `bbox`, `profile`, `source_osm_path`, `traffic_layers`,
 `reference_net_file`, and `timeout_seconds`. The `reference_matched` profile is
 audit-only and does not repair the network. `sumo_osm_build_network` remains a
 low-level importer and is not a complete cleanup workflow.
+
+## MATSim Network Import
+
+- `astra.network.import_matsim` (default profile)
+
+The same import runs from the CLI:
+
+```powershell
+astra network import-matsim <network.xml[.gz]> <new-output-dir> --name <stem> [--boundary <area.geojson>] [--rule touch|inside] [--exclude-modes pt] --json
+```
+
+The tool reads one MATSim `network_v2` file and never writes over it. All
+outputs go to a new or empty directory: an optional region extract under
+`source/`, SUMO plain XML, `<stem>.net.xml.gz` and the `<stem>.matsim-meta.json`
+sidecar under `sumo/`, the rebuilt MATSim file under `roundtrip/`, and
+`<stem>.import-report.json`.
+
+- The extract copies the selected `<node>` and `<link>` blocks verbatim.
+  `touch` keeps a link when a node is inside the boundary or its straight
+  segment crosses it. `inside` keeps a link only when both nodes are inside.
+  `exclude_modes` drops a link only when every one of its modes is listed;
+  mixed links are kept whole. Node selection uses the remaining links.
+- Every MATSim value is stored verbatim as a `matsim:*` param. Network-level
+  values, attribute classes, and isolated nodes go in the sidecar. Keep the
+  sidecar with the net.
+- A self-loop link becomes an edge to a `<id>__loop` node plus a 0.1 m
+  `<id>__loop_return` edge. Each MATSim transition whose links share a mode
+  becomes one SUMO connection. A link without `modes` uses the DTD default
+  `car`. The mode-to-vClass map can be overridden with a JSON file.
+- netconvert runs with `--no-internal-links` (unless `internal_links`), kept
+  coordinates (`--offset.disable-normalization`), and
+  `--ramps.guess-acceleration-lanes false`.
+
+Status is `measured` when the MATSim file rebuilt from the SUMO net and sidecar
+equals the source value by value and the SUMO connections equal the MATSim
+transitions; byte identity is reported separately. `no_effect` means the extract
+kept no link. `blocked` names a reason: a tab or line break in a value,
+`disallowedNextLinks`, `z` on only some nodes, unmapped modes, invalid SUMO
+ids, a failed netconvert run, or a roundtrip difference. Signal timing, road
+priorities, lane-level connections, and junction shapes come from netconvert,
+not MATSim, and SUMO does not use MATSim capacity or flow values. A changed
+junction type (for example `dead_end`) is reported as a finding; the MATSim
+value stays in its param.
 
 ## Structural, Reference, and Regression Audits
 
