@@ -5216,6 +5216,14 @@ def run_osm_cleanup_workflow(
             initial_end=routeability_profile["routeability_audit_initial_end"],
             max_end=routeability_profile["routeability_audit_max_end"],
             timeout_seconds=timeout_seconds,
+            # The question here is whether the network lets every trip through. A collision inside a junction whose
+            # vehicles all finish their routes is a review item (SUMO's handling of large joined junctions, signal
+            # programs without clearance), not a broken network. The two driver settings of the TUM Ingolstadt
+            # model are not used: with --ignore-junction-blocker 15 this sample had one more junction collision in
+            # Ingolstadt (2 against 1) and in central Dresden (1 against 0), and driving on after yellow raised the
+            # junction collisions of the 1x Dresden load from 26 to 34; its signal programs have 2-3 s of all-red
+            # after the yellow, the programs netconvert makes mostly have none.
+            junction_collisions="review_required",
         )
     routeability_long_signal_cycles = _routeability_long_signal_cycles(
         net_file, routeability_audit_report, (network_layers_section or {}).get("master_tls_cycles") or {})

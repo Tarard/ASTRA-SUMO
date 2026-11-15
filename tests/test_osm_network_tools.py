@@ -761,6 +761,23 @@ def test_unfinished_routeability_vehicles_name_the_long_cycles_on_their_routes(t
     assert any("1 of 2 unfinished routeability vehicles" in warning for warning in report["warnings"])
 
 
+def test_cleanup_asks_the_routeability_sample_to_review_junction_collisions(tmp_path: Path, monkeypatch) -> None:
+    mocks = _patch_cleanup_stages_without_tls(monkeypatch, tmp_path)
+    collision = {"junction": "cluster_1_2", "time_s": 64.0, "collider": "25", "victim": "52",
+                 "collider_movement": ["a", "b"], "victim_movement": ["c", "d"]}
+    mocks["run_routeability_audit"].return_value = {
+        "status": "review_required", "claim_status": "review_required", "routeability_status": "junction-collision-review",
+        "junction_collisions": [collision], "junction_collision_count": 1, "warnings": []}
+    report = run_osm_cleanup_workflow(output_dir=tmp_path / "out", bbox="13.6,50.9,13.9,51.1",
+                                      profile="standard", traffic_layers="passenger")
+
+    assert mocks["run_routeability_audit"].call_args.kwargs["junction_collisions"] == "review_required"
+    # Every vehicle finished its route, so the collisions are a review item of a sound run, not a broken build.
+    assert (report["gate_status"]["routeability_audit"], report["status"]) == ("review_required", "review_required")
+    assert {"gate": "routeability_audit", "reason": "routeability_review_required"} in report["review_required_gates"]
+    assert report["routeability_audit"]["junction_collisions"] == [collision]
+
+
 def test_vehicle_layer_with_replanned_crossings_caps_the_cleanup_at_review(tmp_path: Path, monkeypatch) -> None:
     mocks = _patch_cleanup_stages_without_tls(monkeypatch, tmp_path)
     layer = mocks["derive_network_layer"].return_value
