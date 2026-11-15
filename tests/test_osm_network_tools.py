@@ -2115,6 +2115,11 @@ def _signal_reference_runner(calls: list[list[str]], plain_nodes: str | None):
     return runner
 
 
+def _master_command(calls: list[list[str]]) -> list[str]:
+    """The last build of the master; the junction-join run that follows it writes plain nodes only."""
+    return [command for command in calls if "--output-file" in command][-1]
+
+
 _SIGNAL_GROUP_OSM = """<osm version="0.6">
   <node id="1" lat="51.0" lon="13.700"/>
   <node id="2" lat="51.0" lon="13.701"><tag k="highway" v="traffic_signals"/></node>
@@ -2141,7 +2146,12 @@ def test_multimodal_master_takes_its_signal_groups_from_a_vehicle_road_build(tmp
                                netconvert_profile="multimodal", multimodal_modes=["bicycle"],
                                command_runner=_signal_reference_runner(calls, plain_nodes))
 
-    reference_command, command = calls
+    # The clusters of netconvert's own junction join are asked for once the master stands.
+    reference_command, command, geometry_command = calls
+    assert geometry_command[-6:] == ["--no-internal-links", "--junctions.join", "--junctions.join-dist", "10",
+                                     "--max-join-ids", "100000"]
+    assert "--osm.bike-access" in geometry_command and "--node-files" not in geometry_command
+    assert report["netconvert_signal_grouping"]["split_junction_joins"]["geometry_joins"]["status"] == "no_effect"
     root = tmp_path / "build"
     reference_osm = root / reference_command[reference_command.index("--osm-files") + 1]
     with gzip.open(reference_osm, "rt", encoding="utf-8") as handle:
@@ -2208,7 +2218,8 @@ def test_multimodal_signal_groups_leave_crossing_signals_out(tmp_path: Path) -> 
                                command_runner=_signal_reference_runner(calls, _joined_plain_nodes(controllers)))
 
     grouping = report["netconvert_signal_grouping"]
-    node_file = tmp_path / "build" / calls[-1][calls[-1].index("--node-files") + 1]
+    master = _master_command(calls)
+    node_file = tmp_path / "build" / master[master.index("--node-files") + 1]
     # highway=crossing splits even on a junction (7); other crossing tags split only off a junction (8, 10, 12)
     # and never from a highway=traffic_signals stop line with a direction (13).
     assert [(node.get("id"), node.get("tl")) for node in ET.parse(node_file).getroot()] == [
@@ -2329,8 +2340,9 @@ def test_multimodal_master_signals_a_junction_from_its_stop_line_signals(
     # Reference build, the check build with the node file, then the master.
     assert [Path(command[command.index("--plain-output-prefix") + 1]).name for command in calls[:2]] == [
         "vehicle_reference", "vehicle_reference_check"]
-    assert "--tls.join" not in calls[1] and "--node-files" in calls[1] and len(calls) == 3
-    node_file = tmp_path / "build" / calls[-1][calls[-1].index("--node-files") + 1]
+    assert "--tls.join" not in calls[1] and "--node-files" in calls[1] and len(calls) == 4
+    master = _master_command(calls)
+    node_file = tmp_path / "build" / master[master.index("--node-files") + 1]
     # The junction gets one controller and the three stop lines become priority nodes. The crossing signal keeps
     # its own controller or becomes a priority node as well.
     demoted = [("15", "priority", None)] if crossing_signals == "demote" else []
@@ -2413,9 +2425,10 @@ def test_master_is_rebuilt_once_with_the_crossing_signal_that_blocks_a_centre_de
     report = _build_stop_line_junction(tmp_path, calls, masters=[_series_master("rG")])
 
     grouping = report["netconvert_signal_grouping"]
-    node_file = tmp_path / "build" / calls[-1][calls[-1].index("--node-files") + 1]
-    # Reference, check and master, then the same three again with crossing signal 15 demoted.
-    assert len(calls) == 6 and grouping["master_rebuild_count"] == 1
+    master = _master_command(calls)
+    node_file = tmp_path / "build" / master[master.index("--node-files") + 1]
+    # Reference, check and master, then the same three again with crossing signal 15 demoted, then the join run.
+    assert len(calls) == 7 and grouping["master_rebuild_count"] == 1
     assert [row["series_trap_count"] for row in grouping["master_rounds"]] == [1, 0]
     assert _node_rows(node_file)[-1] == ("15", "priority", None)
     assert grouping["stop_line_centres"]["series_demoted_signal_node_count"] == 1
@@ -2470,6 +2483,10 @@ def test_signal_node_file_check_maps_joined_rows_to_their_cluster(tmp_path: Path
     assert (check["status"], check["join_count"], check["joined_row_count"], check["missing_join_count"]) == (
         "pass", 1, 2, 0)
     assert (check["long_centre_cycles"], check["long_joined_cycles"]) == ({}, {"cluster_1_2": 136.0})
+    # A join of plain signals that took no centre is held to the same limit, without counting as a centre.
+    node_file.write_text('<nodes><node id="12" type="priority"/><join nodes="1 2"/></nodes>', encoding="utf-8")
+    plain = _signal_node_file_master_check(node_file, net)
+    assert (plain["long_joined_cycles"], plain["centre_controller_count"]) == ({"cluster_1_2": 136.0}, 0)
 
 
 def test_narrow_passenger_lanes_are_widened_by_an_edge_patch(tmp_path: Path) -> None:
@@ -3164,7 +3181,7 @@ def _settle_two_joins(tmp_path: Path, monkeypatch, *, changes_after_finish: list
         "status": "pass", "not_applied_count": 0, "series_traps": [], "long_centre_cycles": {}, "long_joined_cycles": {}})
     monkeypatch.setattr(osm_network, "_narrow_passenger_lanes", lambda *_: {})
     monkeypatch.setattr(osm_network, "_dead_lane_repairs", lambda *_: {"status": "no_effect", "connections": {}})
-    monkeypatch.setattr(split_junctions, "read_net", lambda *_: object())
+    monkeypatch.setattr(split_junctions, "read_net", lambda *_: split_junctions.NetView())
     monkeypatch.setattr(split_junctions, "osm_turn_restrictions", lambda *_: [])
     monkeypatch.setattr(split_junctions, "split_junction_groups", lambda *_, **__: {
         "edge_m": 1.0, "controller_edge_m": 7.5, "span_m": 30.0, "linker_edge_count": 2,
@@ -3247,6 +3264,162 @@ def test_settle_master_signals_fails_the_build_when_the_finish_cannot_take_the_f
     assert (result["status"], grouping["plain_finish"]["status"]) == ("fail", "blocked")
 
 
+def test_settle_master_signals_drops_a_join_with_more_links_than_sumo_loads(tmp_path: Path, monkeypatch) -> None:
+    from astra_sumo.core import osm_network, split_junctions
+
+    net_file = tmp_path / "master.net.xml"
+    net_file.write_text("<net/>", encoding="utf-8")
+    node_file = tmp_path / "groups.nod.xml"
+    node_file.write_text("<nodes/>", encoding="utf-8")
+    monkeypatch.setattr(osm_network, "_signal_node_file_master_check", lambda *_: {
+        "status": "pass", "not_applied_count": 0, "series_traps": [], "long_centre_cycles": {}, "long_joined_cycles": {}})
+    # The joined junctions as the rebuilt master has them: A+B with 257 links, C+D with 256.
+    monkeypatch.setattr(split_junctions, "read_net", lambda *_: split_junctions.NetView(
+        link_counts={"cluster_A_B": split_junctions.JUNCTION_LINK_LIMIT + 1, "cluster_C_D": split_junctions.JUNCTION_LINK_LIMIT}))
+    monkeypatch.setattr(split_junctions, "osm_turn_restrictions", lambda *_: [])
+    monkeypatch.setattr(split_junctions, "restriction_changes", lambda *_: [])
+    monkeypatch.setattr(split_junctions, "split_junction_groups", lambda *_, **__: {
+        "edge_m": 1.0, "controller_edge_m": 7.5, "span_m": 30.0, "linker_edge_count": 2,
+        "controller_linker_edge_count": 0, "skipped": [], "groups": [{"nodes": ["A", "B"]}, {"nodes": ["C", "D"]}]})
+    joins_seen: list[list[list[str]]] = []
+
+    def regroup(**fallbacks: Any) -> dict[str, Any]:
+        joins_seen.append([list(nodes) for nodes in fallbacks["joins"]])
+        return {"status": "measured", "node_file": str(node_file), "node_file_sha256": "0" * 64}
+
+    grouping, result = osm_network._settle_master_signals(
+        {"status": "measured", "node_file": str(node_file), "node_file_sha256": "0" * 64}, {"status": "pass"},
+        net_file=net_file, osm_file=tmp_path / "area.osm.xml", regroup=regroup, rebuild=lambda: {"status": "pass"})
+
+    joining = grouping["split_junction_joins"]
+    assert (result["status"], joins_seen) == ("pass", [[["A", "B"], ["C", "D"]], [["C", "D"]]])
+    assert (joining["join_count"], joining["dropped_joins"], joining["oversized_joins"]) == (
+        1, ["cluster_A_B"], {"cluster_A_B": split_junctions.JUNCTION_LINK_LIMIT + 1})
+
+
+def test_settle_master_signals_joins_the_split_part_of_a_dropped_geometry_cluster(tmp_path: Path, monkeypatch) -> None:
+    from astra_sumo.core import osm_network, split_junctions
+
+    net_file = tmp_path / "master.net.xml"
+    net_file.write_text("<net/>", encoding="utf-8")
+    node_file = tmp_path / "groups.nod.xml"
+    node_file.write_text("<nodes/>", encoding="utf-8")
+    monkeypatch.setattr(osm_network, "_signal_node_file_master_check", lambda *_: {
+        "status": "pass", "not_applied_count": 0, "series_traps": [], "long_centre_cycles": {}, "long_joined_cycles": {}})
+    # The cluster A+B+C makes a junction SUMO does not load; A+B alone is a split junction.
+    monkeypatch.setattr(split_junctions, "read_net", lambda *_: split_junctions.NetView(
+        link_counts={"cluster_A_B_C": split_junctions.JUNCTION_LINK_LIMIT + 1}))
+    monkeypatch.setattr(split_junctions, "osm_turn_restrictions", lambda *_: [])
+    monkeypatch.setattr(split_junctions, "restriction_changes", lambda *_: [])
+    searches: list[tuple[list[list[str]], set[str]]] = []
+
+    def groups(view: object, **options: Any) -> dict[str, Any]:
+        searches.append(([list(nodes) for nodes in options["geometry_groups"]], set(options["excluded"])))
+        found = [["A", "B", "C"]] if len(searches) == 1 else [["A", "B", "C"], ["A", "B"]]
+        return {"edge_m": 1.0, "controller_edge_m": 7.5, "span_m": 30.0, "linker_edge_count": 1,
+                "controller_linker_edge_count": 0, "skipped": [], "groups": [{"nodes": nodes} for nodes in found]}
+
+    monkeypatch.setattr(split_junctions, "split_junction_groups", groups)
+    joins_seen: list[list[list[str]]] = []
+
+    def regroup(**fallbacks: Any) -> dict[str, Any]:
+        joins_seen.append([list(nodes) for nodes in fallbacks["joins"]])
+        return {"status": "measured", "node_file": str(node_file), "node_file_sha256": "0" * 64}
+
+    grouping, result = osm_network._settle_master_signals(
+        {"status": "measured", "node_file": str(node_file), "node_file_sha256": "0" * 64}, {"status": "pass"},
+        net_file=net_file, osm_file=tmp_path / "area.osm.xml", regroup=regroup, rebuild=lambda: {"status": "pass"},
+        geometry_groups=lambda: {"status": "measured", "distance_m": 10.0, "group_count": 1, "groups": [["A", "B", "C"]]})
+
+    joining = grouping["split_junction_joins"]
+    # The second search gets no geometry cluster and no excluded node; the dropped cluster does not come back.
+    assert searches == [([["A", "B", "C"]], set()), ([], set())]
+    assert (result["status"], joins_seen) == ("pass", [[["A", "B", "C"]], [], [["A", "B"]]])
+    assert (joining["join_count"], joining["dropped_joins"], [row["new_join_count"] for row in joining["rounds"]]) == (
+        1, ["cluster_A_B_C"], [1, 1])
+
+
+def test_settle_master_signals_hands_the_geometry_join_groups_to_the_join_round(tmp_path: Path, monkeypatch) -> None:
+    from astra_sumo.core import osm_network, split_junctions
+
+    net_file = tmp_path / "master.net.xml"
+    net_file.write_text("<net/>", encoding="utf-8")
+    node_file = tmp_path / "groups.nod.xml"
+    node_file.write_text("<nodes/>", encoding="utf-8")
+    seen: list[list[list[str]]] = []
+    monkeypatch.setattr(osm_network, "_signal_node_file_master_check", lambda *_: {
+        "status": "pass", "not_applied_count": 0, "series_traps": [], "long_centre_cycles": {}, "long_joined_cycles": {}})
+    monkeypatch.setattr(split_junctions, "read_net", lambda *_: split_junctions.NetView())
+
+    def groups(view: object, **options: Any) -> dict[str, Any]:
+        seen.append(options["geometry_groups"])
+        return {"edge_m": 1.0, "controller_edge_m": 7.5, "span_m": 30.0, "linker_edge_count": 0,
+                "controller_linker_edge_count": 0, "geometry_group_count": 1, "geometry_groups_not_in_net": 0,
+                "skipped": [], "groups": []}
+
+    monkeypatch.setattr(split_junctions, "split_junction_groups", groups)
+    grouping, result = osm_network._settle_master_signals(
+        {"status": "measured", "node_file": str(node_file), "node_file_sha256": "0" * 64}, {"status": "pass"},
+        net_file=net_file, osm_file=tmp_path / "area.osm.xml", regroup=lambda **_: pytest.fail("nothing to regroup"),
+        rebuild=lambda: pytest.fail("nothing to rebuild"),
+        geometry_groups=lambda: {"status": "measured", "distance_m": 10.0, "group_count": 1, "groups": [["A", "B"]]})
+
+    joining = grouping["split_junction_joins"]
+    assert (result["status"], seen) == ("pass", [[["A", "B"]]])
+    # The report keeps how the groups were found, not the groups: the node file names every join that was made.
+    assert joining["geometry_joins"] == {"status": "measured", "distance_m": 10.0, "group_count": 1}
+    assert (joining["geometry_group_count"], joining["status"]) == (1, "no_effect")
+
+
+@pytest.mark.parametrize(("plain_nodes", "expected"), [
+    ('<nodes><node id="1"/><node id="cluster_2_3"/><node id="cluster_6_5_4"/></nodes>', ("measured", [["2", "3"], ["4", "5", "6"]])),
+    ('<nodes><node id="1"/></nodes>', ("no_effect", [])),
+    (None, ("blocked", [])),
+])
+def test_geometry_join_groups_come_from_a_junction_join_run_of_the_same_input(
+    tmp_path: Path, plain_nodes: str | None, expected: tuple[str, list[list[str]]],
+) -> None:
+    from astra_sumo.core.osm_network import _geometry_join_groups
+
+    calls: list[list[str]] = []
+    found = _geometry_join_groups(
+        filtered_osm=tmp_path / "osm" / "area.osm.xml.gz", root=tmp_path, work_dir=tmp_path / "logs" / "groups",
+        distance_m=10.0, input_options=["--proj.utm", "--osm.sidewalks"], netconvert_binary="netconvert",
+        command_runner=_signal_reference_runner(calls, plain_nodes), timeout_seconds=60.0)
+
+    assert (found["status"], found["groups"]) == expected
+    assert calls == [["netconvert", "--osm-files", "osm/area.osm.xml.gz", "--plain-output-prefix",
+                      "logs/groups/geometry_joins", "--proj.utm", "--osm.sidewalks", "--no-internal-links",
+                      "--junctions.join", "--junctions.join-dist", "10", "--max-join-ids", "100000"]]
+    if expected[0] == "blocked":
+        assert found["reason"] == "geometry_join_build_failed"
+
+
+def test_geometry_join_groups_add_the_access_pairs_of_the_unjoined_master(tmp_path: Path) -> None:
+    from astra_sumo.core.osm_network import _geometry_join_groups
+
+    master = tmp_path / "logs" / "demo_plain"
+    master.parent.mkdir(parents=True)
+    arms = "".join(f'<node id="{node}{arm}" x="{50 + index}" y="50"/>' for index, (node, arm) in enumerate(
+        (node, arm) for node in "RS" for arm in "12"))
+    Path(f"{master}.nod.xml").write_text(f'<nodes><node id="R" x="0" y="0"/><node id="S" x="6" y="0"/>{arms}</nodes>',
+                                         encoding="utf-8")
+    Path(f"{master}.edg.xml").write_text("<edges>" + "".join(
+        f'<edge id="{node}{arm}" from="{node}" to="{node}{arm}" type="highway.{road}"/>'
+        for node, road in (("R", "residential"), ("S", "service")) for arm in "12")
+        + '<edge id="rs" from="R" to="S" type="highway.service"/></edges>', encoding="utf-8")
+    common = {"filtered_osm": tmp_path / "osm" / "area.osm.xml.gz", "root": tmp_path, "work_dir": tmp_path / "logs" / "groups",
+              "distance_m": 10.0, "input_options": [], "netconvert_binary": "netconvert", "timeout_seconds": 60.0,
+              "command_runner": _signal_reference_runner([], '<nodes><node id="cluster_2_3"/></nodes>')}
+
+    found = _geometry_join_groups(master_plain_prefix=master, access_distance_m=10.0, **common)
+    assert (found["groups"], found["group_count"], found["access_pairs"]["pair_count"]) == ([["2", "3"], ["R", "S"]], 1, 1)
+    assert "access_pairs" not in _geometry_join_groups(master_plain_prefix=master, access_distance_m=None, **common)
+    missing = _geometry_join_groups(master_plain_prefix=tmp_path / "logs" / "none", access_distance_m=10.0, **common)
+    assert (missing["groups"], missing["access_pairs"]) == (
+        [["2", "3"]], {"status": "blocked", "reason": "master_plain_files_unreadable"})
+
+
 def test_settle_master_signals_drops_a_join_whose_controller_stays_in_a_series_trap(tmp_path: Path, monkeypatch) -> None:
     from astra_sumo.core import osm_network, split_junctions
 
@@ -3265,7 +3438,7 @@ def test_settle_master_signals_drops_a_join_whose_controller_stays_in_a_series_t
         "long_centre_cycles": {}, "long_joined_cycles": {}})
     monkeypatch.setattr(osm_network, "_narrow_passenger_lanes", lambda *_: {})
     monkeypatch.setattr(osm_network, "_dead_lane_repairs", lambda *_: {"status": "no_effect", "connections": {}})
-    monkeypatch.setattr(split_junctions, "read_net", lambda *_: object())
+    monkeypatch.setattr(split_junctions, "read_net", lambda *_: split_junctions.NetView())
     monkeypatch.setattr(split_junctions, "osm_turn_restrictions", lambda *_: [])
     monkeypatch.setattr(split_junctions, "restriction_changes", lambda *_: [])
     monkeypatch.setattr(osm_network, "_JOIN_ROUNDS", 1)

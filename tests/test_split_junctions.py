@@ -119,6 +119,107 @@ def test_split_junction_groups_join_an_unsignalised_median_whose_two_edges_only_
     assert split_junction_groups(median({"ab", "ba"}))["groups"] == []
 
 
+def test_cluster_groups_read_the_members_from_joined_node_ids() -> None:
+    from astra_sumo.core.split_junctions import cluster_groups
+
+    # A plain node, a one-node id and an id netconvert cut name no group.
+    assert cluster_groups(["7", "cluster_3_1_2", "cluster_4_5", "cluster_1_2_3_4_#2more", "cluster_9"]) == [
+        ["1", "2", "3"], ["4", "5"]]
+
+
+def test_split_junction_groups_take_the_groups_of_a_geometry_join() -> None:
+    # A and B are two junctions with an 8 m edge between them: it holds a car, so the split rule leaves them apart.
+    arms = {f"{node}{arm}": (node, f"{node}{arm}x", [50.0], True, True) for node in "AB" for arm in "12"}
+    view = NetView(edges={"ab": ("A", "B", [8.0], True, True), **arms},
+                   junctions={"A": ("priority", 0.0, 0.0), "B": ("priority", 8.0, 0.0)})
+
+    assert split_junction_groups(view)["groups"] == []
+    found = split_junction_groups(view, geometry_groups=[["B", "A"], ["A", "gone"]])
+    assert [row["nodes"] for row in found["groups"]] == [["A", "B"]]
+    # A group with a node the net does not have is counted and left out; no edge was found by length.
+    assert (found["geometry_group_count"], found["geometry_groups_not_in_net"], found["linker_edge_count"]) == (1, 1, 0)
+    skipped = split_junction_groups(view, geometry_groups=[["A", "B"]], excluded={"A"})
+    assert (skipped["groups"], [row["reason"] for row in skipped["skipped"]]) == ([], ["excluded_after_check"])
+
+
+def test_geometry_groups_keep_the_stop_line_signals_of_a_cluster() -> None:
+    # S is a signal on the approach to junction A, with the road before and after it as its only neighbours. The
+    # split rule leaves such a node apart; a cluster that names it keeps it, or the joined junction has no signal.
+    arms = {f"{node}{arm}": (node, f"{node}{arm}x", [50.0], True, True) for node in "AB" for arm in "12"}
+    view = NetView(edges={"xs": ("X", "S", [50.0], True, True), "sa": ("S", "A", [6.0], True, True),
+                          "ab": ("A", "B", [8.0], True, True), **arms},
+                   junctions={"A": ("priority", 0.0, 0.0), "B": ("priority", 8.0, 0.0), "S": ("traffic_light", -6.0, 0.0)})
+
+    found = split_junction_groups(view, geometry_groups=[["A", "B", "S"]])
+    assert [row["nodes"] for row in found["groups"]] == [["A", "B", "S"]]
+
+
+def test_access_junction_pairs_link_a_road_junction_to_the_service_junction_beside_it(tmp_path) -> None:
+    from astra_sumo.core.split_junctions import access_junction_pairs
+
+    nodes = {"R": (0, 0), "S": (6, 0), "S2": (6, 8), "P": (0, -7), "T": (30, 0),
+             **{f"{node}{arm}": (100 + index, 100) for index, (node, arm) in enumerate(
+                 (node, arm) for node in ("R", "S", "S2", "P", "T") for arm in "12")}}
+    (tmp_path / "plain.nod.xml").write_text("<nodes>" + "".join(
+        f'<node id="{node}" x="{x}" y="{y}"/>' for node, (x, y) in nodes.items()) + "</nodes>", encoding="utf-8")
+
+    def edge(name: str, start: str, end: str, road: str, shape: str = "") -> str:
+        return f'<edge id="{name}" from="{start}" to="{end}" type="highway.{road}"{shape}/>'
+
+    arms = {"R": "residential", "S": "service", "S2": "service", "P": "footway", "T": "service"}
+    (tmp_path / "plain.edg.xml").write_text("<edges>" + "".join(
+        edge(f"{node}{arm}", node, f"{node}{arm}", road) for node, road in arms.items() for arm in "12") + "".join([
+            edge("rs", "R", "S", "service"), edge("-rs", "S", "R", "service"),   # 6 m: the entrance
+            edge("ss", "S", "S2", "service"),                                    # two service junctions
+            edge("rp", "R", "P", "footway"),                                     # a path junction
+            edge("rt", "R", "T", "service"),                                     # 30 m away
+        ]) + "</edges>", encoding="utf-8")
+
+    def pairs(distance_m: float) -> list[list[str]]:
+        return access_junction_pairs(tmp_path / "plain.nod.xml", tmp_path / "plain.edg.xml", distance_m=distance_m)
+
+    assert pairs(10.0) == [["R", "S"]]
+    assert pairs(5.0) == [] and pairs(40.0) == [["R", "S"], ["R", "T"]]
+    # The length is taken along the shape; a public road between the two nodes is no entrance.
+    (tmp_path / "plain.edg.xml").write_text("<edges>" + "".join(
+        edge(f"{node}{arm}", node, f"{node}{arm}", road) for node, road in arms.items() for arm in "12") + "".join([
+            edge("rs", "R", "S", "service", ' shape="0,0 0,9 6,9 6,0"'), edge("rt", "R", "T", "service"),
+            edge("road", "T", "R", "residential")]) + "</edges>", encoding="utf-8")
+    assert pairs(40.0) == [["R", "S"]] and pairs(20.0) == []
+
+
+def test_split_junction_groups_link_junctions_over_a_road_edge_cars_may_not_use(monkeypatch) -> None:
+    from astra_sumo.core import split_junctions
+
+    # A is on a street, B is where a service road closed to cars splits 0.3 m behind it: no vehicle edge, and to
+    # the vehicle rules B has no neighbour at all.
+    def view(length_m: float, road_edges: set[str], arms_at_b: str = "12") -> NetView:
+        return NetView(
+            edges={"ab": ("A", "B", [length_m], False, False),
+                   **{f"A{arm}": ("A", f"A{arm}x", [50.0], True, True) for arm in "12"},
+                   **{f"B{arm}": ("B", f"B{arm}x", [50.0], False, False) for arm in arms_at_b}},
+            junctions={"A": ("priority", 0.0, 0.0), "B": ("priority", 4.0, 0.0)}, road_edges=road_edges)
+
+    found = split_junction_groups(view(0.3, {"ab"}))
+    assert ([row["nodes"] for row in found["groups"]], found["road_linker_edge_count"], found["linker_edge_count"]) == (
+        [["A", "B"]], 1, 0)
+    # Not a path, not an edge that keeps half a metre, not a node the road only passes through.
+    assert split_junction_groups(view(0.3, set()))["groups"] == []
+    assert split_junction_groups(view(0.5, {"ab"}))["groups"] == []
+    assert split_junction_groups(view(0.3, {"ab"}, arms_at_b="1"))["groups"] == []
+    monkeypatch.setattr(split_junctions, "ROAD_SPLIT_EDGE_M", None)
+    assert split_junction_groups(view(0.3, {"ab"}))["groups"] == []
+
+
+def test_read_net_marks_the_edges_of_public_and_service_roads(tmp_path) -> None:
+    net = tmp_path / "net.net.xml"
+    net.write_text('<net>' + "".join(
+        f'<edge id="{name}" from="a" to="b" type="{kind}"><lane id="{name}_0" length="5" allow="pedestrian"/></edge>'
+        for name, kind in (("s", "highway.service"), ("r", "highway.residential|railway.tram"), ("f", "highway.footway"),
+                           ("n", ""))) + "</net>", encoding="utf-8")
+    assert read_net(net).road_edges == {"s", "r"}
+
+
 def test_cluster_id_follows_netconvert() -> None:
     assert cluster_id(["2", "10", "1"]) == "cluster_1_10_2"
     assert cluster_id([str(n) for n in range(6)]) == "cluster_0_1_2_3_#2more"

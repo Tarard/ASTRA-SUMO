@@ -62,6 +62,7 @@ def _changes(build: Mapping[str, Any]) -> dict[str, Any]:
             "demoted_signal_nodes": grouping.get("demoted_signal_node_count"),
             "demoted_crossing_signal_nodes": grouping.get("demoted_crossing_signal_node_count"),
             "joined_junctions": joins.get("join_count"), "dropped_joins": len(joins.get("dropped_joins") or []),
+            "geometry_join_groups": joins.get("geometry_group_count"),
             "deleted_turns": joins.get("deleted_turn_count", 0), "restriction_changes": joins.get("restriction_change_count"),
             "widened_lanes": widening.get("lane_count"),
             "restored_lane_connections": (grouping.get("lane_repair") or {}).get("dead_lane_count"),
