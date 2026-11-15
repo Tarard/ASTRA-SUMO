@@ -72,7 +72,9 @@ The key remaining comparison signals are physical-intersection grouping, TLS gro
 
 The screenshot above shows the current reusable cleanup target. TUM represents the physical intersection as a clean joined junction, while the ASTRA OSM-derived visual-detail network exposes many small SUMO nodes and short edges around the same physical intersection.
 
-ASTRA should not automatically join these nodes from geometry alone. The audit step must first generate dense-junction clusters, inspect each cluster's local graph (`internal_edge_ids`, `boundary_edge_ids`, `connected_node_pairs`, overlap hints, and approach count), and provide Google Maps default-map review links. Only source-bounded clusters should be used to build a junction-aggregated variant. Satellite view can still be used when the default map is ambiguous, but it is not the default gate.
+The networks in this example were built before the `standard` profile joined junctions. That profile now joins the node clusters of netconvert's own junction join and drops a join that loses a mandatory turn, gets a signal program over 90 s, makes a junction SUMO does not load or leaves its controller in a series trap; turns that a join opens against an OSM restriction are taken out ([architecture](../../docs/architecture.md)). A join made this way agrees with the reference on which nodes belong together; it is not checked against the ground.
+
+For the junctions that remain fragmented, the audit step generates dense-junction clusters, inspects each cluster's local graph (`internal_edge_ids`, `boundary_edge_ids`, `connected_node_pairs`, overlap hints, and approach count), and provides Google Maps default-map review links. Only source-bounded clusters should be used to build a junction-aggregated variant. Satellite view can still be used when the default map is ambiguous, but it is not the default gate.
 
 ## Files in This Example
 
