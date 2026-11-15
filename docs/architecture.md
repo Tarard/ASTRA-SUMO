@@ -174,6 +174,14 @@ routeability lacks: it classifies every passenger entry and exit, counts the
 reachable entry-exit pairs and loads every boundary endpoint through the same
 routeability runner.
 
+In the OSM cleanup workflow the sampled routeability run asks whether the
+network lets every trip through. It keeps junction-collision checking on, and a
+run in which every vehicle completes its approved route and the only events are
+collisions inside junctions is `review_required`, with the junctions and the two
+movements of each collision in the report; unfinished, discarded or otherwise
+teleported vehicles and every other collision still fail. The policy is recorded
+in the report. Every other caller of the runner keeps the strict verdict.
+
 The current Ingolstadt same-bbox run covers 2,274 junctions and 13,169 direct
 movements. All 13,169 internal paths are structurally valid; 2,164 junctions
 pass, 110 require evidence review, and zero fail structurally. The review queue
