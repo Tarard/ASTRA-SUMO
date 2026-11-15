@@ -65,6 +65,8 @@ def _changes(build: Mapping[str, Any]) -> dict[str, Any]:
             "deleted_turns": joins.get("deleted_turn_count", 0), "restriction_changes": joins.get("restriction_change_count"),
             "widened_lanes": widening.get("lane_count"),
             "restored_lane_connections": (grouping.get("lane_repair") or {}).get("dead_lane_count"),
+            "plain_finish": (grouping.get("plain_finish") or {}).get("status"),
+            "forbidden_turn_rows_removed": (grouping.get("plain_finish") or {}).get("removed_row_count"),
             "master_rebuilds": grouping.get("master_rebuild_count"),
             "node_file": {"path": grouping.get("node_file"), "sha256": grouping.get("node_file_sha256")}}
 

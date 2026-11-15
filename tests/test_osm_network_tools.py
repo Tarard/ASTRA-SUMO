@@ -2104,7 +2104,7 @@ def _signal_reference_runner(calls: list[list[str]], plain_nodes: str | None):
     """Fake netconvert: the vehicle-road reference build writes plain nodes, every other build a net file."""
     def runner(command: list[str], *, cwd: Path, timeout_seconds: float) -> CommandResult:
         calls.append(command)
-        if "--plain-output-prefix" in command:
+        if "--output-file" not in command:
             if plain_nodes is None:
                 return CommandResult(command=command, cwd=str(cwd), status="fail", returncode=1)
             prefix = cwd / command[command.index("--plain-output-prefix") + 1]
@@ -2269,7 +2269,7 @@ def _stop_line_reference_runner(calls: list[list[str]], *, check_programs: str =
 
     def runner(command: list[str], *, cwd: Path, timeout_seconds: float) -> CommandResult:
         calls.append(command)
-        if "--plain-output-prefix" in command:
+        if "--output-file" not in command:
             prefix = cwd / command[command.index("--plain-output-prefix") + 1]
             for suffix, text in plain.items():
                 if suffix == "tll" and prefix.name == "vehicle_reference_check":
@@ -3086,7 +3086,8 @@ def test_dead_lane_repairs_restore_a_lane_the_signalised_node_lost_from_the_vehi
                                             {"restriction": "9", "from": "elsewhere", "to": "left"}]}, found["connections"])
     text = patch.read_text(encoding="utf-8")
     # An edge with stated connections leaves a banned turn out; other edges keep their delete row.
-    assert 'from="in" to="ahead"' not in text and '<delete from="elsewhere" to="left"' in text
+    # The banned turn is left out of the stated rows; no row deletes anything (a delete does not hold at a join).
+    assert 'from="in" to="ahead"' not in text and "<delete" not in text
     assert '<connection from="in" to="left" fromLane="2" toLane="0"' in text
 
     # A different vehicle lane count than the reference: the edge is left alone and reported.
@@ -3098,7 +3099,54 @@ def test_dead_lane_repairs_restore_a_lane_the_signalised_node_lost_from_the_vehi
     assert skipped["unmatched_edges"][0]["reason"] == "vehicle_lane_count_differs_from_reference"
 
 
-def test_settle_master_signals_keeps_a_join_and_deletes_the_turn_it_opened(tmp_path: Path, monkeypatch) -> None:
+def test_finish_master_on_plain_compiles_with_absolute_paths_and_replaces_the_master(tmp_path: Path, monkeypatch) -> None:
+    from astra_sumo.core.osm_network import _finish_master_on_plain
+
+    monkeypatch.chdir(tmp_path)
+    logs = Path("build/logs")
+    logs.mkdir(parents=True)
+    net = Path("build/master.net.xml")
+    net.write_text("<net import='1'/>", encoding="utf-8")
+    for suffix, text in ((".nod.xml", "<nodes/>"), (".edg.xml", "<edges/>"), (".tll.xml", "<tlLogics/>"),
+                         (".con.xml", "\n".join(('<connections>',
+                                                 '    <connection from="in" to="out" fromLane="0" toLane="0"/>',
+                                                 '    <connection from="in" to="ahead" fromLane="0" toLane="0"/>',
+                                                 '</connections>', "")))):
+        (logs / f"demo_plain{suffix}").write_text(text, encoding="utf-8")
+    widths = logs / "widths.edg.xml"
+    widths.write_text("<edges/>", encoding="utf-8")
+    commands = []
+
+    def netconvert(command, *, cwd, timeout_seconds):
+        commands.append((command, cwd))
+        Path(command[command.index("--output-file") + 1]).write_text("<net compiled='1'/>", encoding="utf-8")
+        return {"returncode": 0}
+
+    report = _finish_master_on_plain(
+        net_file=net, plain_prefix=logs / "demo_plain", edited_connections=logs / "demo_finished.con.xml",
+        staged_net=logs / "demo_finished.net.xml", turns=[("in", "out")], netconvert_binary="netconvert",
+        options=["--walkingareas"], edge_patches=[widths], cwd=tmp_path / "build", command_runner=netconvert)
+
+    command, cwd = commands[0]
+    # The build runs netconvert in its own folder, so every path is absolute; the signal programs are not loaded.
+    paths = [command[command.index(option) + 1] for option in ("--node-files", "--connection-files", "--output-file")]
+    assert all(Path(path).is_absolute() for path in paths) and cwd == tmp_path / "build"
+    assert command[command.index("--edge-files") + 1].split(",")[1] == str(widths.resolve()) and "--tllogic-files" not in command
+    assert (report["status"], report["removed_row_count"]) == ("pass", 1)
+    assert 'to="out"' not in (logs / "demo_finished.con.xml").read_text(encoding="utf-8")
+    assert net.read_text(encoding="utf-8") == "<net compiled='1'/>" and not (logs / "demo_finished.net.xml").exists()
+    # A compile that fails leaves the import master where it was.
+    net.write_text("<net import='2'/>", encoding="utf-8")
+    failed = _finish_master_on_plain(
+        net_file=net, plain_prefix=logs / "demo_plain", edited_connections=logs / "again.con.xml",
+        staged_net=logs / "again.net.xml", turns=[], netconvert_binary="netconvert", options=[],
+        command_runner=lambda command, **_: {"returncode": 1, "stderr": "Error: No nodes loaded."})
+    assert (failed["status"], failed["reason"]) == ("blocked", "netconvert_did_not_write_the_net")
+    assert net.read_text(encoding="utf-8") == "<net import='2'/>"
+
+
+def _settle_two_joins(tmp_path: Path, monkeypatch, *, changes_after_finish: list, with_finish: bool = True):
+    """Settle a master whose first join round finds A+B (opens one forbidden turn) and C+D (loses a mandatory turn)."""
     from astra_sumo.core import osm_network, split_junctions
 
     net_file = tmp_path / "master.net.xml"
@@ -3107,28 +3155,24 @@ def test_settle_master_signals_keeps_a_join_and_deletes_the_turn_it_opened(tmp_p
     node_file.write_text("<nodes/>", encoding="utf-8")
     turn_patch = tmp_path / "turns.con.xml"
     osm_network._write_turn_patch(turn_patch, {})
-    builds = []
-    # Build 1 has no joins. Build 2 joins A+B and C+D: A+B opens one forbidden turn, C+D loses a mandatory turn.
-    # Build 3 keeps A+B with the turn deleted and shows no change.
-    changes_by_build = {
-        2: [{"id": "7", "restriction": "no_left_turn", "status": "newly_allowed", "group": ["A", "B"],
-             "links": [["in", "out"]]},
-            {"id": "8", "restriction": "only_straight_on", "status": "mandatory_turn_lost", "group": ["C", "D"],
-             "links": []}],
-        3: [],
-    }
+    opened = {"id": "7", "restriction": "no_left_turn", "status": "newly_allowed", "group": ["A", "B"],
+              "links": [["in", "out"]]}
+    lost = {"id": "8", "restriction": "only_straight_on", "status": "mandatory_turn_lost", "group": ["C", "D"], "links": []}
+    finished: list[list[tuple[str, str]]] = []
+    monkeypatch.setattr(osm_network, "_JOIN_ROUNDS", 1)
     monkeypatch.setattr(osm_network, "_signal_node_file_master_check", lambda *_: {
         "status": "pass", "not_applied_count": 0, "series_traps": [], "long_centre_cycles": {}, "long_joined_cycles": {}})
     monkeypatch.setattr(osm_network, "_narrow_passenger_lanes", lambda *_: {})
+    monkeypatch.setattr(osm_network, "_dead_lane_repairs", lambda *_: {"status": "no_effect", "connections": {}})
     monkeypatch.setattr(split_junctions, "read_net", lambda *_: object())
     monkeypatch.setattr(split_junctions, "osm_turn_restrictions", lambda *_: [])
-    monkeypatch.setattr(osm_network, "_JOIN_ROUNDS", 1)
     monkeypatch.setattr(split_junctions, "split_junction_groups", lambda *_, **__: {
         "edge_m": 1.0, "controller_edge_m": 7.5, "span_m": 30.0, "linker_edge_count": 2,
-        "controller_linker_edge_count": 0, "skipped": [],
-        "groups": [{"nodes": ["A", "B"]}, {"nodes": ["C", "D"]}]})
-    monkeypatch.setattr(split_junctions, "restriction_changes", lambda *_: changes_by_build[len(builds) + 1])
-    joins_seen = []
+        "controller_linker_edge_count": 0, "skipped": [], "groups": [{"nodes": ["A", "B"]}, {"nodes": ["C", "D"]}]})
+    # Before the master is finished the check sees both changes; afterwards what the test names.
+    monkeypatch.setattr(split_junctions, "restriction_changes",
+                        lambda *_: changes_after_finish if finished else [opened, lost])
+    joins_seen, builds = [], []
 
     def regroup(**fallbacks):
         joins_seen.append([list(nodes) for nodes in fallbacks["joins"]])
@@ -3138,59 +3182,69 @@ def test_settle_master_signals_keeps_a_join_and_deletes_the_turn_it_opened(tmp_p
         builds.append(turn_patch.read_text(encoding="utf-8"))
         return {"status": "pass"}
 
+    def finish(turns):
+        finished.append(turns)
+        return {"status": "pass"}
+
     grouping, result = osm_network._settle_master_signals(
         {"status": "measured", "node_file": str(node_file), "node_file_sha256": "0" * 64}, {"status": "pass"},
         net_file=net_file, osm_file=tmp_path / "area.osm.xml", regroup=regroup, rebuild=rebuild,
-        lane_width_patch=tmp_path / "widths.edg.xml", turn_patch=turn_patch)
+        lane_width_patch=tmp_path / "widths.edg.xml", turn_patch=turn_patch, finish=finish if with_finish else None)
+    return grouping, result, joins_seen, builds, finished
+
+
+def test_settle_master_signals_keeps_a_join_and_leaves_its_forbidden_turn_to_the_finish(tmp_path: Path, monkeypatch) -> None:
+    grouping, result, joins_seen, builds, finished = _settle_two_joins(tmp_path, monkeypatch, changes_after_finish=[])
 
     joining = grouping["split_junction_joins"]
     assert result["status"] == "pass"
-    # The first rebuild joins both groups; the second drops C+D and deletes the turn of A+B.
+    # The first rebuild joins both groups; the second drops C+D. No rebuild deletes a turn: the finish gets it.
     assert joins_seen == [[["A", "B"], ["C", "D"]], [["A", "B"]]]
-    assert "<delete" not in builds[0] and '<delete from="in" to="out"' in builds[1]
+    assert all("<delete" not in text for text in builds) and finished == [[("in", "out")]]
     assert (joining["join_count"], joining["dropped_joins"], joining["deleted_turn_count"]) == (1, ["cluster_C_D"], 1)
     assert joining["deleted_turns"] == {"cluster_A_B": [{"restriction": "7", "from": "in", "to": "out"}]}
     assert joining["restriction_change_count"] == 2
+    assert grouping["plain_finish"]["remaining_restriction_change_count"] == 0
+    assert grouping["master_check"]["checked_net"] == "plain_compile"
 
 
-def test_settle_master_signals_drops_a_join_that_still_breaks_a_restriction_after_the_deletion(
+def test_settle_master_signals_reports_a_restriction_the_finished_master_still_breaks(tmp_path: Path, monkeypatch) -> None:
+    left = {"id": "7", "restriction": "no_left_turn", "status": "newly_allowed", "group": ["A", "B"], "links": [["in", "out"]]}
+    grouping, result, _, _, _ = _settle_two_joins(tmp_path, monkeypatch, changes_after_finish=[left])
+
+    assert result["status"] == "pass"
+    assert grouping["plain_finish"]["remaining_restriction_change_count"] == 1
+    assert grouping["plain_finish"]["remaining_restriction_changes"][0]["id"] == "7"
+
+
+def test_settle_master_signals_drops_a_join_that_changes_a_restriction_when_nothing_finishes_the_master(
     tmp_path: Path, monkeypatch,
 ) -> None:
-    from astra_sumo.core import osm_network, split_junctions
-
-    net_file = tmp_path / "master.net.xml"
-    net_file.write_text("<net/>", encoding="utf-8")
-    node_file = tmp_path / "groups.nod.xml"
-    node_file.write_text("<nodes/>", encoding="utf-8")
-    turn_patch = tmp_path / "turns.con.xml"
-    change = {"id": "7", "restriction": "no_left_turn", "status": "newly_allowed", "group": ["A", "B"],
-              "links": [["in", "out"]]}
-    osm_network._write_turn_patch(turn_patch, {})
-    monkeypatch.setattr(osm_network, "_signal_node_file_master_check", lambda *_: {
-        "status": "pass", "not_applied_count": 0, "series_traps": [], "long_centre_cycles": {}, "long_joined_cycles": {}})
-    monkeypatch.setattr(osm_network, "_narrow_passenger_lanes", lambda *_: {})
-    monkeypatch.setattr(split_junctions, "read_net", lambda *_: object())
-    monkeypatch.setattr(split_junctions, "osm_turn_restrictions", lambda *_: [])
-    monkeypatch.setattr(osm_network, "_JOIN_ROUNDS", 1)
-    monkeypatch.setattr(split_junctions, "split_junction_groups", lambda *_, **__: {
-        "edge_m": 1.0, "controller_edge_m": 7.5, "span_m": 30.0, "linker_edge_count": 1,
-        "controller_linker_edge_count": 0, "skipped": [], "groups": [{"nodes": ["A", "B"]}]})
-    monkeypatch.setattr(split_junctions, "restriction_changes", lambda *_: [change])
-    joins_seen = []
-
-    def regroup(**fallbacks):
-        joins_seen.append([list(nodes) for nodes in fallbacks["joins"]])
-        return {"status": "measured", "node_file": str(node_file), "node_file_sha256": "0" * 64}
-
-    grouping, _ = osm_network._settle_master_signals(
-        {"status": "measured", "node_file": str(node_file), "node_file_sha256": "0" * 64}, {"status": "pass"},
-        net_file=net_file, osm_file=tmp_path / "area.osm.xml", regroup=regroup, rebuild=lambda: {"status": "pass"},
-        lane_width_patch=tmp_path / "widths.edg.xml", turn_patch=turn_patch)
+    grouping, _, joins_seen, _, finished = _settle_two_joins(tmp_path, monkeypatch, changes_after_finish=[], with_finish=False)
 
     joining = grouping["split_junction_joins"]
-    assert joins_seen == [[["A", "B"]], [["A", "B"]], []]
-    assert (joining["join_count"], joining["dropped_joins"], joining["deleted_turn_count"]) == (0, ["cluster_A_B"], 0)
-    assert "<delete" not in turn_patch.read_text(encoding="utf-8")
+    assert joins_seen == [[["A", "B"], ["C", "D"]], []] and finished == []
+    assert (joining["join_count"], joining["dropped_joins"], joining["deleted_turn_count"]) == (
+        0, ["cluster_A_B", "cluster_C_D"], 0)
+    assert grouping["plain_finish"] == {"status": "not_applicable"}
+
+
+def test_settle_master_signals_fails_the_build_when_the_finish_cannot_take_the_forbidden_turn_out(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    from astra_sumo.core import osm_network
+
+    original = osm_network._settle_master_signals
+
+    def failing_finish(signal_grouping, result, **options):
+        options["finish"] = lambda turns: {"status": "blocked", "reason": "netconvert_did_not_write_the_net", "returncode": 1}
+        return original(signal_grouping, result, **options)
+
+    monkeypatch.setattr(osm_network, "_settle_master_signals", failing_finish)
+    grouping, result, _, _, _ = _settle_two_joins(tmp_path, monkeypatch, changes_after_finish=[])
+
+    # The import master still lets cars take the forbidden turn, so it does not pass as the result.
+    assert (result["status"], grouping["plain_finish"]["status"]) == ("fail", "blocked")
 
 
 def test_settle_master_signals_drops_a_join_whose_controller_stays_in_a_series_trap(tmp_path: Path, monkeypatch) -> None:

@@ -98,6 +98,27 @@ def test_split_junction_groups_keep_a_wide_controller_centre_apart_and_fall_back
     assert [row["nodes"] for row in split_junction_groups(narrow)["groups"]] == [["A", "B"], ["C", "D"]]
 
 
+def test_split_junction_groups_join_an_unsignalised_median_whose_two_edges_only_give_way(monkeypatch) -> None:
+    from astra_sumo.core import split_junctions
+
+    # Two carriageways cross at A and B, 13 m apart; the median edges ab and ba are 1.2 m long.
+    arms = {f"{node}{arm}": (node, f"{node}{arm}x", [50.0], True, True) for node in "AB" for arm in "12"}
+
+    def median(yielding: set[str], controllers: dict[str, set[str]] | None = None) -> NetView:
+        return NetView(
+            edges={"ab": ("A", "B", [1.2], True, True), "ba": ("B", "A", [1.2], True, True), **arms},
+            junctions={"A": ("priority", 0.0, 0.0), "B": ("priority", 13.0, 0.0)},
+            controller_nodes=controllers or {}, yielding_edges=yielding)
+
+    found = split_junction_groups(median({"ab", "ba"}))
+    assert ([row["nodes"] for row in found["groups"]], found["median_linker_edge_count"]) == ([["A", "B"]], 2)
+    # A car on a median edge that has the right of way leaves it; two signals are the controller rule's case.
+    assert split_junction_groups(median({"ab"}))["groups"] == []
+    assert split_junction_groups(median({"ab", "ba"}, {"1": {"A"}, "2": {"B"}}))["groups"] == []
+    monkeypatch.setattr(split_junctions, "SPLIT_JOIN_YIELDING_MEDIANS", False)
+    assert split_junction_groups(median({"ab", "ba"}))["groups"] == []
+
+
 def test_cluster_id_follows_netconvert() -> None:
     assert cluster_id(["2", "10", "1"]) == "cluster_1_10_2"
     assert cluster_id([str(n) for n in range(6)]) == "cluster_0_1_2_3_#2more"

@@ -34,6 +34,14 @@ SPLIT_SPAN_M = 30.0
 # The five were measured together, not one by one. The 1.5 m limit did not keep the Koenneritzstrasse join either:
 # the turn-restriction check dropped it.
 SPLIT_ATTACH_TWO_NEIGHBOUR_NODES = False
+# The median crossing between the two carriageways of an unsignalised junction: two opposite edges, each shorter
+# than a car (CONTROLLER_SPLIT_EDGE_M) and each left only by giving way. A car waits on each with its tail in the
+# junction the other has to cross, and neither moves again. Such a pair of junctions is joined. On central Dresden
+# (10 pairs, Koenneritzstrasse/Friedrichstrasse among them) nine seeds of the 1x boundary load then left no standing
+# vehicle, against 57 in four of the seeds before. 98.5 % arrived within the hour against 98.8 %: with these joins
+# and the ones the plain finish keeps, more traffic reaches a centre downstream that gives each approach 12 s of
+# green. The joins need the master finished on its plain files: some open turns that OSM restrictions forbid.
+SPLIT_JOIN_YIELDING_MEDIANS = True
 _WAY_ID = re.compile(r"-?(\d+)")
 
 
@@ -46,6 +54,7 @@ class NetView:
     passenger_links: dict[str, set[str]] = field(default_factory=dict)  # from edge: to edges
     controller_nodes: dict[str, set[str]] = field(default_factory=dict)  # tl: junctions it signals
     cycles: dict[str, float] = field(default_factory=dict)
+    yielding_edges: set[str] = field(default_factory=set)  # edges whose every link onto another edge gives way
     incoming: dict[str, list[str]] = field(default_factory=dict)
     outgoing: dict[str, list[str]] = field(default_factory=dict)
 
@@ -72,6 +81,7 @@ def read_net(net_file: Path) -> NetView:
     vehicle_classes = frozenset(VEHICLE_LAYER_CLASSES)
     view = NetView()
     lane_classes: dict[str, frozenset[str]] = {}
+    link_states: dict[str, set[str]] = {}
     for element in _elements(Path(net_file)):
         if element.tag == "edge" and not element.get("function"):
             lengths, passenger, vehicle = [], False, False
@@ -95,12 +105,15 @@ def read_net(net_file: Path) -> NetView:
             from_edge, to_edge = element.get("from"), element.get("to")
             if element.get("tl"):
                 view.controller_nodes.setdefault(element.get("tl"), set()).add(view.edges[from_edge][1])
+            if to_edge in view.edges:
+                link_states.setdefault(from_edge, set()).add(element.get("state") or "")
             # A connection with its own permissions (a turn only buses may take) is open to those classes only.
             own = "passenger" in _permission_set(element.attrib) if {"allow", "disallow"} & element.attrib.keys() else True
             if own and to_edge in view.edges \
                     and "passenger" in lane_classes.get(f"{from_edge}_{element.get('fromLane')}", ()) \
                     and "passenger" in lane_classes.get(f"{to_edge}_{element.get('toLane')}", ()):
                 view.passenger_links.setdefault(from_edge, set()).add(to_edge)
+    view.yielding_edges = {edge_id for edge_id, states in link_states.items() if states == {"m"}}
     return view
 
 
@@ -122,9 +135,11 @@ def split_junction_groups(
     controller signals links them when it is shorter than ``controller_edge_m``. A group takes in every node of a
     controller that signals two or more junctions and has a node in the group, so that a join never splits a
     controller; a group that grew that way to more than ``span_m`` across is skipped, and so is every group with a
-    node in ``excluded``. A group that the controller edges made wider than ``span_m`` is not joined as a whole:
-    one junction that wide gridlocks. Its parts linked by the edges under ``edge_m`` are judged on their own
-    instead.
+    node in ``excluded``. Two unsignalised junctions with 3+ neighbours are linked as well when the two edges
+    between them are both shorter than ``controller_edge_m`` and both in ``view.yielding_edges``
+    (SPLIT_JOIN_YIELDING_MEDIANS). A group that the controller or median edges made wider than ``span_m`` is not
+    joined as a whole: one junction that wide gridlocks. Its parts linked by the edges under ``edge_m`` are judged
+    on their own instead.
     """
     edge_m = SPLIT_EDGE_M if edge_m is None else edge_m
     span_m = SPLIT_SPAN_M if span_m is None else span_m
@@ -151,15 +166,19 @@ def split_junction_groups(
     for tl_id, nodes in multi.items():
         for node_id in nodes:
             node_controllers.setdefault(node_id, set()).add(tl_id)
-    plain, by_controller = [], []
+    plain, by_controller, yielding = [], [], set()
     for edge_id, (start, end, lengths, _, vehicle) in sorted(view.edges.items()):
         if not (vehicle and start != end and lengths):
             continue
+        junctions = len(neighbours.get(start, ())) >= 3 and len(neighbours.get(end, ())) >= 3
         if max(lengths) < edge_m and joinable(start, end) and joinable(end, start):
             plain.append((start, end))
-        elif (max(lengths) < controller_edge_m and len(neighbours.get(start, ())) >= 3
-              and len(neighbours.get(end, ())) >= 3 and signalled_by.get(start, set()) & signalled_by.get(end, set())):
+        elif max(lengths) < controller_edge_m and junctions and signalled_by.get(start, set()) & signalled_by.get(end, set()):
             by_controller.append((start, end))
+        elif (SPLIT_JOIN_YIELDING_MEDIANS and max(lengths) < controller_edge_m and junctions
+              and edge_id in view.yielding_edges and not signalled_by.get(start) and not signalled_by.get(end)):
+            yielding.add((start, end))
+    by_median = sorted(pair for pair in yielding if pair[::-1] in yielding)
 
     def grouping(pairs: list[tuple[str, str]]) -> tuple[list[set[str]], set[str]]:
         """The node groups the linked pairs form, each closed over its multi-node controllers, and the linked nodes."""
@@ -209,18 +228,22 @@ def split_junction_groups(
             kept.append(row)
 
     plain_groups, plain_seeded = grouping(plain)
-    groups, seeded = grouping(plain + by_controller) if by_controller else (plain_groups, plain_seeded)
+    wider = by_controller + by_median
+    groups, seeded = grouping(plain + wider) if wider else (plain_groups, plain_seeded)
     controller_linked = {node_id for pair in by_controller for node_id in pair}
+    wider_linked = {node_id for pair in wider for node_id in pair}
     for nodes in sorted(groups, key=lambda rows: sorted(rows)):
-        if nodes & controller_linked and span(nodes) > span_m:
+        if nodes & wider_linked and span(nodes) > span_m:
+            reason = "controller_group_too_wide" if nodes & controller_linked else "median_group_too_wide"
             skipped.append({"nodes": sorted(nodes), "span_m": round(span(nodes), 2),
-                            "added_controller_nodes": sorted(nodes - seeded), "reason": "controller_group_too_wide"})
+                            "added_controller_nodes": sorted(nodes - seeded), "reason": reason})
             for part in sorted((group for group in plain_groups if group <= nodes), key=lambda rows: sorted(rows)):
                 judge(part, plain_seeded)
         else:
             judge(nodes, seeded)
     return {"edge_m": edge_m, "controller_edge_m": controller_edge_m, "span_m": span_m,
-            "linker_edge_count": len(plain) + len(by_controller), "controller_linker_edge_count": len(by_controller),
+            "linker_edge_count": len(plain) + len(wider), "controller_linker_edge_count": len(by_controller),
+            "median_linker_edge_count": len(by_median),
             "groups": kept, "skipped": skipped}
 
 
