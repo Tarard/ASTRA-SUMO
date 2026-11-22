@@ -3991,3 +3991,19 @@ def test_left_hand_join_rows_carry_their_projected_centre(tmp_path: Path) -> Non
     _write_signal_node_file(node_file, [("1", "traffic_light", "joinedS_1_2")], [["1", "2"], ["3", "9"]], positions)
     joins = [element.attrib for element in ET.parse(node_file).getroot() if element.tag == "join"]
     assert joins[0]["nodes"] == "1 2" and float(joins[0]["x"]) == round(x, 3) and "x" not in joins[1]
+
+
+def test_crashed_netconvert_runs_are_repeated_and_recorded() -> None:
+    from astra_sumo.core.osm_network import _retrying_crashed_commands
+
+    answers = iter([{"status": "fail", "returncode": 3221225477}, {"status": "pass", "returncode": 0}])
+    record: list[dict[str, object]] = []
+    run = _retrying_crashed_commands(lambda command, **kwargs: next(answers), record)
+    assert run(["netconvert", "--osm-files", "a.osm"], cwd=".")["returncode"] == 0
+    assert record == [{"command": ["netconvert", "--osm-files", "a.osm"], "returncode": 3221225477, "retry": 1}]
+    # An ordinary failure is not repeated, and a crash is repeated at most twice.
+    calls: list[int] = []
+    failing = _retrying_crashed_commands(lambda command, **kwargs: calls.append(1) or {"returncode": 1}, [])
+    assert failing(["netconvert"])["returncode"] == 1 and len(calls) == 1
+    crashing = _retrying_crashed_commands(lambda command, **kwargs: calls.append(1) or {"returncode": -1073741819}, [])
+    assert crashing(["netconvert"])["returncode"] == -1073741819 and len(calls) == 4
