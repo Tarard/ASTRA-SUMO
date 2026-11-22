@@ -156,7 +156,7 @@ def test_geometry_groups_keep_the_stop_line_signals_of_a_cluster() -> None:
 
 def test_split_junction_groups_keep_every_join_within_the_span_and_fall_back_to_stronger_links() -> None:
     # Two geometry clusters (A-B and C-D, each 8 m) chained by a 0.2 m edge B-C: one group 48 m across. Without the
-    # span limit it was joined whole; now it falls back to the clusters, and then to the short edge alone.
+    # span limit it was joined whole; now it falls back to each cluster on its own.
     arms = {f"{node}{arm}": (node, f"{node}{arm}x", [50.0], True, True) for node in "ABCD" for arm in "12"}
     view = NetView(edges={"ab": ("A", "B", [8.0], True, True), "bc": ("B", "C", [0.2], True, True),
                           "cd": ("C", "D", [8.0], True, True), **arms},
@@ -164,14 +164,35 @@ def test_split_junction_groups_keep_every_join_within_the_span_and_fall_back_to_
                               "C": ("priority", 40.0, 0.0), "D": ("priority", 48.0, 0.0)})
 
     found = split_junction_groups(view, geometry_groups=[["A", "B"], ["C", "D"]])
-    assert [row["nodes"] for row in found["groups"]] == [["B", "C"]]
+    assert [row["nodes"] for row in found["groups"]] == [["A", "B"], ["C", "D"]]
     assert [(row["nodes"], row["reason"]) for row in found["skipped"]] == [
-        (["A", "B", "C", "D"], "geometry_group_too_wide")]
+        (["A", "B", "C", "D"], "geometry_chain_too_wide")]
+    # A cluster that is too wide by itself falls back to its short edges; nodes outside every cluster keep theirs.
+    wide = NetView(edges={**view.edges, "de": ("D", "E", [0.2], True, True),
+                          **{f"E{arm}": ("E", f"E{arm}x", [50.0], True, True) for arm in "12"}},
+                   junctions={**view.junctions, "C": ("priority", 40.0, 0.0), "D": ("priority", 85.0, 0.0),
+                              "E": ("priority", 85.1, 0.0)})
+    found = split_junction_groups(wide, geometry_groups=[["A", "B"], ["C", "D"]])
+    assert [row["nodes"] for row in found["groups"]] == [["A", "B"], ["D", "E"]]
     # Clusters that fit are kept when the chain alone is too wide.
     close = NetView(edges=view.edges, junctions={**view.junctions, "C": ("priority", 8.1, 0.0),
                                                  "D": ("priority", 16.0, 0.0)})
     assert [row["nodes"] for row in split_junction_groups(close, geometry_groups=[["A", "B"], ["C", "D"]])["groups"]] \
         == [["A", "B", "C", "D"]]
+
+
+def test_a_controller_closure_that_merges_two_linked_parts_is_held_to_the_controller_span() -> None:
+    # A-B and C-D are each linked by a 0.2 m edge; one controller signals A and C, 35 m apart. The closure merges the
+    # two parts without adding a node, so the group is a controller group and SPLIT_SPAN_M (30 m) applies, not 40 m.
+    arms = {f"{node}{arm}": (node, f"{node}{arm}x", [50.0], True, True) for node in "ABCD" for arm in "12"}
+    view = NetView(edges={"ab": ("A", "B", [0.2], True, True), "cd": ("C", "D", [0.2], True, True), **arms},
+                   junctions={"A": ("traffic_light", 0.0, 0.0), "B": ("priority", 1.0, 0.0),
+                              "C": ("traffic_light", 35.0, 0.0), "D": ("priority", 36.0, 0.0)},
+                   controller_nodes={"SL_A": {"A", "C"}})
+    found = split_junction_groups(view)
+    assert found["groups"] == []
+    assert [(row["nodes"], row["reason"]) for row in found["skipped"]] == [
+        (["A", "B", "C", "D"], "controller_closure_too_wide")]
 
 
 def test_access_junction_pairs_link_a_road_junction_to_the_service_junction_beside_it(tmp_path) -> None:
@@ -305,3 +326,17 @@ def test_split_junction_groups_attach_unsignalised_two_neighbour_nodes_only(monk
                    controller_nodes={"S": {"S"}})
     # X is a way split inside J's polygon; S is a stop-line signal and keeps its own node.
     assert [row["nodes"] for row in split_junction_groups(view)["groups"]] == [["J", "X"]]
+
+
+def test_split_junction_groups_leave_the_junctions_of_one_roundabout_apart(tmp_path: Path) -> None:
+    # netconvert 1.27.1 crashes when join rows merge nodes of a roundabout it loaded from OSM.
+    arms = {f"{node}{arm}": (node, f"{node}{arm}x", [50.0], True, True) for node in "AB" for arm in "12"}
+    view = NetView(edges={"ab": ("A", "B", [0.2], True, True), **arms},
+                   junctions={"A": ("priority", 0.0, 0.0), "B": ("priority", 1.0, 0.0)},
+                   roundabouts=[frozenset({"A", "B", "C"})])
+    found = split_junction_groups(view)
+    assert found["groups"] == [] and [row["reason"] for row in found["skipped"]] == ["roundabout_ring_join"]
+    net = tmp_path / "ring.net.xml"
+    net.write_text('<net><junction id="A" type="priority" x="0" y="0"/><roundabout nodes="A B C" edges="e1 e2"/></net>',
+                   encoding="utf-8")
+    assert read_net(net).roundabouts == [frozenset({"A", "B", "C"})]

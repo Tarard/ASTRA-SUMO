@@ -878,6 +878,14 @@ def _tag_values(tags: Mapping[str, str], key: str) -> set[str]:
     return {value.strip() for value in (tags.get(key) or "").split(";") if value.strip()}
 
 
+# Whether crossing signals stay in their tls-join group. They were kept out because on central Dresden extracts
+# such groups gave 222-612 s programs (Georgplatz: 9 junction and 8 crossing signals, 54 phases). With the master
+# check now holding every group to _STOP_LINE_CYCLE_LIMIT_S (a long group first loses its crossings, then is
+# dissolved), the crossings can stay where the program fits: the human references (HaTS, InTAS, Bad Hersfeld)
+# have one controller per intersection with its crossings, where ASTRA had 2-3 times as many programs.
+_GROUP_CROSSING_SIGNALS = True
+
+
 def _is_crossing_signal(tags: Mapping[str, str], road_neighbours: int) -> bool:
     """Whether a signal node serves a crossing, from its OSM tags and its neighbour count on the vehicle roads.
 
@@ -1395,6 +1403,7 @@ def _vehicle_signal_groups(
     series_traps: Iterable[Mapping[str, Any]] = (),
     joins: Iterable[Iterable[str]] = (),
     dissolved_groups: Iterable[str] = (),
+    stripped_groups: Iterable[str] = (),
 ) -> dict[str, Any]:
     """Signal groups of a vehicle-road build of the same input, as a node file for the multimodal master.
 
@@ -1416,9 +1425,10 @@ def _vehicle_signal_groups(
     the fallbacks already made (``split_clusters``, ``dropped_nodes``) and its series traps (``series_traps``).
     ``joins`` are split-junction groups (split_junctions.split_junction_groups) the node file joins.
 
-    A joined controller whose master program the check finds above _STOP_LINE_CYCLE_LIMIT_S (passed in
-    ``long_centres`` like a long centre) is dissolved: its signals keep their own controllers. ``dissolved_groups``
-    carries the groups dissolved in earlier rounds. The tls join chains signals 35 m apart, and the master gives each
+    With _GROUP_CROSSING_SIGNALS the crossing signals stay in their group. A joined controller whose master program
+    the check finds above _STOP_LINE_CYCLE_LIMIT_S (passed in ``long_centres`` like a long centre) first loses its
+    crossing signals (``stripped_groups`` carries these), and one still long is dissolved: its signals keep their own
+    controllers. ``dissolved_groups`` carries the groups dissolved in earlier rounds. The tls join chains signals 35 m apart, and the master gives each
     signal group its own green: in the human-reference exam (Bologna, Viale Gandhi) 12 signals 96 m apart became one
     16-phase, 296 s program that stopped a vehicle of the routeability audit; the real program has 11 phases and 90 s.
     """
@@ -1466,6 +1476,15 @@ def _vehicle_signal_groups(
                     neighbours[ref].update(refs[max(index - 1, 0):index] + refs[index + 1:index + 2])
     crossing_signals = {node_id for node_id, tags in member_tags.items()
                         if _is_crossing_signal(tags, len(neighbours[node_id] - {node_id}))}
+    # A group whose master program is long first loses its crossing signals; a group still long is dissolved.
+    group_ids = {tl_id for tl_id, members in controllers.items() if not all(node_id == tl_id for node_id, _ in members)}
+    stripped_groups, dissolved_groups = set(stripped_groups or ()), set(dissolved_groups or ())
+    for tl_id in sorted(set(long_centres or ()) & group_ids):
+        with_crossings = any(node_id in crossing_signals for node_id, _ in controllers[tl_id])
+        if _GROUP_CROSSING_SIGNALS and with_crossings and tl_id not in stripped_groups:
+            stripped_groups.add(tl_id)
+        else:
+            dissolved_groups.add(tl_id)
     patched, skipped, split = [], [], []
     for tl_id, members in sorted(controllers.items()):
         if all(node_id == tl_id for node_id, _ in members):
@@ -1475,16 +1494,18 @@ def _vehicle_signal_groups(
             skipped.append({"tl": tl_id, "reason": "node_not_in_source_osm" if missing else "node_has_several_controllers",
                             "nodes": missing or [node_id for node_id, _ in members]})
             continue
-        kept = [(node_id, node_type) for node_id, node_type in members if node_id not in crossing_signals]
+        strip = not _GROUP_CROSSING_SIGNALS or tl_id in stripped_groups
+        kept = [(node_id, node_type) for node_id, node_type in members if not (strip and node_id in crossing_signals)]
         if len(kept) < len(members):
             split.append({"tl": tl_id, "crossing_signal_nodes": [node_id for node_id, _ in members
                                                                  if node_id in crossing_signals],
                           "junction_signal_nodes": [node_id for node_id, _ in kept], "dissolved": len(kept) < 2})
         if len(kept) > 1:
             patched.extend((node_id, node_type, tl_id) for node_id, node_type in kept)
-    dissolved_groups = set(dissolved_groups or ()) | ({tl for _, _, tl in patched} & set(long_centres or ()))
     patched = [row for row in patched if row[2] not in dissolved_groups]
     report["dissolved_long_groups"] = sorted(dissolved_groups)
+    report["crossing_stripped_groups"] = sorted(stripped_groups)
+    report["group_crossing_signals"] = _GROUP_CROSSING_SIGNALS
     report.update(controller_count=len(controllers), joined_controller_count=len({tl for _, _, tl in patched}),
                   patched_node_count=len(patched), skipped_controllers=skipped,
                   crossing_signal_node_count=sum(len(row["crossing_signal_nodes"]) for row in split),
@@ -1492,6 +1513,10 @@ def _vehicle_signal_groups(
     centres: list[dict[str, Any]] = []
     rows: list[tuple[str, str, str | None]] = list(patched)
     joins = [sorted(nodes) for nodes in joins]
+    # Left-hand builds need each join's position (_raw_join_positions); right-hand builds keep netconvert's own.
+    join_positions = (_raw_join_positions(joins, filtered_osm, Path(f"{plain_prefix}.nod.xml"))
+                      if "--lefthand" in input_options and joins else None)
+    report["join_positions"] = None if join_positions is None else {"count": len(join_positions), "joins": len(joins)}
     split_clusters, dropped_nodes = set(split_clusters or ()), set(dropped_nodes or ())
     node_file = work_dir / "vehicle_signal_groups.nod.xml"
     graph = _plain_road_graph(plain_prefix)
@@ -1530,7 +1555,7 @@ def _vehicle_signal_groups(
             demoted = {*found["demoted_signal_nodes"], *series_demoted,
                        *(served_crossings if _STOP_LINE_CROSSING_SIGNALS == "demote" else ())}
             rows, dissolved = _signal_node_rows(patched, centres, demoted)
-            _write_signal_node_file(node_file, rows, joins)
+            _write_signal_node_file(node_file, rows, joins, join_positions)
             long = {tl_id for tl_id in pending if tl_id in by_tl}
             pending = set()
             if not long and centres and guard_round < _STOP_LINE_GUARD_ROUNDS:
@@ -1583,21 +1608,60 @@ def _vehicle_signal_groups(
         reason = "every_joined_group_dissolved" if split else "no_joined_vehicle_signals"
         return {**report, "status": "no_effect", "reason": reason}
     if graph is None:
-        _write_signal_node_file(node_file, rows, joins)
+        _write_signal_node_file(node_file, rows, joins, join_positions)
     return {**report, "status": "measured", "node_file": str(node_file.resolve()),
             "node_file_sha256": _file_sha256(node_file)}
 
 
 def _write_signal_node_file(
     path: Path, rows: Iterable[tuple[str, str, str | None]], joins: Iterable[Iterable[str]] = (),
+    join_positions: Mapping[tuple[str, ...], tuple[float, float]] | None = None,
 ) -> None:
     nodes = ET.Element("nodes")
     for node_id, node_type, tl_id in rows:
         ET.SubElement(nodes, "node", {"id": node_id, "type": node_type, **({"tl": tl_id} if tl_id else {})})
     for group in joins:
-        ET.SubElement(nodes, "join", {"nodes": " ".join(group)})
+        position = (join_positions or {}).get(tuple(sorted(group)))
+        ET.SubElement(nodes, "join", {"nodes": " ".join(group),
+                                      **({"x": f"{position[0]:.3f}", "y": f"{position[1]:.3f}"} if position else {})})
     ET.indent(nodes)
     path.write_bytes(ET.tostring(nodes, encoding="utf-8", xml_declaration=True))
+
+
+def _raw_join_positions(
+    joins: Iterable[Iterable[str]], osm_file: Path, plain_node_file: Path,
+) -> dict[tuple[str, ...], tuple[float, float]]:
+    """Each join's centre in the projected coordinates netconvert uses before it shifts the net (x, y of a <join>).
+
+    netconvert 1.27.1 with --lefthand places a node it joins from a <join> row at an invalid y (-2^30) and derives
+    the net offset from it: Dublin's master had netOffset y 1073741824 and each joined junction 10^9 m from its
+    edges. A join row with an explicit position in these coordinates is placed correctly (checked on Dublin: the
+    other junctions keep the right-hand coordinates). The projection is the one the reference build wrote.
+    """
+    from pyproj import Transformer
+
+    groups = [tuple(sorted(group)) for group in joins]
+    if not groups or not plain_node_file.is_file():
+        return {}
+    projection = None
+    for element in _completed_elements(plain_node_file.open("rb")):
+        if element.tag == "location":
+            projection = element.get("projParameter")
+            break
+    if not projection or projection == "!":
+        return {}
+    wanted = {node_id for group in groups for node_id in group}
+    lonlat: dict[str, tuple[float, float]] = {}
+    for element in _completed_elements(_open_xml(osm_file, "rt")):
+        if element.tag == "node" and element.get("id") in wanted:
+            lonlat[element.get("id")] = (float(element.get("lon")), float(element.get("lat")))
+    transform = Transformer.from_crs("EPSG:4326", projection, always_xy=True)
+    positions = {}
+    for group in groups:
+        points = [transform.transform(*lonlat[node_id]) for node_id in group if node_id in lonlat]
+        if len(points) == len(group):
+            positions[group] = (sum(x for x, _ in points) / len(points), sum(y for _, y in points) / len(points))
+    return positions
 
 
 _SIGNAL_TYPES = frozenset({"traffic_light", "traffic_light_right_on_red", "traffic_light_unregulated"})
@@ -2078,7 +2142,8 @@ def _settle_master_signals(
         write_json_atomic(traps_file, {"net_file": str(net_file.resolve()), "traps": traps})
         new_traps = {key: row for row in traps if (key := tuple(row[name] for name in (
             "upstream_node", "downstream_node", "upstream_lane", "downstream_lane"))) not in traps_seen}
-        long = sorted((set(check["long_centre_cycles"]) | set(check.get("long_group_cycles", ()))) - long_seen)
+        # A long group comes back after it lost its crossings when it is still long, so it bypasses long_seen.
+        long = sorted((set(check["long_centre_cycles"]) - long_seen) | set(check.get("long_group_cycles", ())))
         changed = False
         if join_state == "guard":
             joined_view = read_net(net_file)
@@ -2186,7 +2251,8 @@ def _settle_master_signals(
             return regroup(split_clusters=signal_grouping.get("split_clusters", ()),
                            dropped_nodes=signal_grouping.get("dropped_nodes", ()), long_centres=long,
                            series_traps=list(traps_seen.values()), joins=joins,
-                           dissolved_groups=signal_grouping.get("dissolved_long_groups", ()))
+                           dissolved_groups=signal_grouping.get("dissolved_long_groups", ()),
+                           stripped_groups=signal_grouping.get("crossing_stripped_groups", ()))
 
         regrouped = regrouped_with(joins)
         # A joined junction gets a controller of its own. Where no demotion frees that controller from a series

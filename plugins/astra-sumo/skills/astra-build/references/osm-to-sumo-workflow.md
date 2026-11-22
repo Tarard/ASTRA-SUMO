@@ -14,6 +14,7 @@
 | `reference_net_file` | required for `reference_matched`, not allowed for `standard`: the reference `.net.xml` |
 | `source_osm_path` | optional frozen OSM XML; without it the bbox is downloaded from Overpass |
 | `timeout_seconds` | default 240 |
+| `traffic_side` | `auto` (default): left- or right-hand traffic from the country at the bbox centre; `right` or `left` sets it. Check `traffic_side` in the result; a failed lookup builds right-hand and opens the `traffic_side` review gate |
 
 ```json
 {"output_dir": "outputs/area-v1", "bbox": "<west>,<south>,<east>,<north>", "profile": "standard", "traffic_layers": "passenger"}
