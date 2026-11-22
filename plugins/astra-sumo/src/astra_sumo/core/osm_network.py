@@ -554,6 +554,31 @@ def filter_osm_by_highways(
     return stats
 
 
+# Windows exit codes of a crashed process (access violation, stack buffer overrun, heap corruption).
+_CRASH_RETURN_CODES = frozenset({3221225477, -1073741819, 3221226505, -1073740791, 3221225844, -1073741452})
+# How often a crashed netconvert run is repeated with the same inputs. netconvert 1.27.1 crashes now and then on
+# inputs that build at other times: the Dublin M50 master crashed once and then built in each of its replays, and
+# the Monaco master crashed in 5-15 % of runs (human-reference exam). The output is checked as any other.
+_CRASH_RETRIES = 2
+
+
+def _retrying_crashed_commands(
+    command_runner: Callable[..., Any], record: list[dict[str, Any]],
+) -> Callable[..., Any]:
+    """``command_runner`` that repeats a command which crashed, up to _CRASH_RETRIES times, and records each repeat."""
+    def run(command, *args, **kwargs):
+        result = command_runner(command, *args, **kwargs)
+        for attempt in range(1, _CRASH_RETRIES + 1):
+            returncode = _result_to_dict(result).get("returncode")
+            if returncode not in _CRASH_RETURN_CODES:
+                break
+            record.append({"command": [str(part) for part in command[:3]], "returncode": returncode, "retry": attempt})
+            result = command_runner(command, *args, **kwargs)
+        return result
+
+    return run
+
+
 def _result_to_dict(result: Any) -> dict[str, Any]:
     if hasattr(result, "to_dict"):
         return result.to_dict()
@@ -2354,6 +2379,8 @@ def build_osm_network(
     multimodal_modes (bicycle, pedestrian; default both) selects the lane options
     of netconvert_profile="multimodal" and is rejected by every other profile.
     """
+    crash_retries: list[dict[str, Any]] = []
+    command_runner = _retrying_crashed_commands(command_runner, crash_retries)
     try:
         if output_precision is not None and (isinstance(output_precision, bool)
                 or not isinstance(output_precision, int) or output_precision < 0):
@@ -2791,6 +2818,7 @@ def build_osm_network(
             "type_options": type_options,
             "type_map_inputs": type_map_inputs,
             "output_original_names": origin_name_output,
+            "crash_retries": crash_retries,
         },
         "osm_access_correction": access_correction,
         "tls_reference_cleanup": tls_cleanup,
