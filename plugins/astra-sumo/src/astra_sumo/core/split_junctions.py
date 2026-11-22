@@ -63,7 +63,9 @@ GEOMETRY_JOIN_DISTANCE_M: float | None = 10.0
 # junction pairs of Ingolstadt that netconvert does not join, the TUM reference has 77-80 % of these in one junction
 # (west and east half alike), against 43 % of two service-road junctions and 5 % of two path junctions. In the build
 # of the whole city the share of its joins found went from 61.2 to 66.7 %, the joins that agree stayed at 83 %.
-ACCESS_JOIN_DISTANCE_M: float | None = 10.0
+# Off by default (10.0 turns it on): added to netconvert's clusters it cost 11 joins net over eight cases of the
+# human-reference exam (found minus joins over two human junctions).
+ACCESS_JOIN_DISTANCE_M: float | None = None
 # The rules at the top read the net as cars see it: a service road is closed to them by default, so a junction with
 # a service road counts as fewer arms and a service edge as no link. A person who joins junctions in netedit sees the
 # shapes: two junctions whose shapes leave nothing of the road between them look like one. An edge of a public or
@@ -74,7 +76,10 @@ ACCESS_JOIN_DISTANCE_M: float | None = 10.0
 # 12 m and more it is under 1 %. In the build of the whole city the share of its joins found went from 66.7 to
 # 76.5 % and the joins that agree with it from 83.2 to 81.5 %; the two halves of the city gave the same shares.
 # At 1 m the shares were 78 and 80 % (netconvert's clusters with the pairs, not a build), with paths 79 and 76 %.
-ROAD_SPLIT_EDGE_M: float | None = 0.5
+# Off by default (0.5 turns it on): those people join more than others. Added to netconvert's clusters it cost 229
+# joins net over eight cases of the human-reference exam and gained only on TUM Ingolstadt (+46); over 17 cases
+# netconvert's clusters with the safety joins alone scored 513 against 393 with this and the access pairs.
+ROAD_SPLIT_EDGE_M: float | None = None
 # Whether the three neighbours of ROAD_SPLIT_EDGE_M count footway, cycleway and path edges. In the multimodal master a
 # footway stub or a kerb node then makes a third arm: in the human-reference exam (Hamburg TAVF, Berlin
 # Doerpfeldstrasse) seven joins the people kept apart came from road edges cut to 0.2-0.26 m between such nodes.
@@ -91,6 +96,15 @@ _PUBLIC_ROAD_CLASSES = frozenset({
 # times; without the ring joins the full master built 100 of 100 times. The exam also had small roundabouts joined
 # into one junction that the people kept as rings (Dublin, Luxembourg).
 SKIP_ROUNDABOUT_RING_JOINS = True
+# A join can leave a node outside it that only the joined junction reaches: each of its edges runs to or from the
+# joined junction, one each way, and one of them is cut by the new junction polygon to under POCKET_EDGE_M (a U-turn
+# pocket). The rules above read the net before the join, where these edges are still metres long. A vehicle bound
+# for the pocket stops inside the joined junction and the next green runs into it. Brunswick, Willy-Brandt-Platz
+# (netconvert's clusters with the safety joins only): a 0.2 m edge to the turn-around node 28007025 left 11 of 300
+# vehicles running and 3 collisions, the same in two builds. A pocket node that netconvert's own cluster holds with
+# the group is taken into the join (netconvert and the human net join it); otherwise the join is dropped.
+# None leaves pockets alone.
+POCKET_EDGE_M: float | None = 1.0
 # SUMO does not load a net with a junction of more links than this ("Junction logic ... is larger than allowed").
 JUNCTION_LINK_LIMIT = 256
 _WAY_ID = re.compile(r"-?(\d+)")
@@ -181,6 +195,18 @@ def cluster_id(nodes: Iterable[str]) -> str:
     """The id netconvert 1.27.1 gives a joined node group: the first four sorted ids and a count of the rest."""
     ordered = sorted(nodes)
     return "cluster_" + "_".join(ordered[:4]) + (f"_#{len(ordered) - 4}more" if len(ordered) > 4 else "")
+
+
+def pocket_nodes(view: NetView, junction: str, edge_m: float) -> set[str]:
+    """The nodes of ``view`` whose every edge runs to or from ``junction``, with an edge each way and one of them
+    shorter than ``edge_m`` on every lane (see POCKET_EDGE_M)."""
+    neighbours = {view.edges[edge_id][1] for edge_id in view.outgoing.get(junction, ())}         | {view.edges[edge_id][0] for edge_id in view.incoming.get(junction, ())}
+    found = set()
+    for node_id in neighbours - {junction}:
+        incoming, outgoing = view.incoming.get(node_id, []), view.outgoing.get(node_id, [])
+        if incoming and outgoing and all(view.edges[edge_id][0] == junction for edge_id in incoming)                 and all(view.edges[edge_id][1] == junction for edge_id in outgoing)                 and any(max(view.edges[edge_id][2], default=0.0) < edge_m for edge_id in incoming + outgoing):
+            found.add(node_id)
+    return found
 
 
 def cluster_groups(node_ids: Iterable[str]) -> list[list[str]]:
