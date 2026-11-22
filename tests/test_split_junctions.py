@@ -154,6 +154,26 @@ def test_geometry_groups_keep_the_stop_line_signals_of_a_cluster() -> None:
     assert [row["nodes"] for row in found["groups"]] == [["A", "B", "S"]]
 
 
+def test_split_junction_groups_keep_every_join_within_the_span_and_fall_back_to_stronger_links() -> None:
+    # Two geometry clusters (A-B and C-D, each 8 m) chained by a 0.2 m edge B-C: one group 48 m across. Without the
+    # span limit it was joined whole; now it falls back to the clusters, and then to the short edge alone.
+    arms = {f"{node}{arm}": (node, f"{node}{arm}x", [50.0], True, True) for node in "ABCD" for arm in "12"}
+    view = NetView(edges={"ab": ("A", "B", [8.0], True, True), "bc": ("B", "C", [0.2], True, True),
+                          "cd": ("C", "D", [8.0], True, True), **arms},
+                   junctions={"A": ("priority", 0.0, 0.0), "B": ("priority", 8.0, 0.0),
+                              "C": ("priority", 40.0, 0.0), "D": ("priority", 48.0, 0.0)})
+
+    found = split_junction_groups(view, geometry_groups=[["A", "B"], ["C", "D"]])
+    assert [row["nodes"] for row in found["groups"]] == [["B", "C"]]
+    assert [(row["nodes"], row["reason"]) for row in found["skipped"]] == [
+        (["A", "B", "C", "D"], "geometry_group_too_wide")]
+    # Clusters that fit are kept when the chain alone is too wide.
+    close = NetView(edges=view.edges, junctions={**view.junctions, "C": ("priority", 8.1, 0.0),
+                                                 "D": ("priority", 16.0, 0.0)})
+    assert [row["nodes"] for row in split_junction_groups(close, geometry_groups=[["A", "B"], ["C", "D"]])["groups"]] \
+        == [["A", "B", "C", "D"]]
+
+
 def test_access_junction_pairs_link_a_road_junction_to_the_service_junction_beside_it(tmp_path) -> None:
     from astra_sumo.core.split_junctions import access_junction_pairs
 

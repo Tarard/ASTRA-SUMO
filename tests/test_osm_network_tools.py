@@ -2506,6 +2506,46 @@ def test_signal_node_file_check_maps_joined_rows_to_their_cluster(tmp_path: Path
     assert (plain["long_joined_cycles"], plain["centre_controller_count"]) == ({"cluster_1_2": 136.0}, 0)
 
 
+def test_signal_node_file_check_finds_long_programs_of_joined_signal_groups(tmp_path: Path) -> None:
+    from astra_sumo.core.osm_network import _signal_node_file_master_check
+
+    node_file = tmp_path / "groups.nod.xml"
+    node_file.write_text('<nodes><node id="1" type="traffic_light" tl="joinedS_1_2"/><node id="2" '
+                         'type="traffic_light" tl="joinedS_1_2"/></nodes>', encoding="utf-8")
+    net = tmp_path / "master.net.xml"
+    net.write_text(
+        '<net><edge id="a" from="9" to="1"/><tlLogic id="joinedS_1_2" type="static" programID="0" offset="0">'
+        '<phase duration="150" state="G"/><phase duration="146" state="r"/></tlLogic>'
+        '<junction id="1" type="traffic_light"/><junction id="2" type="traffic_light"/>'
+        '<connection from="a" to="x" fromLane="0" toLane="0" tl="joinedS_1_2" linkIndex="0"/></net>',
+        encoding="utf-8")
+
+    check = _signal_node_file_master_check(node_file, net)
+
+    # The tls-join group is neither a centre nor a join, and its 296 s program is reported for dissolving.
+    assert (check["long_centre_cycles"], check["long_joined_cycles"]) == ({}, {})
+    assert check["long_group_cycles"] == {"joinedS_1_2": 296.0}
+
+
+def test_geometry_clusters_lose_their_crossing_signals_and_split_there(tmp_path: Path) -> None:
+    from astra_sumo.core.osm_network import _without_crossing_signals
+
+    osm = tmp_path / "area.osm.xml"
+    # Junctions 1 and 3 on one road with a pedestrian-crossing signal 2 between them; 4 is a junction node beside 1.
+    osm.write_text(
+        '<osm><node id="1"/><node id="2"><tag k="highway" v="traffic_signals"/><tag k="crossing" '
+        'v="traffic_signals"/></node><node id="3"/><node id="4"/><node id="5"/>'
+        '<way id="10"><nd ref="1"/><nd ref="2"/><nd ref="3"/><tag k="highway" v="primary"/></way>'
+        '<way id="11"><nd ref="1"/><nd ref="4"/><tag k="highway" v="residential"/></way>'
+        '<way id="12"><nd ref="5"/><nd ref="6"/><tag k="highway" v="residential"/></way></osm>', encoding="utf-8")
+
+    groups, report = _without_crossing_signals([["1", "2", "3", "4"], ["5", "6"]], osm)
+
+    # 3 is reached from 1 only across the crossing, so it leaves the cluster; the other cluster is untouched.
+    assert groups == [["1", "4"], ["5", "6"]]
+    assert (report["crossing_signal_node_count"], report["clusters_with_crossing_signals"]) == (1, 1)
+
+
 def test_narrow_passenger_lanes_are_widened_by_an_edge_patch(tmp_path: Path) -> None:
     from astra_sumo.core.osm_network import _narrow_passenger_lanes, _write_lane_width_patch
 
