@@ -27,6 +27,10 @@ from typing import Any
 SPLIT_EDGE_M = 1.0
 CONTROLLER_SPLIT_EDGE_M = 7.5
 SPLIT_SPAN_M = 30.0
+# The widest group joined without a controller closure or a controller or median edge (geometry clusters, road
+# links, short edges). Without a limit such chains made joins of 54-118 m in the human-reference exam. At 30 m the
+# TUM Ingolstadt build lost 27 of its human joins, 10 of them 30-42 m wide; 9 were 30-40 m.
+JOIN_SPAN_M = 40.0
 # Whether an unsignalised node with two neighbours inside a junction polygon joins that junction. Off: on central
 # Dresden it joined 759 groups instead of 106 and removed the first or last edge of 105 of 2,265 boundary trips. With
 # it, a 1.5 m edge limit, _WIDEN_BEFORE_JOINS, two join rounds and _STOP_LINE_SUB_CLUSTERS together, 92.9-98.8 % of the
@@ -71,6 +75,13 @@ ACCESS_JOIN_DISTANCE_M: float | None = 10.0
 # 76.5 % and the joins that agree with it from 83.2 to 81.5 %; the two halves of the city gave the same shares.
 # At 1 m the shares were 78 and 80 % (netconvert's clusters with the pairs, not a build), with paths 79 and 76 %.
 ROAD_SPLIT_EDGE_M: float | None = 0.5
+# Whether the three neighbours of ROAD_SPLIT_EDGE_M count footway, cycleway and path edges. In the multimodal master a
+# footway stub or a kerb node then makes a third arm: in the human-reference exam (Hamburg TAVF, Berlin
+# Doerpfeldstrasse) seven joins the people kept apart came from road edges cut to 0.2-0.26 m between such nodes.
+# False counts the neighbours over public and service roads only. Measured with False: exam over-joins 15/4/13 ->
+# 12/3/9 (TAVF, Doerpfeldstrasse 2023 and 2026), but the TUM Ingolstadt build found 540 instead of 588 of its human
+# joins (69.0 % against 75.1 %) at 83.3 % instead of 82.6 % agreement: those people join across footway stubs.
+ROAD_SPLIT_COUNT_PATHS = True
 _PUBLIC_ROAD_CLASSES = frozenset({
     "motorway", "motorway_link", "trunk", "trunk_link", "primary", "primary_link", "secondary", "secondary_link",
     "tertiary", "tertiary_link", "unclassified", "residential", "living_street", "road"})
@@ -261,8 +272,8 @@ def split_junction_groups(
         for node_id in nodes:
             node_controllers.setdefault(node_id, set()).add(tl_id)
     every_neighbour: dict[str, set[str]] = {}
-    for start, end, *_ in view.edges.values():
-        if start != end:
+    for edge_id, (start, end, *_) in view.edges.items():
+        if start != end and (ROAD_SPLIT_COUNT_PATHS or edge_id in view.road_edges):
             every_neighbour.setdefault(start, set()).add(end)
             every_neighbour.setdefault(end, set()).add(start)
     plain, by_controller, yielding, by_road = [], [], set(), []
@@ -331,29 +342,52 @@ def split_junction_groups(
 
     kept, skipped = [], []
 
-    def judge(nodes: set[str], seeded: set[str]) -> None:
+    wider = by_controller + by_median
+    wider_linked = {node_id for pair in wider for node_id in pair}
+
+    def limit(nodes: set[str], seeded: set[str], level: int) -> float:
+        """span_m for a group a controller closure or a controller or median edge made; JOIN_SPAN_M otherwise."""
+        return span_m if nodes - seeded or (level == 0 and nodes & wider_linked) else max(span_m, JOIN_SPAN_M)
+
+    def judge(nodes: set[str], seeded: set[str], level: int) -> None:
         row = {"nodes": sorted(nodes), "span_m": round(span(nodes), 2), "added_controller_nodes": sorted(nodes - seeded)}
         if nodes & excluded:
             skipped.append({**row, "reason": "excluded_after_check"})
-        elif row["added_controller_nodes"] and row["span_m"] > span_m:
-            skipped.append({**row, "reason": "controller_closure_too_wide"})
+        elif row["span_m"] > limit(nodes, seeded, level):
+            reason = "controller_closure_too_wide" if row["added_controller_nodes"] else "group_too_wide"
+            skipped.append({**row, "reason": reason})
         else:
             kept.append(row)
 
-    plain_groups, plain_seeded = grouping(links)
-    wider = by_controller + by_median
-    groups, seeded = grouping(links + wider) if wider else (plain_groups, plain_seeded)
+    # Every joined group stays within its limit, whatever linked it: chained geometry clusters and road links made
+    # joins of 54-118 m in the human-reference exam (Bologna, Hamburg TAVF, Berlin), each one junction in SUMO. A
+    # group that is too wide falls back to the parts that stronger links make: without the controller and median
+    # edges, then without the road links, then without the geometry clusters, leaving the edges under ``edge_m``.
+    layers: list[tuple[list[tuple[str, str]], str]] = []
+    for pairs, reason in ((links + wider, ""), (links, "controller_or_median_group_too_wide"),
+                          (plain + by_geometry, "road_linked_group_too_wide"),
+                          (plain, "geometry_group_too_wide")):
+        if not layers or len(pairs) != len(layers[-1][0]):
+            layers.append((pairs, reason))
     controller_linked = {node_id for pair in by_controller for node_id in pair}
-    wider_linked = {node_id for pair in wider for node_id in pair}
-    for nodes in sorted(groups, key=lambda rows: sorted(rows)):
-        if nodes & wider_linked and span(nodes) > span_m:
+
+    def settle(nodes: set[str], seeded: set[str], level: int) -> None:
+        if span(nodes) <= limit(nodes, seeded, level) or level + 1 >= len(layers) or nodes & excluded:
+            judge(nodes, seeded, level)
+            return
+        reason = layers[level + 1][1]
+        if level == 0 and reason == "controller_or_median_group_too_wide":
             reason = "controller_group_too_wide" if nodes & controller_linked else "median_group_too_wide"
-            skipped.append({"nodes": sorted(nodes), "span_m": round(span(nodes), 2),
-                            "added_controller_nodes": sorted(nodes - seeded), "reason": reason})
-            for part in sorted((group for group in plain_groups if group <= nodes), key=lambda rows: sorted(rows)):
-                judge(part, plain_seeded)
-        else:
-            judge(nodes, seeded)
+        skipped.append({"nodes": sorted(nodes), "span_m": round(span(nodes), 2),
+                        "added_controller_nodes": sorted(nodes - seeded), "reason": reason})
+        inside = [pair for pair in layers[level + 1][0] if pair[0] in nodes and pair[1] in nodes]
+        parts, part_seeded = grouping(inside)
+        for part in sorted(parts, key=lambda rows: sorted(rows)):
+            settle(part, part_seeded, level + 1)
+
+    groups, seeded = grouping(layers[0][0])
+    for nodes in sorted(groups, key=lambda rows: sorted(rows)):
+        settle(nodes, seeded, 0)
     return {"edge_m": edge_m, "controller_edge_m": controller_edge_m, "span_m": span_m,
             "linker_edge_count": len(plain) + len(wider), "controller_linker_edge_count": len(by_controller),
             "road_linker_edge_count": len(by_road),

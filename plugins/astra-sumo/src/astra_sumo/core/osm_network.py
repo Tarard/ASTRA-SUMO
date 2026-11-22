@@ -1394,6 +1394,7 @@ def _vehicle_signal_groups(
     long_centres: Iterable[str] = (),
     series_traps: Iterable[Mapping[str, Any]] = (),
     joins: Iterable[Iterable[str]] = (),
+    dissolved_groups: Iterable[str] = (),
 ) -> dict[str, Any]:
     """Signal groups of a vehicle-road build of the same input, as a node file for the multimodal master.
 
@@ -1414,6 +1415,12 @@ def _vehicle_signal_groups(
     split into its nodes or dropped. The master check passes back the centres it found long (``long_centres``),
     the fallbacks already made (``split_clusters``, ``dropped_nodes``) and its series traps (``series_traps``).
     ``joins`` are split-junction groups (split_junctions.split_junction_groups) the node file joins.
+
+    A joined controller whose master program the check finds above _STOP_LINE_CYCLE_LIMIT_S (passed in
+    ``long_centres`` like a long centre) is dissolved: its signals keep their own controllers. ``dissolved_groups``
+    carries the groups dissolved in earlier rounds. The tls join chains signals 35 m apart, and the master gives each
+    signal group its own green: in the human-reference exam (Bologna, Viale Gandhi) 12 signals 96 m apart became one
+    16-phase, 296 s program that stopped a vehicle of the routeability audit; the real program has 11 phases and 90 s.
     """
     from .road_scope import HIGHWAY_CLASS_PRESETS
 
@@ -1475,6 +1482,9 @@ def _vehicle_signal_groups(
                           "junction_signal_nodes": [node_id for node_id, _ in kept], "dissolved": len(kept) < 2})
         if len(kept) > 1:
             patched.extend((node_id, node_type, tl_id) for node_id, node_type in kept)
+    dissolved_groups = set(dissolved_groups or ()) | ({tl for _, _, tl in patched} & set(long_centres or ()))
+    patched = [row for row in patched if row[2] not in dissolved_groups]
+    report["dissolved_long_groups"] = sorted(dissolved_groups)
     report.update(controller_count=len(controllers), joined_controller_count=len({tl for _, _, tl in patched}),
                   patched_node_count=len(patched), skipped_controllers=skipped,
                   crossing_signal_node_count=sum(len(row["crossing_signal_nodes"]) for row in split),
@@ -1663,6 +1673,10 @@ def _signal_node_file_master_check(node_file: Path, net_file: Path) -> dict[str,
                      if tl_id in set(joined_into.values())}
     cluster_cycles = {tl_id: cycle for tl_id, cycle in joined_cycles.items() if tl_id in centre_clusters}
     longest = sorted({**cycles, **cluster_cycles}.items(), key=lambda row: (-row[1], row[0]))
+    # Controllers of the tls join that the node file names for two or more signals (not centres, not joins).
+    group_ids = {tl_id for node_id, _, tl_id in rows if tl_id and not tl_id.startswith(_STOP_LINE_CENTRE_PREFIX)
+                 and node_id not in joined_into}
+    group_cycles = {tl_id: cycle for tl_id, cycle in _program_cycles(net_file, "").items() if tl_id in group_ids}
     series = _series_signal_traps(net_file)
     return {
         "status": "review_required" if not_applied else "pass",
@@ -1681,6 +1695,8 @@ def _signal_node_file_master_check(node_file: Path, net_file: Path) -> dict[str,
                                if cycle > _STOP_LINE_CYCLE_LIMIT_S and tl_id in cycles},
         "long_joined_cycles": {tl_id: cycle for tl_id, cycle in sorted(joined_cycles.items())
                                if cycle > _STOP_LINE_CYCLE_LIMIT_S},
+        "long_group_cycles": {tl_id: cycle for tl_id, cycle in sorted(group_cycles.items())
+                              if cycle > _STOP_LINE_CYCLE_LIMIT_S},
         "series_pair_count": series["pair_count"], "series_trap_count": series["trap_count"],
         "series_no_common_green_count": series["no_common_green_count"],
         "series_traps": series["traps"],
@@ -1855,6 +1871,83 @@ def _finish_master_on_plain(
     return {**report, "status": "pass", "master_sha256": _file_sha256(net_file)}
 
 
+# Whether pedestrian-crossing signals (_is_crossing_signal) leave the clusters of netconvert's own junction join.
+# Its join runs on an import that keeps two-neighbour signal nodes, so a crossing signal 5-20 m up an arm ties the
+# arm into the junction. In the human-reference exam (Hamburg TAVF) seven joins of 11-32 m held such crossings, which
+# the people kept as junctions of their own, and netconvert's osmWebWizard recipe had no junction at those nodes.
+# Off: the people who cleaned TUM Ingolstadt joined such crossings into their junctions; with this on (and a 30 m
+# span limit) the city build lost 27 of its human joins, most of them holding crossing-tagged nodes. The two
+# references disagree, and Ingolstadt (912 joins) is the larger one. Stop-line signals stay in the clusters either
+# way (see split_junctions.split_junction_groups).
+_GEOMETRY_JOIN_DROP_CROSSING_SIGNALS = False
+
+
+def _without_crossing_signals(groups: list[list[str]], osm_file: Path) -> tuple[list[list[str]], dict[str, Any]]:
+    """The clusters without their crossing-signal nodes, each cut where its OSM ways pass such a node.
+
+    Two members stay linked when an OSM highway way runs between them without passing a crossing signal of the
+    cluster; the linked parts with two or more members are the new clusters.
+    """
+    from .road_scope import HIGHWAY_CLASS_PRESETS
+
+    member_of = {node_id: index for index, nodes in enumerate(groups) for node_id in nodes}
+    tags: dict[str, dict[str, str]] = {}
+    ways: list[list[str]] = []
+    vehicle_neighbours: dict[str, set[str]] = {node_id: set() for node_id in member_of}
+    for element in _completed_elements(_open_xml(osm_file, "rt")):
+        if element.tag == "node" and element.get("id") in member_of:
+            tags[element.get("id")] = {tag.get("k"): tag.get("v") for tag in element.findall("tag")}
+        elif element.tag == "way":
+            highway = next((tag.get("v") for tag in element.findall("tag") if tag.get("k") == "highway"), None)
+            if highway is None:
+                continue
+            refs = [nd.get("ref") for nd in element.findall("nd")]
+            if any(ref in member_of for ref in refs):
+                ways.append(refs)
+                if highway in HIGHWAY_CLASS_PRESETS["full_vehicle"]:
+                    for index, ref in enumerate(refs):
+                        if ref in member_of:
+                            vehicle_neighbours[ref].update(refs[max(index - 1, 0):index] + refs[index + 1:index + 2])
+
+    def signal(node_tags: Mapping[str, str]) -> bool:
+        return (node_tags.get("highway") == "traffic_signals" or "traffic_signals" in node_tags
+                or "traffic_signals" in _tag_values(node_tags, "crossing") or node_tags.get("crossing:signals") == "yes")
+
+    crossing = {node_id for node_id, node_tags in tags.items()
+                if signal(node_tags) and _is_crossing_signal(node_tags, len(vehicle_neighbours[node_id] - {node_id}))}
+    if not crossing:
+        return groups, {"status": "no_effect", "crossing_signal_node_count": 0}
+    parent = {node_id: node_id for node_id in member_of if node_id not in crossing}
+
+    def find(node_id: str) -> str:
+        while parent[node_id] != node_id:
+            parent[node_id] = parent[parent[node_id]]
+            node_id = parent[node_id]
+        return node_id
+
+    for refs in ways:
+        last: dict[int, str | None] = {}
+        for ref in refs:
+            index = member_of.get(ref)
+            if index is None:
+                continue
+            if ref in crossing:
+                last[index] = None
+                continue
+            previous = last.get(index)
+            if previous is not None:
+                parent[find(previous)] = find(ref)
+            last[index] = ref
+    parts: dict[str, list[str]] = {}
+    for node_id in parent:
+        parts.setdefault(find(node_id), []).append(node_id)
+    touched = {member_of[node_id] for node_id in crossing}
+    kept = [nodes for index, nodes in enumerate(groups) if index not in touched]
+    kept += [sorted(nodes) for nodes in parts.values() if len(nodes) > 1 and member_of[nodes[0]] in touched]
+    return sorted(kept), {"status": "measured", "crossing_signal_node_count": len(crossing),
+                          "clusters_with_crossing_signals": len(touched), "cluster_count_after": len(kept)}
+
+
 def _geometry_join_groups(
     *, filtered_osm: Path, root: Path, work_dir: Path, distance_m: float, input_options: list[str],
     netconvert_binary: str, command_runner: Callable[..., Any], timeout_seconds: float,
@@ -1890,6 +1983,12 @@ def _geometry_join_groups(
         return {**report, "status": "blocked", "reason": "geometry_join_build_failed", "groups": []}
     report.update(group_count=len(groups), plain_node_file=str(plain_nodes.resolve()),
                   plain_node_file_sha256=_file_sha256(plain_nodes))
+    if _GEOMETRY_JOIN_DROP_CROSSING_SIGNALS and groups:
+        try:
+            groups, crossing_report = _without_crossing_signals(groups, filtered_osm)
+        except (OSError, ET.ParseError, EOFError):
+            crossing_report = {"status": "blocked", "reason": "filtered_osm_unreadable"}
+        report["crossing_signals"] = crossing_report
     if access_distance_m is not None and master_plain_prefix is not None:
         master_nodes, master_edges = (Path(f"{master_plain_prefix}.{kind}.xml") for kind in ("nod", "edg"))
         try:
@@ -1979,7 +2078,7 @@ def _settle_master_signals(
         write_json_atomic(traps_file, {"net_file": str(net_file.resolve()), "traps": traps})
         new_traps = {key: row for row in traps if (key := tuple(row[name] for name in (
             "upstream_node", "downstream_node", "upstream_lane", "downstream_lane"))) not in traps_seen}
-        long = sorted(set(check["long_centre_cycles"]) - long_seen)
+        long = sorted((set(check["long_centre_cycles"]) | set(check.get("long_group_cycles", ()))) - long_seen)
         changed = False
         if join_state == "guard":
             joined_view = read_net(net_file)
@@ -2086,7 +2185,8 @@ def _settle_master_signals(
         def regrouped_with(joins: list[list[str]]) -> dict[str, Any]:
             return regroup(split_clusters=signal_grouping.get("split_clusters", ()),
                            dropped_nodes=signal_grouping.get("dropped_nodes", ()), long_centres=long,
-                           series_traps=list(traps_seen.values()), joins=joins)
+                           series_traps=list(traps_seen.values()), joins=joins,
+                           dissolved_groups=signal_grouping.get("dissolved_long_groups", ()))
 
         regrouped = regrouped_with(joins)
         # A joined junction gets a controller of its own. Where no demotion frees that controller from a series
