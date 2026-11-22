@@ -241,6 +241,10 @@ def test_split_junction_groups_link_junctions_over_a_road_edge_cars_may_not_use(
                    **{f"B{arm}": ("B", f"B{arm}x", [50.0], False, False) for arm in arms_at_b}},
             junctions={"A": ("priority", 0.0, 0.0), "B": ("priority", 4.0, 0.0)}, road_edges=road_edges)
 
+    # Off by default: it cost joins outside TUM Ingolstadt (human-reference exam).
+    assert split_junctions.ROAD_SPLIT_EDGE_M is None
+    assert split_junction_groups(view(0.3, {"ab"}))["groups"] == []
+    monkeypatch.setattr(split_junctions, "ROAD_SPLIT_EDGE_M", 0.5)
     found = split_junction_groups(view(0.3, {"ab"}))
     assert ([row["nodes"] for row in found["groups"]], found["road_linker_edge_count"], found["linker_edge_count"]) == (
         [["A", "B"]], 1, 0)
@@ -248,8 +252,6 @@ def test_split_junction_groups_link_junctions_over_a_road_edge_cars_may_not_use(
     assert split_junction_groups(view(0.3, set()))["groups"] == []
     assert split_junction_groups(view(0.5, {"ab"}))["groups"] == []
     assert split_junction_groups(view(0.3, {"ab"}, arms_at_b="1"))["groups"] == []
-    monkeypatch.setattr(split_junctions, "ROAD_SPLIT_EDGE_M", None)
-    assert split_junction_groups(view(0.3, {"ab"}))["groups"] == []
 
 
 def test_read_net_marks_the_edges_of_public_and_service_roads(tmp_path) -> None:
@@ -340,3 +342,21 @@ def test_split_junction_groups_leave_the_junctions_of_one_roundabout_apart(tmp_p
     net.write_text('<net><junction id="A" type="priority" x="0" y="0"/><roundabout nodes="A B C" edges="e1 e2"/></net>',
                    encoding="utf-8")
     assert read_net(net).roundabouts == [frozenset({"A", "B", "C"})]
+
+
+def test_pocket_nodes_find_a_turn_around_node_only_the_joined_junction_reaches() -> None:
+    from astra_sumo.core.split_junctions import pocket_nodes
+
+    def build(edges: dict[str, tuple[str, str, float]]) -> NetView:
+        view = NetView(edges={key: (start, end, [length], True, True) for key, (start, end, length) in edges.items()})
+        for key, (start, end, _) in edges.items():
+            view.outgoing.setdefault(start, []).append(key)
+            view.incoming.setdefault(end, []).append(key)
+        return view
+
+    joined = {"jp": ("J", "P", 0.2), "pj": ("P", "J", 0.2), "jx": ("J", "X", 30.0), "xj": ("X", "J", 30.0),
+              "xy": ("X", "Y", 30.0)}
+    assert pocket_nodes(build(joined), "J", 1.0) == {"P"}
+    # Long pocket edges store a car; a node with a way on (X) is no pocket.
+    assert pocket_nodes(build({**joined, "jp": ("J", "P", 5.5), "pj": ("P", "J", 5.5)}), "J", 1.0) == set()
+    assert pocket_nodes(build({**joined, "py": ("P", "Y", 30.0)}), "J", 1.0) == set()

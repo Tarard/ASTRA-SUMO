@@ -2091,6 +2091,36 @@ def _geometry_join_groups(
     return {**report, "status": "measured" if groups else "no_effect", "groups": groups}
 
 
+def _pocket_joins(joined_view: Any, fresh: list[list[str]], geometry_groups: list[list[str]], blocked: set[str],
+                  grown_before: set[str]) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    """The joins of a round that left a U-turn pocket (split_junctions.POCKET_EDGE_M) in ``joined_view``.
+
+    Returns the joins that take their pocket nodes in, by cluster id with their new nodes, and the joins to drop,
+    by cluster id with their pocket nodes. A pocket node is taken in when one of netconvert's own clusters
+    (``geometry_groups``) that shares a node with the join holds it, it is in no join and not ``blocked``, and the
+    join did not grow before (``grown_before``)."""
+    from . import split_junctions
+
+    grown: dict[str, list[str]] = {}
+    pocketed: dict[str, list[str]] = {}
+    if split_junctions.POCKET_EDGE_M is None:
+        return grown, pocketed
+    joined = {node_id for nodes in fresh for node_id in nodes}
+    for nodes in fresh:
+        cluster = split_junctions.cluster_id(nodes)
+        if cluster not in joined_view.junctions:
+            continue
+        pockets = split_junctions.pocket_nodes(joined_view, cluster, split_junctions.POCKET_EDGE_M)
+        if not pockets:
+            continue
+        held = {node_id for group in geometry_groups if set(group) & set(nodes) for node_id in group}
+        if cluster not in grown_before and pockets <= held and not pockets & (joined | blocked):
+            grown[cluster] = sorted({*nodes, *pockets})
+        else:
+            pocketed[cluster] = sorted(pockets)
+    return grown, pocketed
+
+
 def _settle_master_signals(
     signal_grouping: dict[str, Any], result: dict[str, Any], *, net_file: Path, osm_file: Path,
     regroup: Callable[..., dict[str, Any]], rebuild: Callable[[], dict[str, Any]],
@@ -2140,6 +2170,7 @@ def _settle_master_signals(
     guarded: list[tuple[Any, list[list[str]]]] = []  # the net before a join round and the joins of that round
     geometry_found: list[list[str]] = []
     dropped_groups: set[frozenset[str]] = set()
+    pocket_grown: set[str] = set()
 
     def drop(clusters: set[str]) -> None:
         """Take the joins named ``clusters`` out; their nodes stay joinable while the round after the geometry
@@ -2170,15 +2201,30 @@ def _settle_master_signals(
         # A long group comes back after it lost its crossings when it is still long, so it bypasses long_seen.
         long = sorted((set(check["long_centre_cycles"]) - long_seen) | set(check.get("long_group_cycles", ())))
         changed = False
+        grown: dict[str, list[str]] = {}
+        pocketed: dict[str, list[str]] = {}
         if join_state == "guard":
             joined_view = read_net(net_file)
+            grown, pocketed = _pocket_joins(joined_view, fresh, geometry_found, excluded, pocket_grown)
+            if grown:
+                # The grown joins are built and guarded again before the round counts as settled.
+                joining.setdefault("pocket_joins", {}).update(
+                    {cluster_id(grown[cluster]): sorted(set(grown[cluster]) - set(nodes))
+                     for nodes in fresh if (cluster := cluster_id(nodes)) in grown})
+                joins = [grown.get(cluster_id(nodes), nodes) for nodes in joins]
+                fresh = [grown.get(cluster_id(nodes), nodes) for nodes in fresh]
+                pocket_grown.update(cluster_id(nodes) for nodes in grown.values())
+                changed = True
+        if join_state == "guard" and not grown:
             changes = restriction_changes(base_view, joined_view, fresh, restrictions)
             oversized = {cluster: count for cluster in map(cluster_id, fresh)
                          if (count := joined_view.link_counts.get(cluster, 0)) > JUNCTION_LINK_LIMIT}
             by_cluster: dict[str, list[dict[str, Any]]] = {}
             for row in changes:
                 by_cluster.setdefault(cluster_id(row["group"]), []).append(row)
-            dropped = {*check["long_joined_cycles"], *oversized}
+            dropped = {*check["long_joined_cycles"], *oversized, *pocketed}
+            if pocketed:
+                joining.setdefault("pocket_dropped_joins", {}).update(pocketed)
             for cluster, rows in sorted(by_cluster.items()):
                 if finish is not None and cluster not in dropped and all(row.get("links") for row in rows):
                     # The join only opens forbidden turns: it stays, and the finished master leaves them out.
