@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from astra_sumo.core import osm_workflow
+import astra_sumo.core.osm_network as osm_network_module
 from astra_sumo.core.connectivity import (
     extract_largest_passenger_component_core,
     summarize_passenger_connectivity,
@@ -191,6 +192,10 @@ def _patch_cleanup_stages(monkeypatch, work_dir: Path, connectivity_report: dict
                 "modes": {"pedestrian": {"edge_count": 3, "largest_component_share": 1.0, "gate": "pass"}},
             }
         ),
+        # The country lookup would ask Overpass; the stages under test see right-hand traffic found for the area.
+        "resolve_traffic_side": Mock(return_value={
+            "requested": "auto", "traffic_side": "right", "country": "DE", "source": "osm_country_boundary",
+            "status": "measured", "gate": "pass"}),
     }
     for name, mock in mocks.items():
         monkeypatch.setattr(osm_workflow, name, mock)
@@ -2223,7 +2228,9 @@ def _joined_plain_nodes(controllers: dict[str, list[str]]) -> str:
                                for tl, members in controllers.items() for node_id in members) + "</nodes>"
 
 
-def test_multimodal_signal_groups_leave_crossing_signals_out(tmp_path: Path) -> None:
+def test_multimodal_signal_groups_leave_crossing_signals_out(tmp_path: Path, monkeypatch) -> None:
+    # With _GROUP_CROSSING_SIGNALS off every crossing signal leaves its group (the classification under test).
+    monkeypatch.setattr(osm_network_module, "_GROUP_CROSSING_SIGNALS", False)
     source = tmp_path / "input.osm.xml"
     _crossing_signal_osm(source)
     controllers = {"joinedS_2_3_7": ["2", "3", "7"], "joinedS_4_8_9": ["4", "8", "9"], "joinedS_5_10": ["5", "10"],
@@ -2252,7 +2259,8 @@ def test_multimodal_signal_groups_leave_crossing_signals_out(tmp_path: Path) -> 
         {"tl": "joinedS_5_10", "crossing_signal_nodes": ["10"], "junction_signal_nodes": ["5"], "dissolved": True}]
 
 
-def test_multimodal_master_joins_no_signal_when_every_group_dissolves(tmp_path: Path) -> None:
+def test_multimodal_master_joins_no_signal_when_every_group_dissolves(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(osm_network_module, "_GROUP_CROSSING_SIGNALS", False)
     source = tmp_path / "input.osm.xml"
     _crossing_signal_osm(source)
     calls: list[list[str]] = []
@@ -2267,6 +2275,38 @@ def test_multimodal_master_joins_no_signal_when_every_group_dissolves(tmp_path: 
         "no_effect", "every_joined_group_dissolved", 1)
     assert "--node-files" not in calls[-1] and "--tls.join" not in calls[-1]
 
+
+
+def test_signal_groups_keep_their_crossings_until_the_program_is_long(tmp_path: Path) -> None:
+    from astra_sumo.core.osm_network import _vehicle_signal_groups
+
+    source = tmp_path / "input.osm.xml"
+    _crossing_signal_osm(source)
+    controllers = {"joinedS_2_3_7": ["2", "3", "7"], "joinedS_5_10": ["5", "10"]}
+
+    def groups(name: str, **fallbacks):
+        calls: list[list[str]] = []
+        report = _vehicle_signal_groups(
+            filtered_osm=source, root=tmp_path, work_dir=tmp_path / name, allowed_highways={"primary", "residential"},
+            tls_join_distance_m=35.0, input_options=[], include_railway=False, allowed_railways=None,
+            netconvert_binary="netconvert", command_runner=_signal_reference_runner(calls, _joined_plain_nodes(controllers)),
+            timeout_seconds=60.0, **fallbacks)
+        rows = [] if not report.get("node_file") else [
+            (node.get("id"), node.get("tl")) for node in ET.parse(report["node_file"]).getroot() if node.tag == "node"]
+        return report, rows
+
+    report, rows = groups("plain")
+    # Crossing signals 7 and 10 stay in their groups.
+    assert {("7", "joinedS_2_3_7"), ("10", "joinedS_5_10")} <= set(rows)
+    assert report["crossing_stripped_groups"] == [] and report["dissolved_long_groups"] == []
+    # A long program first takes the crossings out of the group ...
+    report, rows = groups("long", long_centres=["joinedS_2_3_7"])
+    assert report["crossing_stripped_groups"] == ["joinedS_2_3_7"]
+    assert ("7", "joinedS_2_3_7") not in rows and ("2", "joinedS_2_3_7") in rows
+    # ... and a group still long without them is dissolved.
+    report, rows = groups("still_long", long_centres=["joinedS_2_3_7"], stripped_groups=["joinedS_2_3_7"])
+    assert report["dissolved_long_groups"] == ["joinedS_2_3_7"]
+    assert not any(tl == "joinedS_2_3_7" for _, tl in rows)
 
 # A priority junction 1 with a stop-line signal 15 m up each arm; 15 also carries a crossing.
 _STOP_LINE_ARMS = {"2": ((-200, 0), "12", (-15, 0)), "3": ((200, 0), "13", (15, 0)),
@@ -3931,3 +3971,23 @@ def test_origin_name_summary_streams_the_final_network(signal_network: Path, tmp
     truncated.write_bytes(signal_network.read_bytes()[:-200])
     broken = _origin_name_output_summary(truncated)
     assert (broken["status"], broken["reason"], broken["road_edge_count"]) == ("blocked", "sumo_net_not_parseable:ParseError", 0)
+
+
+def test_left_hand_join_rows_carry_their_projected_centre(tmp_path: Path) -> None:
+    from astra_sumo.core.osm_network import _raw_join_positions, _write_signal_node_file
+
+    osm = tmp_path / "area.osm.xml"
+    osm.write_text('<osm><node id="1" lat="53.3500" lon="-6.2700"/><node id="2" lat="53.3500" lon="-6.2698"/>'
+                   '<node id="3" lat="53.36" lon="-6.26"/></osm>', encoding="utf-8")
+    plain = tmp_path / "reference.nod.xml"
+    plain.write_text('<nodes><location netOffset="0,0" projParameter="+proj=utm +zone=29 +ellps=WGS84 +datum=WGS84 '
+                     '+units=m +no_defs"/></nodes>', encoding="utf-8")
+    positions = _raw_join_positions([["2", "1"], ["3", "9"]], osm, plain)
+    # Only the join whose nodes are all in the OSM gets a position, the mean of its members in UTM 29.
+    assert list(positions) == [("1", "2")]
+    x, y = positions[("1", "2")]
+    assert 681000 < x < 683000 and 5913000 < y < 5916000
+    node_file = tmp_path / "groups.nod.xml"
+    _write_signal_node_file(node_file, [("1", "traffic_light", "joinedS_1_2")], [["1", "2"], ["3", "9"]], positions)
+    joins = [element.attrib for element in ET.parse(node_file).getroot() if element.tag == "join"]
+    assert joins[0]["nodes"] == "1 2" and float(joins[0]["x"]) == round(x, 3) and "x" not in joins[1]

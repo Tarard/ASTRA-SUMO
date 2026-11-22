@@ -159,9 +159,12 @@ SHA-256. Abort does not require a screenshot hash and closes without saving.
 - `sumo_network_review_html`
 
 `sumo_osm_cleanup_workflow` is CLI-only and is not registered in an MCP
-profile. Resolve a place to a bbox before the call. Its JSON request has eight
+profile. Resolve a place to a bbox before the call. Its JSON request has nine
 fields: `output_dir`, `bbox`, `profile`, `source_osm_path`, `traffic_layers`,
-`network_layers`, `reference_net_file`, and `timeout_seconds`. The
+`network_layers`, `reference_net_file`, `timeout_seconds`, and `traffic_side`
+(`auto` by default: the country at the bbox centre, from its OSM boundary, gives
+left- or right-hand traffic; `right` or `left` sets it; a failed lookup builds
+right-hand and opens the `traffic_side` review gate). The
 `reference_matched` profile is audit-only and does not repair the network. With
 `bicycle` or `pedestrian` in `traffic_layers`, the `standard` profile builds one
 `multimodal` master and, when a vehicle mode is requested too, cuts the

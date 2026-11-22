@@ -403,7 +403,11 @@ def test_multimodal_master_keeps_the_signal_groups_of_the_vehicle_roads(tmp_path
     assert grouping["skipped_controllers"] == []
 
 
-def test_multimodal_master_gives_crossing_signals_their_own_controller(tmp_path):
+def test_multimodal_master_gives_crossing_signals_their_own_controller(tmp_path, monkeypatch):
+    # With _GROUP_CROSSING_SIGNALS off a crossing signal always keeps its own controller (the rule under test).
+    from astra_sumo.core import osm_network
+
+    monkeypatch.setattr(osm_network, "_GROUP_CROSSING_SIGNALS", False)
     netconvert, _ = _binaries()
     osm = Path(__file__).parent / "fixtures/osm_multimodal_crossing_signal_groups.osm.xml"
     common = {"bbox": "10.9975,47.9990,11.0030,48.0010", "source_osm_path": osm, "clip_source_ways_to_bbox": False,

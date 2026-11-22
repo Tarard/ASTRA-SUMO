@@ -85,6 +85,12 @@ ROAD_SPLIT_COUNT_PATHS = True
 _PUBLIC_ROAD_CLASSES = frozenset({
     "motorway", "motorway_link", "trunk", "trunk_link", "primary", "primary_link", "secondary", "secondary_link",
     "tertiary", "tertiary_link", "unclassified", "residential", "living_street", "road"})
+# Whether a group holding two or more junctions of one roundabout ring is left unjoined. netconvert 1.27.1 crashes
+# (0xC0000005) when <join> rows merge nodes of a ring it loaded as a roundabout from OSM (junction=roundabout): the
+# roundabout keeps edges the join deleted. Monaco: two such joins on a 58 m ring crashed a 33 KB extract 10 of 10
+# times; without the ring joins the full master built 100 of 100 times. The exam also had small roundabouts joined
+# into one junction that the people kept as rings (Dublin, Luxembourg).
+SKIP_ROUNDABOUT_RING_JOINS = True
 # SUMO does not load a net with a junction of more links than this ("Junction logic ... is larger than allowed").
 JUNCTION_LINK_LIMIT = 256
 _WAY_ID = re.compile(r"-?(\d+)")
@@ -104,6 +110,7 @@ class NetView:
     road_edges: set[str] = field(default_factory=set)  # edges whose OSM class is a public or a service road
     incoming: dict[str, list[str]] = field(default_factory=dict)
     outgoing: dict[str, list[str]] = field(default_factory=dict)
+    roundabouts: list[frozenset[str]] = field(default_factory=list)  # the junctions of each roundabout ring
 
 
 def _elements(path: Path) -> Iterator[ET.Element]:
@@ -149,6 +156,8 @@ def read_net(net_file: Path) -> NetView:
             view.junctions[element.get("id")] = (element.get("type") or "", float(element.get("x", "0")),
                                                  float(element.get("y", "0")))
             view.link_counts[element.get("id")] = len(element.findall("request"))
+        elif element.tag == "roundabout":
+            view.roundabouts.append(frozenset((element.get("nodes") or "").split()))
         elif element.tag == "tlLogic" and element.get("id") not in view.cycles:
             view.cycles[element.get("id")] = round(sum(float(phase.get("duration", "0"))
                                                        for phase in element.findall("phase")), 6)
@@ -304,8 +313,9 @@ def split_junction_groups(
         by_geometry += [(nodes[0], other) for other in nodes[1:]]
     links = plain + by_road + by_geometry
 
-    def grouping(pairs: list[tuple[str, str]]) -> tuple[list[set[str]], set[str]]:
-        """The node groups the linked pairs form, each closed over its multi-node controllers, and the linked nodes."""
+    def grouping(pairs: list[tuple[str, str]]) -> tuple[list[set[str]], set[str], set[frozenset[str]]]:
+        """The node groups the linked pairs form, each closed over its multi-node controllers, the linked nodes, and
+        the groups in which a controller closure merged two or more separately linked parts."""
         parent: dict[str, str] = {}
 
         def find(node_id: str) -> str:
@@ -322,6 +332,7 @@ def split_junction_groups(
             grouped.setdefault(find(node_id), set()).add(node_id)
         groups = [set(nodes) for nodes in grouped.values() if len(nodes) > 1]
         seeded = set().union(*groups) if groups else set()
+        origins = [frozenset(nodes) for nodes in groups]
         changed = True
         while changed:
             changed = False
@@ -334,7 +345,9 @@ def split_junction_groups(
                     if groups[other] & nodes:
                         nodes |= groups.pop(other)
                         changed = True
-        return groups, seeded
+        # The linked parts are disjoint, so a group holding two of them was merged by a controller closure.
+        merged = {frozenset(nodes) for nodes in groups if sum(1 for origin in origins if origin <= nodes) > 1}
+        return groups, seeded, merged
 
     def span(nodes: set[str]) -> float:
         points = [view.junctions[node_id][1:] for node_id in nodes if node_id in view.junctions]
@@ -345,16 +358,23 @@ def split_junction_groups(
     wider = by_controller + by_median
     wider_linked = {node_id for pair in wider for node_id in pair}
 
-    def limit(nodes: set[str], seeded: set[str], level: int) -> float:
-        """span_m for a group a controller closure or a controller or median edge made; JOIN_SPAN_M otherwise."""
-        return span_m if nodes - seeded or (level == 0 and nodes & wider_linked) else max(span_m, JOIN_SPAN_M)
+    def limit(nodes: set[str], seeded: set[str], merged: set[frozenset[str]], level: int) -> float:
+        """span_m for a group a controller closure grew or merged, or a controller or median edge made;
+        JOIN_SPAN_M otherwise. A closure that merges two linked parts adds no node, yet it makes one junction of
+        two (human-reference exam, LuST: two signal junctions 27-30 m apart passed the 40 m limit)."""
+        if nodes - seeded or frozenset(nodes) in merged or (level == 0 and nodes & wider_linked):
+            return span_m
+        return max(span_m, JOIN_SPAN_M)
 
-    def judge(nodes: set[str], seeded: set[str], level: int) -> None:
+    def judge(nodes: set[str], seeded: set[str], merged: set[frozenset[str]], level: int) -> None:
         row = {"nodes": sorted(nodes), "span_m": round(span(nodes), 2), "added_controller_nodes": sorted(nodes - seeded)}
         if nodes & excluded:
             skipped.append({**row, "reason": "excluded_after_check"})
-        elif row["span_m"] > limit(nodes, seeded, level):
-            reason = "controller_closure_too_wide" if row["added_controller_nodes"] else "group_too_wide"
+        elif SKIP_ROUNDABOUT_RING_JOINS and any(len(ring & nodes) > 1 for ring in view.roundabouts):
+            skipped.append({**row, "reason": "roundabout_ring_join"})
+        elif row["span_m"] > limit(nodes, seeded, merged, level):
+            reason = ("controller_closure_too_wide" if row["added_controller_nodes"] or frozenset(nodes) in merged
+                      else "group_too_wide")
             skipped.append({**row, "reason": reason})
         else:
             kept.append(row)
@@ -362,18 +382,22 @@ def split_junction_groups(
     # Every joined group stays within its limit, whatever linked it: chained geometry clusters and road links made
     # joins of 54-118 m in the human-reference exam (Bologna, Hamburg TAVF, Berlin), each one junction in SUMO. A
     # group that is too wide falls back to the parts that stronger links make: without the controller and median
-    # edges, then without the road links, then without the geometry clusters, leaving the edges under ``edge_m``.
+    # edges, then without the road links, then each geometry cluster on its own (with the edges under ``edge_m``
+    # among the nodes no cluster holds), and inside a cluster that is still too wide, the edges under ``edge_m``.
+    # Going from a chain straight to the short edges dropped every cluster of the chain, also the clusters that fit
+    # (human-reference exam: Dublin, HaTS, InTAS and Bad Hersfeld lost signal junctions netconvert's join has).
     layers: list[tuple[list[tuple[str, str]], str]] = []
     for pairs, reason in ((links + wider, ""), (links, "controller_or_median_group_too_wide"),
                           (plain + by_geometry, "road_linked_group_too_wide"),
+                          (by_geometry, "geometry_chain_too_wide"),
                           (plain, "geometry_group_too_wide")):
-        if not layers or len(pairs) != len(layers[-1][0]):
+        if not layers or (pairs and set(pairs) != set(layers[-1][0])):
             layers.append((pairs, reason))
     controller_linked = {node_id for pair in by_controller for node_id in pair}
 
-    def settle(nodes: set[str], seeded: set[str], level: int) -> None:
-        if span(nodes) <= limit(nodes, seeded, level) or level + 1 >= len(layers) or nodes & excluded:
-            judge(nodes, seeded, level)
+    def settle(nodes: set[str], seeded: set[str], merged: set[frozenset[str]], level: int) -> None:
+        if span(nodes) <= limit(nodes, seeded, merged, level) or level + 1 >= len(layers) or nodes & excluded:
+            judge(nodes, seeded, merged, level)
             return
         reason = layers[level + 1][1]
         if level == 0 and reason == "controller_or_median_group_too_wide":
@@ -381,13 +405,25 @@ def split_junction_groups(
         skipped.append({"nodes": sorted(nodes), "span_m": round(span(nodes), 2),
                         "added_controller_nodes": sorted(nodes - seeded), "reason": reason})
         inside = [pair for pair in layers[level + 1][0] if pair[0] in nodes and pair[1] in nodes]
-        parts, part_seeded = grouping(inside)
+        parts, part_seeded, part_merged = grouping(inside)
+        if reason == "geometry_chain_too_wide" and level + 2 < len(layers):
+            # Each cluster that fits is judged on its own; the nodes of the others and the nodes no cluster holds
+            # keep the short edges among them.
+            fitting = [part for part in parts if span(part) <= limit(part, part_seeded, part_merged, level + 1)]
+            for part in sorted(fitting, key=lambda rows: sorted(rows)):
+                judge(part, part_seeded, part_merged, level + 1)
+            left = nodes - set().union(*fitting) if fitting else set(nodes)
+            rest = [pair for pair in layers[level + 2][0] if pair[0] in left and pair[1] in left]
+            rest_parts, rest_seeded, rest_merged = grouping(rest)
+            for part in sorted(rest_parts, key=lambda rows: sorted(rows)):
+                settle(part, rest_seeded, rest_merged, level + 2)
+            return
         for part in sorted(parts, key=lambda rows: sorted(rows)):
-            settle(part, part_seeded, level + 1)
+            settle(part, part_seeded, part_merged, level + 1)
 
-    groups, seeded = grouping(layers[0][0])
+    groups, seeded, merged = grouping(layers[0][0])
     for nodes in sorted(groups, key=lambda rows: sorted(rows)):
-        settle(nodes, seeded, 0)
+        settle(nodes, seeded, merged, 0)
     return {"edge_m": edge_m, "controller_edge_m": controller_edge_m, "span_m": span_m,
             "linker_edge_count": len(plain) + len(wider), "controller_linker_edge_count": len(by_controller),
             "road_linker_edge_count": len(by_road),

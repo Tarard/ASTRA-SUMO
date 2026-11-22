@@ -20,6 +20,7 @@ EXPECTED_PARAMETERS = (
     "network_layers",
     "reference_net_file",
     "timeout_seconds",
+    "traffic_side",
 )
 
 
@@ -94,6 +95,7 @@ def test_osm_cleanup_cli_adapter_only_converts_paths(monkeypatch, tmp_path: Path
         "network_layers": "vehicle,multimodal",
         "reference_net_file": None,
         "timeout_seconds": 90.0,
+        "traffic_side": "auto",
     }
 
 
