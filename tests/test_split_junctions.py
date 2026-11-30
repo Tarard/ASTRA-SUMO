@@ -1,0 +1,362 @@
+from pathlib import Path
+
+from astra_sumo.core.split_junctions import (
+    NetView,
+    cluster_id,
+    osm_turn_restrictions,
+    read_net,
+    restriction_changes,
+    split_junction_groups,
+)
+
+
+def _edge(edge_id: str, start: str, end: str, length: float, allow: str = "") -> str:
+    lane = f'<lane id="{edge_id}_0" index="0" length="{length}"{f" allow={chr(34)}{allow}{chr(34)}" if allow else ""}/>'
+    return f'<edge id="{edge_id}" from="{start}" to="{end}">{lane}</edge>'
+
+
+def _split_net(path: Path, *, inner_m: float = 0.2) -> Path:
+    """Two halves A and B of one junction, 12 m apart, linked by an inner edge; arms 1-4 and a side node S at B."""
+    junctions = {"A": (0, 0), "B": (12, 0), "1": (-100, 0), "2": (0, 100), "3": (112, 0), "4": (12, -100),
+                 "S": (12, 100)}
+    edges = [_edge("a1", "1", "A", 100), _edge("a1r", "A", "1", 100), _edge("a2", "2", "A", 100),
+             _edge("a2r", "A", "2", 100), _edge("b3", "B", "3", 100), _edge("b3r", "3", "B", 100),
+             _edge("b4", "4", "B", 100), _edge("b4r", "B", "4", 100), _edge("bs", "B", "S", 100),
+             _edge("ab", "A", "B", inner_m), _edge("ba", "B", "A", inner_m)]
+    text = "".join(edges) + "".join(f'<junction id="{node}" type="priority" x="{x}" y="{y}"/>'
+                                    for node, (x, y) in junctions.items())
+    text += ('<connection from="a1" to="ab" fromLane="0" toLane="0"/><connection from="ab" to="b3" fromLane="0" '
+             'toLane="0"/><connection from="ab" to="b4r" fromLane="0" toLane="0"/>'
+             # A turn only buses may take and one closed to cars are no passenger links.
+             '<connection from="a2" to="ab" fromLane="0" toLane="0" allow="bus bicycle"/>'
+             '<connection from="b4" to="ba" fromLane="0" toLane="0" disallow="passenger"/>'
+             '<connection from="b4" to="b3" fromLane="0" toLane="0" disallow="bus"/>')
+    path.write_text(f"<net>{text}</net>", encoding="utf-8")
+    return path
+
+
+def test_split_junction_groups_join_halves_linked_by_a_swallowed_edge(tmp_path: Path) -> None:
+    view = read_net(_split_net(tmp_path / "net.xml"))
+    found = split_junction_groups(view)
+
+    assert (found["linker_edge_count"], [row["nodes"] for row in found["groups"]]) == (2, [["A", "B"]])
+    assert found["groups"][0]["span_m"] == 12.0
+    assert view.passenger_links == {"a1": {"ab"}, "ab": {"b3", "b4r"}, "b4": {"b3"}}
+    # A longer inner edge links nothing.
+    assert split_junction_groups(read_net(_split_net(tmp_path / "long.xml", inner_m=5.0)))["groups"] == []
+    assert split_junction_groups(view, excluded={"B"})["skipped"][0]["reason"] == "excluded_after_check"
+
+
+def test_split_junction_groups_take_in_whole_controllers_and_skip_wide_ones() -> None:
+    view = NetView(
+        edges={"ab": ("A", "B", [0.2], True, True), **{f"{node}{arm}": (node, f"{node}{arm}x", [50.0], True, True)
+                                                       for node in "ABC" for arm in "123"}},
+        junctions={"A": ("traffic_light", 0, 0), "B": ("priority", 10, 0), "C": ("traffic_light", 40, 0)},
+        controller_nodes={"SL_A": {"A", "C"}})
+    found = split_junction_groups(view)
+
+    # A's controller also signals C, so the group grows to A, B, C and is then 40 m across.
+    assert found["groups"] == [] and found["skipped"][0]["nodes"] == ["A", "B", "C"]
+    assert found["skipped"][0]["reason"] == "controller_closure_too_wide"
+    assert [row["nodes"] for row in split_junction_groups(view, span_m=50.0)["groups"]] == [["A", "B", "C"]]
+
+
+def test_split_junction_groups_join_a_short_median_edge_inside_one_controller() -> None:
+    def view(controllers: dict[str, set[str]], inner_m: float) -> NetView:
+        return NetView(
+            edges={"ab": ("A", "B", [inner_m], True, True),
+                   **{f"{node}{arm}": (node, f"{node}{arm}x", [50.0], True, True) for node in "AB" for arm in "123"}},
+            junctions={"A": ("traffic_light", 0, 0), "B": ("traffic_light", 10, 0)}, controller_nodes=controllers)
+
+    # A 2.6 m median edge stores no car: one controller on both halves makes them one junction.
+    found = split_junction_groups(view({"SL_A": {"A", "B"}}, 2.6))
+    assert [row["nodes"] for row in found["groups"]] == [["A", "B"]]
+    assert (found["linker_edge_count"], found["controller_linker_edge_count"]) == (1, 1)
+    # Two controllers, no controller, or an edge that holds a car: left alone.
+    assert split_junction_groups(view({"x": {"A"}, "y": {"B"}}, 2.6))["groups"] == []
+    assert split_junction_groups(view({}, 2.6))["groups"] == []
+    assert split_junction_groups(view({"SL_A": {"A", "B"}}, 8.0))["groups"] == []
+
+
+def test_split_junction_groups_keep_a_wide_controller_centre_apart_and_fall_back_to_its_short_edges() -> None:
+    # One controller on A, B, C, D in a row, 20 m apart. A-B is a 0.2 m edge, B-C and C-D are 3 m median edges.
+    arms = {f"{node}{arm}": (node, f"{node}{arm}x", [50.0], True, True) for node in "ABCD" for arm in "123"}
+    wide = NetView(
+        edges={"ab": ("A", "B", [0.2], True, True), "bc": ("B", "C", [3.0], True, True), "cd": ("C", "D", [3.0], True, True),
+               **arms},
+        junctions={node: ("traffic_light", 20.0 * index, 0.0) for index, node in enumerate("ABCD")},
+        controller_nodes={"SL_A": {"A", "B"}, "SL_B": {"B", "C"}, "SL_C": {"C", "D"}})
+    found = split_junction_groups(wide)
+
+    # All four as one junction would be 60 m across: only the part joined by the 0.2 m edge stays, and its two
+    # controllers pull C and D back in, so that part is skipped as before.
+    assert [row["reason"] for row in found["skipped"]] == ["controller_group_too_wide", "controller_closure_too_wide"]
+    assert found["groups"] == []
+    assert [row["nodes"] for row in split_junction_groups(wide, span_m=70.0)["groups"]] == [["A", "B", "C", "D"]]
+    # Without the controller on B and C, the 0.2 m pair is joined on its own.
+    narrow = NetView(edges=wide.edges, junctions=wide.junctions, controller_nodes={"SL_C": {"C", "D"}})
+    assert [row["nodes"] for row in split_junction_groups(narrow)["groups"]] == [["A", "B"], ["C", "D"]]
+
+
+def test_split_junction_groups_join_an_unsignalised_median_whose_two_edges_only_give_way(monkeypatch) -> None:
+    from astra_sumo.core import split_junctions
+
+    # Two carriageways cross at A and B, 13 m apart; the median edges ab and ba are 1.2 m long.
+    arms = {f"{node}{arm}": (node, f"{node}{arm}x", [50.0], True, True) for node in "AB" for arm in "12"}
+
+    def median(yielding: set[str], controllers: dict[str, set[str]] | None = None) -> NetView:
+        return NetView(
+            edges={"ab": ("A", "B", [1.2], True, True), "ba": ("B", "A", [1.2], True, True), **arms},
+            junctions={"A": ("priority", 0.0, 0.0), "B": ("priority", 13.0, 0.0)},
+            controller_nodes=controllers or {}, yielding_edges=yielding)
+
+    found = split_junction_groups(median({"ab", "ba"}))
+    assert ([row["nodes"] for row in found["groups"]], found["median_linker_edge_count"]) == ([["A", "B"]], 2)
+    # A car on a median edge that has the right of way leaves it; two signals are the controller rule's case.
+    assert split_junction_groups(median({"ab"}))["groups"] == []
+    assert split_junction_groups(median({"ab", "ba"}, {"1": {"A"}, "2": {"B"}}))["groups"] == []
+    monkeypatch.setattr(split_junctions, "SPLIT_JOIN_YIELDING_MEDIANS", False)
+    assert split_junction_groups(median({"ab", "ba"}))["groups"] == []
+
+
+def test_cluster_groups_read_the_members_from_joined_node_ids() -> None:
+    from astra_sumo.core.split_junctions import cluster_groups
+
+    # A plain node, a one-node id and an id netconvert cut name no group.
+    assert cluster_groups(["7", "cluster_3_1_2", "cluster_4_5", "cluster_1_2_3_4_#2more", "cluster_9"]) == [
+        ["1", "2", "3"], ["4", "5"]]
+
+
+def test_split_junction_groups_take_the_groups_of_a_geometry_join() -> None:
+    # A and B are two junctions with an 8 m edge between them: it holds a car, so the split rule leaves them apart.
+    arms = {f"{node}{arm}": (node, f"{node}{arm}x", [50.0], True, True) for node in "AB" for arm in "12"}
+    view = NetView(edges={"ab": ("A", "B", [8.0], True, True), **arms},
+                   junctions={"A": ("priority", 0.0, 0.0), "B": ("priority", 8.0, 0.0)})
+
+    assert split_junction_groups(view)["groups"] == []
+    found = split_junction_groups(view, geometry_groups=[["B", "A"], ["A", "gone"]])
+    assert [row["nodes"] for row in found["groups"]] == [["A", "B"]]
+    # A group with a node the net does not have is counted and left out; no edge was found by length.
+    assert (found["geometry_group_count"], found["geometry_groups_not_in_net"], found["linker_edge_count"]) == (1, 1, 0)
+    skipped = split_junction_groups(view, geometry_groups=[["A", "B"]], excluded={"A"})
+    assert (skipped["groups"], [row["reason"] for row in skipped["skipped"]]) == ([], ["excluded_after_check"])
+
+
+def test_geometry_groups_keep_the_stop_line_signals_of_a_cluster() -> None:
+    # S is a signal on the approach to junction A, with the road before and after it as its only neighbours. The
+    # split rule leaves such a node apart; a cluster that names it keeps it, or the joined junction has no signal.
+    arms = {f"{node}{arm}": (node, f"{node}{arm}x", [50.0], True, True) for node in "AB" for arm in "12"}
+    view = NetView(edges={"xs": ("X", "S", [50.0], True, True), "sa": ("S", "A", [6.0], True, True),
+                          "ab": ("A", "B", [8.0], True, True), **arms},
+                   junctions={"A": ("priority", 0.0, 0.0), "B": ("priority", 8.0, 0.0), "S": ("traffic_light", -6.0, 0.0)})
+
+    found = split_junction_groups(view, geometry_groups=[["A", "B", "S"]])
+    assert [row["nodes"] for row in found["groups"]] == [["A", "B", "S"]]
+
+
+def test_split_junction_groups_keep_every_join_within_the_span_and_fall_back_to_stronger_links() -> None:
+    # Two geometry clusters (A-B and C-D, each 8 m) chained by a 0.2 m edge B-C: one group 48 m across. Without the
+    # span limit it was joined whole; now it falls back to each cluster on its own.
+    arms = {f"{node}{arm}": (node, f"{node}{arm}x", [50.0], True, True) for node in "ABCD" for arm in "12"}
+    view = NetView(edges={"ab": ("A", "B", [8.0], True, True), "bc": ("B", "C", [0.2], True, True),
+                          "cd": ("C", "D", [8.0], True, True), **arms},
+                   junctions={"A": ("priority", 0.0, 0.0), "B": ("priority", 8.0, 0.0),
+                              "C": ("priority", 40.0, 0.0), "D": ("priority", 48.0, 0.0)})
+
+    found = split_junction_groups(view, geometry_groups=[["A", "B"], ["C", "D"]])
+    assert [row["nodes"] for row in found["groups"]] == [["A", "B"], ["C", "D"]]
+    assert [(row["nodes"], row["reason"]) for row in found["skipped"]] == [
+        (["A", "B", "C", "D"], "geometry_chain_too_wide")]
+    # A cluster that is too wide by itself falls back to its short edges; nodes outside every cluster keep theirs.
+    wide = NetView(edges={**view.edges, "de": ("D", "E", [0.2], True, True),
+                          **{f"E{arm}": ("E", f"E{arm}x", [50.0], True, True) for arm in "12"}},
+                   junctions={**view.junctions, "C": ("priority", 40.0, 0.0), "D": ("priority", 85.0, 0.0),
+                              "E": ("priority", 85.1, 0.0)})
+    found = split_junction_groups(wide, geometry_groups=[["A", "B"], ["C", "D"]])
+    assert [row["nodes"] for row in found["groups"]] == [["A", "B"], ["D", "E"]]
+    # Clusters that fit are kept when the chain alone is too wide.
+    close = NetView(edges=view.edges, junctions={**view.junctions, "C": ("priority", 8.1, 0.0),
+                                                 "D": ("priority", 16.0, 0.0)})
+    assert [row["nodes"] for row in split_junction_groups(close, geometry_groups=[["A", "B"], ["C", "D"]])["groups"]] \
+        == [["A", "B", "C", "D"]]
+
+
+def test_a_controller_closure_that_merges_two_linked_parts_is_held_to_the_controller_span() -> None:
+    # A-B and C-D are each linked by a 0.2 m edge; one controller signals A and C, 35 m apart. The closure merges the
+    # two parts without adding a node, so the group is a controller group and SPLIT_SPAN_M (30 m) applies, not 40 m.
+    arms = {f"{node}{arm}": (node, f"{node}{arm}x", [50.0], True, True) for node in "ABCD" for arm in "12"}
+    view = NetView(edges={"ab": ("A", "B", [0.2], True, True), "cd": ("C", "D", [0.2], True, True), **arms},
+                   junctions={"A": ("traffic_light", 0.0, 0.0), "B": ("priority", 1.0, 0.0),
+                              "C": ("traffic_light", 35.0, 0.0), "D": ("priority", 36.0, 0.0)},
+                   controller_nodes={"SL_A": {"A", "C"}})
+    found = split_junction_groups(view)
+    assert found["groups"] == []
+    assert [(row["nodes"], row["reason"]) for row in found["skipped"]] == [
+        (["A", "B", "C", "D"], "controller_closure_too_wide")]
+
+
+def test_access_junction_pairs_link_a_road_junction_to_the_service_junction_beside_it(tmp_path) -> None:
+    from astra_sumo.core.split_junctions import access_junction_pairs
+
+    nodes = {"R": (0, 0), "S": (6, 0), "S2": (6, 8), "P": (0, -7), "T": (30, 0),
+             **{f"{node}{arm}": (100 + index, 100) for index, (node, arm) in enumerate(
+                 (node, arm) for node in ("R", "S", "S2", "P", "T") for arm in "12")}}
+    (tmp_path / "plain.nod.xml").write_text("<nodes>" + "".join(
+        f'<node id="{node}" x="{x}" y="{y}"/>' for node, (x, y) in nodes.items()) + "</nodes>", encoding="utf-8")
+
+    def edge(name: str, start: str, end: str, road: str, shape: str = "") -> str:
+        return f'<edge id="{name}" from="{start}" to="{end}" type="highway.{road}"{shape}/>'
+
+    arms = {"R": "residential", "S": "service", "S2": "service", "P": "footway", "T": "service"}
+    (tmp_path / "plain.edg.xml").write_text("<edges>" + "".join(
+        edge(f"{node}{arm}", node, f"{node}{arm}", road) for node, road in arms.items() for arm in "12") + "".join([
+            edge("rs", "R", "S", "service"), edge("-rs", "S", "R", "service"),   # 6 m: the entrance
+            edge("ss", "S", "S2", "service"),                                    # two service junctions
+            edge("rp", "R", "P", "footway"),                                     # a path junction
+            edge("rt", "R", "T", "service"),                                     # 30 m away
+        ]) + "</edges>", encoding="utf-8")
+
+    def pairs(distance_m: float) -> list[list[str]]:
+        return access_junction_pairs(tmp_path / "plain.nod.xml", tmp_path / "plain.edg.xml", distance_m=distance_m)
+
+    assert pairs(10.0) == [["R", "S"]]
+    assert pairs(5.0) == [] and pairs(40.0) == [["R", "S"], ["R", "T"]]
+    # The length is taken along the shape; a public road between the two nodes is no entrance.
+    (tmp_path / "plain.edg.xml").write_text("<edges>" + "".join(
+        edge(f"{node}{arm}", node, f"{node}{arm}", road) for node, road in arms.items() for arm in "12") + "".join([
+            edge("rs", "R", "S", "service", ' shape="0,0 0,9 6,9 6,0"'), edge("rt", "R", "T", "service"),
+            edge("road", "T", "R", "residential")]) + "</edges>", encoding="utf-8")
+    assert pairs(40.0) == [["R", "S"]] and pairs(20.0) == []
+
+
+def test_split_junction_groups_link_junctions_over_a_road_edge_cars_may_not_use(monkeypatch) -> None:
+    from astra_sumo.core import split_junctions
+
+    # A is on a street, B is where a service road closed to cars splits 0.3 m behind it: no vehicle edge, and to
+    # the vehicle rules B has no neighbour at all.
+    def view(length_m: float, road_edges: set[str], arms_at_b: str = "12") -> NetView:
+        return NetView(
+            edges={"ab": ("A", "B", [length_m], False, False),
+                   **{f"A{arm}": ("A", f"A{arm}x", [50.0], True, True) for arm in "12"},
+                   **{f"B{arm}": ("B", f"B{arm}x", [50.0], False, False) for arm in arms_at_b}},
+            junctions={"A": ("priority", 0.0, 0.0), "B": ("priority", 4.0, 0.0)}, road_edges=road_edges)
+
+    # Off by default: it cost joins outside TUM Ingolstadt (human-reference exam).
+    assert split_junctions.ROAD_SPLIT_EDGE_M is None
+    assert split_junction_groups(view(0.3, {"ab"}))["groups"] == []
+    monkeypatch.setattr(split_junctions, "ROAD_SPLIT_EDGE_M", 0.5)
+    found = split_junction_groups(view(0.3, {"ab"}))
+    assert ([row["nodes"] for row in found["groups"]], found["road_linker_edge_count"], found["linker_edge_count"]) == (
+        [["A", "B"]], 1, 0)
+    # Not a path, not an edge that keeps half a metre, not a node the road only passes through.
+    assert split_junction_groups(view(0.3, set()))["groups"] == []
+    assert split_junction_groups(view(0.5, {"ab"}))["groups"] == []
+    assert split_junction_groups(view(0.3, {"ab"}, arms_at_b="1"))["groups"] == []
+
+
+def test_read_net_marks_the_edges_of_public_and_service_roads(tmp_path) -> None:
+    net = tmp_path / "net.net.xml"
+    net.write_text('<net>' + "".join(
+        f'<edge id="{name}" from="a" to="b" type="{kind}"><lane id="{name}_0" length="5" allow="pedestrian"/></edge>'
+        for name, kind in (("s", "highway.service"), ("r", "highway.residential|railway.tram"), ("f", "highway.footway"),
+                           ("n", ""))) + "</net>", encoding="utf-8")
+    assert read_net(net).road_edges == {"s", "r"}
+
+
+def test_cluster_id_follows_netconvert() -> None:
+    assert cluster_id(["2", "10", "1"]) == "cluster_1_10_2"
+    assert cluster_id([str(n) for n in range(6)]) == "cluster_0_1_2_3_#2more"
+
+
+def _restriction_view(links: dict[str, set[str]]) -> NetView:
+    """Way 10 enters half A, ways 30 and 40 leave half B; 25 is the inner edge."""
+    edges = {"10#0": ("1", "A", [50.0], True, True), "25": ("A", "B", [0.2], True, True),
+             "30#0": ("B", "3", [50.0], True, True), "40#0": ("B", "4", [50.0], True, True)}
+    view = NetView(edges=edges, passenger_links=links)
+    for edge_id, (start, end, *_rest) in edges.items():
+        view.incoming.setdefault(end, []).append(edge_id)
+        view.outgoing.setdefault(start, []).append(edge_id)
+    return view
+
+
+def test_restriction_changes_find_a_join_that_lifts_a_ban_or_drops_the_only_turn() -> None:
+    base = _restriction_view({"10#0": {"25"}, "25": {"30#0"}})
+    ban = [{"id": "1", "restriction": "no_right_turn", "from": "25", "via": "B", "to": "40"}]
+    only = [{"id": "2", "restriction": "only_straight_on", "from": "25", "via": "B", "to": "30"}]
+
+    kept = _restriction_view({"10#0": {"30#0"}})
+    lifted = _restriction_view({"10#0": {"30#0", "40#0"}})
+    lost = _restriction_view({"10#0": set()})
+    assert restriction_changes(base, kept, [["A", "B"]], ban + only) == []
+    opened = restriction_changes(base, lifted, [["A", "B"]], ban + only)
+    assert [(row["id"], row["status"]) for row in opened] == [("1", "newly_allowed"), ("2", "newly_allowed")]
+    # Each row names the turn to delete; a row that lost its mandatory turn names none.
+    assert [row["links"] for row in opened] == [[["10#0", "40#0"]], [["10#0", "40#0"]]]
+    assert [(row["id"], row["status"], row["links"]) for row in restriction_changes(base, lost, [["A", "B"]], only)] == [
+        ("2", "mandatory_turn_lost", [])]
+    both = _restriction_view({"10#0": {"40#0"}})
+    assert [(row["status"], row["links"]) for row in restriction_changes(base, both, [["A", "B"]], only)] == [
+        ("newly_allowed", [])]
+    # A via node outside every join is not compared.
+    assert restriction_changes(base, lifted, [["X", "Y"]], ban) == []
+
+
+def test_osm_turn_restrictions_keep_relations_with_one_via_node(tmp_path: Path) -> None:
+    osm = tmp_path / "input.osm.xml"
+    osm.write_text(
+        '<osm><relation id="1"><member type="way" ref="10" role="from"/><member type="node" ref="5" role="via"/>'
+        '<member type="way" ref="20" role="to"/><tag k="type" v="restriction"/><tag k="restriction" v="no_left_turn"/>'
+        '</relation><relation id="2"><member type="way" ref="10" role="from"/><member type="way" ref="11" role="via"/>'
+        '<member type="way" ref="20" role="to"/><tag k="type" v="restriction"/><tag k="restriction" v="no_u_turn"/>'
+        '</relation></osm>', encoding="utf-8")
+
+    assert osm_turn_restrictions(osm) == [
+        {"id": "1", "restriction": "no_left_turn", "from": "10", "via": "5", "to": "20"}]
+
+
+def test_split_junction_groups_attach_unsignalised_two_neighbour_nodes_only(monkeypatch) -> None:
+    from astra_sumo.core import split_junctions
+
+    # The rule is off by default; this is what it does when switched on.
+    monkeypatch.setattr(split_junctions, "SPLIT_ATTACH_TWO_NEIGHBOUR_NODES", True)
+    edges = {"jx": ("J", "X", [0.2], True, True), "xj": ("X", "J", [0.2], True, True),
+             "js": ("J", "S", [0.3], True, True), "sj": ("S", "J", [0.3], True, True),
+             "xa": ("X", "A", [80.0], True, True), "sb": ("S", "B", [80.0], True, True),
+             "jc": ("J", "C", [80.0], True, True), "jd": ("J", "D", [80.0], True, True)}
+    view = NetView(edges=edges, junctions={"J": ("priority", 0, 0), "X": ("priority", 5, 0),
+                                           "S": ("traffic_light", -5, 0)},
+                   controller_nodes={"S": {"S"}})
+    # X is a way split inside J's polygon; S is a stop-line signal and keeps its own node.
+    assert [row["nodes"] for row in split_junction_groups(view)["groups"]] == [["J", "X"]]
+
+
+def test_split_junction_groups_leave_the_junctions_of_one_roundabout_apart(tmp_path: Path) -> None:
+    # netconvert 1.27.1 crashes when join rows merge nodes of a roundabout it loaded from OSM.
+    arms = {f"{node}{arm}": (node, f"{node}{arm}x", [50.0], True, True) for node in "AB" for arm in "12"}
+    view = NetView(edges={"ab": ("A", "B", [0.2], True, True), **arms},
+                   junctions={"A": ("priority", 0.0, 0.0), "B": ("priority", 1.0, 0.0)},
+                   roundabouts=[frozenset({"A", "B", "C"})])
+    found = split_junction_groups(view)
+    assert found["groups"] == [] and [row["reason"] for row in found["skipped"]] == ["roundabout_ring_join"]
+    net = tmp_path / "ring.net.xml"
+    net.write_text('<net><junction id="A" type="priority" x="0" y="0"/><roundabout nodes="A B C" edges="e1 e2"/></net>',
+                   encoding="utf-8")
+    assert read_net(net).roundabouts == [frozenset({"A", "B", "C"})]
+
+
+def test_pocket_nodes_find_a_turn_around_node_only_the_joined_junction_reaches() -> None:
+    from astra_sumo.core.split_junctions import pocket_nodes
+
+    def build(edges: dict[str, tuple[str, str, float]]) -> NetView:
+        view = NetView(edges={key: (start, end, [length], True, True) for key, (start, end, length) in edges.items()})
+        for key, (start, end, _) in edges.items():
+            view.outgoing.setdefault(start, []).append(key)
+            view.incoming.setdefault(end, []).append(key)
+        return view
+
+    joined = {"jp": ("J", "P", 0.2), "pj": ("P", "J", 0.2), "jx": ("J", "X", 30.0), "xj": ("X", "J", 30.0),
+              "xy": ("X", "Y", 30.0)}
+    assert pocket_nodes(build(joined), "J", 1.0) == {"P"}
+    # Long pocket edges store a car; a node with a way on (X) is no pocket.
+    assert pocket_nodes(build({**joined, "jp": ("J", "P", 5.5), "pj": ("P", "J", 5.5)}), "J", 1.0) == set()
+    assert pocket_nodes(build({**joined, "py": ("P", "Y", 30.0)}), "J", 1.0) == set()

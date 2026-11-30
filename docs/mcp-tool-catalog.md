@@ -11,7 +11,7 @@ The server supports three profiles selected with `create_server(profile=...)` or
   `astra.place.resolve`, `astra.intersection.classify`, `astra.signal.classify`,
   `astra.network.audit`, `astra.network.compare`, `astra.network.import_matsim`,
   `astra.demand.audit`, `astra.review.create`.
-- `legacy`: all 73 historical tools listed below. Select this profile explicitly for compatibility.
+- `legacy`: all historical tools listed below. Select this profile explicitly for compatibility.
 - `netedit`: the four-tool observation loop:
   `astra.netedit.open`, `astra.netedit.observe`, `astra.netedit.act`,
   `astra.netedit.close`.
@@ -26,6 +26,29 @@ Run routeability through the CLI:
 
 ```powershell
 astra network routeability <network.net.xml> <output-dir> --json
+```
+
+Draw the motion of one or two finished runs from their FCD output through the CLI
+(see [motion review](motion-review.md)):
+
+```powershell
+astra review motion <request.json> <new-dir> --json
+```
+
+Classify every passenger entry and exit (cut, dead end, interior gap), count the
+reachable entry-exit pairs and load every boundary endpoint in SUMO, which
+passes only when every vehicle arrives (`--static-only` skips SUMO):
+
+```powershell
+astra network boundary-completeness <network.net.xml> <output-dir> --bbox W,S,E,N --json
+```
+
+Replay one frozen trip file on several networks with the same seed and compare
+arrivals, collisions and standing vehicles (see [load replay](load-replay.md)):
+
+```powershell
+astra network load-replay <trips.xml> <new-dir> --net plain=<a.net.xml> --net astra=<b.net.xml> --json
+astra review replay-motion <new-dir>/load-replay.json <another-new-dir> --bbox W,S,E,N --begin 1800 --end 1860 --json
 ```
 
 Run an allowlisted long, batch, Hamburg-specific, or candidate-generation
@@ -59,9 +82,8 @@ selection contains `user_request`, `scenario_id`, `reason`, and `arguments`.
 The command without `--execute` checks readiness only. It does not read the
 drawing's meaning, verify nested source evidence, or complete a workflow.
 
-The catalog distinguishes `workflow`, `check`, `stage`, and `guidance`. As
-checked on 2026-09-09, its 25 entries include 19 callable entries and six guides,
-not 25 complete workflows. The executable mapping and live signatures belong
+The catalog distinguishes `workflow`, `check`, `stage`, and `guidance`. Run
+`astra workflows --json` for the current entries; a callable entry is not a complete workflow. The executable mapping and live signatures belong
 to [workflow_catalog.py](../plugins/astra-sumo/src/astra_sumo/core/workflow_catalog.py).
 See [scenario selection](workflow-selection.md) for the four-field example and
 result meanings.
@@ -137,54 +159,26 @@ SHA-256. Abort does not require a screenshot hash and closes without saving.
 - `sumo_network_review_html`
 
 `sumo_osm_cleanup_workflow` is CLI-only and is not registered in an MCP
-profile. Resolve a place to a bbox before the call. Its JSON request has seven
+profile. Resolve a place to a bbox before the call. Its JSON request has nine
 fields: `output_dir`, `bbox`, `profile`, `source_osm_path`, `traffic_layers`,
-`reference_net_file`, and `timeout_seconds`. The `reference_matched` profile is
-audit-only and does not repair the network. `sumo_osm_build_network` remains a
-low-level importer and is not a complete cleanup workflow.
-
-## MATSim Network Import
-
-- `astra.network.import_matsim` (default profile)
-
-The same import runs from the CLI:
-
-```powershell
-astra network import-matsim <network.xml[.gz]> <new-output-dir> --name <stem> [--boundary <area.geojson>] [--rule touch|inside] [--exclude-modes pt] --json
-```
-
-The tool reads one MATSim `network_v2` file and never writes over it. All
-outputs go to a new or empty directory: an optional region extract under
-`source/`, SUMO plain XML, `<stem>.net.xml.gz` and the `<stem>.matsim-meta.json`
-sidecar under `sumo/`, the rebuilt MATSim file under `roundtrip/`, and
-`<stem>.import-report.json`.
-
-- The extract copies the selected `<node>` and `<link>` blocks verbatim.
-  `touch` keeps a link when a node is inside the boundary or its straight
-  segment crosses it. `inside` keeps a link only when both nodes are inside.
-  `exclude_modes` drops a link only when every one of its modes is listed;
-  mixed links are kept whole. Node selection uses the remaining links.
-- Every MATSim value is stored verbatim as a `matsim:*` param. Network-level
-  values, attribute classes, and isolated nodes go in the sidecar. Keep the
-  sidecar with the net.
-- A self-loop link becomes an edge to a `<id>__loop` node plus a 0.1 m
-  `<id>__loop_return` edge. Each MATSim transition whose links share a mode
-  becomes one SUMO connection. A link without `modes` uses the DTD default
-  `car`. The mode-to-vClass map can be overridden with a JSON file.
-- netconvert runs with `--no-internal-links` (unless `internal_links`), kept
-  coordinates (`--offset.disable-normalization`), and
-  `--ramps.guess-acceleration-lanes false`.
-
-Status is `measured` when the MATSim file rebuilt from the SUMO net and sidecar
-equals the source value by value and the SUMO connections equal the MATSim
-transitions; byte identity is reported separately. `no_effect` means the extract
-kept no link. `blocked` names a reason: a tab or line break in a value,
-`disallowedNextLinks`, `z` on only some nodes, unmapped modes, invalid SUMO
-ids, a failed netconvert run, or a roundtrip difference. Signal timing, road
-priorities, lane-level connections, and junction shapes come from netconvert,
-not MATSim, and SUMO does not use MATSim capacity or flow values. A changed
-junction type (for example `dead_end`) is reported as a finding; the MATSim
-value stays in its param.
+`network_layers`, `reference_net_file`, `timeout_seconds`, and `traffic_side`
+(`auto` by default: the country at the bbox centre, from its OSM boundary, gives
+left- or right-hand traffic; `right` or `left` sets it; a failed lookup builds
+right-hand and opens the `traffic_side` review gate). The
+`reference_matched` profile is audit-only and does not repair the network. With
+`bicycle` or `pedestrian` in `traffic_layers`, the `standard` profile builds one
+`multimodal` master and, when a vehicle mode is requested too, cuts the
+`vehicle` layer from it by removing edges only; `network_layers` (`vehicle`,
+`multimodal`, not allowed for `reference_matched`) narrows the layers written.
+The result adds `master_net_file`, `network_layers` (per layer: `net_file`,
+`sha256`, `derived_from_sha256`, `modes`, `edge_count`, `removed_edge_count`,
+`identity`, `gate`), `passenger_gate_net_file`, `master_tls_cycles`,
+`routeability_long_signal_cycles`, `gate_status.network_layers`,
+`gate_status.master_tls_cycles` and `review_required_gates` (each open gate with
+its `reason`). `sumo_osm_build_network` remains a low-level importer and is not
+a complete cleanup workflow. New product imports
+use construction precision 6 and record the effective setting. Precision affects
+native geometry computation as well as coordinate output.
 
 ## Structural, Reference, and Regression Audits
 
@@ -255,6 +249,16 @@ This read-only specialist hashes and parses one frozen OCIT-C supply snapshot, t
 
 These tools construct and assess detector-constrained demand. Their output is a plausible count-matched route set, not a uniquely identified true OD matrix.
 
+`sumo_detector_count_constraints` keeps each source time bin and writes routeSampler edgeData with the `count` attribute, which `sumo_detector_route_sampler_calibrate` accepts directly. It reports `route_sampler_interval`, or `null` when the bins do not cover the window at one width without gaps.
+
+`sumo_detector_route_support` accepts `boundary_zones_file` from road-scope selection.
+Declared entries and exits remain available when retained roads also meet their boundary junction.
+The CLI road-selection option `--entry-min-lane-length` can retain upstream source context for traffic injection.
+The report lists missing or changed boundary references and roads excluded from the passenger model.
+Without this file, the tool uses terminal roads available to passenger vehicles.
+Loaded SUMO turns use endpoint and internal lane permissions. Connection import directives do not replace loaded access.
+Route incidence here measures road traversal. It cannot distinguish separate detector lanes on the same road or establish actual E1 contributions.
+
 ## Hamburg Corridor Digital Twin
 
 Road construction and traffic-count calibration have separate entry points.
@@ -297,6 +301,12 @@ and `road_names`. Each intersection supplies official MAP XML, matching KML,
 an aerial image, its `bbox_epsg25832`, and `aerial_year`. Source files require
 SHA-256 hashes. Paths may be relative to the request file. An arbitrary
 screenshot without known geographic bounds is not a georeferenced input.
+
+Set `osm_build.output_precision` explicitly in new requests. The current example
+uses 6. The source import of a v1 request without this field retains precision 2.
+The workflow records the resolved setting, whether it was declared, and the
+source network hash. It records the native edit default separately. These
+settings do not pin the software version or every downstream construction step.
 
 An intersection may also supply `road_reference.topology` and
 `road_reference.cross_sections` as hash-bound Hamburg GeoJSON files. The
@@ -437,7 +447,7 @@ These commands are not stages of `build-network`. Bind all later evidence to
 the exact checked network hash and matching `candidate/manifest.json`.
 They retain their existing request formats and do not accept the handoff file
 directly. A road change requires new road checks and new affected bindings. See the
-[count-calibration reference](../plugins/astra-sumo/skills/simulation-helper-skill-for-eclipse-sumo/references/hamburg-count-calibration-workflow.md).
+[count-calibration reference](../plugins/astra-sumo/skills/astra-calibrate/references/hamburg-count-calibration-workflow.md).
 
 The signal-binding command accepts only exact physical movement identities
 and reports frozen MAP/TLD version mismatches. It does not infer timing. The
@@ -454,6 +464,9 @@ requires a separate SUMO completion, teleport, collision, and backlog audit.
 
 - `sumo_hamburg_sandtorkai_digital_twin`
 - `sumo_hamburg_named_count_scope`
+- `sumo_hamburg_count_station_inventory` (freezes and audits the official
+  count-station compositions of declared count nodes; its manifest is the
+  `count_station_inventory_manifest` of `astra hamburg bind-aerial-counts`)
 - `sumo_hamburg_sandtorkai_signal_observations`
 - `sumo_hamburg_sandtorkai_named_replay`
 - `sumo_hamburg_sandtorkai_execution_plan` (keeps network-independent W3a
@@ -504,14 +517,3 @@ official v1.0 primary observation service for an explicit UTC window, writes
 time-zero and in-window TLS link events, and blocks on partial/empty streams or
 missing required nodes. The v1.1 endpoint may still be used for metadata
 discovery, but is not silently substituted for v1.0 historical primary states.
-
-## Maintenance Contract
-
-The legacy catalog is checked against `plugins/astra-sumo/src/astra_sumo/legacy_tools.py`.
-The default and NetEdit profiles are checked through `create_server` contract tests. When registering or removing a tool:
-
-1. place reusable logic below the MCP adapter boundary;
-2. update the appropriate group above;
-3. update skill routing if the capability is user-visible;
-4. add a contract or regression test;
-5. state the tool's claim boundary in its description and output.

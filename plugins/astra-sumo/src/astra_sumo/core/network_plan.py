@@ -39,6 +39,10 @@ REFERENCE_MATCHED_VALIDATION_GATES = (
 
 _BICYCLE_HIGHWAYS = {"cycleway", "path"}
 _PEDESTRIAN_HIGHWAYS = {"footway", "pedestrian", "path", "steps"}
+_BICYCLE_LAYER_TOKENS = {"bicycle", "bike", "bikeway", "cycleway"}
+_PEDESTRIAN_LAYER_TOKENS = {"pedestrian", "walk", "footway"}
+_VEHICLE_LAYER_TOKENS = {"passenger", "vehicle", "car", "bus", "service", "access", "passenger_plus_service"}
+NETWORK_LAYER_OPTIONS = ("multimodal", "vehicle")
 
 
 def _as_tokens(value: str | Iterable[str] | None) -> set[str]:
@@ -103,11 +107,48 @@ def _highways_for_layers(layers: set[str]) -> set[str]:
         highways |= set(DRIVE_HIGHWAYS) | {"unclassified", "service"}
     if layers & {"service", "access", "passenger_plus_service"}:
         highways |= set(DRIVE_HIGHWAYS) | {"unclassified", "service"}
-    if layers & {"bicycle", "bike", "bikeway", "cycleway"}:
+    if layers & _BICYCLE_LAYER_TOKENS:
         highways |= _BICYCLE_HIGHWAYS
-    if layers & {"pedestrian", "walk", "footway"}:
+    if layers & _PEDESTRIAN_LAYER_TOKENS:
         highways |= _PEDESTRIAN_HIGHWAYS
     return highways
+
+
+def _standard_network_layers(layers: set[str]) -> dict[str, Any]:
+    # Bicycle or pedestrian layers build one multimodal master. A vehicle layer is cut from it only when a vehicle
+    # mode is requested too, and is then the primary layer. Without bicycle or pedestrian the master is the vehicle
+    # layer.
+    modes = [mode for mode, tokens in (("bicycle", _BICYCLE_LAYER_TOKENS), ("pedestrian", _PEDESTRIAN_LAYER_TOKENS))
+             if layers & tokens]
+    vehicle = bool(layers & _VEHICLE_LAYER_TOKENS) or not modes
+    return {
+        "netconvert_profile": "multimodal" if modes else "vehicle_core",
+        "multimodal_modes": modes,
+        "primary_network_layer": "vehicle" if vehicle else "multimodal",
+        "network_layers": ["multimodal"] * bool(modes) + ["vehicle"] * vehicle,
+    }
+
+
+def resolve_network_layers(network_layers: str | Iterable[str] | None, traffic_layers: str | Iterable[str] | None) -> list[str]:
+    """Layers a standard cleanup writes; None or an empty list takes the planned layers.
+
+    A requested layer needs its modes in ``traffic_layers``: ``vehicle`` a vehicle layer such as passenger or bus,
+    ``multimodal`` bicycle or pedestrian. The planned vehicle layer is left out when no vehicle mode is requested.
+    """
+    traffic = _as_tokens(traffic_layers)
+    has_modes = {"vehicle": bool(traffic & _VEHICLE_LAYER_TOKENS),
+                 "multimodal": bool(traffic & (_BICYCLE_LAYER_TOKENS | _PEDESTRIAN_LAYER_TOKENS))}
+    requested = _as_tokens(network_layers)
+    if not requested:
+        planned = _standard_network_layers(traffic)["network_layers"]
+        return [layer for layer in planned if has_modes[layer] or len(planned) == 1]
+    unknown = sorted(requested - set(NETWORK_LAYER_OPTIONS))
+    if unknown:
+        raise ValueError(f"network_layers accepts {', '.join(NETWORK_LAYER_OPTIONS)}; unknown: {', '.join(unknown)}")
+    missing = sorted(layer for layer in requested if not has_modes[layer])
+    if missing:
+        raise ValueError(f"network_layers {', '.join(missing)} needs its modes in traffic_layers")
+    return sorted(requested)
 
 
 def _blocked_plan() -> dict[str, Any]:
@@ -281,6 +322,7 @@ def derive_network_plan(
             "network_detail_target": "custom_road_scope",
             "movement_layers": sorted(requested_layers or {"passenger"}),
             "highway_classes": sorted(selected_highways),
+            **_standard_network_layers(requested_layers),
             "service_passenger_policy": service_passenger_policy or "sumo_default",
             "cleanup_policy": ["use user-selected road classes"],
             "validation_gates": [
@@ -302,6 +344,7 @@ def derive_network_plan(
             "network_detail_target": "traffic_layer_selection",
             "movement_layers": sorted(requested_layers),
             "highway_classes": sorted(inferred_highways),
+            **_standard_network_layers(requested_layers),
             "service_passenger_policy": service_passenger_policy
             or ("allow_vehicle_service" if requested_layers & {"service", "access", "passenger_plus_service"} else "sumo_default"),
             "cleanup_policy": ["derive OSM highway classes from requested traffic layers"],

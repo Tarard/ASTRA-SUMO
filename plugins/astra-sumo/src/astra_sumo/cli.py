@@ -8,8 +8,11 @@ not spawn this CLI.
 from __future__ import annotations
 
 import argparse
+import codecs
 import json
+import shutil
 import sys
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -98,6 +101,7 @@ _WORKFLOW_TOOL_NAMES = (
     "sumo_detector_route_sampler_calibrate",
     "sumo_hamburg_sandtorkai_digital_twin",
     "sumo_hamburg_named_count_scope",
+    "sumo_hamburg_count_station_inventory",
     "sumo_hamburg_named_detector_bindings",
     "sumo_hamburg_sandtorkai_signal_observations",
     "sumo_hamburg_sandtorkai_named_replay",
@@ -133,12 +137,38 @@ def _exit_code(result: AstraToolResult | dict[str, Any]) -> int:
     return 1
 
 
+_JSON_CHUNK_SIZE = 1 << 20
+
+
+def _print_json(result: dict[str, Any]) -> None:
+    """Print ``json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True)`` without building the string.
+
+    A city workflow result is about a gigabyte of JSON. It is encoded into a temporary file and copied to stdout,
+    so a result that cannot be serialized still prints nothing. Before the copy every character is encoded as
+    stdout encodes it, so a result stdout cannot encode also prints nothing, as ``print`` of the whole string.
+    """
+    with tempfile.TemporaryFile("w+", encoding="utf-8", errors="surrogatepass", newline="") as spool:
+        json.dump(result, spool, ensure_ascii=False, indent=2, sort_keys=True)
+        if sys.stdout is None:  # print writes nothing without a stdout
+            return
+        encoding = getattr(sys.stdout, "encoding", None)
+        if encoding:
+            encoder = codecs.getincrementalencoder(encoding)(getattr(sys.stdout, "errors", None) or "strict")
+            spool.seek(0)
+            while chunk := spool.read(_JSON_CHUNK_SIZE):
+                encoder.encode(chunk)
+            encoder.encode("", final=True)
+        spool.seek(0)
+        shutil.copyfileobj(spool, sys.stdout)
+    print()
+
+
 def _emit(result: AstraToolResult | dict[str, Any], *, json_output: bool) -> int:
     if json_output:
         if isinstance(result, AstraToolResult):
             print(result.model_dump_json(indent=2))
         else:
-            print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+            _print_json(result)
     else:
         if isinstance(result, AstraToolResult):
             print(f"{result.status}: {result.summary}")
@@ -227,6 +257,55 @@ def _build_parser() -> argparse.ArgumentParser:
     network_compare.add_argument("output_dir")
     network_compare.add_argument("--prefix", default="network_compare")
     _add_output_argument(network_compare)
+    road_selection = network_sub.add_parser("select-roads", help="Select main roads with necessary approaches and traffic boundaries.")
+    road_selection.add_argument("net_file")
+    road_selection.add_argument("output_dir")
+    road_selection.add_argument("--keep-tier", choices=("major", "collector", "local"), default="major")
+    road_selection.add_argument("--protect-edge-id", action="append", default=[])
+    road_selection.add_argument("--protect-way-id", action="append", default=[])
+    road_selection.add_argument("--vehicle-class", default="passenger")
+    road_selection.add_argument("--entry-min-lane-length", type=float, default=None)
+    road_selection.add_argument("--netconvert-binary", default="netconvert")
+    road_selection.add_argument("--sumo-binary", default="sumo")
+    _add_output_argument(road_selection)
+    calibration = network_sub.add_parser("calibrate", help="Measure a network against dated road facts.")
+    calibration.add_argument("net_file")
+    calibration.add_argument("facts_file")
+    calibration.add_argument("output_file")
+    calibration.add_argument("--parent-net-file")
+    calibration.add_argument("--mode", choices=("explore", "release"), default="explore")
+    _add_output_argument(calibration)
+    effect_review = network_sub.add_parser("review-effects", help="Order traffic findings by model effect and evidence.")
+    effect_review.add_argument("net_file")
+    effect_review.add_argument("output_dir")
+    effect_review.add_argument("--parent-net-file")
+    effect_review.add_argument("--vehicle-class", default="passenger")
+    _add_output_argument(effect_review)
+    verify_edit = network_sub.add_parser("verify-edit", help="Build and check one typed road edit in explore or release mode.")
+    verify_edit.add_argument("ledger_file")
+    verify_edit.add_argument("output_dir")
+    verify_edit.add_argument("--netconvert-binary", default="netconvert")
+    verify_edit.add_argument("--mode", choices=("explore", "release"), default="explore")
+    verify_edit.add_argument("--facts-file", help="Measure the source and candidate against the same road facts.")
+    _add_output_argument(verify_edit)
+    references = network_sub.add_parser("reference-corpus", help="Prepare public network targets for daily development.")
+    references.add_argument("catalog_file")
+    references.add_argument("cache_dir")
+    references.add_argument("output_dir")
+    references.add_argument("--netconvert-binary", default="netconvert")
+    _add_output_argument(references)
+    reference_check = network_sub.add_parser("reference-check", help="Compare node grouping with a published model.")
+    reference_check.add_argument("dataset_file")
+    reference_check.add_argument("request_file")
+    reference_check.add_argument("output_file")
+    _add_output_argument(reference_check)
+    parking = network_sub.add_parser("parking-facilities", help="Recognize parking buildings and preserve their detailed roads.")
+    parking.add_argument("net_file")
+    parking.add_argument("osm_file")
+    parking.add_argument("output_dir")
+    parking.add_argument("--expected-net-sha256", required=True)
+    parking.add_argument("--expected-osm-sha256", required=True)
+    _add_output_argument(parking)
     routeability = network_sub.add_parser(
         "routeability",
         help="Run the long completion-aware SUMO routeability audit outside MCP.",
@@ -259,6 +338,33 @@ def _build_parser() -> argparse.ArgumentParser:
     import_matsim.add_argument("--internal-links", action="store_true", help="Build junction-internal lanes.")
     import_matsim.add_argument("--roundabouts-guess", action="store_true", help="Let netconvert guess roundabouts.")
     _add_output_argument(import_matsim)
+    boundary = network_sub.add_parser(
+        "boundary-completeness",
+        help="Classify every passenger entry and exit, count reachable pairs and load every boundary endpoint in SUMO.",
+    )
+    boundary.add_argument("net_file")
+    boundary.add_argument("output_dir")
+    boundary.add_argument("--bbox", help="W,S,E,N WGS84 cut of the network; without it the network extent is the cut.")
+    boundary.add_argument("--prefix", default="boundary_completeness")
+    boundary.add_argument("--margin-m", type=float, default=50.0)
+    boundary.add_argument("--vehicles-per-entry", type=int, default=4)
+    boundary.add_argument("--min-vehicles-per-exit", type=int, default=2)
+    boundary.add_argument("--demand-seconds", type=int, default=1800)
+    boundary.add_argument("--seed", type=int, default=42)
+    boundary.add_argument("--static-only", action="store_true", help="Classify and count reachable pairs without SUMO.")
+    boundary.add_argument("--timeout-seconds", type=float, default=900.0)
+    _add_output_argument(boundary)
+    replay = network_sub.add_parser(
+        "load-replay", help="Replay one frozen trip file on several networks and compare what the same demand did.")
+    replay.add_argument("trip_file")
+    replay.add_argument("output_dir")
+    replay.add_argument("--net", action="append", required=True, metavar="NAME=NET_FILE",
+                        help="A network to replay on; repeat it. The first one is the reference of the comparison.")
+    replay.add_argument("--seed", type=int, default=42)
+    replay.add_argument("--initial-end", type=int, default=2700)
+    replay.add_argument("--max-end", type=int, default=3600)
+    replay.add_argument("--timeout-seconds", type=float, default=2400.0)
+    _add_output_argument(replay)
     movements = network_sub.add_parser("movement-probes", help="Test every declared official movement through its full internal lane chain.")
     movements.add_argument("candidate_manifest")
     movements.add_argument("output_dir")
@@ -279,6 +385,28 @@ def _build_parser() -> argparse.ArgumentParser:
 
     review = subparsers.add_parser("review", help="Create review artifacts.")
     review_sub = review.add_subparsers(dest="review_command", required=True)
+    render = review_sub.add_parser("render", help="Draw fixed Before/After views over bounded imagery or a registered screenshot.")
+    render.add_argument("request_file")
+    render.add_argument("output_dir")
+    _add_output_argument(render)
+    motion = review_sub.add_parser("motion", help="Draw one or two SUMO runs side by side from their FCD output as a GIF.")
+    motion.add_argument("request_file")
+    motion.add_argument("output_dir")
+    _add_output_argument(motion)
+    replay_motion = review_sub.add_parser(
+        "replay-motion", help="Record a window of one or two networks of a load replay and draw them side by side.")
+    replay_motion.add_argument("replay_report", help="load-replay.json of astra network load-replay")
+    replay_motion.add_argument("output_dir")
+    replay_motion.add_argument("--bbox", required=True, help="W,S,E,N WGS84 window to draw.")
+    replay_motion.add_argument("--begin", type=int, required=True, help="First simulated second to draw.")
+    replay_motion.add_argument("--end", type=int, required=True, help="Last simulated second to draw.")
+    replay_motion.add_argument("--network", action="append", metavar="NAME",
+                               help="A network of the report; repeat for a second panel. Default: the first two.")
+    replay_motion.add_argument("--buildings", help="SUMO polygon file drawn under the lanes.")
+    replay_motion.add_argument("--pixels-per-metre", type=float, default=1.5)
+    replay_motion.add_argument("--no-signals", action="store_true", help="Record and draw no signal states.")
+    replay_motion.add_argument("--timeout-seconds", type=float, default=1800.0)
+    _add_output_argument(replay_motion)
     create = review_sub.add_parser("create", help="Create a network review HTML page.")
     create.add_argument("output_dir")
     create.add_argument("--net-file")
@@ -498,6 +626,48 @@ def _dispatch(args: argparse.Namespace) -> int:
             ),
             json_output=json_output,
         )
+    if args.command == "network" and args.network_command == "reference-corpus":
+        from .core.public_reference_corpus import build_public_reference_corpus
+
+        return _emit(build_public_reference_corpus(catalog_file=args.catalog_file, cache_dir=args.cache_dir,
+            output_dir=args.output_dir, netconvert_binary=args.netconvert_binary), json_output=json_output)
+    if args.command == "network" and args.network_command == "reference-check":
+        from .core.public_reference_corpus import compare_public_reference
+
+        return _emit(compare_public_reference(dataset_file=args.dataset_file, request_file=args.request_file,
+            output_file=args.output_file), json_output=json_output)
+    if args.command == "network" and args.network_command == "parking-facilities":
+        from .core.parking_facilities import build_parking_facility_model
+
+        return _emit(build_parking_facility_model(net_file=args.net_file, osm_file=args.osm_file,
+            output_dir=args.output_dir, expected_net_sha256=args.expected_net_sha256,
+            expected_osm_sha256=args.expected_osm_sha256), json_output=json_output)
+    if args.command == "network" and args.network_command == "verify-edit":
+        from .core.network_edit_applicability import verify_network_edit
+
+        return _emit(verify_network_edit(ledger_file=args.ledger_file, output_dir=args.output_dir,
+            netconvert_binary=args.netconvert_binary, mode=args.mode, facts_file=args.facts_file), json_output=json_output)
+    if args.command == "network" and args.network_command == "select-roads":
+        from .core.road_hierarchy import build_road_hierarchy_variant
+
+        return _emit(build_road_hierarchy_variant(net_file=args.net_file, output_dir=args.output_dir,
+            keep_tier=args.keep_tier, protected_edge_ids=args.protect_edge_id, protected_way_ids=args.protect_way_id,
+            vehicle_class=args.vehicle_class, netconvert_binary=args.netconvert_binary, sumo_binary=args.sumo_binary,
+            entry_min_lane_length_m=args.entry_min_lane_length),
+            json_output=json_output)
+    if args.command == "network" and args.network_command == "review-effects":
+        from .core.traffic_effect_review import build_network_traffic_effect_review
+
+        return _emit(build_network_traffic_effect_review(net_file=args.net_file, output_dir=args.output_dir,
+            parent_net_file=args.parent_net_file, vehicle_class=args.vehicle_class), json_output=json_output)
+    if args.command == "network" and args.network_command == "calibrate":
+        from .core.network_calibration import evaluate_network_calibration
+
+        return _emit(
+            evaluate_network_calibration(net_file=args.net_file, facts_file=args.facts_file,
+                                         output_file=args.output_file, parent_net_file=args.parent_net_file, mode=args.mode),
+            json_output=json_output,
+        )
     if args.command == "network" and args.network_command == "movement-probes":
         return _emit(
             run_candidate_movement_probes(candidate_manifest=args.candidate_manifest, output_dir=args.output_dir,
@@ -518,6 +688,21 @@ def _dispatch(args: argparse.Namespace) -> int:
             ),
             json_output=json_output,
         )
+    if args.command == "network" and args.network_command == "boundary-completeness":
+        from .core.boundary_completeness import run_boundary_completeness_audit
+
+        return _emit(run_boundary_completeness_audit(net_file=Path(args.net_file), output_dir=Path(args.output_dir),
+            prefix=args.prefix, boundary=args.bbox, margin_m=args.margin_m, vehicles_per_entry=args.vehicles_per_entry,
+            min_vehicles_per_exit=args.min_vehicles_per_exit, demand_seconds=args.demand_seconds, seed=args.seed,
+            run_simulation=not args.static_only, timeout_seconds=args.timeout_seconds), json_output=json_output)
+    if args.command == "network" and args.network_command == "load-replay":
+        from .core.load_replay import run_load_replay
+
+        if any("=" not in item for item in args.net):
+            raise ValueError("Give every network as NAME=NET_FILE.")
+        return _emit(run_load_replay(trip_file=args.trip_file, networks=dict(item.split("=", 1) for item in args.net),
+                                     output_dir=args.output_dir, seed=args.seed, initial_end=args.initial_end,
+                                     max_end=args.max_end, timeout_seconds=args.timeout_seconds), json_output=json_output)
     if args.command == "demand" and args.demand_command == "audit":
         return _emit(
             astra_demand_audit(
@@ -528,6 +713,23 @@ def _dispatch(args: argparse.Namespace) -> int:
             ),
             json_output=json_output,
         )
+    if args.command == "review" and args.review_command == "render":
+        from .core.network_aerial_review import render_network_aerial_review
+
+        return _emit(render_network_aerial_review(request_file=args.request_file, output_dir=args.output_dir),
+                     json_output=json_output)
+    if args.command == "review" and args.review_command == "replay-motion":
+        from .core.replay_motion import record_replay_motion
+
+        return _emit(record_replay_motion(
+            replay_report=args.replay_report, output_dir=args.output_dir, bbox=args.bbox, begin_s=args.begin,
+            end_s=args.end, networks=args.network, buildings=args.buildings, pixels_per_metre=args.pixels_per_metre,
+            signals=not args.no_signals, timeout_seconds=args.timeout_seconds), json_output=json_output)
+    if args.command == "review" and args.review_command == "motion":
+        from .core.motion_review import render_motion_review
+
+        return _emit(render_motion_review(request_file=args.request_file, output_dir=args.output_dir),
+                     json_output=json_output)
     if args.command == "review" and args.review_command == "create":
         return _emit(
             astra_review_create(

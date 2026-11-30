@@ -57,7 +57,30 @@ def test_default_service_policy_does_not_create_or_modify_a_candidate(tmp_path):
     assert not (tmp_path/'unused').exists()
 
 
-@pytest.mark.parametrize('attributes', [{'allow':'all'}, {'disallow':'all'}, {'allow':'bus bicycle'}, {'disallow':'passenger'}])
+@pytest.mark.skipif(not shutil.which('sumo') or not shutil.which('netconvert'), reason='Native SUMO is required.')
+@pytest.mark.parametrize('version,denied', [('1.3', 'rail_urban'), ('1.2', 'coach')])
+def test_service_candidate_preserves_legacy_connection_permissions(tmp_path, version, denied):
+    nodes, edges, connections, source = (tmp_path / name for name in ('nodes.xml', 'edges.xml', 'connections.xml', 'source.net.xml'))
+    nodes.write_text('<nodes><node id="a" x="0" y="0"/><node id="b" x="100" y="0"/>'
+                     '<node id="c" x="200" y="0"/></nodes>', encoding='utf-8')
+    edges.write_text('<edges><edge id="a" from="a" to="b" type="highway.service" disallow="passenger"/>'
+                     '<edge id="b" from="b" to="c" type="highway.service" disallow="passenger"/></edges>', encoding='utf-8')
+    connections.write_text(f'<connections><connection from="a" to="b" fromLane="0" toLane="0" disallow="{denied}"/></connections>', encoding='utf-8')
+    built = subprocess.run(['netconvert', '-n', str(nodes), '-e', str(edges), '-x', str(connections), '-o', str(source)], capture_output=True, text=True)
+    assert built.returncode == 0, built.stderr
+    tree = ET.parse(source)
+    tree.getroot().set('version', version)
+    tree.write(source, encoding='utf-8', xml_declaration=True)
+    original = source.read_bytes()
+    result = apply_service_passenger_permissions(source, policy='allow_vehicle_service', output_dir=tmp_path / 'permissions')
+    assert result['status'] == 'pass', result
+    assert result['checks']['internal_permissions']
+    assert result['checks']['connection_permissions_preserved']
+    assert source.read_bytes() == original
+
+
+@pytest.mark.parametrize('attributes', [{'allow':'all'}, {'allow':'bus bicycle'}, {'disallow':'passenger'},
+                                        {'allow':'pedestrian delivery bicycle'}])
 def test_permission_patch_adds_only_passenger(attributes):
     from astra_sumo.core.network_permissions import _add_passenger_to_lane
     lane=ET.Element('lane',attributes)
@@ -65,3 +88,22 @@ def test_permission_patch_adds_only_passenger(attributes):
     changed=_add_passenger_to_lane(lane)
     assert _permission_set(lane.attrib)==before|{'passenger'}
     assert changed==('passenger' not in before)
+
+
+@pytest.mark.parametrize('attributes', [{'allow':'pedestrian'}, {'allow':'bicycle pedestrian'}, {'allow':'bicycle scooter'},
+                                        {'disallow':'all'}])
+def test_passenger_is_not_added_to_lanes_without_a_motorized_class(attributes):
+    from astra_sumo.core.network_permissions import _add_passenger_to_lane
+    lane=ET.Element('lane',attributes)
+    assert not _add_passenger_to_lane(lane)
+    assert lane.attrib==attributes
+
+
+def test_service_policy_leaves_sidewalks_and_narrowed_service_lanes_unchanged(tmp_path):
+    source=tmp_path/'source.net.xml'
+    source.write_text('<net><edge id="s" type="highway.service"><lane id="s_0" index="0" allow="pedestrian"/>'
+                      '<lane id="s_1" index="1" allow="bicycle pedestrian"/></edge></net>',encoding='utf-8')
+    result=apply_service_passenger_permissions(source,policy='allow_vehicle_service',output_dir=tmp_path/'permissions')
+    assert result['service_passenger_permission_status']=='unchanged'
+    assert result['changed_lane_count']==0
+    assert not (tmp_path/'permissions').exists()

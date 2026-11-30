@@ -17,6 +17,12 @@ and keeps promotion blocked until the relevant gates pass.
 
 ## Implemented Corridor Contract
 
+Daily road calibration and typed-edit verification default to `explore` mode.
+They retain measurements, tentative correspondence, confidence, and actual file hashes before release evidence is complete.
+Explore candidates remain separate from their sources and have no promotion authority.
+Final publication or promotion uses `release` mode and the contract below.
+See [road calibration](network-calibration.md) and [typed edits](network-edit-operations.md) for the command boundaries.
+
 The first acceptance boundary is corridor-scale human-modeling work, not a
 city-scale automatic-cleanup claim.  An accepted edit is materialized into a
 new candidate network and may be promoted only through this persisted chain:
@@ -46,7 +52,7 @@ The three decision tiers are explicit:
 2. **Review-required**: review locations are emitted as SUMO
    `additional.xml`; promotion additionally requires an exact, candidate-hash-
    bound decision with structured observed facts, reviewer, timestamp,
-   evidence, rationale, and rollback. Map review is a hard requirement only
+   evidence and rationale. Map review is a hard requirement only
    when the edit explicitly declares it.
 3. **Blocked**: missing/invalid evidence, an unreviewed protected delta, stale
    outputs, source/candidate identity, or a failed runtime gate prevents
@@ -59,6 +65,24 @@ or merged geometry is rendered from the source network, added geometry from
 the candidate. The JSON evidence, decision, HTML rendering, overlay, and
 candidate are bound by SHA-256 in the manifests.
 
+[Network review over aerial imagery](network-aerial-review.md) adds a separate
+CLI path for routine visual review. It draws saved lane and junction geometry
+in fixed aerial coordinates, with input and image hashes. It does not invoke
+NetEdit or netconvert and does not replace map-review decisions or candidate gates.
+
+[Parking facilities](parking-facilities.md) uses OSM building footprints and exact
+road correspondence to preserve parking access as a facility. It adds metadata
+without changing the driving network. Aerial overviews show facility boundaries
+and portals while detail views retain full geometry. Parking operations and
+capacity validation remain separate inputs.
+
+[Local edit applicability](edit-specific-applicability.md) provides technical
+profiles for accepted turnaround removal, contour tightening, and reciprocal
+fragment absorption. These profiles check exact vehicle-class boundary paths
+instead of rejecting the intended decrease in road, node, or connection counts.
+They retain all other candidate gates and required review. They do not change
+the frozen whole-intersection certification envelope or establish field accuracy.
+
 The reproducible four-scenario acceptance runner is
 `plugins/astra-sumo/scripts/run_corridor_contract_regression.py`.  It rebuilds
 its source networks from tracked OSM input, the installed SUMO pedestrian
@@ -66,6 +90,12 @@ tutorial, and a sentence-generated five-way scene; it does not depend on old
 ignored `outputs/` artifacts.
 
 ## Ingolstadt Teacher-Corridor Slice
+
+The [public reference corpus](public-reference-corpus.md) provides a separate
+daily development path. It freezes TUM Ingolstadt, LuST, MoST, and InTAS model
+targets. A traceable InTAS revision pair supplies model-relative connection
+checks. Missing raw OSM and unresolved correspondence stay explicit. This path
+does not change the frozen human study or certify field accuracy.
 
 The first same-bbox human-modeling experiment is intentionally one physical
 intersection rather than the whole city. Its executable chain is:
@@ -139,6 +169,18 @@ they need not have ordinary road `tlLogic` programs. NetEdit is optional for
 flagged visual review and is not part of the automatic proof. Routeability and
 SUMO load remain separate gates because an edge-level route can succeed while
 one lane has no connection or a TLS signal group is bound incorrectly.
+`core/boundary_completeness.py` adds the boundary view that sampled
+routeability lacks: it classifies every passenger entry and exit, counts the
+reachable entry-exit pairs and loads every boundary endpoint through the same
+routeability runner.
+
+In the OSM cleanup workflow the sampled routeability run asks whether the
+network lets every trip through. It keeps junction-collision checking on, and a
+run in which every vehicle completes its approved route and the only events are
+collisions inside junctions is `review_required`, with the junctions and the two
+movements of each collision in the report; unfinished, discarded or otherwise
+teleported vehicles and every other collision still fail. The policy is recorded
+in the report. Every other caller of the runner keeps the strict verdict.
 
 The current Ingolstadt same-bbox run covers 2,274 junctions and 13,169 direct
 movements. All 13,169 internal paths are structurally valid; 2,164 junctions
@@ -232,12 +274,91 @@ Current anchors:
 For reference-matched workflows, the planner must keep `vehicle_core` and
 `reference_visual_detail` separate. Passenger routeability claims belong to
 `vehicle_core`; NetEdit and reference-topology comparisons belong to
-`reference_visual_detail`.
+`reference_visual_detail`. These are two separate builds with different IDs.
+
+For standard workflows with bicycle or pedestrian layers, the planner chooses
+one `multimodal` master build. Every other layer is cut from the access-corrected
+master by removing edges only, so its edge, lane, junction and signal IDs, lane
+permissions, coordinate frame (netOffset and projection) and the signal timeline
+of each retained link match the master. netconvert recomputes junction shapes,
+lane geometry and lengths, junction types and connection right of way around the
+removed edges; the layer measures and reports those changes. Phase indices are
+specific to each layer. netconvert re-plans the program of a controller that
+lost a crossing; a second conversion of the same input loads the master program
+back with `--tllogic-files`, its states cut to the layer's links, and replaces
+the first cut only when nothing else changed. Re-planned crossing timelines the
+restore cannot keep are reported for review.
+Traffic-light checks run once on the master. Passenger checks run on the
+`vehicle` layer, which is cut only when a vehicle mode is requested too;
+otherwise they run on the master. The master does not let netconvert join
+signals across cycleways and paths: it loads the controller groups of a
+vehicle-road build of the same input as a node file, without that build's
+crossing signals. Each crossing signal keeps its own controller, and so does
+the one signal of a group left with no other; every other controller id and
+member matches a vehicle-only build. Where OSM maps the signals at the stop
+lines of a junction whose centre has none, the node file gives the centre one
+controller (`SL_<node>`) and demotes the stop-line signals within 36 m of it.
+A centre whose program is longer than 90 s in a vehicle-only build with the
+node file is split into its nodes or dropped. The master is then streamed: a
+centre above 90 s, or two controllers less than two cars (15 m) apart on a lane that
+are green together for less than half of the shorter green, changes the node
+file. Once no centre is long, the node file also joins split junctions: nodes
+with three or more vehicle-road neighbours linked by a vehicle edge that the
+junction polygons cut to under 1 m, or to under 7.5 m (one car with its gap)
+between two nodes of one controller or between two unsignalised junctions whose
+two median edges can both only be left by giving way, each group taking in the
+rest of any multi-node controller it touches (at most 30 m across). An edge of
+a public or service road cut to under 0.5 m links its two nodes too when each
+has three or more neighbours over every road class, whether or not cars may use
+the edge. The node
+clusters that netconvert's own junction join (`--junctions.join`, 10 m) finds in
+the same input are joined as well: a build that writes plain nodes only names
+them, and they go through the same checks. So does a service-road junction
+that a service road under 10 m links to a junction on a public road (a car park
+entrance split a few metres in), which that join leaves out. Where a join
+only opens a turn that an OSM restriction with its via node in the group
+forbids, the join stays and the turn is taken out when the master is finished
+(below). A join that loses a mandatory turn, gets a program over 90 s,
+makes a junction of more than 256 links (SUMO does not load it) or leaves its
+own controller in a series trap that no demotion resolves is dropped; one more
+round then joins the split junctions among the nodes of the dropped clusters. With the joins settled, every lane open
+to passenger cars that is narrower than 2.5 m (OSM width tags split over two
+directions give 1.2-1.75 m) is widened through an edge file the master loads, so
+that passing cars no longer overlap. In the same round, a passenger lane that
+kept no connection at a junction the node file signalised gets the connections
+of the vehicle-road build back through the connection file; lanes are matched
+by their position among the vehicle lanes, and an edge whose lane count differs
+is reported and left alone. The master is rebuilt at most ten times.
+The build reports the node-file rows that did not take effect, the joins, the
+turns it deleted, the lanes it reconnected and the crossings that lost or
+gained a signal.
+
+The master is finished on netconvert's plain XML. Every import also writes its
+plain files (nodes, edges, connections, signal programs, types). They hold no
+derived data, so an edit there is exactly what the next compile builds; a
+`.net.xml` is compiled output and is not edited. `core/plain_network.py` copies
+the plain connection file without the rows that let passenger cars take the
+forbidden turns and compiles the final master from the plain nodes, edges and
+types and the lane-width edge file; netconvert makes the signal programs for
+the connections that are left. This replaces `<delete>` rows: netconvert drops
+the pending turn deletions of an edge, OSM restrictions included, when a join
+replaces the edge's node. The finished master is checked against the
+restrictions once more, and what it still breaks is reported. A master
+compiled from plain files differs from the import in one more way: netconvert
+makes every crossing at a signalised node prioritized when it loads it, so
+turning vehicles give way to pedestrians there.
 
 ## Layer 3: Executor
 
 The executor runs bounded stages that transform or audit artifacts. Each stage
 should eventually accept a `WorkflowState` and return a `StageResult`.
+
+The OSM cleanup workflow ends by writing a project record next to its outputs:
+`workflow.manifest.json` (inputs with hashes, one row per stage with status,
+reason and artifact hash, `first_incomplete_stage`, `next_action`, counts of
+what the build changed) and `network-handoff.json` (the networks to pass on).
+`core/osm_workflow_record.py` derives both from the gates of the finished run
+and decides nothing.
 
 Current state: `WorkflowState` and most `StageResult` values are reporting
 adapters built after the legacy OSM workflow has run.  They are not yet the
@@ -351,53 +472,16 @@ decision.
 
 ## Benchmark Order
 
-The primary acceptance benchmark is now the corridor contract above.  It must
-remain green while human-style add/delete/merge decisions and review overlays
-are expanded.
-
-The Ingolstadt single-corridor teacher slice above is now the first real
-reference experiment. Full Ingolstadt reference-matched OSM-to-SUMO
-construction remains the subsequent city-scale regression target, not a hard
-gate already satisfied by the corridor result.
-
-Target directory:
-
-```text
-benchmarks/ingolstadt_reference_matched/
-```
-
-Benchmark stages:
-
-```text
-raw netconvert
--> ASTRA scoped build
--> TLS aggregated
--> junction candidate review
--> teacher-guided repair
--> final review HTML
-```
-
-Each stage should report edge count, junction count, TLS count, `tlLogic`
-count, routeability status, teleport count when available, manual review item
-count, and reference delta score.
+`plugins/astra-sumo/scripts/run_corridor_contract_regression.py` is a local acceptance run for changes to
+candidate-gate code. The Ingolstadt single-corridor teacher slice above is the first real reference
+experiment; full Ingolstadt reference-matched OSM-to-SUMO construction is a future city-scale target.
 
 ## Known Architecture Debt
 
-- `run_osm_cleanup_workflow` still owns roughly 90 keyword arguments and most
-  of an approximately 8,900-line module.  Split configuration from injected
-  services first, then extract stage execution behind the unchanged facade.
-- `junction_rebuild_candidate.py` is an approximately 12,800-line subsystem.
-  Separate evidence extraction, replay planning, materialization, promotion,
-  and rendering only after behavior is locked by characterization tests.
-- Atomic artifact writes are enforced for the corridor contract and its
-  routeability/topology evidence, but older report writers remain.  Migrate
-  them incrementally through `core/artifact_io.py`.
-- Quality vectors and promotion traces are partly post-hoc.  They must become
-  executor inputs/outputs before they can be treated as a workflow state
-  machine.
-- Real SUMO regressions are local acceptance tests rather than the default
-  unit-test suite.  CI needs an explicit SUMO job before these gates can be
-  considered continuously enforced upstream.
+- Atomic artifact writes are enforced for the corridor contract and its routeability/topology evidence, but
+  older report writers remain. Migrate them incrementally through `core/artifact_io.py`.
+- Quality vectors and promotion traces are partly post-hoc. They must become executor inputs/outputs before
+  they can be treated as a workflow state machine.
 
 The migration rule is deliberately conservative: preserve the working
 corridor slice, add characterization tests, extract one boundary at a time,
@@ -407,8 +491,8 @@ moved.
 ## Non-Goals
 
 - Do not claim fully automatic perfect network cleanup.
-- Do not add more repair heuristics before benchmark quality deltas can show
-  what they improve.
+- Ship each new repair heuristic with a before/after measurement on at least one
+  fixture or reference case.
 - Do not compare a ASTRA connected-core network against a full-detail manual
   reference as if they were the same scope.
 - Do not use NetEdit screenshots, SUMO load, or routeability alone as proof of

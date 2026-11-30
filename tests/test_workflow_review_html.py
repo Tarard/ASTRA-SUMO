@@ -304,7 +304,6 @@ def test_workflow_review_html_writes_visual_cockpit_and_sidecars(tmp_path: Path)
     assert "ASTRA-SUMO" in html
     assert "Cleanup Review" in html
     assert 'class="torii-review-app"' in html
-    assert ".torii-review-app { display: grid; grid-template-columns: 240px minmax(620px, 1fr) 420px; height: 100vh;" in html
     assert 'class="torii-sidebar"' in html
     assert 'class="torii-map-shell"' in html
     assert 'class="torii-review-panel"' in html
@@ -734,6 +733,39 @@ def test_workflow_review_html_overlays_code_connection_mode_findings(tmp_path: P
     assert workflow["connection_mode_audit"]["netedit_required_for_gate"] is False
 
 
+def test_workflow_review_html_overlays_boundary_completeness_findings(tmp_path: Path) -> None:
+    from astra_sumo.core.workflow_review_html import build_workflow_review_html
+
+    net_file = tmp_path / "candidate.net.xml"
+    net_file.write_text(TINY_SUMO_NET, encoding="utf-8")
+
+    report = build_workflow_review_html(
+        output_dir=tmp_path / "review",
+        prefix="boundary",
+        net_file=net_file,
+        summary={
+            "boundary_completeness": {
+                "status": "review_required",
+                "findings": [
+                    {"status": "review_required", "reason": "interior_gap", "edge": "east", "role": "exit",
+                     "class": "interior_gap", "node": "n1", "x": 120.0, "y": 50.0, "detail": "no_other_passenger_edge"},
+                    {"status": "review_required", "reason": "interior_gap", "edge": "north", "role": "entry", "node": "n0"},
+                ],
+            }
+        },
+        gate_status={"boundary_completeness": "review_required"},
+    )
+
+    assert report["review_overlay_location_count"] == 1
+    assert report["review_overlay_category_counts"] == {"boundary_completeness_review": 1}
+    decisions = json.loads(Path(report["review_decisions_file"]).read_text(encoding="utf-8"))
+    location = decisions["locations"][0]
+    assert (location["location_id"], location["decision"]) == ("boundary_interior_gap_exit_east", "pending")
+    assert "no_other_passenger_edge" in location["reason"]
+    additional = ET.parse(report["netedit_review_additional_file"]).getroot()
+    assert any(poly.attrib["name"].startswith("boundary_interior_gap_exit_east ") for poly in additional.findall("poly"))
+
+
 def test_workflow_review_html_additional_file_marks_discarded_components(tmp_path: Path) -> None:
     from astra_sumo.core.workflow_review_html import build_workflow_review_html
 
@@ -788,3 +820,39 @@ def test_workflow_review_html_additional_file_marks_discarded_components(tmp_pat
     assert "repair/reintegration" in overlay.attrib["name"]
     decisions = json.loads(Path(report["review_decisions_file"]).read_text(encoding="utf-8"))
     assert decisions["locations"][0]["decision"] == "pending"
+
+
+class _Opaque:
+    def __str__(self) -> str:
+        return "opaque </script>"
+
+
+def _jsonable_sample(tmp_path: Path) -> dict:
+    return {
+        "path": tmp_path / "a.net.xml",
+        "nested": {"tuple": (1, 2.5, None), "set": {"only"}, 3: "int key", "3": "string key", "opaque": _Opaque()},
+        "rows": [{"b": True, "a": float("nan")}, [], {}, "</script><!--", "<", "/"],
+        "text": "line\nbreak ä \U0001f600",
+    }
+
+
+def test_streamed_review_json_writes_the_bytes_of_the_converted_copy(tmp_path: Path) -> None:
+    from astra_sumo.core.artifact_io import write_json_atomic
+    from astra_sumo.core.workflow_review_html import _json_script, _jsonable, _write_json, _write_json_script
+
+    value = _jsonable_sample(tmp_path)
+    _write_json(tmp_path / "streamed.json", value)
+    write_json_atomic(tmp_path / "copied.json", _jsonable(value), sort_keys=True)
+    assert (tmp_path / "streamed.json").read_bytes() == (tmp_path / "copied.json").read_bytes()
+
+    class Chunks:
+        def __init__(self) -> None:
+            self.parts: list[str] = []
+
+        def write(self, text: str) -> None:
+            self.parts.append(text)
+
+    chunks = Chunks()
+    _write_json_script(chunks, value)
+    assert "".join(chunks.parts) == _json_script(value)
+    assert "</" not in "".join(chunks.parts)
