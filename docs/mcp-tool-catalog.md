@@ -28,6 +28,29 @@ Run routeability through the CLI:
 astra network routeability <network.net.xml> <output-dir> --json
 ```
 
+Draw the motion of one or two finished runs from their FCD output through the CLI
+(see [motion review](motion-review.md)):
+
+```powershell
+astra review motion <request.json> <new-dir> --json
+```
+
+Classify every passenger entry and exit (cut, dead end, interior gap), count the
+reachable entry-exit pairs and load every boundary endpoint in SUMO, which
+passes only when every vehicle arrives (`--static-only` skips SUMO):
+
+```powershell
+astra network boundary-completeness <network.net.xml> <output-dir> --bbox W,S,E,N --json
+```
+
+Replay one frozen trip file on several networks with the same seed and compare
+arrivals, collisions and standing vehicles (see [load replay](load-replay.md)):
+
+```powershell
+astra network load-replay <trips.xml> <new-dir> --net plain=<a.net.xml> --net astra=<b.net.xml> --json
+astra review replay-motion <new-dir>/load-replay.json <another-new-dir> --bbox W,S,E,N --begin 1800 --end 1860 --json
+```
+
 Run an allowlisted long, batch, Hamburg-specific, or candidate-generation
 capability with a JSON request:
 

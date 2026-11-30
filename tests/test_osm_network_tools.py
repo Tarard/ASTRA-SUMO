@@ -5,6 +5,7 @@ import json
 import shutil
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import Mock
 import xml.etree.ElementTree as ET
 
@@ -105,6 +106,9 @@ def _patch_cleanup_stages(monkeypatch, work_dir: Path, connectivity_report: dict
                 "connection_mode_audit_status": "pass",
                 "warnings": [],
             }
+        ),
+        "run_boundary_completeness_audit": Mock(
+            return_value={"status": "pass", "reasons": [], "finding_count": 0, "findings": [], "warnings": []}
         ),
         "build_standard_nema_phase_binding": Mock(
             return_value={
@@ -223,9 +227,12 @@ def test_osm_cleanup_standard_profile_runs_fixed_audits_and_sets_amap_baseline(t
         "audit_topology_fragmentation",
         "run_routeability_audit",
         "build_network_connection_mode_audit",
+        "run_boundary_completeness_audit",
         "build_standard_nema_phase_binding",
     ):
         assert mocks[name].called, name
+    assert mocks["run_boundary_completeness_audit"].call_args.kwargs["boundary"] == "116.3018,39.9548,116.3176,39.9608"
+    assert report["gate_status"]["boundary_completeness"] == "pass"
     assert not mocks["audit_reference_join_patterns"].called
     assert report["network_profile"] == "standard"
     assert report["map_baseline_source"] == "Amap/Gaode"
@@ -350,6 +357,7 @@ _DOWNSTREAM_GATE_STAGES = (
     "audit_topology_fragmentation",
     "run_routeability_audit",
     "build_network_connection_mode_audit",
+    "run_boundary_completeness_audit",
     "build_standard_nema_phase_binding",
 )
 
@@ -450,6 +458,12 @@ def test_cleanup_still_stops_at_a_build_without_a_usable_network(
              "connection_mode_audit_status": "review_required", "warnings": []},
             "connection_mode_audit", "review_required", "connection_mode_findings_need_review",
         ),
+        (
+            "run_boundary_completeness_audit",
+            {"status": "review_required", "reasons": ["dead_end_without_turnaround"], "finding_count": 1,
+             "findings": [], "warnings": []},
+            "boundary_completeness", "review_required", "boundary_endpoints_need_review",
+        ),
     ],
 )
 def test_cleanup_review_gates_cap_status_instead_of_failing(
@@ -465,6 +479,43 @@ def test_cleanup_review_gates_cap_status_instead_of_failing(
     assert report["gate_status"]["network_build"] == "pass"
     assert (report["status"], report["claim_status"]) == ("review_required", "diagnostic-demo")
     assert report["review_required_gates"] == [{"gate": gate, "reason": reason}]
+
+
+def test_cleanup_fails_when_the_boundary_completeness_audit_cannot_run(tmp_path: Path, monkeypatch) -> None:
+    mocks = _patch_cleanup_stages_without_tls(monkeypatch, tmp_path)
+    mocks["run_boundary_completeness_audit"].return_value = {"status": "blocked", "reasons": ["network_unreadable"]}
+
+    report = run_osm_cleanup_workflow(output_dir=tmp_path / "out", bbox="13.6,50.9,13.9,51.1",
+                                      profile="standard", traffic_layers="passenger")
+
+    assert report["gate_status"]["boundary_completeness"] == "fail"
+    assert report["boundary_completeness_reasons"] == ["network_unreadable"]
+    assert (report["status"], report["claim_status"]) == ("fail", "construction-invalid")
+
+
+@pytest.mark.parametrize(
+    ("reasons", "gate_value", "outcome", "review_gates"),
+    [
+        (["sumo_binaries_missing"], "blocked", ("pass", "diagnostic-demo"), []),
+        (["interior_gap", "sumo_binaries_missing"], "review_required", ("review_required", "diagnostic-demo"),
+         [{"gate": "boundary_completeness", "reason": "boundary_endpoints_need_review"}]),
+    ],
+)
+def test_cleanup_without_sumo_binaries_keeps_the_boundary_load_blocked_like_routeability(
+    tmp_path: Path, monkeypatch, reasons: list[str], gate_value: str, outcome: tuple[str, str], review_gates: list[dict[str, str]]
+) -> None:
+    mocks = _patch_cleanup_stages_without_tls(monkeypatch, tmp_path)
+    mocks["run_routeability_audit"].return_value = {"status": "blocked", "claim_status": "blocked",
+                                                    "routeability_status": "blocked", "warnings": []}
+    mocks["run_boundary_completeness_audit"].return_value = {"status": "blocked", "reasons": reasons,
+                                                             "finding_count": len(reasons) - 1, "findings": [], "warnings": []}
+
+    report = run_osm_cleanup_workflow(output_dir=tmp_path / "out", bbox="13.6,50.9,13.9,51.1",
+                                      profile="standard", traffic_layers="passenger")
+
+    assert (report["gate_status"]["routeability_audit"], report["gate_status"]["boundary_completeness"]) == ("blocked", gate_value)
+    assert (report["status"], report["claim_status"]) == outcome
+    assert report["review_required_gates"] == review_gates
 
 
 def test_reference_visual_detail_build_that_needs_review_is_kept(tmp_path: Path) -> None:
@@ -537,6 +588,7 @@ _VEHICLE_LAYER_GATE_STAGES = (
     "audit_topology_fragmentation",
     "run_routeability_audit",
     "build_network_connection_mode_audit",
+    "run_boundary_completeness_audit",
     "build_standard_nema_phase_binding",
 )
 
@@ -1888,7 +1940,7 @@ def test_build_osm_network_from_existing_osm_runs_netconvert_and_records_artifac
             "--proj.utm",
             "--junctions.internal-link-detail",
             "25",
-            "--no-turnarounds",
+            "--no-turnarounds.except-deadend",
             "--osm.all-attributes",
             "--output.original-names",
             "--tls.join",
@@ -2026,7 +2078,7 @@ def test_build_osm_network_reference_visual_detail_profile_imports_pedestrian_tl
     for option in report["netconvert_profile_options"]:
         assert option in command
     assert "--tls.guess.joining" not in command
-    assert "--no-turnarounds" not in command
+    assert not [option for option in command if option.startswith("--no-turnarounds")]
     type_files = command[command.index("--type-files") + 1].split(",")
     assert type_files[:-1] == [
         str(typemap_dir / "osmNetconvert.typ.xml"),
@@ -2107,6 +2159,390 @@ def test_multimodal_master_takes_its_signal_groups_from_a_vehicle_road_build(tmp
     assert "signal_grouping=measured" in Path(report["command_record"]).read_text(encoding="utf-8")
 
 
+_SIGNAL = {"highway": "traffic_signals"}
+_MARKED_SIGNAL = {"highway": "traffic_signals", "crossing": "traffic_signals"}
+# Signal nodes along one primary road; 7, 9 and 15 are junctions with a residential road through them.
+_CROSSING_SIGNAL_TAGS = {
+    "2": _SIGNAL, "3": _SIGNAL, "4": _SIGNAL, "5": _SIGNAL, "11": _SIGNAL, "14": _SIGNAL,
+    "7": {"highway": "crossing"},
+    "8": {"crossing": "traffic_signals;marked"},
+    "9": _MARKED_SIGNAL,
+    "10": {"highway": "traffic_signals", "traffic_signals": "pedestrian_crossing"},
+    "12": _MARKED_SIGNAL,
+    "13": {**_MARKED_SIGNAL, "traffic_signals:direction": "forward"},
+    "15": {"crossing": "traffic_signals"},
+}
+
+
+def _crossing_signal_osm(path: Path) -> None:
+    order = ["1", "2", "3", "7", "4", "8", "9", "5", "10", "11", "12", "13", "14", "15", "6"]
+    nodes = [(node_id, 51.0, 13.700 + index * 0.0003) for index, node_id in enumerate(order)]
+    sides = {node_id: (f"{node_id}01", f"{node_id}02") for node_id in ("7", "9", "15")}
+    nodes += [(side, 51.0 + offset, lon) for node_id, lat, lon in list(nodes) if node_id in sides
+              for side, offset in zip(sides[node_id], (0.001, -0.001))]
+    text = "".join(f'<node id="{node_id}" lat="{lat}" lon="{lon:.4f}">'
+                   + "".join(f'<tag k="{key}" v="{value}"/>'
+                             for key, value in _CROSSING_SIGNAL_TAGS.get(node_id, {}).items())
+                   + "</node>" for node_id, lat, lon in nodes)
+    ways = [("10", order, "primary"), *((f"2{index}", [first, node_id, last], "residential")
+                                        for index, (node_id, (first, last)) in enumerate(sides.items()))]
+    text += "".join(f'<way id="{way_id}">' + "".join(f'<nd ref="{ref}"/>' for ref in refs)
+                    + f'<tag k="highway" v="{highway}"/></way>' for way_id, refs, highway in ways)
+    path.write_text(f'<osm version="0.6">{text}</osm>', encoding="utf-8")
+
+
+def _joined_plain_nodes(controllers: dict[str, list[str]]) -> str:
+    return "<nodes>" + "".join(f'<node id="{node_id}" x="0" y="0" type="traffic_light" tl="{tl}"/>'
+                               for tl, members in controllers.items() for node_id in members) + "</nodes>"
+
+
+def test_multimodal_signal_groups_leave_crossing_signals_out(tmp_path: Path) -> None:
+    source = tmp_path / "input.osm.xml"
+    _crossing_signal_osm(source)
+    controllers = {"joinedS_2_3_7": ["2", "3", "7"], "joinedS_4_8_9": ["4", "8", "9"], "joinedS_5_10": ["5", "10"],
+                   "joinedS_11_12_13": ["11", "12", "13"], "joinedS_14_15": ["14", "15"]}
+    calls: list[list[str]] = []
+    report = build_osm_network(bbox="13.6000,50.9800,13.9000,51.1500", prefix="demo", output_dir=tmp_path / "build",
+                               source_osm_path=source, allowed_highways={"primary", "residential"},
+                               netconvert_profile="multimodal", multimodal_modes=["pedestrian"],
+                               command_runner=_signal_reference_runner(calls, _joined_plain_nodes(controllers)))
+
+    grouping = report["netconvert_signal_grouping"]
+    node_file = tmp_path / "build" / calls[-1][calls[-1].index("--node-files") + 1]
+    # highway=crossing splits even on a junction (7); other crossing tags split only off a junction (8, 10, 12)
+    # and never from a highway=traffic_signals stop line with a direction (13).
+    assert [(node.get("id"), node.get("tl")) for node in ET.parse(node_file).getroot()] == [
+        ("11", "joinedS_11_12_13"), ("13", "joinedS_11_12_13"), ("14", "joinedS_14_15"), ("15", "joinedS_14_15"),
+        ("2", "joinedS_2_3_7"), ("3", "joinedS_2_3_7"), ("4", "joinedS_4_8_9"), ("9", "joinedS_4_8_9")]
+    assert (grouping["joined_controller_count"], grouping["patched_node_count"]) == (4, 8)
+    assert (grouping["crossing_signal_node_count"], grouping["split_controller_count"]) == (4, 4)
+    assert grouping["split_controllers"] == [
+        {"tl": "joinedS_11_12_13", "crossing_signal_nodes": ["12"], "junction_signal_nodes": ["11", "13"],
+         "dissolved": False},
+        {"tl": "joinedS_2_3_7", "crossing_signal_nodes": ["7"], "junction_signal_nodes": ["2", "3"], "dissolved": False},
+        {"tl": "joinedS_4_8_9", "crossing_signal_nodes": ["8"], "junction_signal_nodes": ["4", "9"], "dissolved": False},
+        {"tl": "joinedS_5_10", "crossing_signal_nodes": ["10"], "junction_signal_nodes": ["5"], "dissolved": True}]
+
+
+def test_multimodal_master_joins_no_signal_when_every_group_dissolves(tmp_path: Path) -> None:
+    source = tmp_path / "input.osm.xml"
+    _crossing_signal_osm(source)
+    calls: list[list[str]] = []
+    report = build_osm_network(bbox="13.6000,50.9800,13.9000,51.1500", prefix="demo", output_dir=tmp_path / "build",
+                               source_osm_path=source, allowed_highways={"primary", "residential"},
+                               netconvert_profile="multimodal", multimodal_modes=["pedestrian"],
+                               command_runner=_signal_reference_runner(calls, _joined_plain_nodes(
+                                   {"joinedS_5_10": ["5", "10"]})))
+
+    grouping = report["netconvert_signal_grouping"]
+    assert (grouping["status"], grouping["reason"], grouping["split_controller_count"]) == (
+        "no_effect", "every_joined_group_dissolved", 1)
+    assert "--node-files" not in calls[-1] and "--tls.join" not in calls[-1]
+
+
+# A priority junction 1 with a stop-line signal 15 m up each arm; 15 also carries a crossing.
+_STOP_LINE_ARMS = {"2": ((-200, 0), "12", (-15, 0)), "3": ((200, 0), "13", (15, 0)),
+                   "4": ((0, 200), "14", (0, 15)), "5": ((0, -200), "15", (0, -15))}
+
+
+def _stop_line_reference_runner(calls: list[list[str]], *, check_programs: str = "", masters: list[str] | None = None):
+    """Fake netconvert: the reference build writes plain nodes, edges and signalised connections of the junction.
+
+    The check build (plain prefix vehicle_reference_check) adds ``check_programs`` to its tll file; master builds
+    write the next of ``masters`` (an empty net when none is left).
+    """
+    nodes = ['<node id="1" x="0" y="0" type="priority"/>']
+    edges, connections = [], []
+    for end, (end_xy, signal, signal_xy) in _STOP_LINE_ARMS.items():
+        nodes += [f'<node id="{end}" x="{end_xy[0]}" y="{end_xy[1]}" type="dead_end"/>',
+                  f'<node id="{signal}" x="{signal_xy[0]}" y="{signal_xy[1]}" type="traffic_light" tl="{signal}"/>']
+        for start, stop in ((end, signal), (signal, "1"), ("1", signal), (signal, end)):
+            edges.append(f'<edge id="{start}_{stop}" from="{start}" to="{stop}" numLanes="1" '
+                         'disallow="tram rail_urban rail rail_electric rail_fast ship"/>')
+        connections += [f'<connection from="{end}_{signal}" to="{signal}_1" fromLane="0" toLane="0" tl="{signal}" '
+                        'linkIndex="0"/>',
+                        f'<connection from="1_{signal}" to="{signal}_{end}" fromLane="0" toLane="0" tl="{signal}" '
+                        'linkIndex="1"/>']
+    plain = {"nod": f"<nodes>{''.join(nodes)}</nodes>", "edg": f"<edges>{''.join(edges)}</edges>",
+             "tll": f"<tlLogics>{''.join(connections)}</tlLogics>"}
+    masters = list(masters or [])
+
+    def runner(command: list[str], *, cwd: Path, timeout_seconds: float) -> CommandResult:
+        calls.append(command)
+        if "--plain-output-prefix" in command:
+            prefix = cwd / command[command.index("--plain-output-prefix") + 1]
+            for suffix, text in plain.items():
+                if suffix == "tll" and prefix.name == "vehicle_reference_check":
+                    text = f"<tlLogics>{check_programs}{''.join(connections)}</tlLogics>"
+                Path(f"{prefix}.{suffix}.xml").write_text(text, encoding="utf-8")
+        else:
+            (cwd / command[command.index("--output-file") + 1]).write_text(
+                masters.pop(0) if masters else "<net/>", encoding="utf-8")
+        return CommandResult(command=command, cwd=str(cwd), status="pass", returncode=0)
+    return runner
+
+
+def _stop_line_osm(path: Path) -> None:
+    tags = {"12": _SIGNAL, "13": _SIGNAL, "14": _SIGNAL, "15": {"highway": "crossing", "crossing": "traffic_signals"}}
+    text = '<node id="1" lat="51.0" lon="13.7"/>'
+    for index, (end, (_, signal, _)) in enumerate(_STOP_LINE_ARMS.items()):
+        text += f'<node id="{end}" lat="51.0{index}" lon="13.71"/><node id="{signal}" lat="51.0{index}5" lon="13.705">'
+        text += "".join(f'<tag k="{key}" v="{value}"/>' for key, value in tags[signal].items()) + "</node>"
+        text += (f'<way id="{end}0"><nd ref="1"/><nd ref="{signal}"/><nd ref="{end}"/>'
+                 '<tag k="highway" v="primary"/></way>')
+    path.write_text(f'<osm version="0.6">{text}</osm>', encoding="utf-8")
+
+
+def _build_stop_line_junction(tmp_path: Path, calls: list[list[str]], **runner_options: Any) -> dict[str, Any]:
+    source = tmp_path / "input.osm.xml"
+    _stop_line_osm(source)
+    return build_osm_network(bbox="13.6000,50.9800,13.9000,51.1500", prefix="demo", output_dir=tmp_path / "build",
+                             source_osm_path=source, allowed_highways={"primary"},
+                             netconvert_profile="multimodal", multimodal_modes=["pedestrian"],
+                             command_runner=_stop_line_reference_runner(calls, **runner_options))
+
+
+def _node_rows(path: Path) -> list[tuple[str | None, str | None, str | None]]:
+    return [(node.get("id"), node.get("type"), node.get("tl")) for node in ET.parse(path).getroot()]
+
+
+@pytest.mark.parametrize(("distance_m", "crossing_signals", "expected_centres"),
+                         [(36.0, "keep", 1), (36.0, "demote", 1), (10.0, "keep", 0)])
+def test_multimodal_master_signals_a_junction_from_its_stop_line_signals(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, distance_m: float, crossing_signals: str, expected_centres: int
+) -> None:
+    from astra_sumo.core import osm_network
+
+    monkeypatch.setattr(osm_network, "_STOP_LINE_SIGNAL_DISTANCE_M", distance_m)
+    monkeypatch.setattr(osm_network, "_STOP_LINE_CROSSING_SIGNALS", crossing_signals)
+    calls: list[list[str]] = []
+    report = _build_stop_line_junction(tmp_path, calls)
+
+    grouping = report["netconvert_signal_grouping"]
+    centres = grouping["stop_line_centres"]
+    assert (centres["centre_count"], grouping["centre_controller_count"]) == (expected_centres, expected_centres)
+    if not expected_centres:
+        assert (grouping["status"], grouping["reason"]) == ("no_effect", "no_joined_vehicle_signals")
+        assert centres["rejected_cluster_counts"] == {"no_signalised_approach": 1}
+        assert "--node-files" not in calls[-1] and len(calls) == 2
+        return
+    # Reference build, the check build with the node file, then the master.
+    assert [Path(command[command.index("--plain-output-prefix") + 1]).name for command in calls[:2]] == [
+        "vehicle_reference", "vehicle_reference_check"]
+    assert "--tls.join" not in calls[1] and "--node-files" in calls[1] and len(calls) == 3
+    node_file = tmp_path / "build" / calls[-1][calls[-1].index("--node-files") + 1]
+    # The junction gets one controller and the three stop lines become priority nodes. The crossing signal keeps
+    # its own controller or becomes a priority node as well.
+    demoted = [("15", "priority", None)] if crossing_signals == "demote" else []
+    assert _node_rows(node_file) == [
+        ("1", "traffic_light", "SL_1"), ("12", "priority", None), ("13", "priority", None), ("14", "priority", None),
+        *demoted]
+    assert (grouping["status"], grouping["centre_node_count"], grouping["demoted_signal_node_count"],
+            grouping["kept_crossing_signal_node_count"], grouping["demoted_crossing_signal_node_count"]) == (
+        "measured", 1, 3 + len(demoted), int(crossing_signals == "keep"), len(demoted))
+    assert centres["centres"] == [{"tl": "SL_1", "nodes": ["1"], "passenger_approach_count": 4,
+                                   "signalised_passenger_approach_count": 4,
+                                   "demoted_signal_nodes": ["12", "13", "14"], "crossing_signal_nodes": ["15"]}]
+    assert centres["guard_rounds"] == [{"returncode": 0, "centre_programs": 0, "long_centres": {}}]
+    # The fake master is empty, so no row took effect; nothing was rebuilt.
+    assert (grouping["master_check"]["status"], grouping["master_check"]["not_applied_count"],
+            grouping["master_rebuild_count"]) == ("review_required", 4 + len(demoted), 0)
+    assert any("did not take effect in the master" in warning for warning in report["warnings"])
+
+
+def test_stop_line_centre_with_a_long_program_is_dropped(tmp_path: Path) -> None:
+    calls: list[list[str]] = []
+    long_program = ('<tlLogic id="SL_1" type="static" programID="0" offset="0">'
+                    + '<phase duration="31" state="G"/><phase duration="3" state="y"/>' * 8 + "</tlLogic>")
+    report = _build_stop_line_junction(tmp_path, calls, check_programs=long_program)
+
+    grouping = report["netconvert_signal_grouping"]
+    centres = grouping["stop_line_centres"]
+    # 272 s is above the 90 s limit: the single-node centre is dropped and its stop lines keep their signals.
+    assert centres["guard_rounds"] == [{"returncode": 0, "centre_programs": 1, "long_centres": {"SL_1": 272.0}}]
+    assert (centres["centre_count"], centres["long_cycle_fallback_count"], grouping["dropped_nodes"]) == (0, 1, ["1"])
+    assert (grouping["status"], grouping["reason"]) == ("no_effect", "no_joined_vehicle_signals")
+    assert "--node-files" not in calls[-1]
+
+
+def _series_master(down_state: str, gap_m: float = 0.2) -> str:
+    """A master where crossing signal 15 sits ``gap_m`` before centre SL_1 on the lane from arm 5."""
+    return (
+        '<net><edge id="5_15" from="5" to="15"><lane id="5_15_0" length="100"/></edge>'
+        f'<edge id="15_1" from="15" to="1"><lane id="15_1_0" length="{gap_m}"/></edge>'
+        '<edge id="1_12" from="1" to="12"><lane id="1_12_0" length="15"/></edge>'
+        '<tlLogic id="15" type="static" programID="0" offset="0"><phase duration="45" state="G"/>'
+        '<phase duration="45" state="r"/></tlLogic>'
+        '<tlLogic id="SL_1" type="static" programID="0" offset="0">'
+        f'<phase duration="45" state="{down_state[0]}"/><phase duration="45" state="{down_state[1]}"/></tlLogic>'
+        '<connection from="5_15" to="15_1" fromLane="0" toLane="0" tl="15" linkIndex="0"/>'
+        '<connection from="15_1" to="1_12" fromLane="0" toLane="0" tl="SL_1" linkIndex="0"/></net>')
+
+
+@pytest.mark.parametrize(("down_state", "trap"), [("rG", True), ("GG", False)])
+def test_series_signal_traps_need_common_green_below_one_car_of_storage(
+    tmp_path: Path, down_state: str, trap: bool
+) -> None:
+    from astra_sumo.core.osm_network import _series_signal_traps
+
+    net = tmp_path / "master.net.xml"
+    net.write_text(_series_master(down_state), encoding="utf-8")
+    series = _series_signal_traps(net)
+
+    assert (series["pair_count"], series["trap_count"]) == (1, int(trap))
+    if trap:
+        assert {key: series["traps"][0][key] for key in ("upstream_node", "downstream_node", "storage_m",
+                                                          "common_green_s", "horizon_s")} == {
+            "upstream_node": "15", "downstream_node": "1", "storage_m": 0.2, "common_green_s": 0, "horizon_s": 90}
+
+
+def test_series_signal_traps_reach_as_far_as_a_block_that_holds_one_car(tmp_path: Path) -> None:
+    from astra_sumo.core.osm_network import _series_signal_traps
+
+    net = tmp_path / "master.net.xml"
+    # 11 m between the two stop lines hold one car: with no common green one car passes per cycle.
+    net.write_text(_series_master("rG", gap_m=11.0), encoding="utf-8")
+    assert (_series_signal_traps(net)["trap_count"], _series_signal_traps(net)["traps"][0]["storage_m"]) == (1, 11.0)
+    # 16 m hold two cars: the pair is not looked at.
+    net.write_text(_series_master("rG", gap_m=16.0), encoding="utf-8")
+    assert _series_signal_traps(net)["pair_count"] == 0
+
+
+def test_master_is_rebuilt_once_with_the_crossing_signal_that_blocks_a_centre_demoted(tmp_path: Path) -> None:
+    calls: list[list[str]] = []
+    report = _build_stop_line_junction(tmp_path, calls, masters=[_series_master("rG")])
+
+    grouping = report["netconvert_signal_grouping"]
+    node_file = tmp_path / "build" / calls[-1][calls[-1].index("--node-files") + 1]
+    # Reference, check and master, then the same three again with crossing signal 15 demoted.
+    assert len(calls) == 6 and grouping["master_rebuild_count"] == 1
+    assert [row["series_trap_count"] for row in grouping["master_rounds"]] == [1, 0]
+    assert _node_rows(node_file)[-1] == ("15", "priority", None)
+    assert grouping["stop_line_centres"]["series_demoted_signal_node_count"] == 1
+
+
+def test_signal_node_file_check_finds_rows_that_did_not_take_effect_and_crossing_changes(tmp_path: Path) -> None:
+    from astra_sumo.core.osm_network import _signal_node_file_master_check
+
+    node_file = tmp_path / "groups.nod.xml"
+    node_file.write_text('<nodes><node id="1" type="traffic_light" tl="SL_1"/><node id="12" type="priority"/>'
+                         '<node id="13" type="priority"/><node id="14" type="traffic_light" tl="SL_14"/></nodes>',
+                         encoding="utf-8")
+    net = tmp_path / "master.net.xml"
+    net.write_text(
+        '<net><edge id=":1_c0" function="crossing" crossingEdges="a"/><edge id=":12_c0" function="crossing" '
+        'crossingEdges="b"/><edge id="a" from="12" to="1"/><edge id="b" from="13" to="12"/>'
+        '<edge id="c" from="9" to="14"/><tlLogic id="SL_1" type="static" programID="0" offset="0">'
+        '<phase duration="42" state="Gr"/><phase duration="48" state="rG"/></tlLogic>'
+        '<junction id="1" type="traffic_light" intLanes=":1_c0_0"/><junction id="12" type="priority" '
+        'intLanes=":12_c0_0"/><junction id="13" type="traffic_light"/><junction id="14" type="priority"/>'
+        '<connection from="a" to="x" fromLane="0" toLane="0" tl="SL_1" linkIndex="0"/>'
+        '<connection from=":1_w0" to=":1_c0" fromLane="0" toLane="0" tl="SL_1" linkIndex="1"/>'
+        '<connection from="b" to="a" fromLane="0" toLane="0" tl="13" linkIndex="0"/></net>', encoding="utf-8")
+
+    check = _signal_node_file_master_check(node_file, net)
+
+    # 13 is still a signal and 14 never got its controller; 12's crossing lost its signal, 1's gained one.
+    assert (check["status"], check["node_file_row_count"], check["not_applied_count"]) == ("review_required", 4, 2)
+    assert [(row["node"], row["found_type"], row["found_tls"]) for row in check["not_applied"]] == [
+        ("13", "traffic_light", []), ("14", "priority", [])]
+    assert (check["crossings_unsignalised_at_demoted_nodes"], check["crossings_signalised_at_centres"],
+            check["signalised_crossing_count"]) == (1, 1, 1)
+    assert (check["centre_cycle_max_s"], check["long_centre_cycles"], check["series_pair_count"]) == (90.0, {}, 0)
+
+
+def test_signal_node_file_check_maps_joined_rows_to_their_cluster(tmp_path: Path) -> None:
+    from astra_sumo.core.osm_network import _signal_node_file_master_check
+
+    node_file = tmp_path / "groups.nod.xml"
+    node_file.write_text('<nodes><node id="1" type="traffic_light" tl="SL_1"/><node id="2" type="traffic_light" '
+                         'tl="SL_1"/><node id="12" type="priority"/><join nodes="1 2"/></nodes>', encoding="utf-8")
+    net = tmp_path / "master.net.xml"
+    net.write_text(
+        '<net><edge id="a" from="12" to="cluster_1_2"/><tlLogic id="cluster_1_2" type="static" programID="0" '
+        'offset="0"><phase duration="136" state="G"/></tlLogic><junction id="cluster_1_2" type="traffic_light"/>'
+        '<junction id="12" type="priority"/><connection from="a" to="x" fromLane="0" toLane="0" tl="cluster_1_2" '
+        'linkIndex="0"/></net>', encoding="utf-8")
+
+    check = _signal_node_file_master_check(node_file, net)
+
+    # Both centre rows took effect in the joined junction, whose 136 s program counts as a long centre.
+    assert (check["status"], check["join_count"], check["joined_row_count"], check["missing_join_count"]) == (
+        "pass", 1, 2, 0)
+    assert (check["long_centre_cycles"], check["long_joined_cycles"]) == ({}, {"cluster_1_2": 136.0})
+
+
+def test_narrow_passenger_lanes_are_widened_by_an_edge_patch(tmp_path: Path) -> None:
+    from astra_sumo.core.osm_network import _narrow_passenger_lanes, _write_lane_width_patch
+
+    net = tmp_path / "master.net.xml"
+    net.write_text(
+        '<net><edge id=":j_0" function="internal"><lane id=":j_0_0" index="0" width="1.0"/></edge>'
+        '<edge id="a" from="1" to="2"><lane id="a_0" index="0" width="1.25"/><lane id="a_1" index="1" width="3.0"/>'
+        '</edge><edge id="b" from="2" to="3"><lane id="b_0" index="0" width="1.5" allow="pedestrian"/>'
+        '<lane id="b_1" index="1"/></edge></net>', encoding="utf-8")
+
+    # The internal lane, the footway and the default-width lane stay as they are.
+    narrow = _narrow_passenger_lanes(net, 2.5)
+    assert narrow == {"a": [(0, 1.25)]}
+    patch = tmp_path / "widths.edg.xml"
+    _write_lane_width_patch(patch, narrow)
+    assert [(edge.get("id"), [(lane.get("index"), lane.get("width")) for lane in edge])
+            for edge in ET.parse(patch).getroot()] == [("a", [("0", "2.5")])]
+
+
+def _plain_graph(edges: dict[str, tuple[str, str, float]], nodes: dict[str, tuple[float, float]],
+                 signals: dict[str, str]):
+    """A reference road graph; ``signals`` maps an edge to the signal node whose connection leads into it."""
+    from astra_sumo.core.osm_network import _PlainRoadGraph
+
+    incoming, neighbours, pair_length = {}, {}, {}
+    for edge_id, (start, end, length) in edges.items():
+        incoming.setdefault(end, []).append(edge_id)
+        neighbours.setdefault(start, set()).add(end)
+        neighbours.setdefault(end, set()).add(start)
+        for pair in ((start, end), (end, start)):
+            pair_length[pair] = min(length, pair_length.get(pair, length))
+    return _PlainRoadGraph(
+        {node_id: (x, y, "traffic_light" if node_id in signals.values() else "priority",
+                   node_id if node_id in signals.values() else None) for node_id, (x, y) in nodes.items()},
+        {edge_id: (start, end, length, True) for edge_id, (start, end, length) in edges.items()},
+        incoming, neighbours, pair_length, {edge_id: {node_id} for edge_id, node_id in signals.items()})
+
+
+def test_stop_line_cluster_that_takes_in_a_side_junction_is_retried_in_parts(monkeypatch) -> None:
+    from astra_sumo.core import osm_network
+    from astra_sumo.core.osm_network import _stop_line_centres
+
+    # The retry in parts is off by default; this is what it does when switched on.
+    monkeypatch.setattr(osm_network, "_STOP_LINE_SUB_CLUSTERS", True)
+
+    # A and B are the two carriageways of a junction, 10 m apart, with a stop-line signal 15 m up each of their
+    # four arms; K is an unsignalised side junction 25 m beyond B, reached one way from B.
+    nodes = {"A": (0, 0), "B": (10, 0), "K": (35, 0)}
+    edges = {"ab": ("A", "B", 10.0), "ba": ("B", "A", 10.0), "bk": ("B", "K", 25.0),
+             "k1": ("K", "k1x", 100.0), "k1r": ("k1x", "K", 100.0), "k2": ("k2x", "K", 100.0)}
+    signals = {}
+    for node, arms in (("A", ("n", "s")), ("B", ("n", "s"))):
+        for arm in arms:
+            stop, far = f"{node}{arm}", f"{node}{arm}x"
+            nodes[stop], nodes[far] = (nodes[node][0], 15 if arm == "n" else -15), (nodes[node][0], 200)
+            edges.update({f"{far}-{stop}": (far, stop, 185.0), f"{stop}-{node}": (stop, node, 15.0),
+                          f"{node}-{stop}": (node, stop, 15.0), f"{stop}-{far}": (stop, far, 185.0)})
+            signals[f"{stop}-{node}"] = stop
+    for node_id in ("k1x", "k2x"):
+        nodes[node_id] = (35, 100)
+    graph = _plain_graph(edges, nodes, signals)
+    found = _stop_line_centres(graph, source_nodes=set(nodes), crossing_signals=set(), grouped_signals=set(),
+                               signal_distance_m=36.0, cluster_distance_m=30.0, slack=0, stub_m=30.0)
+
+    # The 30 m cluster {A, B, K} fails on K's arms and each half alone on the other half; its part {A, B} (the
+    # 20 m re-cluster, or the cluster with K peeled off) holds.
+    assert found["rejected_cluster_counts"] == {"unsignalised_approach": 1}
+    assert [row["nodes"] for row in found["centres"]] == [["A", "B"]]
+    assert found["demoted_signal_nodes"] == ["An", "As", "Bn", "Bs"]
+
+
 def test_multimodal_master_falls_back_to_netconvert_joining_when_the_reference_build_fails(tmp_path: Path) -> None:
     source = tmp_path / "input.osm.xml"
     source.write_text(_SIGNAL_GROUP_OSM, encoding="utf-8")
@@ -2172,7 +2608,7 @@ def test_multimodal_profile_adds_only_lane_options_for_the_requested_modes(
     manifest = json.loads(Path(report["build_manifest_file"]).read_text(encoding="utf-8"))
     assert manifest["netconvert"]["multimodal_modes"] == expected_modes
     # Only the lane options differ from vehicle_core, and the signal groups come from the vehicle-road reference
-    # build (no joined signal here, so no node file): turnarounds stay off, no type maps.
+    # build (no joined signal here, so no node file): turnarounds only at dead ends, no type maps.
     tls_join = ["--tls.join", "--tls.join-dist", "35"]
     assert [option for option in command if option not in expected_options] == [
         option for option in vehicle_command if option not in tls_join]
@@ -2181,7 +2617,7 @@ def test_multimodal_profile_adds_only_lane_options_for_the_requested_modes(
     assert report["netconvert_signal_grouping"]["reason"] == "no_joined_vehicle_signals"
     assert not [option for option in report["netconvert_profile_options"]
                 if option.startswith(("--tls.", "--sidewalks.guess"))]
-    assert "--no-turnarounds" in command
+    assert "--no-turnarounds.except-deadend" in command
     assert "--type-files" not in command
     assert "--osm.turn-lanes" not in command
 
@@ -2606,6 +3042,208 @@ def test_summarize_passenger_connectivity_fails_disconnected_components(tmp_path
     assert "passenger network has 2 disconnected components" in report["warnings"]
 
 
+def test_dead_lane_repairs_restore_a_lane_the_signalised_node_lost_from_the_vehicle_reference(tmp_path: Path) -> None:
+    from astra_sumo.core.osm_network import _dead_lane_repairs, _write_turn_patch
+
+    # Approach "in": bike lane 0 and car lanes 1-3. The master connects lanes 1, 2 straight and only lane 3 left;
+    # the vehicle reference (car lanes 0-2) sends lanes 1 and 2 left, so master lane 2 gets "left" lane 0 back.
+    net = tmp_path / "master.net.xml"
+    net.write_text("""<net>
+  <edge id="in" from="a" to="c"><lane id="in_0" index="0" allow="bicycle" length="50"/>
+    <lane id="in_1" index="1" allow="passenger" length="50"/><lane id="in_2" index="2" allow="passenger" length="50"/>
+    <lane id="in_3" index="3" allow="passenger" length="50"/></edge>
+  <edge id="ahead" from="c" to="b"><lane id="ahead_0" index="0" allow="bicycle" length="50"/>
+    <lane id="ahead_1" index="1" allow="passenger" length="50"/></edge>
+  <edge id="left" from="c" to="d"><lane id="left_0" index="0" allow="passenger" length="50"/>
+    <lane id="left_1" index="1" allow="passenger" length="50"/></edge>
+  <edge id="other" from="e" to="x"><lane id="other_0" index="0" allow="passenger" length="50"/>
+    <lane id="other_1" index="1" allow="passenger" length="50"/></edge>
+  <connection from="in" to="ahead" fromLane="0" toLane="0"/>
+  <connection from="in" to="ahead" fromLane="1" toLane="1"/>
+  <connection from="in" to="left" fromLane="3" toLane="0"/>
+  <connection from="other" to="left" fromLane="0" toLane="0"/>
+</net>""", encoding="utf-8")
+    node_file = tmp_path / "groups.nod.xml"
+    node_file.write_text('<nodes><node id="c" type="traffic_light" tl="SL_c"/><node id="x" type="priority"/></nodes>',
+                         encoding="utf-8")
+    (tmp_path / "vehicle_reference.edg.xml").write_text(
+        '<edges><edge id="in" numLanes="3"/><edge id="ahead" numLanes="1"/><edge id="left" numLanes="2"/>'
+        '<edge id="other" numLanes="2"/></edges>', encoding="utf-8")
+    (tmp_path / "vehicle_reference.con.xml").write_text(
+        '<connections><connection from="in" to="ahead" fromLane="0" toLane="0"/>'
+        '<connection from="in" to="left" fromLane="1" toLane="0"/><connection from="in" to="left" fromLane="2" toLane="1"/>'
+        '<connection from="other" to="left" fromLane="1" toLane="1"/></connections>', encoding="utf-8")
+
+    found = _dead_lane_repairs(net, node_file)
+
+    # "other" also has a dead lane, but its junction is not one the node file signalised.
+    assert (found["status"], found["edge_count"], found["dead_lane_count"]) == ("measured", 1, 1)
+    assert found["edges"] == [{"edge": "in", "junction": "c", "dead_lanes": [2], "targets": ["left"]}]
+    assert found["connections"] == {"in": [(0, "ahead", 0), (1, "ahead", 1), (2, "left", 0), (3, "left", 1)]}
+
+    patch = tmp_path / "turns.con.xml"
+    _write_turn_patch(patch, {"cluster_c": [{"restriction": "9", "from": "in", "to": "ahead"},
+                                            {"restriction": "9", "from": "elsewhere", "to": "left"}]}, found["connections"])
+    text = patch.read_text(encoding="utf-8")
+    # An edge with stated connections leaves a banned turn out; other edges keep their delete row.
+    assert 'from="in" to="ahead"' not in text and '<delete from="elsewhere" to="left"' in text
+    assert '<connection from="in" to="left" fromLane="2" toLane="0"' in text
+
+    # A different vehicle lane count than the reference: the edge is left alone and reported.
+    (tmp_path / "vehicle_reference.edg.xml").write_text(
+        '<edges><edge id="in" numLanes="2"/><edge id="ahead" numLanes="1"/><edge id="left" numLanes="2"/></edges>',
+        encoding="utf-8")
+    skipped = _dead_lane_repairs(net, node_file)
+    assert skipped["status"] == "no_effect" and skipped["connections"] == {}
+    assert skipped["unmatched_edges"][0]["reason"] == "vehicle_lane_count_differs_from_reference"
+
+
+def test_settle_master_signals_keeps_a_join_and_deletes_the_turn_it_opened(tmp_path: Path, monkeypatch) -> None:
+    from astra_sumo.core import osm_network, split_junctions
+
+    net_file = tmp_path / "master.net.xml"
+    net_file.write_text("<net/>", encoding="utf-8")
+    node_file = tmp_path / "groups.nod.xml"
+    node_file.write_text("<nodes/>", encoding="utf-8")
+    turn_patch = tmp_path / "turns.con.xml"
+    osm_network._write_turn_patch(turn_patch, {})
+    builds = []
+    # Build 1 has no joins. Build 2 joins A+B and C+D: A+B opens one forbidden turn, C+D loses a mandatory turn.
+    # Build 3 keeps A+B with the turn deleted and shows no change.
+    changes_by_build = {
+        2: [{"id": "7", "restriction": "no_left_turn", "status": "newly_allowed", "group": ["A", "B"],
+             "links": [["in", "out"]]},
+            {"id": "8", "restriction": "only_straight_on", "status": "mandatory_turn_lost", "group": ["C", "D"],
+             "links": []}],
+        3: [],
+    }
+    monkeypatch.setattr(osm_network, "_signal_node_file_master_check", lambda *_: {
+        "status": "pass", "not_applied_count": 0, "series_traps": [], "long_centre_cycles": {}, "long_joined_cycles": {}})
+    monkeypatch.setattr(osm_network, "_narrow_passenger_lanes", lambda *_: {})
+    monkeypatch.setattr(split_junctions, "read_net", lambda *_: object())
+    monkeypatch.setattr(split_junctions, "osm_turn_restrictions", lambda *_: [])
+    monkeypatch.setattr(osm_network, "_JOIN_ROUNDS", 1)
+    monkeypatch.setattr(split_junctions, "split_junction_groups", lambda *_, **__: {
+        "edge_m": 1.0, "controller_edge_m": 7.5, "span_m": 30.0, "linker_edge_count": 2,
+        "controller_linker_edge_count": 0, "skipped": [],
+        "groups": [{"nodes": ["A", "B"]}, {"nodes": ["C", "D"]}]})
+    monkeypatch.setattr(split_junctions, "restriction_changes", lambda *_: changes_by_build[len(builds) + 1])
+    joins_seen = []
+
+    def regroup(**fallbacks):
+        joins_seen.append([list(nodes) for nodes in fallbacks["joins"]])
+        return {"status": "measured", "node_file": str(node_file), "node_file_sha256": "0" * 64}
+
+    def rebuild():
+        builds.append(turn_patch.read_text(encoding="utf-8"))
+        return {"status": "pass"}
+
+    grouping, result = osm_network._settle_master_signals(
+        {"status": "measured", "node_file": str(node_file), "node_file_sha256": "0" * 64}, {"status": "pass"},
+        net_file=net_file, osm_file=tmp_path / "area.osm.xml", regroup=regroup, rebuild=rebuild,
+        lane_width_patch=tmp_path / "widths.edg.xml", turn_patch=turn_patch)
+
+    joining = grouping["split_junction_joins"]
+    assert result["status"] == "pass"
+    # The first rebuild joins both groups; the second drops C+D and deletes the turn of A+B.
+    assert joins_seen == [[["A", "B"], ["C", "D"]], [["A", "B"]]]
+    assert "<delete" not in builds[0] and '<delete from="in" to="out"' in builds[1]
+    assert (joining["join_count"], joining["dropped_joins"], joining["deleted_turn_count"]) == (1, ["cluster_C_D"], 1)
+    assert joining["deleted_turns"] == {"cluster_A_B": [{"restriction": "7", "from": "in", "to": "out"}]}
+    assert joining["restriction_change_count"] == 2
+
+
+def test_settle_master_signals_drops_a_join_that_still_breaks_a_restriction_after_the_deletion(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    from astra_sumo.core import osm_network, split_junctions
+
+    net_file = tmp_path / "master.net.xml"
+    net_file.write_text("<net/>", encoding="utf-8")
+    node_file = tmp_path / "groups.nod.xml"
+    node_file.write_text("<nodes/>", encoding="utf-8")
+    turn_patch = tmp_path / "turns.con.xml"
+    change = {"id": "7", "restriction": "no_left_turn", "status": "newly_allowed", "group": ["A", "B"],
+              "links": [["in", "out"]]}
+    osm_network._write_turn_patch(turn_patch, {})
+    monkeypatch.setattr(osm_network, "_signal_node_file_master_check", lambda *_: {
+        "status": "pass", "not_applied_count": 0, "series_traps": [], "long_centre_cycles": {}, "long_joined_cycles": {}})
+    monkeypatch.setattr(osm_network, "_narrow_passenger_lanes", lambda *_: {})
+    monkeypatch.setattr(split_junctions, "read_net", lambda *_: object())
+    monkeypatch.setattr(split_junctions, "osm_turn_restrictions", lambda *_: [])
+    monkeypatch.setattr(osm_network, "_JOIN_ROUNDS", 1)
+    monkeypatch.setattr(split_junctions, "split_junction_groups", lambda *_, **__: {
+        "edge_m": 1.0, "controller_edge_m": 7.5, "span_m": 30.0, "linker_edge_count": 1,
+        "controller_linker_edge_count": 0, "skipped": [], "groups": [{"nodes": ["A", "B"]}]})
+    monkeypatch.setattr(split_junctions, "restriction_changes", lambda *_: [change])
+    joins_seen = []
+
+    def regroup(**fallbacks):
+        joins_seen.append([list(nodes) for nodes in fallbacks["joins"]])
+        return {"status": "measured", "node_file": str(node_file), "node_file_sha256": "0" * 64}
+
+    grouping, _ = osm_network._settle_master_signals(
+        {"status": "measured", "node_file": str(node_file), "node_file_sha256": "0" * 64}, {"status": "pass"},
+        net_file=net_file, osm_file=tmp_path / "area.osm.xml", regroup=regroup, rebuild=lambda: {"status": "pass"},
+        lane_width_patch=tmp_path / "widths.edg.xml", turn_patch=turn_patch)
+
+    joining = grouping["split_junction_joins"]
+    assert joins_seen == [[["A", "B"]], [["A", "B"]], []]
+    assert (joining["join_count"], joining["dropped_joins"], joining["deleted_turn_count"]) == (0, ["cluster_A_B"], 0)
+    assert "<delete" not in turn_patch.read_text(encoding="utf-8")
+
+
+def test_settle_master_signals_drops_a_join_whose_controller_stays_in_a_series_trap(tmp_path: Path, monkeypatch) -> None:
+    from astra_sumo.core import osm_network, split_junctions
+
+    net_file = tmp_path / "master.net.xml"
+    net_file.write_text("<net/>", encoding="utf-8")
+    node_file = tmp_path / "groups.nod.xml"
+    node_file.write_text("<nodes/>", encoding="utf-8")
+    turn_patch = tmp_path / "turns.con.xml"
+    osm_network._write_turn_patch(turn_patch, {})
+    trap = {"upstream_node": "cluster_A_B", "downstream_node": "9", "upstream_lane": "in_0", "downstream_lane": "mid_0",
+            "upstream_tl": "cluster_A_B", "downstream_tl": "joinedS_9_10"}
+    joined = []
+    # The master with A+B and C+D joined shows the controller of A+B in a trap; later masters show none.
+    monkeypatch.setattr(osm_network, "_signal_node_file_master_check", lambda *_: {
+        "status": "pass", "not_applied_count": 0, "series_traps": [trap] if joined and len(joined[-1]) == 2 else [],
+        "long_centre_cycles": {}, "long_joined_cycles": {}})
+    monkeypatch.setattr(osm_network, "_narrow_passenger_lanes", lambda *_: {})
+    monkeypatch.setattr(osm_network, "_dead_lane_repairs", lambda *_: {"status": "no_effect", "connections": {}})
+    monkeypatch.setattr(split_junctions, "read_net", lambda *_: object())
+    monkeypatch.setattr(split_junctions, "osm_turn_restrictions", lambda *_: [])
+    monkeypatch.setattr(split_junctions, "restriction_changes", lambda *_: [])
+    monkeypatch.setattr(osm_network, "_JOIN_ROUNDS", 1)
+    monkeypatch.setattr(split_junctions, "split_junction_groups", lambda *_, **__: {
+        "edge_m": 1.0, "controller_edge_m": 7.5, "span_m": 30.0, "linker_edge_count": 2,
+        "controller_linker_edge_count": 0, "skipped": [], "groups": [{"nodes": ["A", "B"]}, {"nodes": ["C", "D"]}]})
+    regroups = []
+
+    def regroup(**fallbacks):
+        regroups.append(([list(nodes) for nodes in fallbacks["joins"]], len(fallbacks["series_traps"])))
+        # No node of the trap can be demoted while the join stands.
+        stuck = ["cluster_A_B", "joinedS_9_10"] if fallbacks["series_traps"] else []
+        return {"status": "measured", "node_file": str(node_file), "node_file_sha256": "0" * 64,
+                "stop_line_centres": {"unresolved_series_trap_controllers": stuck}}
+
+    def rebuild():
+        joined.append(regroups[-1][0])
+        return {"status": "pass"}
+
+    grouping, _ = osm_network._settle_master_signals(
+        {"status": "measured", "node_file": str(node_file), "node_file_sha256": "0" * 64}, {"status": "pass"},
+        net_file=net_file, osm_file=tmp_path / "area.osm.xml", regroup=regroup, rebuild=rebuild,
+        lane_width_patch=tmp_path / "widths.edg.xml", turn_patch=turn_patch)
+
+    joining = grouping["split_junction_joins"]
+    # Both joins, then the trap with both joins, then C+D alone without the trap of the join that went.
+    assert regroups == [([["A", "B"], ["C", "D"]], 0), ([["A", "B"], ["C", "D"]], 1), ([["C", "D"]], 0)]
+    assert joined == [[["A", "B"], ["C", "D"]], [["C", "D"]]]
+    assert (joining["join_count"], joining["dropped_joins"], joining["series_trap_joins"]) == (
+        1, ["cluster_A_B"], ["cluster_A_B"])
+
+
 def test_extract_largest_passenger_component_core_writes_keep_and_discard_records(tmp_path: Path) -> None:
     net_file = tmp_path / "raw.net.xml"
     net_file.write_text(
@@ -2717,9 +3355,11 @@ def test_extract_largest_passenger_component_core_falls_back_without_postload(
     )
 
     calls = []
+    timeouts = []
 
     def fake_command_runner(command, **kwargs):
         calls.append(command)
+        timeouts.append(kwargs["timeout_seconds"])
         if "--keep-edges.postload" not in command:
             output_file = Path(kwargs["cwd"]) / command[command.index("--output-file") + 1]
             output_file.write_text("<net/>", encoding="utf-8")
@@ -2730,6 +3370,7 @@ def test_extract_largest_passenger_component_core_falls_back_without_postload(
         net_file,
         output_dir=tmp_path / "core",
         prefix="fallback",
+        timeout_seconds=600.0,
         command_runner=fake_command_runner,
     )
 
@@ -2738,6 +3379,8 @@ def test_extract_largest_passenger_component_core_falls_back_without_postload(
     assert len(report["command_attempts"]) == 2
     assert "--keep-edges.postload" in calls[0]
     assert "--keep-edges.postload" not in calls[1]
+    # The postload attempt is bounded; the rebuild that replaces it keeps the caller's timeout.
+    assert timeouts == [60.0, 600.0]
 
 
 def test_launch_netedit_reports_unavailable_when_binary_missing(tmp_path: Path) -> None:
