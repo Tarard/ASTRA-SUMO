@@ -8,6 +8,7 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from astra_sumo.core.command_runner import CommandResult
+from astra_sumo.core.candidate_contracts import validate_routeability_evidence
 from astra_sumo.core.routeability_audit import (
     inspect_routeability_outputs,
     run_routeability_audit,
@@ -16,6 +17,49 @@ from astra_sumo.core.routeability_audit import (
 
 def _write_od_network(path: Path) -> None:
     path.write_text('<net version="1.20"><location netOffset="0,0" convBoundary="0,0,20,1" origBoundary="0,0,20,1" projParameter="!"/><edge id="a" from="x" to="y" priority="1"><lane id="a_0" index="0" speed="10" length="20" shape="0,0 20,0" allow="passenger"/></edge><edge id="b" from="y" to="x" priority="1"><lane id="b_0" index="0" speed="10" length="20" shape="20,1 0,1" allow="passenger"/></edge><junction id="x" type="priority" x="0" y="0" incLanes="b_0" intLanes="" shape="0,0 0,1"/><junction id="y" type="priority" x="20" y="0" incLanes="a_0" intLanes="" shape="20,0 20,1"/><connection from="a" to="b" fromLane="0" toLane="0" dir="t" state="M"/><connection from="b" to="a" fromLane="0" toLane="0" dir="t" state="M"/></net>', encoding="utf-8")
+
+
+def test_changed_endpoint_requests_are_retained_for_review(tmp_path):
+    source, candidate = tmp_path / "source.net.xml", tmp_path / "candidate.net.xml"
+    _write_od_network(source)
+    candidate.write_text(source.read_text(encoding="utf-8").replace('shape="0,0 20,0"', 'shape="0,0 19,0"')
+        .replace('shape="20,1 0,1"', 'shape="19,1 0,1"'), encoding="utf-8")
+    requests = tmp_path / "explicit.trips.xml"
+    root = ET.Element("routes")
+    for index in range(100):
+        ET.SubElement(root, "trip", id=str(index), depart=str(index),
+                      attrib={"from": "a", "to": "b", "departPos": "20", "arrivalPos": "10"})
+    ET.ElementTree(root).write(requests, encoding="utf-8")
+
+    def runner(command, *, cwd, **kwargs):
+        if not _fake_route_stage(command, cwd):
+            cfg_path = cwd / command[command.index("-c") + 1]
+            cfg = ET.parse(cfg_path).getroot()
+            (cwd / cfg.find("output/summary-output").get("value")).write_text(
+                '<summary><step time="300" loaded="100" inserted="100" arrived="100" running="0" waiting="0" collisions="0" teleports="0"/></summary>', encoding="utf-8")
+            trips = ET.Element("tripinfos")
+            for index in range(100):
+                ET.SubElement(trips, "tripinfo", id=str(index), depart=str(index), arrival=str(index + 10), duration="10", waitingTime="0", timeLoss="0")
+            ET.ElementTree(trips).write(cwd / cfg.find("output/tripinfo-output").get("value"), encoding="utf-8")
+            _fake_vehicle_routes(cwd, cfg, cfg_path, 100)
+        return {"status": "pass", "returncode": 0}
+
+    report = run_routeability_audit(net_file=candidate, od_reference_net_file=source,
+        frozen_trip_file=requests, expected_frozen_trip_sha256=hashlib.sha256(requests.read_bytes()).hexdigest(),
+        output_dir=tmp_path / "audit", binaries={"sumo": "sumo", "duarouter": "duarouter"}, command_runner=runner)
+    assert report["status"] == "review_required"
+    assert report["claim_status"] != "construction-invalid"
+    assert report["routeability_status"] == "unverified_endpoints"
+    assert report["execution_status"] == "completed"
+    assert report["final_attempt"]["vehicle_routes"]["complete_count"] == 100
+    mapping = report["od_policy"]["endpoint_mapping"]
+    assert report["reason"] == "unresolved_endpoint_mapping"
+    assert mapping["request_count"] == len(mapping["unresolved_requests"]) == 100
+    assert len(ET.parse(report["source_trip_file"]).getroot().findall("trip")) == 100
+    checked = validate_routeability_evidence(report, candidate_net_file=candidate)
+    assert checked["status"] == "review_required" and not checked["errors"]
+    forged = {**report, "status": "pass", "routeability_status": "pass"}
+    assert validate_routeability_evidence(forged, candidate_net_file=candidate)["status"] == "blocked"
 
 
 def _fake_route_stage(command: list[str], cwd: Path) -> bool:
@@ -298,6 +342,76 @@ def test_bounded_completion_rejects_abnormal_recovery_even_with_all_arrivals(tmp
     report = inspect_routeability_outputs(summary_path=summary, tripinfo_path=tripinfo, expected_vehicle_count=1)
     assert report["status"] == "fail"
     assert report["routeability_status"] == reason
+
+
+def _collision_run(tmp_path: Path, *, kind: str = "junction", teleports: int = 1, **options):
+    """Audit one vehicle that arrives on its route after SUMO reported one collision of ``kind``."""
+    net = tmp_path / "network.net.xml"
+    _write_od_network(net)
+    commands: list[list[str]] = []
+
+    def fake_runner(command, *, cwd, timeout_seconds):
+        if not _fake_route_stage(command, cwd):
+            commands.append(command)
+            cfg_path = cwd / command[command.index("-c") + 1]
+            cfg = ET.parse(cfg_path).getroot()
+            (cwd / cfg.find("output/summary-output").get("value")).write_text(
+                f'<summary><step time="59" loaded="1" inserted="1" arrived="1" running="0" waiting="0" teleports="{teleports}" '
+                'collisions="1"/></summary>', encoding="utf-8")
+            (cwd / cfg.find("output/tripinfo-output").get("value")).write_text(
+                '<tripinfos><tripinfo id="0" depart="0" arrival="10" duration="10"/></tripinfos>', encoding="utf-8")
+            _fake_vehicle_routes(cwd, cfg, cfg_path, 1)
+            if "--collision-output" in command and kind != "no_file":
+                route = ET.parse(cwd / cfg.find("input/route-files").get("value")).getroot().find("vehicle/route")
+                junction = "y" if route.get("edges").split()[0] == "a" else "x"
+                (cwd / command[command.index("--collision-output") + 1]).write_text(
+                    f'<collisions><collision time="12.00" type="{kind}" lane=":{junction}_0_0" collider="0" victim="0"/>'
+                    '</collisions>', encoding="utf-8")
+        return CommandResult(command=command, cwd=str(cwd), status="pass", returncode=0)
+
+    report = run_routeability_audit(net_file=net, output_dir=tmp_path / "audit", vehicle_count=1, initial_end=30, max_end=60,
+                                    binaries={"sumo": "sumo", "duarouter": "duarouter"}, command_runner=fake_runner, **options)
+    return report, commands
+
+
+def test_junction_collisions_are_a_review_item_when_the_caller_asks_and_every_vehicle_finished(tmp_path: Path) -> None:
+    report, commands = _collision_run(tmp_path, junction_collisions="review_required")
+
+    assert (report["status"], report["claim_status"], report["routeability_status"]) == (
+        "review_required", "review_required", "junction-collision-review")
+    # One attempt: every vehicle arrived, and a longer window does not undo a collision.
+    assert len(commands) == 1 and commands[0][commands[0].index("--collision.check-junctions") + 1] == "true"
+    assert "--collision-output" in commands[0] and "--ignore-junction-blocker" not in commands[0]
+    [row] = report["junction_collisions"]
+    assert (report["junction_collision_count"], row["time_s"], row["collider"]) == (1, 12.0, "0")
+    assert (row["junction"], row["collider_movement"]) in [("y", ["a", "b"]), ("x", ["b", "a"])]
+    assert report["simulation_settings"] == {"collision_check_junctions": True, "junction_collisions": "review_required"}
+    assert report["completion_policy"]["junction_collisions"] == "review_required"
+    assert "it is not a pass" in report["completion_policy"]["claim_boundary"]
+
+
+def test_junction_collisions_fail_unless_the_caller_asks_for_review(tmp_path: Path) -> None:
+    report, commands = _collision_run(tmp_path)
+
+    assert (report["status"], report["routeability_status"]) == ("fail", "collision-failure")
+    assert "--collision-output" not in commands[0]
+    assert report["simulation_settings"] == {"collision_check_junctions": True, "junction_collisions": "fail"}
+    assert report["junction_collisions"] == [] and len(commands) == 2
+
+
+@pytest.mark.parametrize(("kind", "teleports"), [("collision", 1), ("junction", 2), ("no_file", 1)])
+def test_only_junction_collisions_that_explain_every_teleport_become_a_review_item(tmp_path: Path, kind: str, teleports: int) -> None:
+    # A rear-end collision, a teleport that no collision explains and a missing collision file all stay failures.
+    report, _ = _collision_run(tmp_path, kind=kind, teleports=teleports, junction_collisions="review_required")
+
+    assert (report["status"], report["routeability_status"], report["junction_collisions"]) == ("fail", "collision-failure", [])
+
+
+def test_unknown_collision_policy_is_refused(tmp_path: Path) -> None:
+    net = tmp_path / "network.net.xml"
+    _write_od_network(net)
+    report = run_routeability_audit(net_file=net, output_dir=tmp_path / "audit", junction_collisions="ignore")
+    assert (report["status"], report["routeability_status"]) == ("fail", "construction-invalid")
 
 
 @pytest.mark.parametrize("fault", ["wrong_route", "missing", "unfinished", "replaced", "after_window"])

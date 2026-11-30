@@ -14,6 +14,8 @@ from .modal_aggregation_policy import classify_cluster_modal_policy, classify_ed
 from .candidate_contracts import file_sha256
 from .artifact_io import write_json_atomic
 from .osm_network import _net_xy_to_latlon
+from .sumolib_load_check import SumolibLoadCheck
+from .xml_stream import DirectChildren, binary_blocks
 from .road_corridor import (
     enrich_clusters_with_corridor_audit,
     graph_from_topology_inputs,
@@ -55,11 +57,11 @@ def audit_topology_fragmentation(
         return finish(_failure(f"net file does not exist: {net_file}"))
 
     try:
-        junctions, edges = _read_network_graph(net_file)
+        junctions, edges, location, sumolib_loads = _read_network_graph_and_location(net_file)
     except (OSError, ET.ParseError, KeyError, ValueError) as exc:
         return finish(_failure(f"{type(exc).__name__}: {exc}"))
 
-    xy_to_latlon = _coordinate_converter(net_file)
+    xy_to_latlon = _coordinate_converter(location, sumolib_loads=sumolib_loads)
     clusters = _dense_clusters(
         junctions,
         radius_m=cluster_radius_m,
@@ -182,6 +184,73 @@ def audit_topology_fragmentation(
         "warnings": warnings,
     }
     return finish(report)
+
+
+def compare_topology_source_findings(
+    candidate_report: Mapping[str, Any], source_report: Mapping[str, Any], *,
+    node_aliases: Mapping[str, str] | None = None, source_node_ids: Iterable[str] = (),
+) -> dict[str, Any]:
+    """Compare findings within one source lineage, without certifying the baseline."""
+    result = {"status": "review_required", "basis": "edit_specific_topology_non_regression",
+              "whole_network_status": "review_required", "inherited_finding_count": 0,
+              "scope_findings": [], "new_or_changed_findings": []}
+    corridor_states = [report.get("corridor_audit_status", "not_run") for report in (candidate_report, source_report)]
+    if corridor_states[0] != corridor_states[1] or any(state not in {"pass", "not_run"} for state in corridor_states):
+        return {**result, "reason": "topology_corridor_audit_unavailable"}
+    for key in ("cluster_radius_m", "min_cluster_nodes", "topology_osm_context_sha256"):
+        if candidate_report.get(key) != source_report.get(key):
+            return {**result, "reason": "topology_audit_parameters_differ", "parameter": key}
+    aliases = node_aliases or {}
+    def findings(report):
+        rows = report.get("suspicious_clusters")
+        if rows is None and report.get("suspicious_cluster_count") == 0:
+            rows = []
+        if not isinstance(rows, list) or len(rows) != report.get("suspicious_cluster_count"):
+            raise ValueError("Topology findings do not match their recorded count.")
+        index = {}
+        for row in rows:
+            if not isinstance(row, Mapping):
+                raise ValueError("Topology findings must be records.")
+            nodes = row.get("node_ids", [])
+            if not nodes or not all(isinstance(node, str) for node in nodes):
+                raise ValueError("Topology findings require explicit source node identities.")
+            key = tuple(sorted({aliases.get(node, node) for node in nodes}))
+            if key in index:
+                raise ValueError("Topology findings have ambiguous source membership.")
+            index[key] = row
+        return index
+    try:
+        before, after = findings(source_report), findings(candidate_report)
+        for key, row in after.items():
+            old = before.get(key)
+            changed = old is None
+            if old is not None:
+                changed |= any(row.get(name) != old.get(name) for name in (
+                    "physical_intersection_shape", "modal_primary_role", "aggregation_decision",
+                    "modal_aggregation_decision", "modal_review_action", "corridor_decision", "aggregation_confidence",
+                    "internal_edge_count", "boundary_edge_count", "direct_connected_node_pair_count", "internal_edge_max_length_m"))
+                changed |= any(sorted(row.get(name, []) or []) != sorted(old.get(name, []) or [])
+                               for name in ("node_types", "connected_node_pairs"))
+                changed |= any(int(row.get(name, 0)) > int(old.get(name, 0)) for name in (
+                    "approach_count", "internal_edge_overlap_pair_count", "traffic_light_node_count"))
+                changed |= any(bool(row.get(name)) and not bool(old.get(name)) for name in (
+                    "service_or_parking_risk", "bridge_tunnel_layer_risk", "roundabout_or_slip_lane_risk"))
+                changed |= any(set(row.get(name, []) or []) - set(old.get(name, []) or []) for name in ("risk_flags", "modal_risk_flags"))
+            if changed:
+                result["new_or_changed_findings"].append({"node_ids": list(key), "candidate": row, "source": old})
+            else:
+                result["inherited_finding_count"] += 1
+        scope = {aliases.get(node, node) for node in source_node_ids}
+        result["scope_findings"] = [row for key, row in before.items() if scope.intersection(key)]
+        result.update(source_finding_count=len(before), candidate_finding_count=len(after), removed_finding_count=len(before.keys() - after.keys()))
+        result["whole_network_status"] = "review_required" if after else "pass"
+        reason = ("topology_findings_changed" if result["new_or_changed_findings"] else
+                  "edit_scope_in_inherited_topology_finding" if result["scope_findings"] else
+                  "no_new_or_worsened_source_topology_findings")
+        return {**result, "status": "pass" if not result["new_or_changed_findings"] and not result["scope_findings"] else "review_required",
+                "reason": reason}
+    except (ValueError, TypeError, KeyError) as error:
+        return {**result, "reason": "topology_source_comparison_unavailable", "error": str(error)}
 
 
 def compare_topology_canonical_cells(
@@ -478,49 +547,97 @@ def _short_output_path(output_dir: Path, prefix: str, suffix: str) -> Path:
     return output_dir / f"p_{digest}_{suffix}"
 
 
-def _read_network_graph(net_file: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    root = ET.parse(net_file).getroot()
-    junctions = []
-    for junction in root.findall("junction"):
-        junction_id = junction.attrib["id"]
-        junction_type = junction.attrib.get("type", "")
-        if junction_id.startswith(":") or junction_type == "internal":
-            continue
-        junctions.append(
-            {
-                "id": junction_id,
-                "type": junction_type,
-                "x": float(junction.attrib["x"]),
-                "y": float(junction.attrib["y"]),
-            }
-        )
-    edges = []
-    for edge in root.findall("edge"):
-        edge_id = edge.attrib.get("id", "")
-        if edge_id.startswith(":") or edge.attrib.get("function") == "internal":
-            continue
-        from_node = edge.attrib.get("from")
-        to_node = edge.attrib.get("to")
-        if not from_node or not to_node:
-            continue
-        lanes = edge.findall("lane")
-        shape = _edge_shape(edge, lanes)
-        edges.append(
-            {
-                "id": edge_id,
-                "from": from_node,
-                "to": to_node,
-                "type": edge.attrib.get("type", ""),
-                "function": edge.attrib.get("function", ""),
-                "allow": edge.attrib.get("allow", ""),
-                "disallow": edge.attrib.get("disallow", ""),
-                "name": edge.attrib.get("name", ""),
-                "lane_count": len(lanes),
-                "length": _edge_length(shape, lanes),
-                "shape": shape,
-            }
-        )
-    return junctions, edges
+def _junction_record(junction: ET.Element) -> dict[str, Any] | None:
+    junction_id = junction.attrib["id"]
+    junction_type = junction.attrib.get("type", "")
+    if junction_id.startswith(":") or junction_type == "internal":
+        return None
+    return {
+        "id": junction_id,
+        "type": junction_type,
+        "x": float(junction.attrib["x"]),
+        "y": float(junction.attrib["y"]),
+    }
+
+
+def _edge_record(edge: ET.Element) -> dict[str, Any] | None:
+    edge_id = edge.attrib.get("id", "")
+    if edge_id.startswith(":") or edge.attrib.get("function") == "internal":
+        return None
+    from_node = edge.attrib.get("from")
+    to_node = edge.attrib.get("to")
+    if not from_node or not to_node:
+        return None
+    lanes = edge.findall("lane")
+    shape = _edge_shape(edge, lanes)
+    return {
+        "id": edge_id,
+        "from": from_node,
+        "to": to_node,
+        "type": edge.attrib.get("type", ""),
+        "function": edge.attrib.get("function", ""),
+        "allow": edge.attrib.get("allow", ""),
+        "disallow": edge.attrib.get("disallow", ""),
+        "name": edge.attrib.get("name", ""),
+        "lane_count": len(lanes),
+        "length": _edge_length(shape, lanes),
+        "shape": shape,
+    }
+
+
+def _read_network_graph_and_location(
+    net_file: Path,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, str] | None, bool]:
+    """Read junctions, edges and the last ``location`` element, one top-level element at a time, and whether
+    ``sumolib.net.readNet`` loads the network (``False`` also when sumolib is not installed).
+
+    Records follow document order. As for a parsed tree, a parse error wins over a bad junction, and a bad
+    junction over a bad edge; both are raised after the file has been read.
+    """
+    junctions: list[dict[str, Any]] = []
+    edges: list[dict[str, Any]] = []
+    location: dict[str, str] | None = None
+    junction_error: Exception | None = None
+    edge_error: Exception | None = None
+    try:
+        sumolib_check: SumolibLoadCheck | None = SumolibLoadCheck()
+    except ImportError:
+        sumolib_check = None
+    stream = DirectChildren(binary_blocks(net_file))
+    for element in stream:
+        if sumolib_check is not None:
+            try:
+                sumolib_check.add(element, stream.root)
+            except Exception:  # noqa: BLE001 - any error of sumolib's load leaves the projection to the XY fallback.
+                sumolib_check = None
+        if element.tag == "junction" and junction_error is None:
+            try:
+                record = _junction_record(element)
+            except (KeyError, ValueError) as exc:
+                junction_error = exc
+                continue
+            if record is not None:
+                junctions.append(record)
+        elif element.tag == "edge" and edge_error is None:
+            try:
+                record = _edge_record(element)
+            except (KeyError, ValueError) as exc:
+                edge_error = exc
+                continue
+            if record is not None:
+                edges.append(record)
+        elif element.tag == "location":
+            location = dict(element.attrib)
+    if sumolib_check is not None:
+        try:
+            sumolib_check.finish(stream.root)
+        except Exception:  # noqa: BLE001 - any error of sumolib's load leaves the projection to the XY fallback.
+            sumolib_check = None
+    if junction_error is not None:
+        raise junction_error
+    if edge_error is not None:
+        raise edge_error
+    return junctions, edges, location, sumolib_check is not None
 
 
 def _dense_clusters(
@@ -575,12 +692,13 @@ def _connection_cell_candidates(
         if float(edge.get("length") or 0.0) <= short_edge_max_length_m
         and classify_edge_modal_role(edge)["modal_primary_role"] == "vehicle_core"
     ]
-    graph: dict[str, set[str]] = {}
+    # The graph keeps its nodes in document order, so the cells and their numbering do not depend on string hashing.
+    graph: dict[str, dict[str, None]] = {}
     for edge in short_vehicle_edges:
         left = str(edge["from"])
         right = str(edge["to"])
-        graph.setdefault(left, set()).add(right)
-        graph.setdefault(right, set()).add(left)
+        graph.setdefault(left, {})[right] = None
+        graph.setdefault(right, {})[left] = None
 
     candidates = []
     for component in _connected_node_components(graph):
@@ -599,8 +717,9 @@ def _connection_cell_candidates(
             for edge in edges
             if str(edge["from"]) in component and str(edge["to"]) in component
         ]
-        centroid_x = _mean(float(junction_by_id[node]["x"]) for node in component if node in junction_by_id)
-        centroid_y = _mean(float(junction_by_id[node]["y"]) for node in component if node in junction_by_id)
+        members = sorted(component)
+        centroid_x = _mean(float(junction_by_id[node]["x"]) for node in members if node in junction_by_id)
+        centroid_y = _mean(float(junction_by_id[node]["y"]) for node in members if node in junction_by_id)
         candidates.append(
             {
                 "cell_id": f"TC{len(candidates) + 1:03d}",
@@ -617,18 +736,21 @@ def _connection_cell_candidates(
     return candidates
 
 
-def _connected_node_components(graph: dict[str, set[str]]) -> list[set[str]]:
-    remaining = set(graph)
+def _connected_node_components(graph: Mapping[str, Iterable[str]]) -> list[set[str]]:
+    """The connected components in the order of their first node in ``graph``."""
+    seen: set[str] = set()
     components = []
-    while remaining:
-        start = remaining.pop()
+    for start in graph:
+        if start in seen:
+            continue
+        seen.add(start)
         component = {start}
         stack = [start]
         while stack:
             node = stack.pop()
-            for neighbor in graph.get(node, set()):
-                if neighbor in remaining:
-                    remaining.remove(neighbor)
+            for neighbor in graph.get(node, ()):
+                if neighbor not in seen:
+                    seen.add(neighbor)
                     component.add(neighbor)
                     stack.append(neighbor)
         components.append(component)
@@ -1074,14 +1196,26 @@ def _edge_length(shape: list[tuple[float, float]], lanes: list[ET.Element]) -> f
     return sum(math.hypot(right[0] - left[0], right[1] - left[1]) for left, right in zip(shape, shape[1:]))
 
 
-def _coordinate_converter(net_file: Path) -> Callable[[float, float], tuple[float, float]] | None:
-    try:
-        import sumolib  # type: ignore
-
-        net = sumolib.net.readNet(str(net_file))
-        return lambda x, y: _net_xy_to_latlon(net, x, y)
-    except Exception:  # noqa: BLE001 - optional sumolib projection has an explicit XY fallback.
+def _coordinate_converter(
+    location: Mapping[str, str] | None,
+    *,
+    sumolib_loads: bool,
+) -> Callable[[float, float], tuple[float, float]] | None:
+    """Project with sumolib from the network ``location`` alone, as a loaded sumolib network projects; ``None``
+    when sumolib does not load the network."""
+    if not sumolib_loads:
         return None
+    try:
+        import sumolib.net  # type: ignore
+    except ImportError:  # optional sumolib projection has an explicit XY fallback.
+        return None
+    net = sumolib.net.Net()
+    if location is not None:
+        try:
+            net.setLocation(location["netOffset"], location["convBoundary"], location["origBoundary"], location["projParameter"])
+        except KeyError:  # sumolib does not load a network whose location lacks an attribute.
+            return None
+    return lambda x, y: _net_xy_to_latlon(net, x, y)
 
 
 def _cluster_latlon(

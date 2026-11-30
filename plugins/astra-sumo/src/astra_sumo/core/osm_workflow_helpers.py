@@ -125,11 +125,26 @@ def _gate_value(report: Mapping[str, Any]) -> str:
     if status == "blocked":
         return "blocked"
     return "fail"
+def _build_gate_value(report: Mapping[str, Any]) -> str:
+    # A build that needs review still produced a network, so the later gates can measure it.
+    if str(report.get("status", "")) == "review_required" and str(report.get("net_file", "") or "").strip():
+        return "review_required"
+    return _gate_value(report)
 def _connection_mode_gate_value(report: Mapping[str, Any] | None) -> str:
     if report is None:
         return "skipped"
     status = str(report.get("status", "fail"))
     return status if status in {"pass", "review_required", "fail"} else "fail"
+def _boundary_completeness_gate_value(report: Mapping[str, Any] | None) -> str:
+    # Without the SUMO binaries only the load is blocked, as for routeability; the static findings still need review.
+    # An audit that could not read its inputs fails the gate.
+    if report is None:
+        return "skipped"
+    status = str(report.get("status", "blocked"))
+    reasons = [str(reason) for reason in report.get("reasons", []) or []]
+    if status == "blocked" and "sumo_binaries_missing" in reasons:
+        return "review_required" if set(reasons) - {"sumo_binaries_missing"} else "blocked"
+    return status if status in {"pass", "review_required"} else "fail"
 def _int_field(report: Mapping[str, Any], key: str) -> int:
     try:
         return int(report.get(key, 0) or 0)

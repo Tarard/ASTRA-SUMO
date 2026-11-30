@@ -31,7 +31,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-native = ["eclipse-sumo==1.27.1; platform_system == 'Windows'"]
+native = [
+  "eclipse-sumo==1.27.1; platform_system == 'Windows'",
+  "libsumo==1.27.1; platform_system == 'Windows'",
+]
+reports = ["matplotlib>=3.8,<4"]
 dev = [
   "pytest>=8.0",
   "PyYAML>=6.0",
@@ -49,6 +53,9 @@ torii-netedit = "astra_sumo.core.netedit:main"
 [tool.setuptools.packages.find]
 where = ["plugins/astra-sumo/src"]
 
+[tool.setuptools.package-data]
+astra_sumo = ["data/sites/*.json"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["plugins/astra-sumo/src"]
@@ -61,7 +68,6 @@ line-length = 120
 select = ["E4", "E7", "E9", "F"]
 
 [tool.ruff.lint.per-file-ignores]
-"experiments/junction_aggregation_strategy_probe.py" = ["E402"]
 "plugins/astra-sumo/scripts/export_corridor_schema.py" = ["E402"]
 "plugins/astra-sumo/scripts/export_composite_benchmark_schema.py" = ["E402"]
 "plugins/astra-sumo/scripts/export_held_out_review_schema.py" = ["E402"]
@@ -80,3 +86,4 @@ select = ["E4", "E7", "E9", "F"]
 "plugins/astra-sumo/scripts/run_composite_fault_benchmark.py" = ["E402"]
 "plugins/astra-sumo/scripts/run_synthetic_fault_benchmark.py" = ["E402"]
 "plugins/astra-sumo/scripts/run_astra_sumo.py" = ["E402"]
+"plugins/astra-sumo/scripts/astra_twin.py" = ["E402"]

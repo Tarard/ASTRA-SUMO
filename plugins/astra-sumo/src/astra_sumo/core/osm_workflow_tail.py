@@ -11,7 +11,7 @@ import json
 import shutil
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from .command_runner import run_command
 from .junction_rebuild.restoration import _restore_replayed_geometry_attrs
@@ -51,6 +51,7 @@ from .osm_workflow_helpers import (
     _synthesize_missing_plain_edge_types,
     _teacher_owner_ids,
 )
+from .local_network_conversion import with_geometry_precision, prepare_permission_preserving_input
 
 PARTIAL_MAIN_COMPONENT_RATIO = 0.98
 
@@ -289,8 +290,55 @@ def _tls_gate_value(tls_report: Mapping[str, Any], tls_summary: Mapping[str, Any
     if base_gate != "pass":
         return base_gate
     if tls_summary.get("tls_reality_review_status") != "pass":
-        return "blocked"
+        return "review_required"
     return "pass"
+def _cleanup_outcome(structure_ok: bool, tls_gate: str, review_gates: Sequence[str] = ()) -> tuple[str, str]:
+    """Top-level status and claim of a cleanup run.
+
+    The traffic-light map review and the gates in ``review_gates`` name open items the cleanup cannot settle on
+    its own, so a structurally sound run with any of them open needs review, not a rebuild.
+    """
+    if not structure_ok or tls_gate not in {"pass", "review_required"}:
+        return "fail", "construction-invalid"
+    if tls_gate == "review_required" or review_gates:
+        return "review_required", "diagnostic-demo"
+    return "pass", "diagnostic-demo"
+
+
+_REVIEW_GATE_DEFAULT_REASONS = {
+    "network_build": "build_review_required",
+    "reference_visual_detail": "build_review_required",
+    "tls_reality_audit": "tls_reality_review_pending",
+    "topology_audit": "suspicious_dense_junction_clusters_found",
+    "routeability_audit": "routeability_review_required",
+    "connection_mode_audit": "connection_mode_findings_need_review",
+    "boundary_completeness": "boundary_endpoints_need_review",
+}
+
+
+def _cleanup_review_required_gates(
+    gate_status: Mapping[str, str],
+    reports: Mapping[str, Mapping[str, Any] | None],
+    *,
+    review_when_blocked: Iterable[str] = (),
+) -> list[dict[str, str]]:
+    """Gates in ``reports`` that leave the run at review_required, each with its reason.
+
+    A gate counts when its value is review_required, or blocked for a gate in ``review_when_blocked``.
+    """
+    blocked_review = set(review_when_blocked)
+    entries: list[dict[str, str]] = []
+    for gate, report in reports.items():
+        value = str(gate_status.get(gate, "skipped"))
+        if value != "review_required" and not (value == "blocked" and gate in blocked_review):
+            continue
+        report = report or {}
+        reason = str(report.get("reason", "") or "").strip()
+        access_correction = report.get("osm_access_correction")
+        if not reason and isinstance(access_correction, Mapping) and access_correction.get("connectivity_review_required"):
+            reason = "newly_allowed_modes_require_connectivity_review"
+        entries.append({"gate": gate, "reason": reason or _REVIEW_GATE_DEFAULT_REASONS.get(gate, "review_required")})
+    return entries
 def _routeability_scale_profile(
     connectivity_report: Mapping[str, Any],
     *,
@@ -566,17 +614,26 @@ def _normalize_sumo_net(
     timeout_seconds: float,
     command_runner: Callable[..., Any],
 ) -> dict[str, Any]:
-    output_file.parent.mkdir(parents=True, exist_ok=True)
-    command = [
+    try:
+        if net_file.resolve() == output_file.resolve() or output_file.exists() and output_file.samefile(net_file):
+            raise ValueError("Normalization must not replace its source network.")
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+        permission_input = prepare_permission_preserving_input(net_file, output_file.with_suffix(".permission-input.xml"))
+    except (OSError, ValueError) as error:
+        return {"status": "fail", "source_net_file": str(net_file), "output_file": str(output_file), "error": str(error)}
+    command = with_geometry_precision([
         netconvert_binary,
         "--sumo-net-file",
-        _command_path_for_cwd(net_file, output_dir),
+        _command_path_for_cwd(Path(permission_input["path"]), output_dir),
         "--output-file",
         _command_path_for_cwd(output_file, output_dir),
-    ]
+    ])
     report = _command_result_report(command_runner(command, cwd=output_dir, timeout_seconds=timeout_seconds))
     report["source_net_file"] = str(net_file)
     report["output_file"] = str(output_file)
+    report["permission_input"] = permission_input
+    if permission_input.get("warning"):
+        report.setdefault("warnings", []).append("Loaded turn permissions could not be traced. " + permission_input["warning"])
     return report
 def _run_tls_movement_routeability_smoke(
     *,
@@ -824,21 +881,26 @@ def export_plain_net_for_teacher_guided_repair(
     plain_prefix, plain_prefix_shortened, plain_prefix_digest = _plain_output_prefix(output_dir, prefix)
     source_copy = output_dir / "plain_source.net.xml"
     try:
+        for suffix in (".nod.xml", ".edg.xml", ".con.xml", ".typ.xml", ".tll.xml"):
+            artifact = Path(f"{plain_prefix}{suffix}")
+            if artifact.resolve() == net_file or artifact.exists() and artifact.samefile(net_file):
+                raise ValueError("Plain export must not replace its source network.")
         if source_copy.resolve() != net_file.resolve():
             shutil.copyfile(net_file, source_copy)
-    except OSError as exc:
+        permission_input = prepare_permission_preserving_input(source_copy, output_dir / "plain_permission_input.net.xml")
+    except (OSError, ValueError) as exc:
         return {
             "status": "fail",
             "claim_status": "construction-invalid",
             "error": f"{type(exc).__name__}: {exc}",
         }
-    command = [
+    command = with_geometry_precision([
         netconvert_binary,
         "--sumo-net-file",
-        _command_path_for_cwd(source_copy, output_dir),
+        _command_path_for_cwd(Path(permission_input["path"]), output_dir),
         "--plain-output-prefix",
         str(plain_prefix),
-    ]
+    ])
     result = command_runner(command, cwd=output_dir, timeout_seconds=timeout_seconds)
     if hasattr(result, "to_dict"):
         netconvert_report = result.to_dict()
@@ -884,6 +946,8 @@ def export_plain_net_for_teacher_guided_repair(
         "claim_status": "diagnostic-demo" if status == "pass" else "construction-invalid",
         "net_file": str(net_file),
         "plain_source_net_file": str(source_copy),
+        "permission_input": permission_input,
+        "warnings": ["Loaded turn permissions could not be traced. " + permission_input["warning"]] if permission_input.get("warning") else [],
         "plain_output_prefix": str(plain_prefix),
         "requested_plain_output_prefix": str(output_dir / prefix),
         "plain_output_prefix_shortened": plain_prefix_shortened,
@@ -1085,13 +1149,13 @@ def _sumo_load_net(
             return report
         netconvert_binary = Path(resolved_netconvert)
     normalized_net_file = output_dir / "sumo_load_candidate_normalized.net.xml"
-    netconvert_command = [
+    netconvert_command = with_geometry_precision([
         str(netconvert_binary),
         "--sumo-net-file",
         _command_path_for_cwd(load_net_file, output_dir),
         "--output-file",
         _command_path_for_cwd(normalized_net_file, output_dir),
-    ]
+    ])
     netconvert_report = _command_result_report(
         command_runner(netconvert_command, cwd=output_dir, timeout_seconds=timeout_seconds)
     )

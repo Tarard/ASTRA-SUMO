@@ -5,7 +5,7 @@ from typing import Any
 
 from astra_sumo.core.detector_demand import (
     active_detectors,
-    aggregate_edge_counts,
+    aggregate_edge_counts_by_interval,
     boundary_edges,
     build_boundary_routes,
     build_detector_anchored_routes,
@@ -14,6 +14,7 @@ from astra_sumo.core.detector_demand import (
     merge_routes,
     read_csv_rows,
     read_detector_mapping,
+    read_declared_boundaries,
     read_net,
     route_detector_incidence,
     route_rows,
@@ -21,8 +22,9 @@ from astra_sumo.core.detector_demand import (
     source_sink_rows,
     summarize_comparison,
     write_csv,
-    write_edge_data,
+    write_interval_edge_data,
 )
+from astra_sumo.core.route_sampler import route_sampler_interval
 
 
 def sumo_detector_route_support(
@@ -33,7 +35,9 @@ def sumo_detector_route_support(
     max_routes: int = 500,
     max_hops: int = 80,
     min_edges: int = 2,
+    boundary_zones_file: str | None = None,
 ) -> dict[str, Any]:
+    """Build passenger route support, optionally using declared road-scope boundary zones."""
     try:
         net_path = _existing_file(net_file, "net_file")
         mapping_path = _existing_file(detector_mapping_csv, "detector_mapping_csv")
@@ -42,6 +46,10 @@ def sumo_detector_route_support(
 
         edges, connections = read_net(net_path)
         sources, sinks = boundary_edges(edges, connections)
+        boundary_selection = {"basis": "graph_terminal_roads"}
+        if boundary_zones_file is not None:
+            sources, sinks, boundary_selection = read_declared_boundaries(
+                _existing_file(boundary_zones_file, "boundary_zones_file"), edges)
         detectors = active_detectors(read_detector_mapping(mapping_path))
         detector_routes = build_detector_anchored_routes(
             detectors,
@@ -65,10 +73,17 @@ def sumo_detector_route_support(
         source_sink_file = out_dir / f"{clean_prefix}_source_sink_manifest.csv"
         route_candidate_file = out_dir / f"{clean_prefix}_route_candidate_manifest.csv"
         incidence_file = out_dir / f"{clean_prefix}_route_detector_incidence.csv"
+        inputs = [net_path, mapping_path] + ([Path(boundary_zones_file).resolve()] if boundary_zones_file else [])
+        for target in (source_sink_file, route_candidate_file, incidence_file):
+            if any(target.resolve() == source.resolve() or target.exists() and target.samefile(source) for source in inputs):
+                raise ValueError("Route-support output must not replace a source input.")
 
+        boundary_rows = source_sink_rows(edges, sources, sinks)
+        if boundary_zones_file is not None:
+            boundary_rows = [{**row, "reason": "declared_scope_boundary"} for row in boundary_rows]
         write_csv(
             source_sink_file,
-            source_sink_rows(edges, sources, sinks),
+            boundary_rows,
             ["role", "edge_id", "from_node", "to_node", "length", "reason"],
         )
         write_csv(
@@ -91,6 +106,8 @@ def sumo_detector_route_support(
         )
 
         warnings: list[str] = []
+        if boundary_selection.get("unresolved") or boundary_selection.get("source_unchanged") is False:
+            warnings.append("Some declared boundaries are unresolved or their source changed. Inspect boundary_selection.")
         if not detectors:
             status = "fail"
             warnings.append("no active detectors in detector mapping")
@@ -105,6 +122,7 @@ def sumo_detector_route_support(
             "source_count": len(sources),
             "sink_count": len(sinks),
             "route_count": len(routes),
+            "boundary_selection": boundary_selection,
             "active_detector_count": len(detectors),
             "covered_detector_count": len(covered_detector_ids),
             "source_sink_manifest": str(source_sink_file),
@@ -123,30 +141,46 @@ def sumo_detector_count_constraints(
     begin: float = 0.0,
     end: float = 3600.0,
 ) -> dict[str, Any]:
+    """Write per-bin edge count constraints and routeSampler edgeData (``count`` attribute)."""
     try:
         expected_path = _existing_file(expected_counts_csv, "expected_counts_csv")
         out_dir = _output_dir(output_dir)
         clean_prefix = safe_id(prefix)
-        edge_counts = aggregate_edge_counts(read_csv_rows(expected_path), begin=float(begin), end=float(end))
+        edge_counts = aggregate_edge_counts_by_interval(
+            read_csv_rows(expected_path), begin=float(begin), end=float(end)
+        )
 
         constraints_file = out_dir / f"{clean_prefix}_time_bin_count_constraints.csv"
         edge_data_file = out_dir / f"{clean_prefix}_edge_counts.xml"
+        if any(target.exists() and target.samefile(expected_path) for target in (constraints_file, edge_data_file)):
+            raise ValueError("Count-constraint output must not replace a source input.")
         write_csv(
             constraints_file,
             constraint_rows(edge_counts),
             ["begin", "end", "edge_id", "lane_ids", "detector_ids", "expected_total"],
         )
-        write_edge_data(edge_data_file, edge_counts)
+        write_interval_edge_data(edge_data_file, edge_counts)
+        interval = route_sampler_interval(edge_data_file, begin=float(begin), end=float(end))
 
         status = "pass" if edge_counts else "fail"
+        warnings: list[str] = []
+        if not edge_counts:
+            warnings.append("no expected count rows matched the requested time window")
+        elif interval is None:
+            warnings.append(
+                "count bins do not cover the window at one width without gaps; "
+                "routeSampler calibration will reject this edge_data_file"
+            )
         return {
             "status": status,
             "claim_status": "diagnostic-demo" if status == "pass" else "construction-invalid",
-            "edge_count": len(edge_counts),
+            "edge_count": len({edge_count.edge_id for edge_count in edge_counts}),
+            "interval_count": len({(edge_count.begin, edge_count.end) for edge_count in edge_counts}),
+            "route_sampler_interval": interval,
             "expected_total": sum(edge_count.entered for edge_count in edge_counts),
             "time_bin_count_constraints": str(constraints_file),
             "edge_data_file": str(edge_data_file),
-            "warnings": [] if status == "pass" else ["no expected count rows matched the requested time window"],
+            "warnings": warnings,
         }
     except (OSError, ValueError) as exc:
         return _construction_invalid(str(exc))

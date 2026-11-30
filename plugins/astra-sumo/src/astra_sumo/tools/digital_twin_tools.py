@@ -32,6 +32,7 @@ from astra_sumo.core.hamburg_mainline_scope_materializer import (
 )
 from astra_sumo.core.hamburg_named_count_scope import (
     load_lsa_node_references,
+    materialize_hamburg_count_station_inventory,
     materialize_hamburg_named_count_scope,
 )
 from astra_sumo.core.hamburg_named_detector_bindings import (
@@ -969,6 +970,35 @@ def sumo_hamburg_named_count_scope(
         }
 
 
+def sumo_hamburg_count_station_inventory(
+    count_node_ids: list[str],
+    output_dir: str,
+    api_base: str = "https://iot.hamburg.de/v1.1/",
+    timeout_seconds: float = 60.0,
+) -> dict[str, Any]:
+    """Freeze and audit the official Hamburg count-station compositions of declared count nodes.
+
+    The manifest is the `count_station_inventory_manifest` input of `astra hamburg bind-aerial-counts`.
+    It binds no station to a SUMO edge or lane.
+    """
+
+    try:
+        if not count_node_ids:
+            raise ValueError("count_node_ids must contain at least one node")
+        return materialize_hamburg_count_station_inventory(
+            output_dir=_output_dir(output_dir),
+            client=SensorThingsClient(api_base, timeout_seconds=timeout_seconds),
+            requested_node_ids=count_node_ids,
+        )
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        return {
+            "status": "fail",
+            "claim_status": "count-station-inventory-invalid",
+            "automatic_promotion_gate": "blocked",
+            "error": str(exc),
+        }
+
+
 def sumo_hamburg_named_detector_bindings(
     net_file: str,
     count_stream_file: str,
@@ -979,6 +1009,7 @@ def sumo_hamburg_named_detector_bindings(
     ambiguity_margin_m: float = 1.0,
     map_files: list[str] | None = None,
     movement_evidence_file: str | None = None,
+    map_kml_files: list[str] | None = None,
 ) -> dict[str, Any]:
     """Bind a frozen Hamburg count inventory to nearby lanes in one candidate network."""
 
@@ -992,6 +1023,7 @@ def sumo_hamburg_named_detector_bindings(
             max_distance_m=max_distance_m,
             ambiguity_margin_m=ambiguity_margin_m,
             map_files=tuple(_existing_file(path, "map_file") for path in map_files or []),
+            map_kml_files=tuple(_existing_file(path, "map_kml_file") for path in map_kml_files or []),
             movement_evidence_file=(
                 _existing_file(movement_evidence_file, "movement_evidence_file")
                 if movement_evidence_file
@@ -1232,10 +1264,11 @@ def _torii_network_gate(report: dict[str, Any]) -> dict[str, Any]:
         return {"status": "pass", "net_file": net_file, "delegated_review_gates": []}
 
     gates = report.get("gate_status") if isinstance(report.get("gate_status"), dict) else {}
+    # A review_required build has a usable network; its open review items are delegated like the other gates.
     required = {
         "area_confirmation": {"pass"},
         "road_level_scope": {"pass"},
-        "network_build": {"pass"},
+        "network_build": {"pass", "review_required"},
         "connectivity": {"pass", "partial"},
         "routeability_audit": {"pass"},
     }
@@ -1255,7 +1288,7 @@ def _torii_network_gate(report: dict[str, Any]) -> dict[str, Any]:
     delegated = {
         name: value
         for name, value in sorted(gates.items())
-        if value not in {"pass", "skipped"} and name not in required
+        if value not in {"pass", "skipped"} and (name not in required or value == "review_required")
     }
     return {
         "status": "provisional",
