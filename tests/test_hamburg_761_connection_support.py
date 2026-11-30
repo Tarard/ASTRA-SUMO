@@ -8,6 +8,7 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from astra_sumo.core import hamburg_761_connection_support as repair
+from astra_sumo.core.sumo_commands import package_binary
 from astra_sumo.core.junction_split_fanout import _internal_path, _key
 from astra_sumo.core.local_network_conversion import loaded_turn_permissions
 
@@ -56,8 +57,7 @@ def test_source_scope_rejects_another_topology_or_access(sources, change):
 
 @pytest.fixture(scope="module")
 def compiled(sources, tmp_path_factory):
-    repo = Path(__file__).resolve().parents[1]
-    binary = repo / ".venv/Lib/site-packages/sumo/bin/netconvert.exe"
+    binary = package_binary("netconvert")
     if not binary.is_file():
         pytest.skip("Project netconvert is unavailable.")
     out = tmp_path_factory.mktemp("compile761") / "candidate"
