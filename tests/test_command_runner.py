@@ -182,15 +182,17 @@ def test_windows_native_fatal_exit_is_bounded_and_retains_error(windows_native_f
     worker = ("import json,sys,time;from pathlib import Path;import_started=time.monotonic();"
         "from astra_sumo.core.command_runner import run_command;"
         "Path(sys.argv[4]).write_text(json.dumps({'import_seconds':time.monotonic()-import_started,'stage':'command_start'}),encoding='utf-8');"
-        "started=time.monotonic();r=run_command(json.loads(Path(sys.argv[1]).read_text()),cwd=Path(sys.argv[2]),timeout_seconds=10);"
+        "started=time.monotonic();r=run_command(json.loads(Path(sys.argv[1]).read_text()),cwd=Path(sys.argv[2]),timeout_seconds=30);"
         "Path(sys.argv[3]).write_text(json.dumps({'elapsed':time.monotonic()-started,'result':r.to_dict()}),encoding='utf-8')")
     with (tmp_path / "worker.log").open("w", encoding="utf-8") as log:
         process = subprocess.Popen([sys.executable, "-c", worker, str(request), str(tmp_path), str(result_path), str(ready)],
             stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
             env={**os.environ, "TMP": str(worker_temp), "TEMP": str(worker_temp), "TMPDIR": str(worker_temp)})
         try:
-            # Cover worker startup, the 10-second command deadline, and bounded Windows cleanup.
-            process.wait(timeout=30)
+            # Cover worker startup, the 30-second command deadline, and bounded Windows cleanup. A loaded CI
+            # runner has held sumo.exe silent for over 10 s before it read its inputs (normal: under 1 s); a hang
+            # after the fatal line is still ended by the runner one second after that line.
+            process.wait(timeout=60)
         finally:
             if process.poll() is None:
                 subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], stdout=subprocess.DEVNULL,
