@@ -37,3 +37,9 @@ top-level [`README.md`](../../README.md), [Architecture](../architecture.md) and
   [materialization v3](../teacher-free-materialization-v3.md),
   [topology discrimination v4](../teacher-free-topology-discrimination-v4.md)
 - [Ingolstadt human-cleaning teacher protocol](../ingolstadt-human-cleaning-teacher-protocol.md)
+
+## Design proposals, landscape snapshots and surveys (2026-11)
+
+- [Controller interface design proposal](control-interface-design-2026-11.md)
+- [Benchmark and evaluation landscape](benchmark-landscape-2026-11.md)
+- [AI and SUMO project survey](ai-sumo-project-survey-2026-11.md)
