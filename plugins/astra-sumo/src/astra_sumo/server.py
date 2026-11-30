@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import argparse
 import os
+import sys
+from functools import partial
 from typing import Any
 
 import anyio
@@ -27,6 +30,9 @@ from .mcp_contract_tools import (
 
 DEFAULT_MCP_PROFILE = "default"
 SUPPORTED_MCP_PROFILES = ("legacy", "default", "netedit")
+SUPPORTED_TRANSPORTS = ("stdio", "streamable-http")
+DEFAULT_HTTP_HOST = "127.0.0.1"
+DEFAULT_HTTP_PORT = 8000
 
 
 def _profile_from(value: str | None) -> str:
@@ -232,9 +238,21 @@ def _register_netedit_tools(server: FastMCP, prefix: str = "astra") -> None:
     )
 
 
-def create_server(profile: str | None = None, *, torii_names: bool = False) -> FastMCP:
+def create_server(
+    profile: str | None = None,
+    *,
+    torii_names: bool = False,
+    host: str | None = None,
+    port: int | None = None,
+) -> FastMCP:
     selected_profile = _profile_from(profile)
-    server = FastMCP("ASTRA")
+    # FastMCP derives its DNS-rebinding protection from the host at construction time.
+    settings: dict[str, Any] = {}
+    if host is not None:
+        settings["host"] = host
+    if port is not None:
+        settings["port"] = port
+    server = FastMCP("ASTRA", **settings)
     prefix = "torii" if torii_names else "astra"
 
     if selected_profile == "default":
@@ -250,18 +268,50 @@ def create_server(profile: str | None = None, *, torii_names: bool = False) -> F
     return server
 
 
-async def _run_stdio(torii_names: bool = False) -> None:
-    server = create_server(torii_names=torii_names)
-    await server.run_stdio_async()
+def parse_transport_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Read the MCP transport options from the command line or the environment."""
+    parser = argparse.ArgumentParser(prog="astra-sumo", description="Run the ASTRA MCP server.")
+    parser.add_argument(
+        "--transport",
+        choices=SUPPORTED_TRANSPORTS,
+        default=os.environ.get("ASTRA_MCP_TRANSPORT", "stdio"),
+        help="stdio (default) for local MCP hosts, or streamable-http for a network service.",
+    )
+    parser.add_argument(
+        "--host",
+        default=os.environ.get("ASTRA_MCP_HOST", DEFAULT_HTTP_HOST),
+        help="Bind address for streamable-http (default 127.0.0.1; use 0.0.0.0 in a container).",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=int(os.environ.get("ASTRA_MCP_PORT", DEFAULT_HTTP_PORT)),
+        help="Port for streamable-http (default 8000).",
+    )
+    options = parser.parse_args(argv)
+    if options.transport not in SUPPORTED_TRANSPORTS:
+        parser.error(f"unsupported transport {options.transport!r}")
+    return options
 
 
-def main() -> None:
-    anyio.run(_run_stdio)
+async def _run(options: argparse.Namespace, torii_names: bool = False) -> None:
+    if options.transport == "stdio":
+        server = create_server(torii_names=torii_names)
+        await server.run_stdio_async()
+        return
+    server = create_server(torii_names=torii_names, host=options.host, port=options.port)
+    await server.run_streamable_http_async()
+
+
+def main(argv: list[str] | None = None) -> None:
+    options = parse_transport_args(sys.argv[1:] if argv is None else argv)
+    anyio.run(partial(_run, options))
 
 
 def compat_main() -> None:
     """Keep the old console entry point and MCP tool names available in 1.3.x."""
-    anyio.run(_run_stdio, True)
+    options = parse_transport_args(sys.argv[1:])
+    anyio.run(partial(_run, options, True))
 
 
 if __name__ == "__main__":
