@@ -9,6 +9,7 @@ from astra_sumo.core.candidate_contracts import file_sha256
 from astra_sumo.core.detector_demand import write_csv
 from astra_sumo.core.hamburg_od_reuse import _NATIVE_MODULES, reuse_hamburg_od_initial
 from astra_sumo.core.hamburg_readme_results import STATIONS
+from astra_sumo.core.sumo_commands import package_binary
 
 sumo = pytest.importorskip("sumo")
 
@@ -88,7 +89,7 @@ def cached_initial(tmp_path):
            "junction_body_hold_nodes": ["14398547", "205069138", "18653534"],
            "inputs": sources, "snapshots": snapshots, "completion": completion, "healthy": True})
     _write(native / "command.json", {"status": "pass"})
-    command = [str(Path(sumo.__file__).parent / "bin/sumo.exe"), "--seed", "104", "--step-length", "0.1",
+    command = [str(package_binary("sumo")), "--seed", "104", "--step-length", "0.1",
                "--end", "14400", "--time-to-teleport", "-1", "--collision.check-junctions", "true"]
     _write(native / "stall-monitor.json", {"status": "completed", "native_returncode": 0,
            "simulation_time_s": 14400, "native_version": [22, "SUMO 1.27.1"],
@@ -107,7 +108,7 @@ def cached_initial(tmp_path):
         hashes[f"astra_sumo\\core\\{name}"] = file_sha256(frozen / name)
     _write(execution_dir / "execution.json", {
         "versions": {name: "1.27.1" for name in ("eclipse-sumo", "sumolib", "traci")},
-        "sumo_sha256": file_sha256(Path(sumo.__file__).parent / "bin/sumo.exe"),
+        "sumo_sha256": file_sha256(package_binary("sumo")),
         "implementation_sha256": hashes})
     return {"prepared_dir": prepared, "proposal_dir": proposal, "cached_dir": cached}
 

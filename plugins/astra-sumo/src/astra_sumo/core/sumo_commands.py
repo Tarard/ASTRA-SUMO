@@ -151,6 +151,18 @@ def discover_binaries() -> dict[str, str | None]:
     }
 
 
+def executable_name(name: str) -> str:
+    """File name of a SUMO program on this platform: ``sumo.exe`` on Windows, ``sumo`` elsewhere."""
+    return f"{name}.exe" if os.name == "nt" else name
+
+
+def package_binary(name: str) -> Path:
+    """Path of a program shipped in the installed ``eclipse-sumo`` package (it may not exist)."""
+    import sumo
+
+    return Path(sumo.__file__).parent / "bin" / executable_name(name)
+
+
 def _sumo_home_binary(sumo_home: Path | None, name: str) -> str | None:
     if sumo_home is None:
         return None

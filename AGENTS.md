@@ -1,6 +1,7 @@
 # ASTRA Repository Instructions
 
-ASTRA builds, calibrates and simulates Eclipse SUMO networks on Windows. The product is the plugin in
+ASTRA builds, calibrates and simulates Eclipse SUMO networks on Windows and Linux (Ubuntu); NetEdit control is
+Windows-only. The product is the plugin in
 `plugins/astra-sumo/`: the Python package in `plugins/astra-sumo/src/astra_sumo/` (CLI `astra`, MCP server
 `astra-sumo`) and four skills in `plugins/astra-sumo/skills/`.
 
@@ -76,7 +77,8 @@ or tests use.
 
 ## Checks and handoff
 
-Setup: `uv sync --frozen --extra dev --extra native` (Python 3.12 and SUMO 1.27.1 in `.venv`).
+Setup: `uv sync --frozen --extra dev --extra native` (Python 3.12 and SUMO 1.27.1 in `.venv`). On Linux, use
+`.venv/bin/python` where the commands below say `.venv/Scripts/python.exe`.
 
 - Focused, naming the test files of the area you changed: `.venv/Scripts/python.exe -m pytest tests/test_network_explore.py -q -p no:cacheprovider`
 - Docs, skills, catalog or packaging: `.venv/Scripts/python.exe -m pytest tests/test_repository_navigation.py tests/test_docs_plugin_install.py tests/test_bundled_sumo_skill.py tests/test_topic_skill_catalog.py tests/test_plugin_packaging.py -q -p no:cacheprovider`

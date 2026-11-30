@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from astra_sumo.core.junction_split_fanout import materialize_unsplit_fanout
+from astra_sumo.core.sumo_commands import executable_name, package_binary
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -41,11 +42,11 @@ def test_native_hamburg_split_sibling_continuations_reproduce_then_clear_without
     binaries = Path(sumo.__file__).parent / "bin"
     source = _source(tmp_path)
     original = source.read_bytes()
-    collisions, _ = _run(tmp_path / "before", source, binaries / "sumo.exe")
+    collisions, _ = _run(tmp_path / "before", source, binaries / executable_name("sumo"))
     assert len(collisions) == 1 and collisions[0].get("lane") == ":LSA104_part0_12_0"
     result = materialize_unsplit_fanout(source_file=source, junction_id="LSA104_part0", connection_keys=KEYS,
-        output_dir=tmp_path / "candidate", netconvert_binary=binaries / "netconvert.exe")
-    collisions, final = _run(tmp_path / "after", Path(result["candidate_file"]), binaries / "sumo.exe")
+        output_dir=tmp_path / "candidate", netconvert_binary=binaries / executable_name("netconvert"))
+    collisions, final = _run(tmp_path / "after", Path(result["candidate_file"]), binaries / executable_name("sumo"))
     assert len(collisions) == 0
     assert [int(final.get(k)) for k in ("inserted", "arrived", "running", "waiting", "collisions", "teleports")] == [2, 2, 0, 0, 0, 0]
     assert source.read_bytes() == original
@@ -83,12 +84,12 @@ def _single_source(tmp_path):
 def test_native_single_unsplit_preserves_all_other_curves_and_exterior(tmp_path):
     import astra_sumo.core.junction_split_fanout as split
 
-    sumo = pytest.importorskip('sumo')
+    pytest.importorskip('sumo')
     source = _single_source(tmp_path)
     original = source.read_bytes()
     result = split.materialize_unsplit_connection(source_file=source, junction_id='LSA119_part0',
         connection_key=('24483344#1', 0, '79014037#1', 0), output_dir=tmp_path/'single',
-        netconvert_binary=Path(sumo.__file__).parent/'bin/netconvert.exe')
+        netconvert_binary=package_binary("netconvert"))
     assert source.read_bytes() == original
     assert result['status'] == 'review_required' and all(result['preservation_checks'].values())
     assert len(result['source_internal_path']) == 2 and len(result['candidate_internal_path']) == 1
@@ -97,8 +98,10 @@ def test_native_single_unsplit_preserves_all_other_curves_and_exterior(tmp_path)
     assert all(row['curve_offset_m'] == 0 for row in result['movement_geometry'] if not row['selected'])
     assert all(row['logical_length_delta_m'] == 0 for row in result['movement_geometry'])
     assert len(result['movement_geometry']) == 21
-    assert hashlib.sha256(Path(result['candidate_file']).read_bytes()).hexdigest() == (
-        'b6acb7f542abf62b3c3f3fc67db6bad39a71a783cdc61fc71109928aad52df18')
+    # netconvert and the writers use the platform's line ending; the content is the same on Windows and Linux.
+    candidate = Path(result['candidate_file']).read_bytes().replace(b'\r\n', b'\n')
+    assert hashlib.sha256(candidate).hexdigest() == (
+        '70c17f6afdb2a1aeb244c6ac421ad43517e19bae77cab7df65315e77179c241e')
 
 
 @pytest.mark.parametrize('node,key,match', [
@@ -118,7 +121,7 @@ def test_single_unsplit_requires_a_declared_existing_split(tmp_path, node, key, 
 def test_single_unsplit_rejects_a_native_change_to_an_unselected_internal_curve(tmp_path, monkeypatch):
     import astra_sumo.core.junction_split_fanout as split
 
-    sumo = pytest.importorskip('sumo')
+    pytest.importorskip('sumo')
     compile_original = split._compile_connection_patch
 
     def corrupt(*args):
@@ -136,7 +139,7 @@ def test_single_unsplit_rejects_a_native_change_to_an_unselected_internal_curve(
     with pytest.raises(ValueError, match='protected'):
         split.materialize_unsplit_connection(source_file=_single_source(tmp_path), junction_id='LSA119_part0',
             connection_key=('24483344#1', 0, '79014037#1', 0), output_dir=tmp_path/'corrupt',
-            netconvert_binary=Path(sumo.__file__).parent/'bin/netconvert.exe')
+            netconvert_binary=package_binary("netconvert"))
     failure = json.loads((tmp_path/'corrupt/manifest.json').read_bytes())
     assert failure['status'] == 'blocked' and not failure['preservation_checks']['all_complete_curves_preserved']
 
@@ -145,7 +148,7 @@ def test_four_vehicle_measured_leader_boundary_reproduces_then_clears_with_nativ
     """The leader boundary is measured input, not a natural four-car queue history."""
     import astra_sumo.core.junction_split_fanout as split
 
-    sumo = pytest.importorskip('sumo')
+    pytest.importorskip('sumo')
     pytest.importorskip('libsumo')
     packet = REPO/'benchmarks/hamburg_ring1_119_single_split_20261023_v1'
     inputs = tmp_path/'fixture'
@@ -164,7 +167,7 @@ def test_four_vehicle_measured_leader_boundary_reproduces_then_clears_with_nativ
     assert baseline['collision_rows'][0] == original_full[0].attrib
     result = split.materialize_unsplit_connection(source_file=source, junction_id='LSA119_part0',
         connection_key=('24483344#1', 0, '79014037#1', 0), output_dir=tmp_path/'unsplit',
-        netconvert_binary=Path(sumo.__file__).parent/'bin/netconvert.exe')
+        netconvert_binary=package_binary("netconvert"))
     candidate = run_case(input_dir=inputs, net_file=result['candidate_file'], output_dir=tmp_path/'after')
     assert not candidate['collision_rows']
     for native in (baseline, candidate):
