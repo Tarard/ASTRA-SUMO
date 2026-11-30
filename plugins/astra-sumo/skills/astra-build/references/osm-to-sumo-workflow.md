@@ -40,10 +40,23 @@
 
 ## Reading the cleanup result
 
+- Read `<output_dir>/workflow.manifest.json` first. It lists the inputs with their SHA-256, one row per stage
+  (`pass`, `review_required`, `blocked` or `not_applicable`, with the reason and the artifact hash),
+  `first_incomplete_stage`, `next_action` and the counts of what the build changed (signal centres, demoted
+  signals, joined junctions, deleted turns, widened lanes). `network-handoff.json` names the networks to pass on.
+  Both repeat the gates below; they add no decision. The result also carries `workflow_record_file`,
+  `network_handoff_file`, `first_incomplete_stage` and `next_action`.
 - `gate_status` holds one value per check, among them `network_build`, `connectivity`, `topology_audit`,
-  `routeability_audit`, `connection_mode_audit`, `tls_reality_audit`, `standard_nema_scan`, `netedit` and `sumo_gui`.
-  `tls_aggregation` appears when the aggregation ran, `network_layers` and `master_tls_cycles` when the run has
-  layers, and `reference_matched` adds the `reference_*` and parity gates.
+  `routeability_audit`, `connection_mode_audit`, `boundary_completeness`, `tls_reality_audit`, `standard_nema_scan`,
+  `netedit` and `sumo_gui`. `tls_aggregation` appears when the aggregation ran, `network_layers` and
+  `master_tls_cycles` when the run has layers, and `reference_matched` adds the `reference_*` and parity gates.
+- `boundary_completeness` classifies every passenger entry and exit against the request bbox (`cut_boundary`,
+  `dead_end`, `interior_gap`) and loads every cut, gap and trap endpoint in SUMO. Gaps, dead ends without a
+  turnaround, unreachable cut endpoints, edges on no boundary path or a vehicle that does not arrive (collided and
+  teleported vehicles count as not arrived) set it to `review_required`; the endpoints are in
+  `boundary_completeness_endpoints_file`. Without the SUMO binaries only the load is `blocked`, as for
+  `routeability_audit`. Its load is four vehicles per entry and finds unreachable endpoints, not queues; for a
+  heavier load or a comparison with another build under the same trips use `astra network load-replay`.
 - `status: fail` means a broken build or structure. Open review items cap a sound run at `review_required` (exit code
   1); `review_required_gates` lists each such gate with its `reason`.
 - `netedit` and `sumo_gui` read `blocked` when the run reaches its final gates, because the cleanup opens no GUI,
@@ -75,7 +88,13 @@
   and, in `long_cycle_controllers`, those above 120 s; any such controller sets `gate_status.master_tls_cycles` to
   `review_required` (reason `long_signal_cycles`). The master's signal groups come from a vehicle-road build of the
   same input (`build.netconvert_signal_grouping`), so cycleways and paths do not join neighbouring signals; bicycle and
-  crossing links can still add phases to a controller, and the vehicle layer inherits them. When the routeability
+  crossing links can still add phases to a controller, and the vehicle layer inherits them. Crossing signals stay
+  out of the groups and keep their own controller: every `highway=crossing` node and, off a vehicle-road junction
+  (at most two road neighbours), a node with `crossing=traffic_signals`, `crossing:signals=yes` or a crossing-only
+  `traffic_signals` value (`crossing`, `pedestrian_crossing`, `cyclist_crossing`, `hawk`), except a
+  `highway=traffic_signals` stop line with `traffic_signals:direction`. Joined to the junction signals at Georgplatz
+  in Dresden they made one 612 s program. `split_controller_count` counts the groups they left, `split_controllers`
+  lists the first 20, and a group left with one signal is dissolved. When the routeability
   audit does not pass,
   `routeability_long_signal_cycles` names the unfinished vehicles whose routes pass such a controller.
 - An OSM turn restriction with `except=bicycle` next to a bike lane becomes a bicycle-only connection into a lane
