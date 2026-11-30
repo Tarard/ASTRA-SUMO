@@ -6,6 +6,7 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from astra_sumo.core import hamburg_209_connection_support as repair
+from astra_sumo.core.sumo_commands import package_binary
 
 project_program = repair.project_program
 
@@ -106,8 +107,7 @@ def test_external_projection_preserves_non_target_bytes_and_all_old_phase_attrib
 
 
 def test_native_scoped_compile_preserves_roads_exterior_and_native_row(source, tmp_path):
-    repo = Path(__file__).resolve().parents[1]
-    binary = repo / ".venv/Lib/site-packages/sumo/bin/netconvert.exe"
+    binary = package_binary("netconvert")
     if not binary.is_file():
         pytest.skip("The project netconvert binary is unavailable.")
     report = repair.materialize_hamburg_209_connection_support(source_file=source[0], control_file=source[1],

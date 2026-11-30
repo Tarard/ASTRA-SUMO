@@ -6,6 +6,7 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from astra_sumo.core.hamburg_corridor_pruning import OFFICIAL_PREFIXES, map_retained_control, select_ring1_corridor
+from astra_sumo.core.sumo_commands import executable_name, package_binary
 
 
 def test_real_corridor_keeps_complete_five_junction_arms_and_all_fields():
@@ -63,12 +64,13 @@ def test_native_corridor_keeps_source_geometry_permissions_and_official_programs
     from astra_sumo.core.sumo_commands import run_sumo_load_audit
 
     root = Path(__file__).parents[1]
-    binaries = root / ".venv/Lib/site-packages/sumo/bin"
-    if not (binaries / "netconvert.exe").is_file():
+    binaries = package_binary("sumo").parent
+    if not (binaries / executable_name("netconvert")).is_file():
         pytest.skip("Repository SUMO 1.27.1 Windows binaries required")
     out = tmp_path / "corridor"
     result = build_ring1_corridor(repository=root, output_dir=out,
-        netconvert_binary=binaries / "netconvert.exe", sumo_binary=binaries / "sumo.exe")
+        netconvert_binary=binaries / executable_name("netconvert"),
+        sumo_binary=binaries / executable_name("sumo"))
     assert result["status"] == "measured"
     source = root / "benchmarks/hamburg_ring1_primary_entry_full_20261022_v1/inputs"
     before, after = [ET.parse(path).getroot() for path in (source / "network.net.xml", out / "inputs/network.net.xml")]
@@ -86,7 +88,7 @@ def test_native_corridor_keeps_source_geometry_permissions_and_official_programs
     assert len(official) == 9 and all(ET.tostring(controls[key]) == ET.tostring(mapped[key]) for key in official)
     assert json.loads((out / "inputs/scenario.json").read_bytes())["network_sha256"] == result["candidate"]["sha256"]
     final = run_sumo_load_audit(net_file=out / "inputs/network.net.xml", output_dir=out / "final-load",
-                              sumo_binary=str(binaries / "sumo.exe"))
+                              sumo_binary=str(binaries / executable_name("sumo")))
     assert final["status"] == "pass"
     from collections import Counter
     from astra_sumo.core.hamburg_corridor_pruning import prepare_corridor_demand
