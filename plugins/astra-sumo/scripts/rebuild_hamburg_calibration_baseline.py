@@ -32,7 +32,7 @@ def main() -> int:
     parser.add_argument("--output-precision", type=int, default=2,
                         help="Native construction precision. The original baseline recipe uses 2.")
     parser.add_argument("--source-osm", type=Path, help="Reuse exact frozen OSM bytes instead of a live download.")
-    parser.add_argument("--netconvert-binary", default=str(Path(sys.executable).parent / "netconvert.exe"))
+    parser.add_argument("--netconvert-binary", default=str(Path(sys.executable).parent / ("netconvert.exe" if sys.platform == "win32" else "netconvert")))
     args = parser.parse_args()
     if args.output_precision < 0:
         parser.error("--output-precision must be a non-negative integer.")

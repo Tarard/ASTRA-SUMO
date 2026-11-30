@@ -27,12 +27,12 @@ if __name__ == "__main__":
     if options.parallel_pair and not options.settings:
         parser.error("--parallel-pair requires --settings.")
     repository = Path(__file__).resolve().parents[3]
-    assert Path(sys.executable).resolve() == (repository / ".venv/Scripts/python.exe").resolve()
+    assert Path(sys.prefix).resolve() == (repository / ".venv").resolve()
     versions = {name: version(name) for name in ("eclipse-sumo", "sumolib", "traci")}
     if options.backend == "libsumo":
         versions["libsumo"] = version("libsumo")
     assert set(versions.values()) == {"1.27.1"}
-    binary = Path(sumo.__file__).parent / "bin/sumo.exe"
+    binary = Path(sumo.__file__).parent / "bin" / ("sumo.exe" if sys.platform == "win32" else "sumo")
     record = options.output_dir.resolve().with_name(options.output_dir.name + "-execution")
     record.mkdir(parents=True, exist_ok=False)
     snapshot = record / "implementation"
@@ -50,7 +50,7 @@ if __name__ == "__main__":
                 "implementation_sha256": {str(p.relative_to(snapshot)): hashlib.sha256(p.read_bytes()).hexdigest()
                                           for p in snapshot.rglob("*.py")}}
     if options.backend == "libsumo":
-        library = Path(find_spec("libsumo").origin).parent / "_libsumo.pyd"
+        library = Path(find_spec("libsumo").origin).parent / ("_libsumo.pyd" if sys.platform == "win32" else "_libsumo.so")
         metadata.update(libsumo_library_path=str(library), libsumo_sha256=hashlib.sha256(library.read_bytes()).hexdigest())
     (record / "execution.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     from astra_sumo.core.hamburg_od_spsa import measure_hamburg_od, run_hamburg_od_spsa

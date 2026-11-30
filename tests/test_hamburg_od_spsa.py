@@ -388,7 +388,7 @@ def test_cli_forwards_runtime_options_and_freezes_actual_library_metadata(tmp_pa
     assert metadata["runtime"]["PYTHONPATH"] == str(execution / "implementation")
     assert (execution / "run.py").read_bytes() == script.read_bytes()
     if backend == "libsumo":
-        library = Path(sumo.__file__).parent.parent / "libsumo/_libsumo.pyd"
+        library = Path(sumo.__file__).parent.parent / "libsumo" / ("_libsumo.pyd" if sys.platform == "win32" else "_libsumo.so")
         assert metadata["versions"]["libsumo"] == "1.27.1"
         assert metadata["libsumo_sha256"] == hashlib.sha256(library.read_bytes()).hexdigest()
     else:

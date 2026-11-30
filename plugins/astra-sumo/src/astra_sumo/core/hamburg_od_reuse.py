@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 from .candidate_contracts import file_sha256
 from .detector_demand import audit_expected_to_e1_strict, read_csv_rows
 from .hamburg_readme_results import STATIONS
+from .sumo_commands import package_binary
 
 
 _NATIVE_MODULES = (
@@ -41,7 +42,6 @@ def _native_call_ast(path):
 
 def reuse_hamburg_od_initial(*, prepared_dir, proposal_dir, cached_dir):
     """Return fresh E1 metrics and reuse provenance without changing cached evidence."""
-    import sumo
     from .hamburg_od_spsa import _body_hold_nodes
 
     prepared, proposal, cached = (Path(p).resolve(strict=True) for p in
@@ -116,7 +116,7 @@ def reuse_hamburg_od_initial(*, prepared_dir, proposal_dir, cached_dir):
     if not (execution_dir / "execution.json").is_file():
         raise ValueError("Reuse requires an existing execution record and frozen implementation.")
     execution = _read(execution_dir / "execution.json")
-    binary = Path(sumo.__file__).parent / "bin/sumo.exe"
+    binary = package_binary("sumo")
     supported_versions = {"eclipse-sumo", "sumolib", "traci", "libsumo"}
     required_versions = {"eclipse-sumo", "sumolib", "traci"} | ({"libsumo"} if backend == "libsumo" else set())
     recorded_versions = execution.get("versions", {})

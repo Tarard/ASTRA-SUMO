@@ -136,7 +136,8 @@ def test_restored_seed_uses_original_templates_and_matches_every_real_request_bi
     generated = write_hamburg_od_demand(model_file=model_file, values=values, output_dir=tmp_path / "generated")
     frozen = CASE / "original-seed-restored-evaluation"
     for name in ("demand.rou.xml", "lane-intentions.json"):
-        assert (generated / name).read_bytes() == raw(frozen / (name + ".gz"))
+        assert (generated / name).read_bytes().replace(b"\r\n", b"\n") == raw(frozen / (name + ".gz")).replace(
+            b"\r\n", b"\n")
     assert json.loads((frozen / "od-vector.json").read_bytes())["values"] == values
     intentions = json.loads((generated / "lane-intentions.json").read_bytes())["vehicles"]
     requests = Counter((row["field_id"], model["cells"][row["od_cell"]]["begin_s"]) for row in intentions)
