@@ -7,7 +7,7 @@ from datetime import timedelta
 
 from astra_sumo.core.candidate_contracts import file_sha256
 from astra_sumo.core.cached_detector_demand import read_hamburg_count_stream_snapshot
-from astra_sumo.core.hamburg_official import parse_hamburg_count_streams, parse_hamburg_count_observations
+from astra_sumo.core.hamburg.hamburg_official import parse_hamburg_count_streams, parse_hamburg_count_observations
 
 
 def test_frozen_ring1_raw_field_compositions_reproduce_published_station_counts():

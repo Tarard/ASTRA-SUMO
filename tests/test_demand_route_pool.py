@@ -12,7 +12,7 @@ import numpy as np
 
 from astra_sumo.core.demand_route_pool import boundary_route_pool, ideal_lane_profiles, junction_visit_audit, lane_change_reachability, lane_feasible_connections
 from astra_sumo.core.detector_demand import EdgeInfo
-from astra_sumo.core.hamburg_readme_demand import _capture_lanes, _internal_paths, entry_rate_vph, profile_free_flow, timed_columns, vehicle_lower_bound_certificate
+from astra_sumo.core.hamburg.hamburg_readme_demand import _capture_lanes, _internal_paths, entry_rate_vph, profile_free_flow, timed_columns, vehicle_lower_bound_certificate
 
 
 def test_tour_filter_keeps_single_pass_turnarounds_and_rejects_indirect_tours():

@@ -5,7 +5,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core import hamburg_197_through_support as repair
+from astra_sumo.core.hamburg import hamburg_197_through_support as repair
 
 
 @pytest.fixture

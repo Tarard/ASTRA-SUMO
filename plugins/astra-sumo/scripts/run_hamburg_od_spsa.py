@@ -53,7 +53,7 @@ if __name__ == "__main__":
         library = Path(find_spec("libsumo").origin).parent / ("_libsumo.pyd" if sys.platform == "win32" else "_libsumo.so")
         metadata.update(libsumo_library_path=str(library), libsumo_sha256=hashlib.sha256(library.read_bytes()).hexdigest())
     (record / "execution.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
-    from astra_sumo.core.hamburg_od_spsa import measure_hamburg_od, run_hamburg_od_spsa
+    from astra_sumo.core.hamburg.hamburg_od_spsa import measure_hamburg_od, run_hamburg_od_spsa
     if options.settings:
         settings = json.loads(options.settings.read_bytes())
         result = run_hamburg_od_spsa(prepared_dir=options.prepared_dir, output_dir=options.output_dir,

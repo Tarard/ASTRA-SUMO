@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.hamburg_shared_teacher import (
+from astra_sumo.core.hamburg.hamburg_shared_teacher import (
     derive_hamburg_directional_components,
     materialize_hamburg_shared_controller_teacher,
     replay_hamburg_shared_teacher,

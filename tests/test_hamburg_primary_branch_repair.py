@@ -3,7 +3,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.hamburg_primary_branch_repair import branch_cost_evidence, replace_primary_tails
+from astra_sumo.core.hamburg.hamburg_primary_branch_repair import branch_cost_evidence, replace_primary_tails
 from astra_sumo.core.road_hierarchy import _path, _paths
 
 
@@ -28,7 +28,7 @@ def test_frozen_source_ordinary_lengths_reverse_the_primary_branch_order():
 
 
 def test_real_corridor_keeps_the_primary_branch_only_with_complete_path_costs(monkeypatch):
-    from astra_sumo.core import hamburg_corridor_pruning as pruning
+    from astra_sumo.core.hamburg import hamburg_corridor_pruning as pruning
 
     source = Path(__file__).parents[1] / 'benchmarks/hamburg_ring1_primary_entry_full_20261022_v1/inputs'
     options = dict(net_file=source/'network.net.xml', route_file=source/'demand.rou.xml.gz',

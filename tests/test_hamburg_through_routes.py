@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.hamburg_through_routes import prepare_hamburg_through_prior
+from astra_sumo.core.hamburg.hamburg_through_routes import prepare_hamburg_through_prior
 
 
 ROOT = Path(__file__).parents[1]

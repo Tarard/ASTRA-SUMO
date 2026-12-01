@@ -24,7 +24,7 @@ from astra_sumo.core.artifact_io import write_json_atomic, write_text_atomic
 from astra_sumo.core.candidate_contracts import file_sha256
 from astra_sumo.core.command_runner import run_command
 from astra_sumo.core.connection_mode_audit import audit_network_connection_mode
-from astra_sumo.core.hamburg_official_corridor_geometry import (
+from astra_sumo.core.hamburg.hamburg_official_corridor_geometry import (
     _lane_endpoints,
     _reanchor_connection_shapes,
 )

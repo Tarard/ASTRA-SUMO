@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from astra_sumo.core.hamburg_execution_workflow import (
+from astra_sumo.core.hamburg.hamburg_execution_workflow import (
     HamburgExecutionWorkflowError,
     materialize_hamburg_execution_plan,
     materialize_hamburg_execution_plan_from_config,

@@ -7,8 +7,8 @@ import pytest
 
 from astra_sumo.core.candidate_contracts import file_sha256
 from astra_sumo.core.detector_demand import write_csv
-from astra_sumo.core.hamburg_od_reuse import _NATIVE_MODULES, reuse_hamburg_od_initial
-from astra_sumo.core.hamburg_readme_results import STATIONS
+from astra_sumo.core.hamburg.hamburg_od_reuse import _NATIVE_MODULES, reuse_hamburg_od_initial
+from astra_sumo.core.hamburg.hamburg_readme_results import STATIONS
 from astra_sumo.core.sumo_commands import package_binary
 
 sumo = pytest.importorskip("sumo")

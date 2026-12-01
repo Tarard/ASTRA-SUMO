@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.hamburg_readme_results import STATIONS
+from astra_sumo.core.hamburg.hamburg_readme_results import STATIONS
 from astra_sumo.core.local_network_conversion import loaded_turn_permissions
 
 

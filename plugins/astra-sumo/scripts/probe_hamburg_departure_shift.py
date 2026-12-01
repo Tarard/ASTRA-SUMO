@@ -7,7 +7,7 @@ import sys
 
 import sumo
 
-from astra_sumo.core.hamburg_departure_probe import prepare_hamburg_departure_probe, run_hamburg_departure_probe
+from astra_sumo.core.hamburg.hamburg_departure_probe import prepare_hamburg_departure_probe, run_hamburg_departure_probe
 
 
 def main():

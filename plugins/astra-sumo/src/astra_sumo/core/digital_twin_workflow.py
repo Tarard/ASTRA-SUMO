@@ -52,7 +52,7 @@ from .digital_twin_mapping import (
     write_virtual_e2_additional,
     write_virtual_expected_counts,
 )
-from .hamburg_official import (
+from .hamburg.hamburg_official import (
     HAMBURG_SANDTORKAI_SIGNAL_SNAPSHOT_DATE,
     OFFICIAL_COUNT_METADATA_URL,
     OFFICIAL_SIGNAL_CATALOG_API_URL,

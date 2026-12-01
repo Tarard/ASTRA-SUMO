@@ -28,7 +28,7 @@ from pyproj import CRS, Transformer
 
 from astra_sumo.core.artifact_io import write_json_atomic, write_text_atomic
 from astra_sumo.core.candidate_contracts import file_sha256
-from astra_sumo.core.hamburg_named_scope import (
+from astra_sumo.core.hamburg.hamburg_named_scope import (
     HamburgNamedScopeError,
     validate_hamburg_named_scope_manifest,
 )

@@ -44,7 +44,7 @@ from .digital_twin_mapping import (
     write_virtual_e2_additional,
     write_virtual_expected_counts,
 )
-from .hamburg_official import parse_hamburg_count_streams, sha256_file, write_json
+from .hamburg.hamburg_official import parse_hamburg_count_streams, sha256_file, write_json
 from .route_sampler import apply_departure_lane_targets, route_source_edges, run_route_sampler
 
 

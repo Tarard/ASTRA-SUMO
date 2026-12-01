@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from astra_sumo.core.detector_demand import audit_expected_to_e1_strict
-from astra_sumo.core.hamburg_readme_results import STATIONS
+from astra_sumo.core.hamburg.hamburg_readme_results import STATIONS
 
 
 CASE = Path(__file__).resolve().parents[1] / "benchmarks/hamburg_ring1_od_spsa_five_rounds_20261023_v1"

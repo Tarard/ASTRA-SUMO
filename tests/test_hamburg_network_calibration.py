@@ -7,7 +7,7 @@ import pytest
 
 from pyproj import Transformer
 
-from astra_sumo.core import hamburg_network_calibration as calibration
+from astra_sumo.core.hamburg import hamburg_network_calibration as calibration
 from astra_sumo.core.digital_twin import MapConnection, MapLane
 from astra_sumo.core.digital_twin_mapping import MapLaneBinding
 
