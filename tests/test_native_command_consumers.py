@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from astra_sumo.core.command_runner import CommandResult
-from astra_sumo.core.junction_teacher_model import _sumo_load_report
+from astra_sumo.core.junction.junction_teacher_model import _sumo_load_report
 from astra_sumo.intersection.clean import build_intersection_ir
 from astra_sumo.intersection.compile_plain import compile_intersection_to_plain
 from astra_sumo.intersection.validate import validate_intersection
@@ -15,7 +15,7 @@ from astra_sumo.intersection.validate import validate_intersection
 def test_native_checks_use_bounded_runner_and_keep_failures(monkeypatch, tmp_path, consumer, status, returncode):
     ir = build_intersection_ir(Path(__file__).parent / "intersection/fixtures/t3_priority.osm.xml", tmp_path)
     modules = {
-        "teacher": "astra_sumo.core.junction_teacher_model",
+        "teacher": "astra_sumo.core.junction.junction_teacher_model",
         "validate": "astra_sumo.intersection.validate",
         "compile": "astra_sumo.intersection.compile_plain",
     }
@@ -58,7 +58,7 @@ def test_native_checks_use_bounded_runner_and_keep_failures(monkeypatch, tmp_pat
 
 
 def test_teacher_load_missing_executable_keeps_diagnostic(monkeypatch, tmp_path):
-    from astra_sumo.core import junction_teacher_model
+    from astra_sumo.core.junction import junction_teacher_model
 
     monkeypatch.setattr(junction_teacher_model, "run_command", lambda command, **kwargs: CommandResult(
         command=command, cwd=None, status="fail", returncode=None, error="FileNotFoundError: sumo not found"))

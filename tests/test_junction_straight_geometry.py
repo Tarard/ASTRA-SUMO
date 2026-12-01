@@ -7,7 +7,8 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.junction_straight_geometry import materialize_ordered_straights, ordered_straight_vertices
+from astra_sumo.core.sumo_commands import package_binary
+from astra_sumo.core.junction.junction_straight_geometry import materialize_ordered_straights, ordered_straight_vertices
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -53,12 +54,13 @@ def test_hamburg_straight_ordering_removes_the_long_return_between_crossings():
     assert max(new_positions) - min(new_positions) < 1.8
 
 
+@pytest.mark.skipif(sys.platform != 'win32', reason='the frozen benchmark probe script runs bin/sumo.exe')
 def test_native_hamburg_stopped_left_turn_reproduces_then_clears_with_forward_straights(tmp_path):
-    sumo = pytest.importorskip('sumo')
+    pytest.importorskip('sumo')
     source = _source(tmp_path)
     original = source.read_bytes()
     result = materialize_ordered_straights(source_file=source, junction_id='LSA119_part0', connection_keys=KEYS,
-        output_dir=tmp_path / 'candidate', netconvert_binary=Path(sumo.__file__).parent / 'bin/netconvert.exe')
+        output_dir=tmp_path / 'candidate', netconvert_binary=package_binary("netconvert"))
     script = REPO / 'benchmarks/hamburg_ring1_119_straight_order_20261023_v1/stopped_probe.py'
     for label, network, count in [('before', source, 1), ('after', Path(result['candidate_file']), 0)]:
         out = tmp_path / label

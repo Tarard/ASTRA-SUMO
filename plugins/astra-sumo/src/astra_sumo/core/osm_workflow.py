@@ -13,8 +13,8 @@ from .boundary_completeness import run_boundary_completeness_audit
 from .corridor_edit_ledger import build_corridor_edit_ledger
 from .corridor_simplification import build_corridor_geometry_simplification_variant
 from .command_runner import run_command
-from .junction_aggregation import build_junction_aggregation_variant
-from .junction_rebuild_candidate import (
+from .junction.junction_aggregation import build_junction_aggregation_variant
+from .junction.junction_rebuild_candidate import (
     _stage_file,
     build_shared_teacher_tls_controller_replay_plan,
     build_scoped_teacher_tls_cell_replay_plan,
@@ -32,7 +32,7 @@ from .junction_rebuild_candidate import (
     write_teacher_target_internal_replay_net,
     write_teacher_tllogic_net,
 )
-from .junction_teacher_model import extract_teacher_junction_model
+from .junction.junction_teacher_model import extract_teacher_junction_model
 from .netedit import launch_netedit
 from .network_layers import (
     VEHICLE_LAYER_CLASSES,
@@ -46,13 +46,13 @@ from .network_layers import (
 from .network_permissions import apply_service_passenger_permissions
 from .network_plan import NETWORK_PLAN_QUESTION, derive_network_plan, resolve_network_layers  # noqa: F401
 from .osm_network import audit_tls, build_osm_network, build_routeability_probe, regional_map_baseline_for_bbox
-from .reference_bbox import derive_reference_net_bbox
-from .reference_hierarchy import audit_reference_hierarchy, build_reference_hierarchy_type_repair_variant
-from .junction_connection_audit import (
+from .reference.reference_bbox import derive_reference_net_bbox
+from .reference.reference_hierarchy import audit_reference_hierarchy, build_reference_hierarchy_type_repair_variant
+from .junction.junction_connection_audit import (
     compare_shared_tls_via_path_semantics,
     compare_tls_via_path_semantics,
 )
-from .reference_join_audit import audit_reference_join_patterns
+from .reference.reference_join_audit import audit_reference_join_patterns
 from .tls_gap_mapping import (
     audit_tls_gap_variant_semantics,
     build_tls_gap_destination_mapping,
@@ -60,7 +60,7 @@ from .tls_gap_mapping import (
     build_tls_repair_decision_report,
 )
 from .road_connectivity_teacher_model import audit_road_connectivity_parity
-from .reference_scope import (
+from .reference.reference_scope import (
     audit_reference_scope,
     build_reference_bbox_variant,
     build_scope_pruning_variant,

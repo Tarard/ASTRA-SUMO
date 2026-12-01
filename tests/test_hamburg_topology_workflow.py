@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from astra_sumo.core import hamburg_topology_workflow as workflow
+from astra_sumo.core.hamburg import hamburg_topology_workflow as workflow
 
 
 def _write(path: Path, value) -> Path:

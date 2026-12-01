@@ -21,7 +21,7 @@ from .artifact_io import copy_file_atomic, write_json_atomic
 from .candidate_contracts import file_sha256
 from .command_runner import run_command
 from .network_edit_operations import _sumo_binary
-from .reference_road_alignment import audit_reference_road_alignment
+from .reference.reference_road_alignment import audit_reference_road_alignment
 from .sumo_commands import run_sumo_load_audit
 
 

@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from astra_sumo.core.hamburg_named_detector_bindings import (
+from astra_sumo.core.hamburg.hamburg_named_detector_bindings import (
     DEFAULT_NETWORK_PROJECTION,
     HamburgDetectorBindingError,
     materialize_hamburg_named_detector_bindings,
