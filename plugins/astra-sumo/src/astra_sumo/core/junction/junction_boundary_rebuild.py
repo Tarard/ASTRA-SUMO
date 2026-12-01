@@ -17,11 +17,11 @@ from typing import Any
 
 from sumolib.geomhelper import polyLength, positionAtShapeOffset
 
-from .artifact_io import write_json_atomic
-from .candidate_contracts import file_sha256
-from .command_runner import run_command
-from .connection_mode_audit import audit_network_connection_mode
-from .source_movement_support import _candidate_modes, _index, _internal, _source_paths
+from ..artifact_io import write_json_atomic
+from ..candidate_contracts import file_sha256
+from ..command_runner import run_command
+from ..connection_mode_audit import audit_network_connection_mode
+from ..source_movement_support import _candidate_modes, _index, _internal, _source_paths
 
 
 def _signature(element: ET.Element) -> tuple:
@@ -266,8 +266,8 @@ def _source_polygon_preserves_cuts(node, edges):
 
 
 def _boundary_geometry(source_root, source_index, plan, destination):
-    from .hamburg.hamburg_official_intersection_plainxml import _angular_endpoint_polygon
-    from .osm_access import _translate_permission_declarations
+    from ..hamburg.hamburg_official_intersection_plainxml import _angular_endpoint_polygon
+    from ..osm_access import _translate_permission_declarations
 
     nodes, patches, records = ET.Element("nodes"), {}, []
     members = {node for group in plan["groups"] for node in group["source_node_ids"]}
@@ -450,7 +450,7 @@ def restore_joined_boundary_connections(
                     raise ValueError("joined boundary lane identities require an explicit mapping")
     before = _compare_boundary(native, plan)
     if interior_lane_change_policy == "permitted_interior":
-        from .source_movement_support import _source_lane_change_path
+        from ..source_movement_support import _source_lane_change_path
 
         # Explicit geometric repair policy: a short absorbed road can prevent
         # execution of an otherwise permitted lane change in the broken source.
@@ -486,7 +486,7 @@ def restore_joined_boundary_connections(
     ET.ElementTree(patch).write(patch_file, encoding="utf-8", xml_declaration=True)
     geometry_paths, boundary_geometry = _boundary_geometry(original, source_index, plan, destination)
     compiled = destination / "compiled.net.xml"
-    from .local_network_conversion import run_scoped_native_conversion
+    from ..local_network_conversion import run_scoped_native_conversion
     local_nodes = excluded | set(adjacent_geometry_junction_ids)
     local_edges = {key for key, edge in joined_index["edges"].items() if not _internal(edge)
                    and any(edge.get(end) in local_nodes for end in ("from", "to"))}
@@ -501,7 +501,7 @@ def restore_joined_boundary_connections(
         raise ValueError("netconvert could not restore boundary connections: " + result.stderr)
     contour_report = None
     if junction_contours != "preserve":
-        from .hamburg.hamburg_junctions.movements import _compile_junction_contours
+        from ..hamburg.hamburg_junctions.movements import _compile_junction_contours
 
         contour_command = list(commands[-1]["command"])
         contour_command[contour_command.index("--sumo-net-file") + 1] = str(joined)
@@ -517,7 +517,7 @@ def restore_joined_boundary_connections(
     # Reuse the existing coherent restoration of non-target internal lanes,
     # requests, connections and controller programs. Do not restore only a
     # polygon or silently accept netconvert's unrelated round-trip changes.
-    from .junction_rebuild.restoration import _restore_non_target_internal_artifacts, _restore_source_net_metadata
+    from ..junction_rebuild.restoration import _restore_non_target_internal_artifacts, _restore_source_net_metadata
     tree = ET.parse(candidate)
     root = tree.getroot()
     source_metadata = _restore_source_net_metadata(original, root)
@@ -551,7 +551,7 @@ def restore_joined_boundary_connections(
                 if lane.get("id") in adjacent_patches:
                     lane.attrib.update(adjacent_patches[lane.get("id")])
     ET.ElementTree(final).write(candidate, encoding="utf-8", xml_declaration=True)
-    from .junction_rebuild.restoration import restore_off_scope_netconvert_artifacts
+    from ..junction_rebuild.restoration import restore_off_scope_netconvert_artifacts
 
     mutable_edges = {edge.get("id") for edge in original.findall("edge")
                      if edge.get("from") in mutable_nodes or edge.get("to") in mutable_nodes}
@@ -562,7 +562,7 @@ def restore_joined_boundary_connections(
     final = ET.parse(candidate).getroot()
     signal_report = None
     if signal_policy == "rebuild_diagnostic":
-        from .topology_signal_rebuild import rebuild_topology_test_signals
+        from ..topology_signal_rebuild import rebuild_topology_test_signals
 
         signal_report = rebuild_topology_test_signals(net_file=candidate, output_dir=destination / "diagnostic-signals",
             target_junction_ids=sorted(normalized), expected_source_sha256=file_sha256(candidate))
@@ -571,7 +571,7 @@ def restore_joined_boundary_connections(
         candidate = Path(signal_report["candidate_network"]["path"])
         final = ET.parse(candidate).getroot()
     outside_after = _outside_delta(expected_outside, final, excluded, ignored_tls_ids=allowed_tls_changes)
-    from .network_geometry_freeze import compare_frozen_geometry
+    from ..network_geometry_freeze import compare_frozen_geometry
 
     geometric_preservation = compare_frozen_geometry(source_file=source, candidate_file=candidate,
         mutable_junction_ids=mutable_nodes, mutable_edge_ids=mutable_edges)

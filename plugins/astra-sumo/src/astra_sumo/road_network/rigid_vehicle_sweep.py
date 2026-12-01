@@ -8,7 +8,7 @@ from collections.abc import Mapping
 import math
 
 from ..core.hamburg.hamburg_junction_contour import _polygon
-from ..core.junction_footprint import _convex_hull
+from ..core.junction.junction_footprint import _convex_hull
 from ..core.surface_overlap_audit import _bbox, _bboxes_overlap, _convex_polygon_intersection, _signed_area, _triangulate_polygon
 
 

@@ -13,7 +13,7 @@ from shapely.geometry import LineString
 from ..artifact_io import write_json_atomic
 from ..candidate_contracts import file_sha256
 from ..junction_rebuild.restoration import restore_off_scope_netconvert_artifacts
-from ..junction_split_fanout import _canonical, _curve, _internal_path, _key
+from ..junction.junction_split_fanout import _canonical, _curve, _internal_path, _key
 from ..local_network_conversion import loaded_turn_permissions, local_conversion_input, merge_local_conversion, run_scoped_native_conversion
 from ..network_geometry_freeze import compare_frozen_geometry, prepare_geometry_frozen_input
 from ..osm_access import _permission_set

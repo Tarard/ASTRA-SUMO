@@ -36,7 +36,7 @@ for name in ("junction_rebuild_candidate", "junction_rebuild_tail", "junction_re
 from astra_sumo.core.junction_rebuild.network import _connection_key
 assert _connection_key(ET.Element("connection", {"from": "a", "to": "b", "fromLane": "1", "toLane": "2"})) == ("a", "b", "1", "2")
 from astra_sumo.core.junction_rebuild.target_replay import write_teacher_target_internal_replay_net
-from astra_sumo.core.junction_rebuild_candidate import write_teacher_target_internal_replay_net as original
+from astra_sumo.core.junction.junction_rebuild_candidate import write_teacher_target_internal_replay_net as original
 assert original is write_teacher_target_internal_replay_net
 '''], capture_output=True, text=True, encoding="utf-8", timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr

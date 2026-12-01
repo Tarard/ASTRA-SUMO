@@ -14,7 +14,7 @@ from .command_runner import run_command
 from .digital_twin import SignalStream
 from .digital_twin_mapping import MapLaneBinding
 from .local_network_conversion import with_geometry_precision
-from .junction_boundary_rebuild import _signature
+from .junction.junction_boundary_rebuild import _signature
 from astra_sumo.core.digests import file_sha256 as _sha256_file
 from astra_sumo.core.corridor_scope import _result_to_dict
 

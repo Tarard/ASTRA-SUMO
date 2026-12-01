@@ -17,7 +17,7 @@ from ..connection_mode_audit import (
     compare_connection_mode_audits,
     lane_supports_motorized,
 )
-from ..junction_boundary_rebuild import _signature
+from ..junction.junction_boundary_rebuild import _signature
 from ..network_length_audit import measure_lane_lengths
 from ..surface_overlap_audit import audit_sumo_lane_junction_surface_overlaps
 
@@ -278,7 +278,7 @@ def _reload(candidate, root, targets, destination, netconvert_binary, timeout_se
         report["raw_reload_status"] = "review_required" if report["changed_external_edges"] or report["changed_target_boundaries"] else "pass"
         from ..junction_rebuild.restoration import restore_off_scope_netconvert_artifacts
         from ..network_geometry_freeze import compare_frozen_geometry
-        from ..junction_boundary_rebuild import _outside_delta
+        from ..junction.junction_boundary_rebuild import _outside_delta
         import shutil
 
         protected = destination / "protected-reloaded.net.xml"

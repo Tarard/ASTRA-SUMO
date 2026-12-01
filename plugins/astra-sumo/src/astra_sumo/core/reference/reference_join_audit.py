@@ -10,15 +10,15 @@ from pathlib import Path
 from typing import Any
 import xml.etree.ElementTree as ET
 
-from .junction_teacher_model import (
+from ..junction.junction_teacher_model import (
     compare_junction_pattern_records,
     extract_junction_pattern_index,
     summarize_junction_pattern_policy,
     summarize_junction_pattern_templates,
 )
-from .detector_demand import lane_allows_passenger
-from .osm_network import _net_xy_to_latlon, _parse_utm_zone, _utm_to_latlon
-from .topology_audit import audit_topology_fragmentation
+from ..detector_demand import lane_allows_passenger
+from ..osm_network import _net_xy_to_latlon, _parse_utm_zone, _utm_to_latlon
+from ..topology_audit import audit_topology_fragmentation
 from astra_sumo.core.topology_audit import _cluster_latlon as _junction_latlon
 
 

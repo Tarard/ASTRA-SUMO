@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 import xml.etree.ElementTree as ET
 
-from .osm_network import _net_xy_to_latlon, parse_bbox
+from ..osm_network import _net_xy_to_latlon, parse_bbox
 
 
 def derive_reference_net_bbox(

@@ -8,7 +8,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 import xml.etree.ElementTree as ET
-from astra_sumo.core.junction_teacher_model import _canonical_connection_sort_key
+from astra_sumo.core.junction.junction_teacher_model import _canonical_connection_sort_key
 
 
 # These are the operational mode groups that matter for the OSM-to-reference
@@ -2749,7 +2749,7 @@ def audit_road_connectivity_parity(
 
     report: dict[str, Any]
     try:
-        from .reference_road_alignment import audit_reference_road_alignment
+        from .reference.reference_road_alignment import audit_reference_road_alignment
 
         road_template_report = compare_net_road_template_parity(
             teacher_net_file,
@@ -2880,7 +2880,7 @@ def audit_road_connectivity_parity(
             report[key] = str(path)
         alignment = report.get("reference_road_alignment", {})
         if isinstance(alignment, dict):
-            from .reference_road_alignment import _write_additional_overlay
+            from .reference.reference_road_alignment import _write_additional_overlay
 
             additional_path = output_dir / f"{prefix}_reference_road_alignment.add.xml"
             _write_additional_overlay(

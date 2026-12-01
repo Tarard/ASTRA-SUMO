@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Mapping
 import xml.etree.ElementTree as ET
 
-from .osm_network import _parse_utm_zone, _utm_to_latlon, haversine_m
+from ..osm_network import _parse_utm_zone, _utm_to_latlon, haversine_m
 
 
 HIGH_HIERARCHY_TYPES = {

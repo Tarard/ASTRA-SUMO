@@ -10,12 +10,12 @@ from ..artifact_io import copy_file_atomic, write_json_atomic, write_text_atomic
 from ..candidate_contracts import file_sha256
 from ..command_runner import run_command
 from .hamburg_official_corridor_geometry import _lane_endpoints, _reanchor_connection_shapes
-from ..junction_aggregation import (
+from ..junction.junction_aggregation import (
     audit_join_collapse_residuals,
     audit_join_output_presence,
     audit_junction_aggregation_preservation,
 )
-from ..junction_join_definition import build_junction_join_definition
+from ..junction.junction_join_definition import build_junction_join_definition
 from ..osm_workflow import export_plain_net_for_teacher_guided_repair
 
 

@@ -8,9 +8,9 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 import xml.etree.ElementTree as ET
 
-from .command_runner import run_command
-from .local_network_conversion import with_geometry_precision
-from astra_sumo.core.reference_hierarchy import _short_output_path
+from ..command_runner import run_command
+from ..local_network_conversion import with_geometry_precision
+from astra_sumo.core.reference.reference_hierarchy import _short_output_path
 
 
 DETAIL_EDGE_TYPES = {

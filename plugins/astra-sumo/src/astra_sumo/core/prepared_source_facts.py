@@ -18,7 +18,7 @@ from .network_calibration import (
     _saved_lane_paths,
     _shape,
 )
-from .reference_road_alignment import _edge_direction, _group_edges
+from .reference.reference_road_alignment import _edge_direction, _group_edges
 
 _SOURCE_SELECTION_ROLES = {
     "prepared_way_coordinate_sequence_revision": "source_revision",

@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 
 from astra_sumo.road_semantics import classify_turn_direction as _shared_classify_turn_direction
 
-from .modal_aggregation_policy import classify_edge_modal_role
+from ..modal_aggregation_policy import classify_edge_modal_role
 
 
 def classify_turn_direction(in_axis: tuple[float, float], out_axis: tuple[float, float]) -> str:

@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from astra_sumo.core.candidate_contracts import file_sha256
-from astra_sumo.core.junction_boundary_rebuild import (
+from astra_sumo.core.junction.junction_boundary_rebuild import (
     _diagnostic_signal_control,
     _boundary_geometry,
     _source_polygon_preserves_cuts,
@@ -18,7 +18,7 @@ from astra_sumo.core.source_movement_support import _index
 
 @pytest.mark.parametrize("change", [None, "identity", "speed", "geometry", "outline"])
 def test_network_signature_ignores_numeric_formatting_but_keeps_actual_changes(change):
-    from astra_sumo.core.junction_boundary_rebuild import _signature
+    from astra_sumo.core.junction.junction_boundary_rebuild import _signature
     original = ET.fromstring('<lane id="001" speed="13.89" width="3.20" length="4.0" shape="-0.0,0 4.00,0.00" outlineShape="0,1 4,1"/>')
     native = ET.fromstring('<lane id="001" speed="13.890000" width="3.200000" length="4.000000" shape="0.000000,0.000000 4.000000,0.000000" outlineShape="0.000000,1.000000 4.000000,1.000000"/>')
     if change == "identity":
@@ -36,7 +36,7 @@ def test_network_signature_ignores_numeric_formatting_but_keeps_actual_changes(c
     ({"speed": "13.891"}, False), ({"width": "3.201"}, False), ({"type": "unplanned"}, False)])
 def test_adjacent_geometry_compares_numeric_lane_attributes_without_relaxing_other_state(attributes, valid):
     from copy import deepcopy
-    from astra_sumo.core.junction_boundary_rebuild import _adjacent_geometry
+    from astra_sumo.core.junction.junction_boundary_rebuild import _adjacent_geometry
     source = ET.fromstring('''<net><junction id="p"/><junction id="edit"/><junction id="e"/>
       <junction id="w" incLanes="approach_0" intLanes=":w_0_0"><request index="0" response="0" foes="0"/></junction>
       <edge id=":w_0" function="internal"><lane id=":w_0_0" index="0" speed="13.89" width="3.20" length="4" shape="-2,0 2,0" allow="passenger bus"/></edge>

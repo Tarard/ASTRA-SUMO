@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Iterable
 import xml.etree.ElementTree as ET
 
-from .command_runner import run_command
+from ..command_runner import run_command
 
 
 def extract_teacher_junction_model(net_file: Path, junction_id: str) -> dict[str, Any]:
