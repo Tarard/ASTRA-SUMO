@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import shutil
+import sysconfig
 from pathlib import Path
 from uuid import uuid4
 
@@ -8,6 +10,9 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+# ``python -m pytest`` without an activated environment leaves the interpreter's script directory off PATH, so
+# ``shutil.which("sumo")`` would find another installed SUMO (or none). Put the locked programs first.
+os.environ["PATH"] = os.pathsep.join([sysconfig.get_path("scripts"), os.environ.get("PATH", "")])
 FAILURE_ARTIFACTS = ROOT / "outputs" / "pytest-failures" / uuid4().hex
 HISTORICAL_HAMBURG_ROOT = (
     ROOT
