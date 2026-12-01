@@ -25,7 +25,7 @@ from shapely.ops import transform as transform_geometry
 
 from .artifact_io import write_json_atomic, write_text_atomic
 from .candidate_contracts import file_sha256
-from .reference_spatial_registration import read_network_coordinate_frame
+from .reference.reference_spatial_registration import read_network_coordinate_frame
 from .network_structure_review import review_network_structures
 
 

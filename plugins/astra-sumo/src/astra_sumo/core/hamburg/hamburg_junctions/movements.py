@@ -618,7 +618,7 @@ def _contour_curve_difference(before_shape, after_shape):
 
 def _compare_contour_compilation(before_root, after_root, target_junction_ids):
     """Allow reviewed target outlines, preserving all other construction data."""
-    from ...junction_boundary_rebuild import _signature
+    from ...junction.junction_boundary_rebuild import _signature
     from ...osm_access import _permission_set, _permission_attributes
 
     targets = set(target_junction_ids)

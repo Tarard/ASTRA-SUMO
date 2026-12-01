@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Mapping
 import xml.etree.ElementTree as ET
 
-from .road_scope import HIGHWAY_CLASS_PRESETS
+from ..road_scope import HIGHWAY_CLASS_PRESETS
 
 
 VEHICLE_HIGHWAY_CLASSES = set(HIGHWAY_CLASS_PRESETS["full_vehicle"])

@@ -321,7 +321,7 @@ def _compile_official_part_joins(*, source_net, groups, output_dir, netconvert_b
 
 def _prepare_context_joins(*, source_net, context_groups, official_groups, output_dir, netconvert_binary, sumo_binary, timeout_seconds, seed, adjacent_geometry_junction_ids=(), signal_policy="preserve", junction_contours="preserve", junction_corner_radius_m=8.0, interior_lane_change_policy="fixed_paths"):
     """Rebuild declared context under its explicit signal policy."""
-    from ...junction_boundary_rebuild import collect_join_boundary_paths, restore_joined_boundary_connections
+    from ...junction.junction_boundary_rebuild import collect_join_boundary_paths, restore_joined_boundary_connections
 
     root = ET.parse(source_net).getroot()
     nodes = {node.get("id"): node for node in root.findall("junction")}

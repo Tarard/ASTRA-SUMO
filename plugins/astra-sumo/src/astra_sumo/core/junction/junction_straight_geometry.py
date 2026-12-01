@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 
 from shapely.geometry import LineString, Point
 
-from .artifact_io import write_json_atomic
+from ..artifact_io import write_json_atomic
 from .junction_split_fanout import _compile_connection_patch, _curve, _key
 
 

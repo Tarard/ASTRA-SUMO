@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.junction_split_fanout import materialize_unsplit_fanout
+from astra_sumo.core.junction.junction_split_fanout import materialize_unsplit_fanout
 from astra_sumo.core.sumo_commands import executable_name, package_binary
 
 
@@ -82,7 +82,7 @@ def _single_source(tmp_path):
 
 
 def test_native_single_unsplit_preserves_all_other_curves_and_exterior(tmp_path):
-    import astra_sumo.core.junction_split_fanout as split
+    import astra_sumo.core.junction.junction_split_fanout as split
 
     pytest.importorskip('sumo')
     source = _single_source(tmp_path)
@@ -110,7 +110,7 @@ def test_native_single_unsplit_preserves_all_other_curves_and_exterior(tmp_path)
     ('LSA119_part0', ('absent', 0, '79014037#1', 0), 'existing movement'),
 ])
 def test_single_unsplit_requires_a_declared_existing_split(tmp_path, node, key, match):
-    import astra_sumo.core.junction_split_fanout as split
+    import astra_sumo.core.junction.junction_split_fanout as split
 
     with pytest.raises(ValueError, match=match):
         split.materialize_unsplit_connection(source_file=_single_source(tmp_path), junction_id=node,
@@ -119,7 +119,7 @@ def test_single_unsplit_requires_a_declared_existing_split(tmp_path, node, key, 
 
 
 def test_single_unsplit_rejects_a_native_change_to_an_unselected_internal_curve(tmp_path, monkeypatch):
-    import astra_sumo.core.junction_split_fanout as split
+    import astra_sumo.core.junction.junction_split_fanout as split
 
     pytest.importorskip('sumo')
     compile_original = split._compile_connection_patch
@@ -146,7 +146,7 @@ def test_single_unsplit_rejects_a_native_change_to_an_unselected_internal_curve(
 
 def test_four_vehicle_measured_leader_boundary_reproduces_then_clears_with_native_safety(tmp_path):
     """The leader boundary is measured input, not a natural four-car queue history."""
-    import astra_sumo.core.junction_split_fanout as split
+    import astra_sumo.core.junction.junction_split_fanout as split
 
     pytest.importorskip('sumo')
     pytest.importorskip('libsumo')

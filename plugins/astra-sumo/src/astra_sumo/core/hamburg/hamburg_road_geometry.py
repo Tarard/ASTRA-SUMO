@@ -17,7 +17,7 @@ from .hamburg_lane_connection_repair import HAMBURG_DIVERGE_LANE_SHAPE
 
 from ..site_parameters import load_site_parameters
 from ..local_network_conversion import with_geometry_precision, with_loaded_turn_permissions, loaded_turn_permissions
-from ..junction_boundary_rebuild import _signature
+from ..junction.junction_boundary_rebuild import _signature
 
 _SITE = load_site_parameters('hamburg_road_geometry')
 

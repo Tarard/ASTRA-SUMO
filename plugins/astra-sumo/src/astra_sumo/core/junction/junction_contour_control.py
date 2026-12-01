@@ -9,9 +9,9 @@ from xml.etree import ElementTree as ET
 
 from shapely.geometry import LineString, Point, Polygon
 
-from .candidate_contracts import file_sha256, validate_materialization_evidence
-from .artifact_io import write_json_atomic
-from .source_movement_support import _index, _internal
+from ..candidate_contracts import file_sha256, validate_materialization_evidence
+from ..artifact_io import write_json_atomic
+from ..source_movement_support import _index, _internal
 
 
 # Use the same endpoint tolerance as the existing connection-structure audit.
@@ -19,7 +19,7 @@ IDENTITY_TOLERANCE_M = 0.1
 
 
 def build_identity_control(ledger, *, output_dir, netconvert_binary, command_runner):
-    from .corridor_edit_ledger import build_corridor_edit_ledger, materialize_corridor_edit_variant
+    from ..corridor_edit_ledger import build_corridor_edit_ledger, materialize_corridor_edit_variant
 
     source = Path(ledger["source_net_file"]).resolve(strict=True)
     operation = deepcopy(ledger["operations"][0])

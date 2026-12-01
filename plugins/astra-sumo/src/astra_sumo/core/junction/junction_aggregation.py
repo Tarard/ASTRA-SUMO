@@ -7,11 +7,11 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 import xml.etree.ElementTree as ET
 
-from .candidate_contracts import file_sha256
-from .command_runner import run_command
+from ..candidate_contracts import file_sha256
+from ..command_runner import run_command
 from .junction_join_definition import build_junction_join_definition
-from .modal_aggregation_policy import classify_edge_modal_role
-from .local_network_conversion import with_geometry_precision
+from ..modal_aggregation_policy import classify_edge_modal_role
+from ..local_network_conversion import with_geometry_precision
 
 SHORT_MODAL_SUPPORT_EDGE_MAX_LENGTH_M = 10.0
 

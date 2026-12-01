@@ -6,7 +6,7 @@ import math
 from xml.etree import ElementTree as ET
 
 from ..connection_mode_audit import _MOTORIZED_MODES
-from ..junction_footprint import _convex_hull
+from ..junction.junction_footprint import _convex_hull
 from ..surface_overlap_audit import (
     _bbox, _bboxes_overlap, _convex_polygon_intersection, _cross_points,
     _deduplicate_polyline, _ensure_counter_clockwise, _lane_face_primitives,

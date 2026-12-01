@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from astra_sumo.core.sumo_commands import package_binary
-from astra_sumo.core.junction_straight_geometry import materialize_ordered_straights, ordered_straight_vertices
+from astra_sumo.core.junction.junction_straight_geometry import materialize_ordered_straights, ordered_straight_vertices
 
 
 REPO = Path(__file__).resolve().parents[1]

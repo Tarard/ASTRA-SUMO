@@ -12,7 +12,7 @@ from .command_runner import run_command
 from .connection_mode_audit import audit_network_connection_mode
 from .local_network_conversion import with_geometry_precision
 from astra_sumo.core.connection_mode_audit import _as_int as _safe_int
-from astra_sumo.core.reference_join_audit import _connection_junction_id
+from astra_sumo.core.reference.reference_join_audit import _connection_junction_id
 
 
 TlsPhysicalConnectionKey = tuple[str, str, str, str, str]

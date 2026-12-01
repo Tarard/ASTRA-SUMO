@@ -11,7 +11,7 @@ from astra_sumo.core.hamburg.hamburg_shared_teacher import (
     materialize_hamburg_shared_controller_teacher,
     replay_hamburg_shared_teacher,
 )
-from astra_sumo.core.junction_rebuild_candidate import (
+from astra_sumo.core.junction.junction_rebuild_candidate import (
     build_scoped_teacher_tls_cell_replay_plan,
     build_shared_teacher_tls_controller_replay_plan,
 )

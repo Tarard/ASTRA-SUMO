@@ -1,6 +1,6 @@
 """Compatibility imports for the junction rebuild domain modules."""
 
-from .junction_rebuild.artifacts import (
+from ..junction_rebuild.artifacts import (
     _command_report as _command_report,
     _failure as _failure,
     _queue_candidate_dir as _queue_candidate_dir,
@@ -9,7 +9,7 @@ from .junction_rebuild.artifacts import (
     _variant_exception_report as _variant_exception_report,
     _write_teacher_guided_report as _write_teacher_guided_report,
 )
-from .junction_rebuild.boundary_restore import (
+from ..junction_rebuild.boundary_restore import (
     _append_edge_lanes_to_destination_junction as _append_edge_lanes_to_destination_junction,
     _preserve_boundary_operational_attributes as _preserve_boundary_operational_attributes,
     _preserve_mapped_boundary_geometry as _preserve_mapped_boundary_geometry,
@@ -18,7 +18,7 @@ from .junction_rebuild.boundary_restore import (
     _restore_external_boundary_connections as _restore_external_boundary_connections,
     _restore_joined_split_edge_geometry as _restore_joined_split_edge_geometry,
 )
-from .junction_rebuild.cases import (
+from ..junction_rebuild.cases import (
     _attach_junction_pattern_delta as _attach_junction_pattern_delta,
     _candidate_junction_id_candidates as _candidate_junction_id_candidates,
     _junction_pattern_delta_keys as _junction_pattern_delta_keys,
@@ -38,12 +38,12 @@ from .junction_rebuild.cases import (
     _turnaround_only_lane_cases as _turnaround_only_lane_cases,
     _turnaround_only_lane_gaps as _turnaround_only_lane_gaps,
 )
-from .junction_rebuild.connections import (
+from ..junction_rebuild.connections import (
     build_tls_connection_repair_variant as build_tls_connection_repair_variant,
     write_teacher_connection_plan as write_teacher_connection_plan,
     write_teacher_vehicle_connection_attrs_net as write_teacher_vehicle_connection_attrs_net,
 )
-from .junction_rebuild.edge_mapping import (
+from ..junction_rebuild.edge_mapping import (
     _approach_endpoint_rebuild_plan as _approach_endpoint_rebuild_plan,
     _augment_candidate_edge_map_from_tls_approach_pairs as _augment_candidate_edge_map_from_tls_approach_pairs,
     _candidate_edge_by_exact_or_unsplit_id as _candidate_edge_by_exact_or_unsplit_id,
@@ -64,7 +64,7 @@ from .junction_rebuild.edge_mapping import (
     _teacher_candidate_edge_map as _teacher_candidate_edge_map,
     _valid_edge_map as _valid_edge_map,
 )
-from .junction_rebuild.geometry import (
+from ..junction_rebuild.geometry import (
     _blend_geometry_anchor_at_endpoint as _blend_geometry_anchor_at_endpoint,
     _blend_geometry_anchor_at_target as _blend_geometry_anchor_at_target,
     _clone_transformed_boundary_junction as _clone_transformed_boundary_junction,
@@ -98,12 +98,12 @@ from .junction_rebuild.geometry import (
     _translated_lane_attrs as _translated_lane_attrs,
     _warp_anchor_shape_to_teacher_endpoint as _warp_anchor_shape_to_teacher_endpoint,
 )
-from .junction_rebuild.lane_inputs import (
+from ..junction_rebuild.lane_inputs import (
     write_missing_edge_type_patch as write_missing_edge_type_patch,
     write_teacher_endpoint_patch_nodes as write_teacher_endpoint_patch_nodes,
     write_teacher_lane_patch_edges as write_teacher_lane_patch_edges,
 )
-from .junction_rebuild.network import (
+from ..junction_rebuild.network import (
     GEOMETRY_RESTORE_LANE_ATTRS as GEOMETRY_RESTORE_LANE_ATTRS,
     ROAD_CONTINUITY_COUNT_FIELDS as ROAD_CONTINUITY_COUNT_FIELDS,
     ROAD_CONTINUITY_FAILURE_FIELDS as ROAD_CONTINUITY_FAILURE_FIELDS,
@@ -159,7 +159,7 @@ from .junction_rebuild.network import (
     _via_lane_edge_id as _via_lane_edge_id,
     _write_connections as _write_connections,
 )
-from .junction_rebuild.parity import (
+from ..junction_rebuild.parity import (
     _blocking_removed_stale_boundary_connection_count as _blocking_removed_stale_boundary_connection_count,
     _blocking_removed_stale_connection_count as _blocking_removed_stale_connection_count,
     _compare_teacher_models as _compare_teacher_models,
@@ -173,7 +173,7 @@ from .junction_rebuild.parity import (
     _teacher_guided_semantics_gate as _teacher_guided_semantics_gate,
     _teacher_parity_summary as _teacher_parity_summary,
 )
-from .junction_rebuild.pedestrians import (
+from ..junction_rebuild.pedestrians import (
     _apply_teacher_pedestrian_internal_geometry as _apply_teacher_pedestrian_internal_geometry,
     _copy_teacher_walkingareas as _copy_teacher_walkingareas,
     _map_teacher_pedestrian_endpoint as _map_teacher_pedestrian_endpoint,
@@ -183,7 +183,7 @@ from .junction_rebuild.pedestrians import (
     restore_scoped_pedestrian_internal_semantics_after_normalize as restore_scoped_pedestrian_internal_semantics_after_normalize,
     write_teacher_pedestrian_ring_net as write_teacher_pedestrian_ring_net,
 )
-from .junction_rebuild.planning import (
+from ..junction_rebuild.planning import (
     _accepted_target_internal_replay_entry as _accepted_target_internal_replay_entry,
     _candidate_requests_target_internal_replay as _candidate_requests_target_internal_replay,
     _expanded_scope_followup_candidate_for_unsafe_internal_replay as _expanded_scope_followup_candidate_for_unsafe_internal_replay,
@@ -191,16 +191,16 @@ from .junction_rebuild.planning import (
     _teacher_guided_repair_candidate as _teacher_guided_repair_candidate,
     build_rebuild_candidate as build_rebuild_candidate,
 )
-from .junction_rebuild.replay_plans import (
+from ..junction_rebuild.replay_plans import (
     build_scoped_teacher_tls_cell_replay_plan as build_scoped_teacher_tls_cell_replay_plan,
     build_shared_teacher_tls_controller_replay_plan as build_shared_teacher_tls_controller_replay_plan,
 )
-from .junction_rebuild.restoration import (
+from ..junction_rebuild.restoration import (
     _restore_non_target_internal_artifacts as _restore_non_target_internal_artifacts,
     _restore_replayed_geometry_attrs as _restore_replayed_geometry_attrs,
     restore_off_scope_netconvert_artifacts as restore_off_scope_netconvert_artifacts,
 )
-from .junction_rebuild.scope import (
+from ..junction_rebuild.scope import (
     _conservative_join_node_ids as _conservative_join_node_ids,
     _context_count_delta as _context_count_delta,
     _endpoint_rewrite_old_endpoint_ids as _endpoint_rewrite_old_endpoint_ids,
@@ -218,13 +218,13 @@ from .junction_rebuild.scope import (
     _sumo_cluster_member_ids as _sumo_cluster_member_ids,
     _sumo_joined_cluster_id as _sumo_joined_cluster_id,
 )
-from .junction_rebuild.scope_inputs import (
+from ..junction_rebuild.scope_inputs import (
     _write_joined_endpoint_connection_file as _write_joined_endpoint_connection_file,
     _write_joined_endpoint_edge_file as _write_joined_endpoint_edge_file,
     _write_replay_node_file as _write_replay_node_file,
     write_expanded_scope_plain_inputs as write_expanded_scope_plain_inputs,
 )
-from .junction_rebuild.signatures import (
+from ..junction_rebuild.signatures import (
     _approach_edge_signature as _approach_edge_signature,
     _approach_edge_signatures as _approach_edge_signatures,
     _approach_endpoint_signatures as _approach_endpoint_signatures,
@@ -253,7 +253,7 @@ from .junction_rebuild.signatures import (
     _vehicle_connection_signature as _vehicle_connection_signature,
     _walking_area_signatures as _walking_area_signatures,
 )
-from .junction_rebuild.tls import (
+from ..junction_rebuild.tls import (
     _add_green_phases_for_links as _add_green_phases_for_links,
     _capacity_gap_records as _capacity_gap_records,
     _connection_link_indices_fit as _connection_link_indices_fit,
