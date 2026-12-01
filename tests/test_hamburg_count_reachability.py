@@ -2,7 +2,7 @@ import csv
 import json
 
 from astra_sumo.core.candidate_contracts import file_sha256
-from astra_sumo.core.hamburg_count_reachability import audit_hamburg_count_reachability
+from astra_sumo.core.hamburg.hamburg_count_reachability import audit_hamburg_count_reachability
 
 
 def test_count_influence_respects_vehicle_permissions_and_keeps_unknown_outlets(tmp_path):

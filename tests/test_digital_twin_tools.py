@@ -852,7 +852,7 @@ def test_signal_observation_tool_forwards_utc_window_and_fetch_options(tmp_path:
 
 def test_count_station_inventory_runs_as_workflow_tool(tmp_path: Path, monkeypatch, capsys) -> None:
     from astra_sumo import cli
-    from astra_sumo.core import hamburg_named_count_scope
+    from astra_sumo.core.hamburg import hamburg_named_count_scope
 
     captured: dict[str, object] = {}
 

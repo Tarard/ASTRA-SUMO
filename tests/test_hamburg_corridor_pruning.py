@@ -5,7 +5,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.hamburg_corridor_pruning import OFFICIAL_PREFIXES, map_retained_control, select_ring1_corridor
+from astra_sumo.core.hamburg.hamburg_corridor_pruning import OFFICIAL_PREFIXES, map_retained_control, select_ring1_corridor
 from astra_sumo.core.sumo_commands import executable_name, package_binary
 
 
@@ -59,7 +59,7 @@ def test_crosswalk_reindexing_uses_crossed_roads_and_keeps_unused_link_slots(tmp
 
 
 def test_native_corridor_keeps_source_geometry_permissions_and_official_programs(tmp_path):
-    from astra_sumo.core.hamburg_corridor_pruning import build_ring1_corridor
+    from astra_sumo.core.hamburg.hamburg_corridor_pruning import build_ring1_corridor
     from astra_sumo.core.local_network_conversion import loaded_turn_permissions
     from astra_sumo.core.sumo_commands import run_sumo_load_audit
 
@@ -91,7 +91,7 @@ def test_native_corridor_keeps_source_geometry_permissions_and_official_programs
                               sumo_binary=str(binaries / executable_name("sumo")))
     assert final["status"] == "pass"
     from collections import Counter
-    from astra_sumo.core.hamburg_corridor_pruning import prepare_corridor_demand
+    from astra_sumo.core.hamburg.hamburg_corridor_pruning import prepare_corridor_demand
 
     prepared = out / "calibration-inputs"
     proposal = prepare_corridor_demand(repository=root, corridor_dir=out, output_dir=prepared)
@@ -108,13 +108,13 @@ def test_native_corridor_keeps_source_geometry_permissions_and_official_programs
 
 
 def test_corridor_calibration_does_not_fit_after_a_collision(tmp_path, monkeypatch):
-    from astra_sumo.core.hamburg_corridor_calibration import run_corridor_calibration
+    from astra_sumo.core.hamburg.hamburg_corridor_calibration import run_corridor_calibration
 
     prepared, figures = tmp_path / "prepared", tmp_path / "figures"
     prepared.mkdir()
     figures.mkdir()
     (prepared / "scenario.json").write_text("{}")
-    monkeypatch.setattr("astra_sumo.core.hamburg_corridor_calibration.run_point_detector_demand",
+    monkeypatch.setattr("astra_sumo.core.hamburg.hamburg_corridor_calibration.run_point_detector_demand",
         lambda **options: {"native_status": "pass", "observer_complete": True,
             "stall_monitor": {"status": "completed"}, "completion": {"collisions": 1, "teleports": 0, "discarded": 0},
             "exact_count_fit": False})
@@ -129,8 +129,8 @@ def test_corridor_calibration_does_not_fit_after_a_collision(tmp_path, monkeypat
     def forbidden(**options):
         pytest.fail("An unsafe native seed must not start a count-fitting loop")
 
-    monkeypatch.setattr("astra_sumo.core.hamburg_corridor_calibration.summarize_hamburg_readme", summary)
-    monkeypatch.setattr("astra_sumo.core.hamburg_corridor_calibration.calibrate_hamburg_native_counts", forbidden)
+    monkeypatch.setattr("astra_sumo.core.hamburg.hamburg_corridor_calibration.summarize_hamburg_readme", summary)
+    monkeypatch.setattr("astra_sumo.core.hamburg.hamburg_corridor_calibration.calibrate_hamburg_native_counts", forbidden)
     result = run_corridor_calibration(repository=Path(__file__).parents[1], prepared_dir=prepared, figure_dir=figures,
         output_dir=tmp_path / "run", sumo_binary="unused")
     assert result["feedback"] is None and not result["formal_result"]

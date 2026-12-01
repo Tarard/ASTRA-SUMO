@@ -4,8 +4,8 @@ import shutil
 
 import pytest
 
-from astra_sumo.core import hamburg_readme_pipeline
-from astra_sumo.core.hamburg_collision_trace import read_trace_source
+from astra_sumo.core.hamburg import hamburg_readme_pipeline
+from astra_sumo.core.hamburg.hamburg_collision_trace import read_trace_source
 from astra_sumo.core.detector_demand import read_csv_rows
 
 

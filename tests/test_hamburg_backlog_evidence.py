@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.hamburg_readme_results import STATIONS
+from astra_sumo.core.hamburg.hamburg_readme_results import STATIONS
 
 CASE = Path(__file__).resolve().parents[1] / "benchmarks/hamburg_ring1_directed_backlog_20261023_v1"
 SOURCE = CASE.parent / "hamburg_ring1_119_straight_order_20261023_v1/full-native"
@@ -126,7 +126,7 @@ def test_all182_targets_and_input_hashes_match_each_complete_native_trial(varian
 
 def test_restored_seed_uses_original_templates_and_matches_every_real_request_bin(tmp_path):
     from collections import Counter
-    from astra_sumo.core.hamburg_od_spsa import write_hamburg_od_demand
+    from astra_sumo.core.hamburg.hamburg_od_spsa import write_hamburg_od_demand
 
     model_file = tmp_path / "od-model.json"
     model_file.write_bytes(raw(CASE / "seed-od-model.json.gz"))

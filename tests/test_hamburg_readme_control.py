@@ -2,11 +2,11 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.hamburg_readme_control import embedded_group_bridge, group_state, intersect_group_states
-from astra_sumo.core.hamburg_control_probe import compare_clock_outputs
-from astra_sumo.core.hamburg_control_probe import _native_intergreens
-from astra_sumo.core.hamburg_control_inventory import path_proximity
-from astra_sumo.core.hamburg_control_fallback import fallback_decision
+from astra_sumo.core.hamburg.hamburg_readme_control import embedded_group_bridge, group_state, intersect_group_states
+from astra_sumo.core.hamburg.hamburg_control_probe import compare_clock_outputs
+from astra_sumo.core.hamburg.hamburg_control_probe import _native_intergreens
+from astra_sumo.core.hamburg.hamburg_control_inventory import path_proximity
+from astra_sumo.core.hamburg.hamburg_control_fallback import fallback_decision
 from shapely.geometry import LineString
 
 

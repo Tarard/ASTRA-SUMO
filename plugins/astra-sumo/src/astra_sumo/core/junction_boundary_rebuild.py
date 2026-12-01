@@ -266,7 +266,7 @@ def _source_polygon_preserves_cuts(node, edges):
 
 
 def _boundary_geometry(source_root, source_index, plan, destination):
-    from .hamburg_official_intersection_plainxml import _angular_endpoint_polygon
+    from .hamburg.hamburg_official_intersection_plainxml import _angular_endpoint_polygon
     from .osm_access import _translate_permission_declarations
 
     nodes, patches, records = ET.Element("nodes"), {}, []
@@ -501,7 +501,7 @@ def restore_joined_boundary_connections(
         raise ValueError("netconvert could not restore boundary connections: " + result.stderr)
     contour_report = None
     if junction_contours != "preserve":
-        from .hamburg_junctions.movements import _compile_junction_contours
+        from .hamburg.hamburg_junctions.movements import _compile_junction_contours
 
         contour_command = list(commands[-1]["command"])
         contour_command[contour_command.index("--sumo-net-file") + 1] = str(joined)

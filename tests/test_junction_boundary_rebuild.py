@@ -197,7 +197,7 @@ def test_native_restore_keeps_source_signals_geometry_and_original_od_evidence(t
         def same_outline(network, identifier, **kwargs):
             shape = [tuple(map(float, point.split(","))) for point in network.find(f"junction[@id='{identifier}']").get("shape").split()]
             return {"status": "pass", "changed": True, "proposed_shape": shape, "native_boundary_refit": True}
-        monkeypatch.setattr("astra_sumo.core.hamburg_junction_contour.propose_fused_junction_contour", same_outline)
+        monkeypatch.setattr("astra_sumo.core.hamburg.hamburg_junction_contour.propose_fused_junction_contour", same_outline)
     nodes, edges = tmp_path / "nodes.xml", tmp_path / "edges.xml"
     nodes.write_text('<nodes><node id="f" x="-160" y="0"/><node id="w" x="-100" y="0" type="traffic_light"/><node id="a" x="0" y="0"/><node id="b" x="20" y="0"/><node id="e" x="120" y="0"/><node id="p" x="400" y="0"/><node id="r" x="500" y="0" type="traffic_light"><param key="source-note" value="keep"/></node><node id="q" x="600" y="0"/></nodes>', encoding="utf-8")
     edges.write_text('<edges><edge id="upstream" from="f" to="w" allow="passenger bus"/><edge id="in" from="w" to="a" allow="passenger bus"/><edge id="middle" from="a" to="b" allow="passenger bus"/><edge id="out" from="b" to="e" allow="passenger bus"/><edge id="remote-in" from="p" to="r"/><edge id="remote-out" from="r" to="q"/></edges>', encoding="utf-8")

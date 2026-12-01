@@ -191,7 +191,7 @@ def test_legacy_repair_entrypoints_keep_untouched_bus_only_turns(tmp_path, monke
             changed.write(artifact, encoding="utf-8", xml_declaration=True)
         return result
     if entrypoint == "connection_repair":
-        from astra_sumo.core.hamburg_lane_connection_repair import build_hamburg_lane_connection_repair
+        from astra_sumo.core.hamburg.hamburg_lane_connection_repair import build_hamburg_lane_connection_repair
         patch = tmp_path / "delete-branch.con.xml"
         patch.write_text('<connections><delete from="in" fromLane="0" to="branch" toLane="0"/></connections>', encoding="utf-8")
         report = build_hamburg_lane_connection_repair(source_net=source, output_dir=output,
@@ -199,7 +199,7 @@ def test_legacy_repair_entrypoints_keep_untouched_bus_only_turns(tmp_path, monke
             command_runner=compile_case)
         candidate = Path(report["candidate_network"]["path"])
     else:
-        from astra_sumo.core import hamburg_road_geometry as geometry
+        from astra_sumo.core.hamburg import hamburg_road_geometry as geometry
         monkeypatch.setattr(geometry, "run_command", compile_case)
         # The source-matching profile is tested separately. Exercise its native conversion with a fixed local shape.
         monkeypatch.setattr(geometry, "plan_hamburg_road_geometry", lambda network: {

@@ -80,7 +80,7 @@ def test_lane_order_cannot_cross_and_different_year_osm_cannot_fill_axis(tmp_pat
 
 
 def test_full_hamburg_entry_runs_continuity_before_compilation(tmp_path):
-    from astra_sumo.core.hamburg_topology_workflow import build_hamburg_topology_workflow
+    from astra_sumo.core.hamburg.hamburg_topology_workflow import build_hamburg_topology_workflow
     path,data,osm=case(tmp_path)
     pdf=tmp_path/'plan.pdf'
     pdf.write_bytes(b'%PDF-1.4\n% synthetic test plan\n')

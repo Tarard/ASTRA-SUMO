@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from astra_sumo.core.hamburg_route_delay import diagnose_hamburg_z15
+from astra_sumo.core.hamburg.hamburg_route_delay import diagnose_hamburg_z15
 
 
 def main():

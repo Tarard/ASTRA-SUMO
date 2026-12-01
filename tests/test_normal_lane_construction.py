@@ -8,7 +8,7 @@ from astra_sumo.core.junction_rebuild.boundary_restore import _restore_existing_
 from astra_sumo.core.junction_rebuild.geometry import _blend_geometry_anchor_at_endpoint, _polyline_length, _set_edge_lengths_from_shapes
 from astra_sumo.core.official_movement_composition import _original_lane_bindings
 from astra_sumo.core.source_movement_support import _index
-from astra_sumo.core.hamburg_junctions.boundaries import _resolved_boundary_polygon
+from astra_sumo.core.hamburg.hamburg_junctions.boundaries import _resolved_boundary_polygon
 
 
 def test_restored_normal_lanes_share_the_mean_spatial_length():

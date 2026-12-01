@@ -21,21 +21,21 @@ from .digital_twin_mapping import (
     find_local_lane_paths,
     write_tls_bindings,
 )
-from .hamburg_movement_path import (
+from .hamburg.hamburg_movement_path import (
     HAMBURG_MOVEMENT_PATH_PARAMETERS,
     HAMBURG_SANDTORKAI_CONNECTION_EVIDENCE,
     derive_hamburg_official_movement_paths,
 )
-from .hamburg_official import (
+from .hamburg.hamburg_official import (
     hamburg_sandtorkai_primary_signal_snapshot,
     sha256_file,
     write_json,
 )
-from .hamburg_teacher_cell import (
+from .hamburg.hamburg_teacher_cell import (
     HamburgTeacherCellContract,
     build_hamburg_teacher_cell_contract,
 )
-from .hamburg_teacher_workflow import run_hamburg_teacher_replay_workflow
+from .hamburg.hamburg_teacher_workflow import run_hamburg_teacher_replay_workflow
 from .ocit_c import (
     OcitCConfig,
     OcitVehicleTopologyInventory,

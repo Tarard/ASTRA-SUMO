@@ -11,7 +11,7 @@ from astra_sumo.core.digital_twin import WindowSelection, write_canonical_counts
 from astra_sumo.core.digital_twin_timeline import (
     aggregate_simulation_counts, build_simulation_window, select_comparison_count_rows,
 )
-from astra_sumo.core.hamburg_official import (
+from astra_sumo.core.hamburg.hamburg_official import (
     SensorThingsClient, fetch_hamburg_count_observations, parse_hamburg_count_streams,
 )
 from pathlib import Path

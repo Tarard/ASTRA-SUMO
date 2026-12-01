@@ -37,7 +37,7 @@ $F(x)$ 表示固定网络、控制方式和驾驶假设后，SUMO 原生 E1 产�
 
 ## 已实现的第一项修改
 
-新增 [原生时段反馈计算](../../plugins/astra-sumo/src/astra_sumo/core/native_temporal_feedback.py)，并接入 [汉堡结果分析](../../plugins/astra-sumo/src/astra_sumo/core/hamburg_readme_results.py)。
+新增 [原生时段反馈计算](../../plugins/astra-sumo/src/astra_sumo/core/native_temporal_feedback.py)，并接入 [汉堡结果分析](../../plugins/astra-sumo/src/astra_sumo/core/hamburg/hamburg_readme_results.py)。
 它按“计划、原生请求出发时段”归组，并保留全部请求车辆作为分母。
 对每个字段时段，保存本次原生完整通过数 $K_{ij}$、请求车辆数 $N_j$，及本次对应比例 $a_{ij}=K_{ij}/N_j$。
 整数关系 $\sum_j K_{ij}=y_i^{\mathrm{SUMO}}$ 逐行核对原生 `nVehContrib`。

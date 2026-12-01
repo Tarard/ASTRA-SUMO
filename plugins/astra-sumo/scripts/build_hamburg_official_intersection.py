@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from astra_sumo.core.hamburg_official_intersection_plainxml import (
+from astra_sumo.core.hamburg.hamburg_official_intersection_plainxml import (
     HamburgOfficialIntersectionPlainXmlError,
     materialize_hamburg_official_intersection_plainxml,
 )
