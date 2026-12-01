@@ -21,6 +21,7 @@ from ..osm_workflow import export_plain_net_for_teacher_guided_repair
 
 from ..site_parameters import load_site_parameters
 from ..local_network_conversion import with_geometry_precision
+from astra_sumo.core.junction_rebuild.geometry import _convex_hull
 
 _SITE = load_site_parameters('hamburg_2349_channelized_geometry')
 
@@ -784,33 +785,6 @@ def _joined_cell_shape(root: ET.Element) -> str:
             "source junction polygons cannot define the joined 2349 cell"
         )
     return _shape_text(hull)
-
-
-def _convex_hull(points: Sequence[tuple[float, float]]) -> list[tuple[float, float]]:
-    ordered = sorted(set(points))
-    if len(ordered) <= 1:
-        return ordered
-
-    def cross(
-        origin: tuple[float, float],
-        first: tuple[float, float],
-        second: tuple[float, float],
-    ) -> float:
-        return (first[0] - origin[0]) * (second[1] - origin[1]) - (
-            first[1] - origin[1]
-        ) * (second[0] - origin[0])
-
-    lower: list[tuple[float, float]] = []
-    for point in ordered:
-        while len(lower) >= 2 and cross(lower[-2], lower[-1], point) <= 0:
-            lower.pop()
-        lower.append(point)
-    upper: list[tuple[float, float]] = []
-    for point in reversed(ordered):
-        while len(upper) >= 2 and cross(upper[-2], upper[-1], point) <= 0:
-            upper.pop()
-        upper.append(point)
-    return lower[:-1] + upper[:-1]
 
 
 def _join_points(parts: Sequence[Sequence[tuple[float, float]]]) -> list[tuple[float, float]]:

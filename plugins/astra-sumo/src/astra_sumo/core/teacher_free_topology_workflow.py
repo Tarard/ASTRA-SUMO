@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 import shutil
 from typing import Any, Mapping
-from xml.etree import ElementTree as ET
 
 from astra_sumo.corridor.netxml import normalized_net_sha256
 from astra_sumo.intersection.autodiscovery import (
@@ -28,6 +27,7 @@ from .sumo_commands import discover_binaries
 from .topology_variant_workflow import run_topology_variant
 from astra_sumo.core.topology_variant_workflow import _command_built_file
 from astra_sumo.core.topology_variant_workflow import _topology_token
+from astra_sumo.core.teacher_free_materialization_workflow import _derive_guard_junction_ids
 
 
 _OWNER_SCHEMA = "torii.teacher-free-topology-workflow-owner/v1"
@@ -623,26 +623,6 @@ def _assessment_by_id(
     if len(matches) != 1:
         raise ValueError("Topology contract does not bind one candidate assessment.")
     return matches[0]
-
-
-def _derive_guard_junction_ids(
-    net_file: Path,
-    target_junction_ids: tuple[str, ...],
-) -> tuple[str, ...]:
-    target = set(target_junction_ids)
-    guards: set[str] = set()
-    for edge in ET.parse(net_file).getroot().findall("edge"):
-        if edge.attrib.get("function") == "internal" or str(
-            edge.attrib.get("id", "")
-        ).startswith(":"):
-            continue
-        source = str(edge.attrib.get("from", ""))
-        destination = str(edge.attrib.get("to", ""))
-        if source in target and destination and destination not in target:
-            guards.add(destination)
-        if destination in target and source and source not in target:
-            guards.add(source)
-    return tuple(sorted(guards))
 
 
 def _reset_owned_directory(destination: Path) -> None:

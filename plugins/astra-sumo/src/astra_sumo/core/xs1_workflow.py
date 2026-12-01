@@ -37,6 +37,7 @@ from .nema_topology_stage import (
 from .sumo_commands import discover_binaries, run_sumo_load_audit
 from .tls_ownership import audit_tls_ownership_rebuild
 from astra_sumo.core.movement_routeability import _write_xml
+from astra_sumo.core.teacher_free_materialization_workflow import _target_connection_summary
 
 
 def run_isolated_junction_workflow(
@@ -870,30 +871,6 @@ def _missing_tls_topology_summary() -> dict[str, Any]:
         "all_turn_routeability": {},
         "artifact_file": "",
         "claim_boundary": "The NEMA topology stage was not run.",
-    }
-
-
-def _target_connection_summary(
-    report: Mapping[str, Any],
-    *,
-    target_junction_id: str,
-) -> dict[str, Any]:
-    record = next(
-        (item for item in report.get("junctions", ()) if item.get("junction_id") == target_junction_id),
-        None,
-    )
-    if record is None:
-        return {"status": "fail", "reason": "target junction audit missing"}
-    audit = record["connection_mode_audit"]
-    return {
-        "status": str(audit["status"]),
-        "direct_movement_count": audit["direct_movement_count"],
-        "verified_internal_path_count": audit["verified_internal_path_count"],
-        "structural_failure_count": len(audit["structural_failures"]),
-        "review_finding_count": len(audit["review_findings"]),
-        "request_foes_status": audit["request_foe_audit"]["status"],
-        "tls_binding_status": record["tls_link_binding_audit"]["status"],
-        "incoming_motorized_lane_count": audit["connection_completeness_audit"]["incoming_motorized_lane_count"],
     }
 
 

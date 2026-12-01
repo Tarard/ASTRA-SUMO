@@ -17,6 +17,7 @@ from ..connection_mode_audit import audit_network_connection_mode
 from ..sumo_commands import run_sumo_load_audit
 from ..surface_overlap_audit import audit_sumo_lane_junction_surface_overlaps
 from ..local_network_conversion import with_geometry_precision
+from astra_sumo.core.junction_rebuild.geometry import _convex_hull
 
 
 CORRIDOR_GEOMETRY_SCHEMA = "torii.hamburg-official-corridor-geometry/v1"
@@ -516,33 +517,6 @@ def _synthesize_signal_node_shapes(nodes: Sequence[ET.Element], edges: Sequence[
         hull = _convex_hull(endpoints_by_node.get(node_id, ()))
         if len(hull) >= 3:
             node.set("shape", _shape(hull))
-
-
-def _convex_hull(points: Sequence[tuple[float, float]]) -> list[tuple[float, float]]:
-    """Return the monotonic-chain convex hull in counter-clockwise order."""
-
-    unique = sorted(set(points))
-    if len(unique) <= 1:
-        return unique
-
-    def cross(
-        origin: tuple[float, float],
-        a: tuple[float, float],
-        b: tuple[float, float],
-    ) -> float:
-        return (a[0] - origin[0]) * (b[1] - origin[1]) - (a[1] - origin[1]) * (b[0] - origin[0])
-
-    lower: list[tuple[float, float]] = []
-    for point in unique:
-        while len(lower) >= 2 and cross(lower[-2], lower[-1], point) <= 0:
-            lower.pop()
-        lower.append(point)
-    upper: list[tuple[float, float]] = []
-    for point in reversed(unique):
-        while len(upper) >= 2 and cross(upper[-2], upper[-1], point) <= 0:
-            upper.pop()
-        upper.append(point)
-    return lower[:-1] + upper[:-1]
 
 
 def _derived_edges(local: Mapping[str, Mapping[str, ET.Element]]) -> list[ET.Element]:

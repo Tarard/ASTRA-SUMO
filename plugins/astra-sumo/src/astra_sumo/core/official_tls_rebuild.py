@@ -16,6 +16,7 @@ from .digital_twin_mapping import MapLaneBinding
 from .local_network_conversion import with_geometry_precision
 from .junction_boundary_rebuild import _signature
 from astra_sumo.core.digests import file_sha256 as _sha256_file
+from astra_sumo.core.corridor_scope import _result_to_dict
 
 
 OFFICIAL_TLS_REBUILD_SCHEMA_ID = "torii.official-tls-rebuild.v1"
@@ -1979,16 +1980,6 @@ def _connection_key_from_dict(row: Mapping[str, Any]) -> tuple[str, int, str, in
 
 def _format_connection_key(key: tuple[str, int, str, int]) -> str:
     return f"{key[0]}[{key[1]}]->{key[2]}[{key[3]}]"
-
-
-def _result_to_dict(result: Any) -> dict[str, Any]:
-    if isinstance(result, Mapping):
-        return dict(result)
-    if hasattr(result, "to_dict"):
-        return dict(result.to_dict())
-    if hasattr(result, "model_dump"):
-        return dict(result.model_dump(mode="json"))
-    raise TypeError(f"unsupported command result: {type(result).__name__}")
 
 
 def _write_json(path: Path, value: Mapping[str, Any]) -> None:
