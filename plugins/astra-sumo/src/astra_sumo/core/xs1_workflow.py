@@ -36,6 +36,7 @@ from .nema_topology_stage import (
 )
 from .sumo_commands import discover_binaries, run_sumo_load_audit
 from .tls_ownership import audit_tls_ownership_rebuild
+from astra_sumo.core.movement_routeability import _write_xml
 
 
 def run_isolated_junction_workflow(
@@ -1407,12 +1408,3 @@ def _gate(value: bool) -> str:
 
 def _read_json(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
-
-
-def _write_xml(path: Path, root: ET.Element) -> None:
-    ET.indent(root, space="  ")
-    payload = ET.tostring(root, encoding="unicode")
-    write_text_atomic(
-        path,
-        f"<?xml version='1.0' encoding='utf-8'?>\n{payload}\n",
-    )

@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 from collections import defaultdict
-import hashlib
-import json
 import math
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 import xml.etree.ElementTree as ET
 
 from astra_sumo.core.digital_twin import _mapem_node_id
+from astra_sumo.core.digests import file_sha256 as _sha256_file
+from astra_sumo.core.digests import stable_digest as _stable_digest
 
 
 SCHEMA_ID = "torii.composable-intersection-archetype/v2"
@@ -1665,14 +1665,6 @@ def _natural_key(value: str) -> tuple[Any, ...]:
     return (0, int(text)) if text.isdigit() else (1, text)
 
 
-def _stable_digest(payload: Any) -> str:
-    return hashlib.sha256(
-        json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode(
-            "utf-8"
-        )
-    ).hexdigest()
-
-
 def _stable_evidence_digest(payload: Any) -> str:
     """Hash semantic evidence, excluding checkout-specific absolute paths and IDs."""
 
@@ -1688,14 +1680,6 @@ def _stable_evidence_digest(payload: Any) -> str:
         return value
 
     return _stable_digest(semantic(payload))
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def _local_name(tag: str) -> str:

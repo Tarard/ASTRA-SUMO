@@ -31,6 +31,7 @@ from astra_sumo.core.hamburg_official_corridor_geometry import (
 from astra_sumo.core.sumo_commands import run_sumo_load_audit
 from astra_sumo.core.surface_overlap_audit import audit_sumo_lane_junction_surface_overlaps
 from ..core.local_network_conversion import with_geometry_precision
+from astra_sumo.core.digests import stable_digest as _stable_digest
 
 
 OFFICIAL_SPLICE_MATERIALIZATION_SCHEMA = (
@@ -1005,10 +1006,6 @@ def _verify_plan_axis_hash(plan: Mapping[str, Any], edge_path: Path) -> None:
 
 def _file_identity(path: Path) -> dict[str, Any]:
     return {"path": str(path.resolve()), "sha256": file_sha256(path), "bytes": path.stat().st_size}
-
-
-def _stable_digest(value: Any) -> str:
-    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
 def _result_dict(value: object) -> dict[str, Any]:

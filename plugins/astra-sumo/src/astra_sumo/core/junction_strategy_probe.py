@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .junction_footprint import build_lane_buffered_approach_footprint
+from astra_sumo.core.junction_footprint import _point_along_shape
 
 Point = tuple[float, float]
 
@@ -491,17 +492,6 @@ def _expand_points_from_centroid(points: list[Point], margin_m: float) -> list[P
         scale = (distance + margin_m) / distance
         expanded.append((center[0] + (point[0] - center[0]) * scale, center[1] + (point[1] - center[1]) * scale))
     return expanded
-
-
-def _point_along_shape(shape: list[Point], distance_m: float) -> Point:
-    remaining = distance_m
-    for start, end in zip(shape, shape[1:]):
-        segment_length = _distance(start, end)
-        if segment_length >= remaining:
-            ratio = remaining / segment_length if segment_length else 0.0
-            return (start[0] + (end[0] - start[0]) * ratio, start[1] + (end[1] - start[1]) * ratio)
-        remaining -= segment_length
-    return shape[-1]
 
 
 def _point_before_shape_end(shape: list[Point], distance_m: float) -> Point:

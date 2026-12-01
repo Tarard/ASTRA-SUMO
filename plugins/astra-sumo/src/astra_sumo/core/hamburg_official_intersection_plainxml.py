@@ -39,6 +39,7 @@ from .ocit_c import (
     parse_ocit_c,
     topology_control_index_by_node,
 )
+from astra_sumo.core.digests import stable_digest as _stable_digest
 
 
 HAMBURG_OFFICIAL_INTERSECTION_PLAINXML_SCHEMA = (
@@ -1820,16 +1821,6 @@ def _artifact_record(path: Path, base: Path) -> dict[str, Any]:
         "sha256": file_sha256(path),
         "bytes": path.stat().st_size,
     }
-
-
-def _stable_digest(value: Any) -> str:
-    payload = json.dumps(
-        value,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()
 
 
 def _result_dict(result: object) -> dict[str, Any]:

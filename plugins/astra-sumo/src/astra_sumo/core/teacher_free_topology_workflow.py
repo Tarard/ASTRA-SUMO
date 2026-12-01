@@ -26,6 +26,8 @@ from .command_runner import run_command
 from .producer_identity import capture_code_producer_state
 from .sumo_commands import discover_binaries
 from .topology_variant_workflow import run_topology_variant
+from astra_sumo.core.topology_variant_workflow import _command_built_file
+from astra_sumo.core.topology_variant_workflow import _topology_token
 
 
 _OWNER_SCHEMA = "torii.teacher-free-topology-workflow-owner/v1"
@@ -641,23 +643,6 @@ def _derive_guard_junction_ids(
         if destination in target and source and source not in target:
             guards.add(source)
     return tuple(sorted(guards))
-
-
-def _command_built_file(result: Mapping[str, Any], path: Path) -> bool:
-    return (
-        result.get("status") == "pass"
-        and result.get("returncode") == 0
-        and path.is_file()
-        and path.stat().st_size > 0
-    )
-
-
-def _topology_token(topology: str) -> str:
-    return {
-        "preserve_split_shared_controller": "hs",
-        "merge_physical_cell": "hm",
-        "partial_internal_repair": "hp",
-    }[topology]
 
 
 def _reset_owned_directory(destination: Path) -> None:
