@@ -170,3 +170,23 @@ def test_server_netedit_session_exposes_constrained_operation_schema() -> None:
         "finalize",
         "abort",
     ]
+
+
+def test_flat_names_of_moved_core_modules_resolve_to_the_moved_module() -> None:
+    """Frozen benchmark scripts import the names these modules had before they moved into packages."""
+    import importlib
+
+    import astra_sumo.core.hamburg.hamburg_primary_branch_repair as moved
+    import astra_sumo.core.hamburg_primary_branch_repair as flat
+
+    assert flat is moved
+    assert moved.__name__ == moved.__spec__.name == "astra_sumo.core.hamburg.hamburg_primary_branch_repair"
+    nested = importlib.import_module("astra_sumo.core.hamburg_junctions.workflow")
+    assert nested.__name__ == "astra_sumo.core.hamburg.hamburg_junctions.workflow"
+    assert importlib.import_module("astra_sumo.core.junction_split_fanout").__name__.startswith("astra_sumo.core.junction.")
+    try:
+        importlib.import_module("astra_sumo.core.hamburg_no_such_module")
+    except ModuleNotFoundError:
+        pass
+    else:
+        raise AssertionError("an unknown flat name must stay unknown")
