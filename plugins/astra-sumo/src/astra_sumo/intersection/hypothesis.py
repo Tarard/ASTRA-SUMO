@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import hashlib
-import json
 from typing import Any
 
 from .archetype_profile import classify_osm_intersection_archetype
@@ -10,6 +8,7 @@ from .movement_hypotheses import build_vehicle_movement_hypotheses
 from .physical_cell import infer_signal_anchor_physical_cell
 from .schema import OSMPatch
 from .topology_evidence import build_topology_evidence
+from astra_sumo.core.digests import stable_digest as _stable_digest
 
 
 def build_teacher_free_intersection_hypothesis(
@@ -100,13 +99,3 @@ def build_teacher_free_intersection_hypothesis(
         **payload,
         "hypothesis_id": (f"teacher-free-intersection-{_stable_digest(payload)[:20]}"),
     }
-
-
-def _stable_digest(payload: Any) -> str:
-    canonical = json.dumps(
-        payload,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(canonical).hexdigest()

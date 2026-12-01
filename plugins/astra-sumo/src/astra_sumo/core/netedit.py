@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import ctypes
 from ctypes import wintypes
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -15,6 +14,7 @@ from typing import Any, Callable, Sequence
 import xml.etree.ElementTree as ET
 
 from .artifact_io import write_json_atomic
+from astra_sumo.core.digests import file_sha256 as _file_sha256
 
 
 PW_RENDERFULLCONTENT = 2
@@ -259,14 +259,6 @@ def launch_netedit(
         "command": command,
         "warnings": [],
     }
-
-
-def _file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _windows_modules() -> tuple[Any, Any, Any, Any]:

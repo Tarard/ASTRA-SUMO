@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import shutil
 from collections.abc import Mapping, Sequence
@@ -21,6 +20,7 @@ from .candidate_contracts import file_sha256
 from .movement_routeability import run_all_turn_movement_smoke
 from .standard_nema_binding import build_standard_nema_phase_binding
 from .tls_ownership import audit_tls_ownership_rebuild
+from astra_sumo.core.digests import stable_digest as _stable_digest
 
 
 _STAGE_OWNER_SCHEMA = "torii.nema-topology-stage-owner/v1"
@@ -542,13 +542,3 @@ def _reset_stage_directory(destination: Path) -> None:
 
 def _read_json(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
-
-
-def _stable_digest(payload: Any) -> str:
-    canonical = json.dumps(
-        payload,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(canonical).hexdigest()

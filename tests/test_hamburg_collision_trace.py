@@ -5,7 +5,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.hamburg_collision_trace import compare_collision_trace, prepare_collision_trace, read_trace_source, run_collision_trace
+from astra_sumo.core.hamburg.hamburg_collision_trace import compare_collision_trace, prepare_collision_trace, read_trace_source, run_collision_trace
 
 
 ROOT = Path(__file__).parents[1]
@@ -40,7 +40,7 @@ def test_collision_trace_changes_only_observation_outputs_and_paths(tmp_path):
 
 @pytest.mark.parametrize("changed_count", [False, True])
 def test_frozen_trace_matches_traffic_and_detects_changed_measurements(tmp_path, monkeypatch, changed_count):
-    from astra_sumo.core import hamburg_collision_trace
+    from astra_sumo.core.hamburg import hamburg_collision_trace
     from astra_sumo.core.command_runner import CommandResult
 
     trace = ROOT / "benchmarks/hamburg_ring1_collision_trace_20261021_v1"
@@ -84,7 +84,7 @@ def test_prefix_trace_preserves_all_source_targets_and_only_shortens_output_hori
 
 @pytest.mark.parametrize("compressed", [False, True])
 def test_saved_observations_compare_without_running_sumo_or_overwriting_records(tmp_path, monkeypatch, compressed):
-    from astra_sumo.core import hamburg_collision_trace
+    from astra_sumo.core.hamburg import hamburg_collision_trace
 
     source = ROOT / "benchmarks/hamburg_ring1_collision_trace_20261021_v1/native"
     for name in ("native-request.json", "expected-counts.csv", "stall-monitor.json", "collisions.xml", "field-counts.xml", "summary.xml", "vehicle-routes.xml", "command.json"):
@@ -107,7 +107,7 @@ def test_saved_observations_compare_without_running_sumo_or_overwriting_records(
 
 
 def test_prefix_comparison_ignores_partial_interval_and_future_events_without_filling_zeros(tmp_path, monkeypatch):
-    from astra_sumo.core import hamburg_collision_trace
+    from astra_sumo.core.hamburg import hamburg_collision_trace
     from astra_sumo.core.command_runner import CommandResult
 
     trace = ROOT / "benchmarks/hamburg_ring1_collision_trace_20261021_v1/native"

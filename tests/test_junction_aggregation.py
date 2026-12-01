@@ -1,13 +1,13 @@
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from astra_sumo.core.junction_aggregation import (
+from astra_sumo.core.junction.junction_aggregation import (
     _aggregation_candidates,
     audit_join_collapse_residuals,
     audit_junction_aggregation_preservation,
     build_junction_aggregation_variant,
 )
-from astra_sumo.core.junction_join_definition import (
+from astra_sumo.core.junction.junction_join_definition import (
     build_junction_join_definition,
     netconvert_join_patch_args,
 )

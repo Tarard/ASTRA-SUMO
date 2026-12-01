@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from astra_sumo.core.hamburg_control_fallback import materialize_hamburg_a_prime
+from astra_sumo.core.hamburg.hamburg_control_fallback import materialize_hamburg_a_prime
 
 
 def main():

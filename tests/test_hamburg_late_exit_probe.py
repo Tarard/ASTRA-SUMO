@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
-from astra_sumo.core.hamburg_collision_trace import read_trace_source
+from astra_sumo.core.hamburg.hamburg_collision_trace import read_trace_source
 
 
 CASE = Path(__file__).parents[1] / "benchmarks/hamburg_ring1_late_exit_body_probe_20261022_v1"

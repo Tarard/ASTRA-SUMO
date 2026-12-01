@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 from pathlib import Path
 
-from astra_sumo.core.hamburg_readme_results import write_hamburg_temporal_feedback
+from astra_sumo.core.hamburg.hamburg_readme_results import write_hamburg_temporal_feedback
 from astra_sumo.core.native_temporal_feedback import (
     native_departure_windows,
     native_temporal_feedback,
@@ -52,7 +52,7 @@ def test_native_residual_moves_keep_warmup_and_unobserved_requests_fixed():
 
 def test_explicit_vehicle_retiming_preserves_every_other_attribute():
     import xml.etree.ElementTree as ET
-    from astra_sumo.core.hamburg_departure_probe import apply_native_count_retiming
+    from astra_sumo.core.hamburg.hamburg_departure_probe import apply_native_count_retiming
 
     routes = ET.fromstring('<routes><vType id="p"/><vehicle id="a" depart="10"><route edges="x y"/></vehicle>'
                           '<vehicle id="b" depart="20"><route edges="x z"/></vehicle></routes>')
@@ -88,7 +88,7 @@ def test_frozen_hamburg_feedback_changes_only_bounded_main_departures(tmp_path):
     import gzip
     import json
     import xml.etree.ElementTree as ET
-    from astra_sumo.core.hamburg_departure_probe import prepare_hamburg_count_retiming
+    from astra_sumo.core.hamburg.hamburg_departure_probe import prepare_hamburg_count_retiming
 
     source = Path(__file__).parents[1] / "benchmarks/hamburg_ring1_primary_entry_full_20261022_v1"
     out = tmp_path / "proposal"
@@ -243,7 +243,7 @@ def test_frozen_departure_windows_keep_all_requests_and_joint_targets(case_name,
     import json
     import xml.etree.ElementTree as ET
 
-    from astra_sumo.core.hamburg_collision_trace import read_trace_source
+    from astra_sumo.core.hamburg.hamburg_collision_trace import read_trace_source
 
     case = Path(__file__).parents[1] / "benchmarks" / case_name
     vehicles = {v.get("id"): v for v in ET.fromstring(read_trace_source(case / "inputs", "demand.rou.xml")).findall("vehicle")}
@@ -265,7 +265,7 @@ def test_bounded_timing_prefix_keeps_failed_native_response_and_unknown_main_row
     import json
 
     from astra_sumo.core.detector_demand import read_csv_rows
-    from astra_sumo.core.hamburg_collision_trace import read_trace_source
+    from astra_sumo.core.hamburg.hamburg_collision_trace import read_trace_source
 
     case = Path(__file__).parents[1] / "benchmarks/hamburg_ring1_native_departure_windows_20261022_v1"
     result = json.loads(read_trace_source(case / "analysis", "prefix-check.json"))

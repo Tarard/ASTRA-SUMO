@@ -6,7 +6,7 @@ import argparse
 import json
 from pathlib import Path
 
-from astra_sumo.core.hamburg_network_calibration import evaluate_hamburg_calibration_snapshot
+from astra_sumo.core.hamburg.hamburg_network_calibration import evaluate_hamburg_calibration_snapshot
 
 
 def main() -> int:

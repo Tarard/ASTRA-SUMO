@@ -5,7 +5,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.hamburg_collision_trace import read_trace_source
+from astra_sumo.core.hamburg.hamburg_collision_trace import read_trace_source
 from astra_sumo.core.route_sensor_matrix import read_contributing_e1_passages
 
 

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import hashlib
-import json
 from typing import Any
 
 from astra_sumo.road_semantics import classify_turn_from_signed_delta
@@ -9,6 +7,7 @@ from astra_sumo.road_semantics import classify_turn_from_signed_delta
 from .geometry import normalize_signed_angle
 from .osm_restrictions import SUPPORTED_RESTRICTIONS
 from .schema import OSMPatch
+from astra_sumo.core.digests import stable_digest as _stable_digest
 
 
 _TURN_TOKENS = {
@@ -549,13 +548,3 @@ def _movement_signature_payload(item: dict[str, Any]) -> dict[str, Any]:
             "mode",
         )
     }
-
-
-def _stable_digest(payload: Any) -> str:
-    canonical = json.dumps(
-        payload,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(canonical).hexdigest()

@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from astra_sumo.core.junction_movement_model import (
+from astra_sumo.core.junction.junction_movement_model import (
     audit_movement_graph,
     build_approach_model,
     build_movement_graph,

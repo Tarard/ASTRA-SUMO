@@ -10,9 +10,9 @@ from PIL import Image
 from pyproj import Transformer
 
 from astra_sumo import cli
-from astra_sumo.core import hamburg_aerial_movement as movement
+from astra_sumo.core.hamburg import hamburg_aerial_movement as movement
 from astra_sumo.core.candidate_contracts import file_sha256
-from astra_sumo.core.hamburg_aerial_movement import (
+from astra_sumo.core.hamburg.hamburg_aerial_movement import (
     build_aerial_road_likelihood,
     select_movement_geometry,
 )
@@ -221,7 +221,7 @@ def test_newer_aerial_cannot_replace_a_historical_target_even_if_curve_is_close(
 @pytest.mark.parametrize("node_id,expected", [("104", 14), ("118", 26), ("119", 16), ("200", 39), ("535", 19)])
 def test_official_plan_uses_frozen_sources_without_an_aerial_image(tmp_path, node_id, expected):
     import gzip
-    from astra_sumo.core.hamburg_aerial_movement import build_hamburg_official_movement_plan
+    from astra_sumo.core.hamburg.hamburg_aerial_movement import build_hamburg_official_movement_plan
 
     base = Path(__file__).parents[1] / "benchmarks/hamburg_ring1_official_sources_20261020_v1"
     catalog = json.loads((base / "manifest.json").read_text(encoding="utf-8"))

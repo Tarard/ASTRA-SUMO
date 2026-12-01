@@ -5,8 +5,8 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.hamburg_collision_trace import read_trace_source
-from astra_sumo.core.hamburg_entry_prior import FIELD, MERGE, PRIMARY, SHORT, prepare_primary_entry_prior, prepare_western_entry_prior
+from astra_sumo.core.hamburg.hamburg_collision_trace import read_trace_source
+from astra_sumo.core.hamburg.hamburg_entry_prior import FIELD, MERGE, PRIMARY, SHORT, prepare_primary_entry_prior, prepare_western_entry_prior
 
 
 ROOT = Path(__file__).parents[1]
