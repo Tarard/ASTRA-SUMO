@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from astra_sumo.core.digital_twin import parse_mapem
-from astra_sumo.core.hamburg_map_kml import parse_hamburg_map_kml, bind_hamburg_map_kml_to_mapem
+from astra_sumo.core.hamburg.hamburg_map_kml import parse_hamburg_map_kml, bind_hamburg_map_kml_to_mapem
 
 
 FIXTURE = Path(__file__).parents[1] / "benchmarks/hamburg_ring1_official_sources_20261020_v1"

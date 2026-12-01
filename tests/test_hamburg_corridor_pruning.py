@@ -5,7 +5,8 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.hamburg_corridor_pruning import OFFICIAL_PREFIXES, map_retained_control, select_ring1_corridor
+from astra_sumo.core.hamburg.hamburg_corridor_pruning import OFFICIAL_PREFIXES, map_retained_control, select_ring1_corridor
+from astra_sumo.core.sumo_commands import executable_name, package_binary
 
 
 def test_real_corridor_keeps_complete_five_junction_arms_and_all_fields():
@@ -58,17 +59,18 @@ def test_crosswalk_reindexing_uses_crossed_roads_and_keeps_unused_link_slots(tmp
 
 
 def test_native_corridor_keeps_source_geometry_permissions_and_official_programs(tmp_path):
-    from astra_sumo.core.hamburg_corridor_pruning import build_ring1_corridor
+    from astra_sumo.core.hamburg.hamburg_corridor_pruning import build_ring1_corridor
     from astra_sumo.core.local_network_conversion import loaded_turn_permissions
     from astra_sumo.core.sumo_commands import run_sumo_load_audit
 
     root = Path(__file__).parents[1]
-    binaries = root / ".venv/Lib/site-packages/sumo/bin"
-    if not (binaries / "netconvert.exe").is_file():
+    binaries = package_binary("sumo").parent
+    if not (binaries / executable_name("netconvert")).is_file():
         pytest.skip("Repository SUMO 1.27.1 Windows binaries required")
     out = tmp_path / "corridor"
     result = build_ring1_corridor(repository=root, output_dir=out,
-        netconvert_binary=binaries / "netconvert.exe", sumo_binary=binaries / "sumo.exe")
+        netconvert_binary=binaries / executable_name("netconvert"),
+        sumo_binary=binaries / executable_name("sumo"))
     assert result["status"] == "measured"
     source = root / "benchmarks/hamburg_ring1_primary_entry_full_20261022_v1/inputs"
     before, after = [ET.parse(path).getroot() for path in (source / "network.net.xml", out / "inputs/network.net.xml")]
@@ -86,10 +88,10 @@ def test_native_corridor_keeps_source_geometry_permissions_and_official_programs
     assert len(official) == 9 and all(ET.tostring(controls[key]) == ET.tostring(mapped[key]) for key in official)
     assert json.loads((out / "inputs/scenario.json").read_bytes())["network_sha256"] == result["candidate"]["sha256"]
     final = run_sumo_load_audit(net_file=out / "inputs/network.net.xml", output_dir=out / "final-load",
-                              sumo_binary=str(binaries / "sumo.exe"))
+                              sumo_binary=str(binaries / executable_name("sumo")))
     assert final["status"] == "pass"
     from collections import Counter
-    from astra_sumo.core.hamburg_corridor_pruning import prepare_corridor_demand
+    from astra_sumo.core.hamburg.hamburg_corridor_pruning import prepare_corridor_demand
 
     prepared = out / "calibration-inputs"
     proposal = prepare_corridor_demand(repository=root, corridor_dir=out, output_dir=prepared)
@@ -106,13 +108,13 @@ def test_native_corridor_keeps_source_geometry_permissions_and_official_programs
 
 
 def test_corridor_calibration_does_not_fit_after_a_collision(tmp_path, monkeypatch):
-    from astra_sumo.core.hamburg_corridor_calibration import run_corridor_calibration
+    from astra_sumo.core.hamburg.hamburg_corridor_calibration import run_corridor_calibration
 
     prepared, figures = tmp_path / "prepared", tmp_path / "figures"
     prepared.mkdir()
     figures.mkdir()
     (prepared / "scenario.json").write_text("{}")
-    monkeypatch.setattr("astra_sumo.core.hamburg_corridor_calibration.run_point_detector_demand",
+    monkeypatch.setattr("astra_sumo.core.hamburg.hamburg_corridor_calibration.run_point_detector_demand",
         lambda **options: {"native_status": "pass", "observer_complete": True,
             "stall_monitor": {"status": "completed"}, "completion": {"collisions": 1, "teleports": 0, "discarded": 0},
             "exact_count_fit": False})
@@ -127,8 +129,8 @@ def test_corridor_calibration_does_not_fit_after_a_collision(tmp_path, monkeypat
     def forbidden(**options):
         pytest.fail("An unsafe native seed must not start a count-fitting loop")
 
-    monkeypatch.setattr("astra_sumo.core.hamburg_corridor_calibration.summarize_hamburg_readme", summary)
-    monkeypatch.setattr("astra_sumo.core.hamburg_corridor_calibration.calibrate_hamburg_native_counts", forbidden)
+    monkeypatch.setattr("astra_sumo.core.hamburg.hamburg_corridor_calibration.summarize_hamburg_readme", summary)
+    monkeypatch.setattr("astra_sumo.core.hamburg.hamburg_corridor_calibration.calibrate_hamburg_native_counts", forbidden)
     result = run_corridor_calibration(repository=Path(__file__).parents[1], prepared_dir=prepared, figure_dir=figures,
         output_dir=tmp_path / "run", sumo_binary="unused")
     assert result["feedback"] is None and not result["formal_result"]

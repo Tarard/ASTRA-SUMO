@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from astra_sumo.core.hamburg_readme_results import summarize_hamburg_readme
+from astra_sumo.core.hamburg.hamburg_readme_results import summarize_hamburg_readme
 
 
 def main():

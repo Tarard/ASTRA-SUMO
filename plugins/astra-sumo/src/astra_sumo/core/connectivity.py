@@ -4,12 +4,13 @@ import csv
 import json
 from collections import deque
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 import xml.etree.ElementTree as ET
 
 from .command_runner import run_command
 from .osm_network import read_net_edges
 from .local_network_conversion import with_geometry_precision
+from astra_sumo.core.osm_network import _result_to_dict
 
 
 def _failure(error_message: str) -> dict[str, Any]:
@@ -47,20 +48,6 @@ def _weak_components(edge_ids: set[str], connections: dict[str, set[str]]) -> li
                     queue.append(neighbor)
         components.append(component)
     return components
-
-
-def _result_to_dict(result: Any) -> dict[str, Any]:
-    if hasattr(result, "to_dict"):
-        return result.to_dict()
-    if isinstance(result, Mapping):
-        return dict(result)
-    return {
-        "status": "fail",
-        "returncode": None,
-        "stdout": "",
-        "stderr": "",
-        "error": f"unexpected command result type: {type(result).__name__}",
-    }
 
 
 def _passenger_components(net_file: Path) -> tuple[dict[str, Any], list[set[str]]]:

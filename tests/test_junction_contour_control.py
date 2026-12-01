@@ -10,7 +10,7 @@ from sumolib import checkBinary
 from astra_sumo.core.candidate_contracts import file_sha256
 from astra_sumo.core.command_runner import run_command
 from astra_sumo.core.corridor_edit_ledger import build_corridor_edit_ledger, materialize_corridor_edit_variant
-from astra_sumo.core.junction_contour_control import build_identity_control, assess_identity_control, assess_requested_geometry, geometry_delta
+from astra_sumo.core.junction.junction_contour_control import build_identity_control, assess_identity_control, assess_requested_geometry, geometry_delta
 from astra_sumo.core.network_edit_applicability import assess_edit_applicability, verify_network_edit, _pedestrian_facility_inventory
 
 
@@ -258,7 +258,7 @@ def test_requested_contour_effect_is_checked_after_a_stable_control(tmp_path):
 
 @native
 def test_unavailable_identity_build_remains_review_required(tmp_path, monkeypatch):
-    from astra_sumo.core import junction_contour_control
+    from astra_sumo.core.junction import junction_contour_control
     _request(tmp_path, "151337")
     def unavailable(*args, **kwargs):
         raise OSError("control storage unavailable")

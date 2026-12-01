@@ -292,9 +292,9 @@ def test_native_ring1_lane_count_geometry_uses_declared_source_hints(tmp_path, m
     assert report["source_immutable"] and source.read_bytes() == original
     from pyproj import Transformer
     from astra_sumo.core.digital_twin import parse_mapem
-    from astra_sumo.core.hamburg_map_kml import parse_hamburg_map_kml, bind_hamburg_map_kml_to_mapem
-    from astra_sumo.core.hamburg_junctions.source import _project_plan_to_network
-    from astra_sumo.core.hamburg_junctions.movements import _write_movement_candidate
+    from astra_sumo.core.hamburg.hamburg_map_kml import parse_hamburg_map_kml, bind_hamburg_map_kml_to_mapem
+    from astra_sumo.core.hamburg.hamburg_junctions.source import _project_plan_to_network
+    from astra_sumo.core.hamburg.hamburg_junctions.movements import _write_movement_candidate
     from astra_sumo.core.network_geometry_freeze import compare_frozen_geometry
     official = fixture.parent / "hamburg_ring1_official_sources_20261020_v1"
     catalog = json.loads((official / "manifest.json").read_text(encoding="utf-8"))
@@ -332,9 +332,9 @@ def test_native_ring1_lane_count_geometry_uses_declared_source_hints(tmp_path, m
 def test_native_ring1_movement_only_keeps_contours_and_drives_saved_endpoints(tmp_path):
     from pyproj import Transformer
     from astra_sumo.core.digital_twin import parse_mapem
-    from astra_sumo.core.hamburg_map_kml import parse_hamburg_map_kml, bind_hamburg_map_kml_to_mapem
-    from astra_sumo.core.hamburg_junctions.source import _project_plan_to_network
-    from astra_sumo.core.hamburg_junctions.movements import _write_movement_candidate
+    from astra_sumo.core.hamburg.hamburg_map_kml import parse_hamburg_map_kml, bind_hamburg_map_kml_to_mapem
+    from astra_sumo.core.hamburg.hamburg_junctions.source import _project_plan_to_network
+    from astra_sumo.core.hamburg.hamburg_junctions.movements import _write_movement_candidate
     from astra_sumo.core.connection_mode_audit import audit_network_connection_mode
     from astra_sumo.core.movement_routeability import run_candidate_movement_probes
     from astra_sumo.core.network_geometry_freeze import compare_frozen_geometry

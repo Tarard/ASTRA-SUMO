@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import hashlib
-import json
 from itertools import combinations
 from typing import Any, Mapping
 
 from .physical_cell import build_osm_vehicle_graph, shortest_paths
 from .schema import OSMPatch
+from astra_sumo.core.digests import stable_digest as _stable_digest
 
 
 _STORAGE_CAPABLE_CONNECTOR_MIN_M = 12.0
@@ -287,13 +286,3 @@ def _protected_features(
         "crossing_node_ids": crossing_node_ids,
         "bicycle_crossing_node_ids": bicycle_crossing_node_ids,
     }
-
-
-def _stable_digest(payload: Any) -> str:
-    canonical = json.dumps(
-        payload,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(canonical).hexdigest()

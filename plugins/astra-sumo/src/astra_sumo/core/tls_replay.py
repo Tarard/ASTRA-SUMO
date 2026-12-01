@@ -18,7 +18,7 @@ from .detector_demand import (
     write_csv,
 )
 from ..evidence.output_inspection import inspect_summary, inspect_tripinfo
-from .hamburg_official import sha256_file
+from .hamburg.hamburg_official import sha256_file
 
 
 def write_replay_sumocfg(

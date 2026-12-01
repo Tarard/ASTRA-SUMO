@@ -9,9 +9,9 @@ from pyproj import Transformer
 
 from ..core.artifact_io import write_json_atomic
 from ..core.candidate_contracts import file_sha256
-from ..core.hamburg_aerial_approach import _project_polyline
-from ..core.hamburg_aerial_movement import _endpoint_guide
-from ..core.hamburg_junction_contour import _polygon
+from ..core.hamburg.hamburg_aerial_approach import _project_polyline
+from ..core.hamburg.hamburg_aerial_movement import _endpoint_guide
+from ..core.hamburg.hamburg_junction_contour import _polygon
 from ..core.official_movement_composition import _slice_shape
 from ..core.osm_access import _permission_set
 from .engineering_topology import _evidence, _id, _number, _shape, _year

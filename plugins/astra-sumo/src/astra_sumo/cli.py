@@ -35,17 +35,17 @@ from .mcp_contract_tools import (
 )
 from .tools.osm_tools import sumo_network_routeability_audit
 from .core.movement_routeability import run_candidate_movement_probes
-from .core.hamburg_aerial_movement import build_hamburg_aerial_corridor_plan
-from .core.hamburg_aerial_corridor_candidate import (
+from .core.hamburg.hamburg_aerial_movement import build_hamburg_aerial_corridor_plan
+from .core.hamburg.hamburg_aerial_corridor_candidate import (
     build_hamburg_aerial_combined_candidate,
 )
-from .core.hamburg_aerial_signal import (
+from .core.hamburg.hamburg_aerial_signal import (
     build_hamburg_aerial_signal_binding,
     build_protected_signal_candidate_from_request,
 )
-from .core.hamburg_aerial_count import build_hamburg_aerial_count_binding
-from .core.hamburg_aerial_demand import generate_hamburg_aerial_demand
-from .core.hamburg_lane_connection_repair import (
+from .core.hamburg.hamburg_aerial_count import build_hamburg_aerial_count_binding
+from .core.hamburg.hamburg_aerial_demand import generate_hamburg_aerial_demand
+from .core.hamburg.hamburg_lane_connection_repair import (
     build_hamburg_lane_connection_repair,
 )
 
@@ -647,14 +647,14 @@ def _dispatch(args: argparse.Namespace) -> int:
             json_output=json_output,
         )
     if args.command == "hamburg" and args.hamburg_command == "build-network":
-        from .core.hamburg_topology_workflow import build_hamburg_topology_workflow
+        from .core.hamburg.hamburg_topology_workflow import build_hamburg_topology_workflow
 
         return _emit(
             build_hamburg_topology_workflow(request_file=args.request_file, output_dir=args.output_dir),
             json_output=json_output,
         )
     if args.command == "hamburg" and args.hamburg_command == "inspect-road-uses":
-        from .core.hamburg_road_use_review import build_hamburg_road_use_review
+        from .core.hamburg.hamburg_road_use_review import build_hamburg_road_use_review
 
         return _emit(
             build_hamburg_road_use_review(request_file=args.request_file, output_dir=args.output_dir),

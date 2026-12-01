@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.hamburg_readme_results import STATIONS
+from astra_sumo.core.hamburg.hamburg_readme_results import STATIONS
 
 CASE = Path(__file__).resolve().parents[1] / "benchmarks/hamburg_ring1_route_timing_feedback_20261023_v1"
 PRIMARY = CASE.parent / "hamburg_ring1_primary_branch_repair_20261023_v1"

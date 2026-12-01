@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from astra_sumo.core.hamburg_compound_official_tls import (
+from astra_sumo.core.hamburg.hamburg_compound_official_tls import (
     HamburgCompoundOfficialTlsError,
     materialize_hamburg_compound_official_tls_candidate,
 )

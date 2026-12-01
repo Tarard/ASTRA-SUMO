@@ -7,7 +7,7 @@ import sys
 
 import sumo
 
-from astra_sumo.core.hamburg_collision_trace import prepare_collision_trace, run_collision_trace
+from astra_sumo.core.hamburg.hamburg_collision_trace import prepare_collision_trace, run_collision_trace
 
 
 def main():

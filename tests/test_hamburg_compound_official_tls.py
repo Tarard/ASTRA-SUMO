@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.hamburg_compound_official_tls import (
+from astra_sumo.core.hamburg.hamburg_compound_official_tls import (
     COMPOUND_ROUTING_REMOVALS,
     HamburgCompoundOfficialTlsError,
     _append_connection_delete_directives,
@@ -16,7 +16,7 @@ from astra_sumo.core.hamburg_compound_official_tls import (
     _validate_compound_topology,
     _write_compiled_source_owner_patch,
 )
-from astra_sumo.core.hamburg_2394_tls_topology import ROUTING_REMOVALS
+from astra_sumo.core.hamburg.hamburg_2394_tls_topology import ROUTING_REMOVALS
 from astra_sumo.core.official_tls_rebuild import (
     OfficialTlsGroup,
     OfficialTlsPlan,

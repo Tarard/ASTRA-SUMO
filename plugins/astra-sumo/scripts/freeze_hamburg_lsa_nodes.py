@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from astra_sumo.core.hamburg_lsa_nodes import (
+from astra_sumo.core.hamburg.hamburg_lsa_nodes import (
     GeographicBBox,
     HamburgLsaNodeRequest,
     freeze_hamburg_lsa_node_evidence,

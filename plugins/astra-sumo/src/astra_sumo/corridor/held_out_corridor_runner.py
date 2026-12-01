@@ -12,7 +12,7 @@ from astra_sumo.core.connection_mode_audit import (
 )
 from astra_sumo.core.osm_network import build_osm_network, google_maps_url
 from astra_sumo.core.routeability_audit import run_routeability_audit
-from astra_sumo.core.sumo_commands import run_sumo_load_audit
+from astra_sumo.core.sumo_commands import executable_name, run_sumo_load_audit
 
 from .applicability import (
     CertificationEnvelope,
@@ -92,8 +92,8 @@ def build_held_out_corridor_machine_evidence(
         raise ValueError("Snapshot report held-out policy hash mismatch.")
     if spec.held_out_review_policy_sha256 != file_sha256(policy_path):
         raise ValueError("Held-out machine run policy hash mismatch.")
-    netconvert_binary = sumo_root / "bin" / "netconvert.exe"
-    sumo_binary = sumo_root / "bin" / "sumo.exe"
+    netconvert_binary = sumo_root / "bin" / executable_name("netconvert")
+    sumo_binary = sumo_root / "bin" / executable_name("sumo")
     random_trips = sumo_root / "tools" / "randomTrips.py"
     missing_tools = [
         str(path)

@@ -70,8 +70,8 @@ dev = [
     { name = "ruff" },
 ]
 native = [
-    { name = "eclipse-sumo", marker = "sys_platform == 'win32'" },
-    { name = "libsumo", marker = "sys_platform == 'win32'" },
+    { name = "eclipse-sumo" },
+    { name = "libsumo" },
 ]
 reports = [
     { name = "matplotlib" },
@@ -80,8 +80,8 @@ reports = [
 [package.metadata]
 requires-dist = [
     { name = "anyio", specifier = ">=4.0" },
-    { name = "eclipse-sumo", marker = "sys_platform == 'win32' and extra == 'native'", specifier = "==1.27.1" },
-    { name = "libsumo", marker = "sys_platform == 'win32' and extra == 'native'", specifier = "==1.27.1" },
+    { name = "eclipse-sumo", marker = "extra == 'native'", specifier = "==1.27.1" },
+    { name = "libsumo", marker = "extra == 'native'", specifier = "==1.27.1" },
     { name = "matplotlib", marker = "extra == 'reports'", specifier = ">=3.8,<4" },
     { name = "mcp", extras = ["cli"], specifier = ">=1.0.0,<2" },
     { name = "numpy", specifier = ">=1.26" },
@@ -557,6 +557,11 @@ dependencies = [
     { name = "sumo-data" },
 ]
 wheels = [
+    { url = "https://files.pythonhosted.org/packages/96/6e/fef6f21243e6f58b57e8356af0d03e45733bf7817afc059b20aec375f431/eclipse_sumo-1.27.1-py3-none-macosx_14_0_arm64.whl", hash = "sha256:2255536237d81383efe5e53862b030e2dee6e18025210ff6ba4819f11edbb0d4", size = 53827663, upload-time = "2026-06-25T09:47:57.01Z" },
+    { url = "https://files.pythonhosted.org/packages/2d/bc/4377e881434460531762e16cffb41a49a5c625e902193642e1af8d8e2a31/eclipse_sumo-1.27.1-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:e557879511b66511943f0fa1b0f95d2c135d26e2b681665546deb8001133edd5", size = 77553233, upload-time = "2026-06-25T09:48:02.481Z" },
+    { url = "https://files.pythonhosted.org/packages/b2/00/0b88a931c50e277a46ee6110216ef8ca299b064cca82d1fc481d4155754a/eclipse_sumo-1.27.1-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:97abddcb7395c25538f22a272ef67ca77c8a625d3eec6010eed5b62dfac011f3", size = 89032738, upload-time = "2026-06-25T09:48:07.868Z" },
+    { url = "https://files.pythonhosted.org/packages/31/ff/ac71562ad6dade48642c475c80d2c159ec7a83907e8ab9bb2d2f7fb59bda/eclipse_sumo-1.27.1-py3-none-manylinux_2_28_aarch64.whl", hash = "sha256:4b56e8bb331bee39d5a102feda7b3441fdfca4704a9ba4f7ed2cdf99ac19d915", size = 126468252, upload-time = "2026-06-25T09:48:15.001Z" },
+    { url = "https://files.pythonhosted.org/packages/ba/13/401d9a7f8dbd404c7ec9cef95a7762a38d71088c38bf964789bc012428ce/eclipse_sumo-1.27.1-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:fd96ace26bccb78312c8c04464c0894a5432db8e2c072388b73e8ae3a6a43586", size = 147105795, upload-time = "2026-06-25T09:48:22.856Z" },
     { url = "https://files.pythonhosted.org/packages/d7/c4/f12aa67ed92aae1b52de68c4dd73398119c16a2e4921050161d829bc8566/eclipse_sumo-1.27.1-py3-none-win_amd64.whl", hash = "sha256:80f68e916d10696a677a60db81f13d5340efae9451eaa8f3088e67e89870d6aa", size = 165702015, upload-time = "2026-06-25T09:48:30.96Z" },
 ]
 
@@ -855,9 +860,29 @@ dependencies = [
     { name = "traci" },
 ]
 wheels = [
+    { url = "https://files.pythonhosted.org/packages/f0/c8/622aaec1411cdfeba46b109473b5415576d775572fe4c3572bd85aae6e23/libsumo-1.27.1-cp311-cp311-macosx_14_0_arm64.whl", hash = "sha256:976035dc63c0c69cdbb627446cb8d11835a5e90e7662aa2372bdaafab3cf9252", size = 5943250, upload-time = "2026-06-25T09:48:54.425Z" },
+    { url = "https://files.pythonhosted.org/packages/c1/3d/5270d15f78cf6b0778e38ce9186cae09b6e9c3a260ee965f5331442d6547/libsumo-1.27.1-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:188789f289ec48169ff883dcc4c767b03671b44ab6b5f2aa425b2468c922ec45", size = 26884603, upload-time = "2026-06-25T09:48:56.679Z" },
+    { url = "https://files.pythonhosted.org/packages/c5/af/4d1c389982219d54e01379f7a417c2e6354a8db6a0e7633b776937f06fd7/libsumo-1.27.1-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:88e9915a1350ec0cfbc86eb91a7dd8c2fc2658a88644901783496fcc38f27c66", size = 36289293, upload-time = "2026-06-25T09:49:00.127Z" },
+    { url = "https://files.pythonhosted.org/packages/f0/1d/ecd467bf599d93faca30f024266350e24cdeb1a9bb24ada8a348603f1cbb/libsumo-1.27.1-cp311-cp311-manylinux_2_28_aarch64.whl", hash = "sha256:16a585119bd55a28abe62bef2d1be158064ef82c73cc20006d1f34541d7dadca", size = 68010618, upload-time = "2026-06-25T09:49:04.11Z" },
+    { url = "https://files.pythonhosted.org/packages/ef/6b/948951b9993bf883b4e21a1592de4356eebeea150a53f93efd944292c2dd/libsumo-1.27.1-cp311-cp311-manylinux_2_28_x86_64.whl", hash = "sha256:ec514a220557fa0f5f3c92afedd68bcb0db9ed5c830a6d1a3bea60f310ae31bc", size = 85426319, upload-time = "2026-06-25T09:49:09.187Z" },
     { url = "https://files.pythonhosted.org/packages/bb/96/7ee8bd29425d51d2da3170b5b6d392222c7cf0d3c269accde258b6dbf0dd/libsumo-1.27.1-cp311-cp311-win_amd64.whl", hash = "sha256:93211b8406df49d4b473f6ddc0687538c8706d896a4392781673bf371f187503", size = 4634183, upload-time = "2026-06-25T09:49:12.705Z" },
+    { url = "https://files.pythonhosted.org/packages/3c/13/36c0656d40a413d546f3d17b2009704b5ca2bb7401781192a933559c1ba1/libsumo-1.27.1-cp312-cp312-macosx_14_0_arm64.whl", hash = "sha256:b392e1df876a31e8dc4d13c7242aa520e83f48a2073fcfda18708dff681fd6e2", size = 5964453, upload-time = "2026-06-25T09:49:14.196Z" },
+    { url = "https://files.pythonhosted.org/packages/ce/b1/fe2da42d9f7edec32e128564510d1a9dcf392afdb13c4b476bd5f3529cf3/libsumo-1.27.1-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:f3fe02105577568319f883ac2e7ae6fe03a006692d2aa3d80c685226260250df", size = 26891270, upload-time = "2026-06-25T09:49:16.318Z" },
+    { url = "https://files.pythonhosted.org/packages/3e/f6/70026c1c85f7dfb7759f9272570c0c2d6129fac00594867466f741322d0a/libsumo-1.27.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:f68e551cbd3a73dbfd76c9ace3156c04db5f7dce45af3909c3891cca7c3a36b9", size = 36295109, upload-time = "2026-06-25T09:49:19.567Z" },
+    { url = "https://files.pythonhosted.org/packages/32/34/c0afc726f3aba75df34dac292162791d6245d5316ab3fac7ab920a691c79/libsumo-1.27.1-cp312-cp312-manylinux_2_28_aarch64.whl", hash = "sha256:00fb87579bbd89ccb5147c078a452f8acc5a3dfe090102ca6af4270aac3a7c0d", size = 68008898, upload-time = "2026-06-25T09:49:24.076Z" },
+    { url = "https://files.pythonhosted.org/packages/76/68/cdd54c9b628ccb8acc4a57d2c68a2bbe0e8ea6e899e2cb1877b5fb36f6e5/libsumo-1.27.1-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:b928b617e63cd76fa1eb2e17df4df3ae927dce5353863f25b86caa2d56718890", size = 85425242, upload-time = "2026-06-25T09:49:29.711Z" },
     { url = "https://files.pythonhosted.org/packages/f0/b4/2b5d6f8beb52b0d8191c5d26ed7e13410776c25525327b9efcf70bdd6e87/libsumo-1.27.1-cp312-cp312-win_amd64.whl", hash = "sha256:749835cb74caa2d1b0373f517ed6c91918cb64994dee0f8aa499b0126eafc409", size = 4636296, upload-time = "2026-06-25T09:49:32.574Z" },
+    { url = "https://files.pythonhosted.org/packages/bd/8a/5895510d76bc7faafde1aed8f59b9d9472d9d50188d4281c153fa675a96d/libsumo-1.27.1-cp313-cp313-macosx_14_0_arm64.whl", hash = "sha256:04aef20d413bcd27a3e024f01f676681d6224beabcb4a19a42cb53cef8494cd6", size = 5957328, upload-time = "2026-06-25T09:49:34.142Z" },
+    { url = "https://files.pythonhosted.org/packages/33/9c/2ef85ee347a809e8d78ec58517f3777606b71c875e0ddc2b9bc2a707586d/libsumo-1.27.1-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:02cfe36d60981fa6d15b2b23b0872f29cbb3213ea7964b3c3fa99ee0ce91bab2", size = 26890129, upload-time = "2026-06-25T09:49:36.311Z" },
+    { url = "https://files.pythonhosted.org/packages/9d/1b/414c6402f43ce0b04f2404e93861f6d7bc43a788e97e2448d7469574c71a/libsumo-1.27.1-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:c349554a66912b7361a9059dbc3b366659b36fe8e5ac3211b0cae2cd55811150", size = 36294740, upload-time = "2026-06-25T09:49:39.532Z" },
+    { url = "https://files.pythonhosted.org/packages/96/fc/aef38f52d6c75473e4e6a46c8f3d10050a4e977eb88798ddfdee6f586927/libsumo-1.27.1-cp313-cp313-manylinux_2_28_aarch64.whl", hash = "sha256:bbe98fa47cfaf28b95d541f2491d74cd5e5ca8a70ebaa3bc703448c85acd0502", size = 68008869, upload-time = "2026-06-30T14:35:29.204Z" },
+    { url = "https://files.pythonhosted.org/packages/e5/64/a31eed94e43a73a3cf15e18f33a7e2ed4a32063a105287aa373b1ae778a4/libsumo-1.27.1-cp313-cp313-manylinux_2_28_x86_64.whl", hash = "sha256:e8eede1432e401957f33cb5ba31ab733e297f422eac7e4e5635114e607fc6a48", size = 85424026, upload-time = "2026-06-30T14:35:38.972Z" },
     { url = "https://files.pythonhosted.org/packages/1b/53/b79d12b0ac7ad2f1664df28c3fd6f8ce9a86095a8da6b69f149024be6381/libsumo-1.27.1-cp313-cp313-win_amd64.whl", hash = "sha256:2716fa2bfac554c812973fb34677b88ecac9d4b89ceff478f176baa88905f5b2", size = 4636557, upload-time = "2026-06-30T14:35:57.501Z" },
+    { url = "https://files.pythonhosted.org/packages/c3/71/a45c159b085562263f565160c97ac199cee5d8bb7df94fdbc37029089bdb/libsumo-1.27.1-cp314-cp314-macosx_14_0_arm64.whl", hash = "sha256:9e95c581316036fb614b49fdddacd872da5ec9578f7c0ff590e26ba68079541a", size = 5958766, upload-time = "2026-06-30T14:34:25.698Z" },
+    { url = "https://files.pythonhosted.org/packages/05/fc/2a22e8de65ac3af58725fade1c61e2d0bfdb509557357f6bd6a1040faf03/libsumo-1.27.1-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:c021773aa19cdf60ea5161ea015ca7890856537232214a10404e89730bdbf1d4", size = 26890370, upload-time = "2026-06-30T14:34:28.669Z" },
+    { url = "https://files.pythonhosted.org/packages/02/ad/4d44c053091358ecacb6bb95d6d936a4ecc006b6b079fe81ebcead3b38a9/libsumo-1.27.1-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:78c4d8fa1e3cb3821b4dc6dceb150ea6bbfd5a5ffed19dc759a9a8a293944b46", size = 36295888, upload-time = "2026-06-30T14:34:32.785Z" },
+    { url = "https://files.pythonhosted.org/packages/62/5f/1818f65b2fca3238bcd8fe4bf3f769a9fb59b35d01a6326a673c9ac979e4/libsumo-1.27.1-cp314-cp314-manylinux_2_28_aarch64.whl", hash = "sha256:eeaa92a60943388af8a7e4190dde880978a10bf9133aca3bd6a79d77b5ad7645", size = 68009928, upload-time = "2026-06-30T14:34:39.556Z" },
+    { url = "https://files.pythonhosted.org/packages/25/fe/d7c5e75fa9001f1d64e32831c437ce01a7aa7db3d37f6e5874a49683f0fa/libsumo-1.27.1-cp314-cp314-manylinux_2_28_x86_64.whl", hash = "sha256:acceebd070d594cc2e38d37932817fc81a379dd513dc976453e33edda0c3bec8", size = 85426515, upload-time = "2026-06-30T14:34:48.296Z" },
     { url = "https://files.pythonhosted.org/packages/62/f2/a1a4ff2489f5fa202126c7a0fcf3d04977c38cd8a29fc4f161e113ca8810/libsumo-1.27.1-cp314-cp314-win_amd64.whl", hash = "sha256:b5fe33f07cf22d67fe23792de270020dfdd475ceb8085de6121638ab7ef7cfdf", size = 4746311, upload-time = "2026-06-30T14:34:51.823Z" },
 ]
 
@@ -2068,6 +2093,7 @@ version = "1.27.1"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/73/9d/1c4e7bb11044372fdeafad36a753b2c919b328d280820a14e1ac74f18290/sumo_data-1.27.1-py3-none-any.whl", hash = "sha256:2e547fd20558e07d6004d576eeaf85f4aa061efb4a9bab7675233726364fba61", size = 16189121, upload-time = "2026-06-25T09:50:30.943Z" },
+    { url = "https://files.pythonhosted.org/packages/ea/f9/0ed46d6d8bed8d96f5901907903baea2200196741b579b1b6768396a9f7c/sumo_data-1.27.1-py3-none-macosx_14_0_arm64.whl", hash = "sha256:cc3f71bbeac8dc45a67ef90b023fa8d7ee4bd25c7f62f8006c5c036d545a9527", size = 116182082, upload-time = "2026-06-25T09:50:39.363Z" },
     { url = "https://files.pythonhosted.org/packages/6c/54/7cfac7fe78b9393ffc0487d799bbeebbdd508147cb84da1c43f19e33e63f/sumo_data-1.27.1-py3-none-win_amd64.whl", hash = "sha256:fa53a3cd34c2f9fd7137d055451b19c44b8972b65dcc15328d2f469647d6d38d", size = 129615571, upload-time = "2026-06-25T09:50:46.708Z" },
 ]
 

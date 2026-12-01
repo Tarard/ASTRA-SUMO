@@ -22,7 +22,7 @@ from astra_sumo.core.digital_twin_mapping import (
     aggregate_canonical_counts_to_edges,
     write_route_sampler_edge_counts,
 )
-from astra_sumo.core.hamburg_official import (
+from astra_sumo.core.hamburg.hamburg_official import (
     SensorThingsClient,
     fetch_hamburg_count_streams,
     fetch_hamburg_count_station_streams,

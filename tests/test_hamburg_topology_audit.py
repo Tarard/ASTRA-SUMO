@@ -8,7 +8,7 @@ import pytest
 
 from astra_sumo.core.candidate_contracts import file_sha256
 from astra_sumo.core.command_runner import CommandResult
-from astra_sumo.core import hamburg_topology_audit as audit
+from astra_sumo.core.hamburg import hamburg_topology_audit as audit
 
 
 @pytest.mark.parametrize("change", [None, "coordinate", "shape", "custom"])

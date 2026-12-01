@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-import hashlib
-import json
 from pathlib import Path
 from typing import Any
 
 from .clean import build_intersection_ir
 from .hypothesis import build_teacher_free_intersection_hypothesis
 from .schema import Approach, Movement, PatchSeed
+from astra_sumo.core.digests import file_sha256 as _file_sha256
+from astra_sumo.core.digests import stable_digest as _stable_digest
 
 
 def build_intersection_review_proposal(
@@ -353,21 +353,3 @@ def _rounded_point(value: tuple[float, float] | None) -> list[float] | None:
     if value is None:
         return None
     return [round(value[0], 3), round(value[1], 3)]
-
-
-def _file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def _stable_digest(payload: Any) -> str:
-    canonical = json.dumps(
-        payload,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(canonical).hexdigest()
