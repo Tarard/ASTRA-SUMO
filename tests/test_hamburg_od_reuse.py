@@ -104,7 +104,8 @@ def cached_initial(tmp_path):
     source = Path(__file__).resolve().parents[1] / "plugins/astra-sumo/src/astra_sumo/core"
     hashes = {}
     for name in (*_NATIVE_MODULES, "hamburg_od_spsa.py"):
-        shutil.copyfile(source / name, frozen / name)
+        live = source / "hamburg" / name if name == "hamburg_od_spsa.py" else source / name
+        shutil.copyfile(live, frozen / name)
         hashes[f"astra_sumo\\core\\{name}"] = file_sha256(frozen / name)
     _write(execution_dir / "execution.json", {
         "versions": {name: "1.27.1" for name in ("eclipse-sumo", "sumolib", "traci")},

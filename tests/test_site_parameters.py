@@ -43,7 +43,7 @@ def test_legacy_road_identifiers_live_in_packaged_site_data():
         document = json.loads(resource.read_bytes())
         values = site_parameters.load_site_parameters(document["profile_id"])
         assert values["_source"]["field_acceptance"] == "legacy_snapshot_only_requires_source_match"
-        source = Path(__file__).parents[1] / "plugins/astra-sumo/src/astra_sumo/core" / (document["profile_id"] + ".py")
+        source = Path(__file__).parents[1] / "plugins/astra-sumo/src/astra_sumo/core/hamburg" / (document["profile_id"] + ".py")
         tree = ast.parse(source.read_text(encoding="utf-8"))
         ignored = {node.body[0].value for node in ast.walk(tree)
                    if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef)) and node.body
