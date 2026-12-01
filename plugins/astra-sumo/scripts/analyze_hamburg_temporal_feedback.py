@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from astra_sumo.core.hamburg_readme_results import write_hamburg_temporal_feedback
+from astra_sumo.core.hamburg.hamburg_readme_results import write_hamburg_temporal_feedback
 
 
 def main():

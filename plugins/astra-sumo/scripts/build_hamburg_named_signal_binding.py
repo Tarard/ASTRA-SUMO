@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from astra_sumo.core.hamburg_named_signal_binding import (
+from astra_sumo.core.hamburg.hamburg_named_signal_binding import (
     HamburgSignalBindingError,
     materialize_hamburg_named_signal_binding,
 )

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from astra_sumo.core.hamburg_official_corridor_geometry import (
+from astra_sumo.core.hamburg.hamburg_official_corridor_geometry import (
     HamburgOfficialCorridorGeometryError,
     _build_connections,
     _build_nodes,

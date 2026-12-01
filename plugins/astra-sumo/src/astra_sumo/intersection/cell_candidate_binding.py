@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 from collections import defaultdict, deque
-import hashlib
-import json
 from pathlib import Path
 from typing import Any, Mapping
 from xml.etree import ElementTree as ET
@@ -11,6 +9,8 @@ from astra_sumo.corridor.netxml import normalized_net_sha256
 from astra_sumo.road_semantics import classify_turn_from_signed_delta
 
 from .geometry import normalize_signed_angle
+from astra_sumo.core.digests import file_sha256 as _file_sha256
+from astra_sumo.core.digests import stable_digest as _stable_digest
 
 
 def bind_topology_candidate_to_dag(
@@ -590,21 +590,3 @@ def _turn(
 def _osm_way_id_from_edge(edge_id: str) -> str:
     value = edge_id[1:] if edge_id.startswith("-") else edge_id
     return value.split("#", 1)[0]
-
-
-def _file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def _stable_digest(payload: Any) -> str:
-    canonical = json.dumps(
-        payload,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(canonical).hexdigest()

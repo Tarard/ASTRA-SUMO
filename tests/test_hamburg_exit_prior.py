@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.hamburg_exit_prior import FIELDS, prepare_major_exit_prior
+from astra_sumo.core.hamburg.hamburg_exit_prior import FIELDS, prepare_major_exit_prior
 
 
 def test_exit_prior_keeps_requests_permissions_targets_and_unselected_routes(tmp_path):

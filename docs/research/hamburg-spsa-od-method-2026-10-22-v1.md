@@ -89,9 +89,9 @@ $a$ 应结合初始梯度幅值与期望初始变化量选择，$c$ 应考虑噪
 | 扰动和更新均限制在声明范围内 | 同上 | 边界检查。投影后仍使用论文分母 |
 | 两次损失计算，无隐藏贪心选择 | 同上及 [`test_spsa.py`](../../tests/test_spsa.py) | 已知的耦合 OD 例子恢复已知解。400 次更新恰有 800 次损失计算 |
 | 缺失或失败不能当成零 | 同上 | 非有限损失导致明确失败。调用方必须保留原仿真记录 |
-| 终点及单次行程核对 | [`core/hamburg_od_definition.py`](../../plugins/astra-sumo/src/astra_sumo/core/hamburg_od_definition.py) | 冻结的 `audit.json`、`od-support.json`、全部候选和排除路线 |
+| 终点及单次行程核对 | [`core/hamburg/hamburg_od_definition.py`](../../plugins/astra-sumo/src/astra_sumo/core/hamburg/hamburg_od_definition.py) | 冻结的 `audit.json`、`od-support.json`、全部候选和排除路线 |
 | 可重做的核对命令 | [`audit_hamburg_od_definition.py`](../../plugins/astra-sumo/scripts/audit_hamburg_od_definition.py) | 只读输入，写入新目录。不运行 SUMO |
-| 21-OD 初值与车辆生成 | [`core/hamburg_od_spsa.py`](../../plugins/astra-sumo/src/astra_sumo/core/hamburg_od_spsa.py) | 初始 8640 个请求、原发车时刻与出口延长检查通过 |
+| 21-OD 初值与车辆生成 | [`core/hamburg/hamburg_od_spsa.py`](../../plugins/astra-sumo/src/astra_sumo/core/hamburg/hamburg_od_spsa.py) | 初始 8640 个请求、原发车时刻与出口延长检查通过 |
 | 原生 E1 目标评价 | 同上调用现有 `core/detector_demand_replay.py` | 保存全部 130 个字段与 40 个站点残差。失败不填零，碰撞运行只记录诊断损失 |
 | 原生 SPSA 小例子 | [`test_spsa.py`](../../tests/test_spsa.py) | 两次原生 E1 扰动测量更新一次，再由最终原生运行验证已知目标。零需求也得到实际零计数，未伪装为缺失 |
 

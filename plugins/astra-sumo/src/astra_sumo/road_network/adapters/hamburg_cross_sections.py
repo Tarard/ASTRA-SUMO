@@ -9,9 +9,11 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+from urllib.parse import parse_qsl, urlparse
 
 from ..contracts import RoadObjectRef
+from astra_sumo.core.digests import stable_digest as _stable_digest
+from astra_sumo.road_network._validation import _normalized_url, _optional_text, _require_aware, _validate_bbox, _validate_optional_time
 
 
 HAMBURG_CROSS_SECTION_ADAPTER_SCHEMA = "torii.hamburg-cross-section-inventory/v1"
@@ -505,39 +507,6 @@ def _time_alignment_status(
     return "review_required", "source_validity_is_caller_declared"
 
 
-def _validate_bbox(value: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
-    if len(value) != 4:
-        raise ValueError("bbox must contain west, south, east, north")
-    bbox = tuple(float(item) for item in value)
-    if not all(math.isfinite(item) for item in bbox):
-        raise ValueError("bbox values must be finite")
-    west, south, east, north = bbox
-    if not west < east or not south < north:
-        raise ValueError("bbox must satisfy west < east and south < north")
-    return west, south, east, north
-
-
-def _validate_optional_time(value: datetime | None, field_name: str) -> None:
-    if value is not None:
-        _require_aware(value, field_name)
-
-
-def _require_aware(value: datetime, field_name: str) -> None:
-    if value.tzinfo is None or value.utcoffset() is None:
-        raise ValueError(f"{field_name} must be timezone-aware")
-
-
-def _normalized_url(value: str) -> str:
-    parsed = urlparse(value)
-    query = urlencode(sorted(parse_qsl(parsed.query, keep_blank_values=True)))
-    return urlunparse((parsed.scheme.lower(), parsed.netloc.lower(), parsed.path.rstrip("/"), "", query, ""))
-
-
-def _stable_digest(value: Any) -> str:
-    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
-
-
 def _is_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
@@ -549,10 +518,3 @@ def _is_epsg_25832(value: str) -> bool:
         "urn:ogc:def:crs:epsg::25832",
         HAMBURG_CROSS_SECTION_CRS.casefold(),
     }
-
-
-def _optional_text(value: Any) -> str | None:
-    if value is None:
-        return None
-    normalized = str(value).strip()
-    return normalized or None

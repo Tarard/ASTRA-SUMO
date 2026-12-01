@@ -7,8 +7,8 @@ import sys
 
 import sumo
 
-from astra_sumo.core.hamburg_exit_prior import prepare_major_exit_prior, probe_major_exit_prior
-from astra_sumo.core.hamburg_initialization import run_hamburg_initialization
+from astra_sumo.core.hamburg.hamburg_exit_prior import prepare_major_exit_prior, probe_major_exit_prior
+from astra_sumo.core.hamburg.hamburg_initialization import run_hamburg_initialization
 
 
 def main():

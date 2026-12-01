@@ -15,8 +15,8 @@ from astra_sumo.core.corridor_edit_ledger import (
     materialize_corridor_edit_variant,
     run_corridor_candidate_gates,
 )
-from astra_sumo.core.junction_aggregation import build_junction_aggregation_variant
-from astra_sumo.core.junction_rebuild_candidate import (
+from astra_sumo.core.junction.junction_aggregation import build_junction_aggregation_variant
+from astra_sumo.core.junction.junction_rebuild_candidate import (
     build_teacher_guided_junction_variant,
     run_teacher_guided_repair_queue,
 )
@@ -34,9 +34,9 @@ from astra_sumo.core.road_scope import (
 )
 from astra_sumo.core.routeability_audit import run_routeability_audit
 from astra_sumo.core.standard_nema_binding import build_standard_nema_phase_binding
-from astra_sumo.core.reference_hierarchy import audit_reference_hierarchy
-from astra_sumo.core.reference_join_audit import audit_reference_join_patterns
-from astra_sumo.core.reference_scope import audit_reference_scope, build_scope_pruning_variant
+from astra_sumo.core.reference.reference_hierarchy import audit_reference_hierarchy
+from astra_sumo.core.reference.reference_join_audit import audit_reference_join_patterns
+from astra_sumo.core.reference.reference_scope import audit_reference_scope, build_scope_pruning_variant
 from astra_sumo.core.overlapping_junction_audit import audit_overlapping_junctions
 from astra_sumo.core.sumo_warning_audit import compare_mapped_tls_warnings
 from astra_sumo.core.topology_audit import audit_topology_fragmentation

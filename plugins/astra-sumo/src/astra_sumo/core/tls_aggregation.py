@@ -11,6 +11,8 @@ import xml.etree.ElementTree as ET
 from .command_runner import run_command
 from .connection_mode_audit import audit_network_connection_mode
 from .local_network_conversion import with_geometry_precision
+from astra_sumo.core.connection_mode_audit import _as_int as _safe_int
+from astra_sumo.core.reference.reference_join_audit import _connection_junction_id
 
 
 TlsPhysicalConnectionKey = tuple[str, str, str, str, str]
@@ -1003,13 +1005,6 @@ def _request_marks_foe(
     return 0 <= offset < len(bits) and bits[offset] == "1"
 
 
-def _safe_int(value: Any) -> int | None:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
-
-
 def _demote_uncontrolled_tls_artifacts(net_file: Path) -> dict[str, Any]:
     tree = ET.parse(net_file)
     root = tree.getroot()
@@ -1166,21 +1161,6 @@ def demote_tls_ids(net_file: Path, tls_ids: Sequence[str]) -> dict[str, Any]:
 # Compatibility alias for code that imported the former private helper while it
 # was being promoted into ASTRA's reusable public core API.
 _demote_tls_ids = demote_tls_ids
-
-
-def _connection_junction_id(connection: ET.Element, junction_ids: set[str]) -> str:
-    via = connection.attrib.get("via", "")
-    if via.startswith(":"):
-        lane_id = via[1:]
-        matches = [
-            junction_id
-            for junction_id in junction_ids
-            if lane_id == junction_id or lane_id.startswith(f"{junction_id}_")
-        ]
-        if matches:
-            return max(matches, key=len)
-    tl_id = connection.attrib.get("tl", "")
-    return tl_id if tl_id in junction_ids else ""
 
 
 def _empty_tls_orphan_cleanup() -> dict[str, Any]:

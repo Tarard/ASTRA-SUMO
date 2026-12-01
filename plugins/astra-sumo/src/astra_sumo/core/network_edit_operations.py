@@ -575,7 +575,7 @@ def validate_scoped_operation(operation: dict, root: ET.Element | None = None) -
                                                            or length <= 0 or length > params["maximum_length_m"]
                                                            for lane_item in e.findall("lane")) for e in internal)):
                     raise ValueError("The source does not contain the declared bounded reciprocal fragments.")
-            from .junction_boundary_rebuild import collect_join_boundary_paths
+            from .junction.junction_boundary_rebuild import collect_join_boundary_paths
             collect_join_boundary_paths(root, groups={params["join_id"]: params["node_ids"]},
                                        signal_policy=params.get("signal_policy", "preserve"))
         elif kind == "set_junction_shape":
@@ -931,7 +931,7 @@ def check_scoped_edit(*, plan: dict, candidate_file: Path, output_dir: Path,
             mutable_nodes, mutable_edges = set(), set()
             geometry_edges = set()
     elif kind in _JOIN_EDITS:
-        from .junction_boundary_rebuild import restore_joined_boundary_connections
+        from .junction.junction_boundary_rebuild import restore_joined_boundary_connections
         rebuild = restore_joined_boundary_connections(source_net=source, joined_net=proposal,
             groups={params["join_id"]: params["node_ids"]}, output_dir=output_dir / "scoped-join",
             expected_source_sha256=plan["source"]["sha256"], expected_joined_sha256=file_sha256(proposal),
@@ -1221,7 +1221,7 @@ def check_scoped_edit(*, plan: dict, candidate_file: Path, output_dir: Path,
         warnings.append("Neighboring road geometry changed during lane-count conversion. Inspect neighboring_road_geometry and affected lane coordinates before placing sensors.")
     contour_changes = {}
     if kind == "set_junction_shape":
-        from .junction_contour_control import geometry_delta
+        from .junction.junction_contour_control import geometry_delta
         contour_changes["source_to_candidate"] = geometry_delta(before, after, params["node_id"])
     return {"status": exploration_status if mode == "explore" else release_status,
             "mode": mode, "release_checks_passed": release_passed, "construction_checks_passed": passed,

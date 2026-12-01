@@ -24,13 +24,14 @@ from astra_sumo.core.artifact_io import write_json_atomic, write_text_atomic
 from astra_sumo.core.candidate_contracts import file_sha256
 from astra_sumo.core.command_runner import run_command
 from astra_sumo.core.connection_mode_audit import audit_network_connection_mode
-from astra_sumo.core.hamburg_official_corridor_geometry import (
+from astra_sumo.core.hamburg.hamburg_official_corridor_geometry import (
     _lane_endpoints,
     _reanchor_connection_shapes,
 )
 from astra_sumo.core.sumo_commands import run_sumo_load_audit
 from astra_sumo.core.surface_overlap_audit import audit_sumo_lane_junction_surface_overlaps
 from ..core.local_network_conversion import with_geometry_precision
+from astra_sumo.core.digests import stable_digest as _stable_digest
 
 
 OFFICIAL_SPLICE_MATERIALIZATION_SCHEMA = (
@@ -1005,10 +1006,6 @@ def _verify_plan_axis_hash(plan: Mapping[str, Any], edge_path: Path) -> None:
 
 def _file_identity(path: Path) -> dict[str, Any]:
     return {"path": str(path.resolve()), "sha256": file_sha256(path), "bytes": path.stat().st_size}
-
-
-def _stable_digest(value: Any) -> str:
-    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
 def _result_dict(value: object) -> dict[str, Any]:

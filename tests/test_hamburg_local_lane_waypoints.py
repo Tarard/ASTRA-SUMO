@@ -3,7 +3,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.hamburg_readme_pipeline import localize_hamburg_lane_waypoints
+from astra_sumo.core.hamburg.hamburg_readme_pipeline import localize_hamburg_lane_waypoints
 
 
 def test_local_waypoints_preserve_demand_and_release_unobserved_lanes(tmp_path):

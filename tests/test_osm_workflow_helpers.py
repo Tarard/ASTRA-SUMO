@@ -8,6 +8,8 @@ from pathlib import Path
 from astra_sumo.core import osm_workflow as facade
 from astra_sumo.core import osm_workflow_helpers as helpers_module
 
+SCRATCH = Path(Path.cwd().anchor) / "scratch"  # absolute on every platform
+
 
 def _defined_functions(module: object) -> list[str]:
     """Function names whose definitions live in ``module`` (not re-imports)."""
@@ -50,8 +52,8 @@ def test_representative_leaf_helpers_keep_behavior() -> None:
     assert helpers_module._delta_count_score({"tls_controlled_connection_count": 2, "other": 9}) == 2
     assert helpers_module._queue_path_value(None, "candidate_file") is None
     assert helpers_module._queue_path_value(
-        {"queue_file": "D:/scratch/queue.json", "candidate_file": "candidate.net"},
+        {"queue_file": str(SCRATCH / "queue.json"), "candidate_file": "candidate.net"},
         "candidate_file",
-    ) == Path("D:/scratch/candidate.net")
+    ) == SCRATCH / "candidate.net"
     assert helpers_module._supports_keyword(lambda **kwargs: None, "x") is True
     assert helpers_module._supports_keyword(lambda a: None, "x") is False

@@ -169,7 +169,7 @@ def assess_edit_applicability(ledger, *, candidate_net_file=None, identity_contr
     from .connection_mode_audit import audit_network_connection_mode
     from .corridor_edit_ledger import _compare_tls_logic_semantics, _protected_semantic_counts
     from .network_geometry_freeze import compare_frozen_geometry
-    from .junction_boundary_rebuild import _outside_delta, _signature
+    from .junction.junction_boundary_rebuild import _outside_delta, _signature
 
     candidate = Path(candidate_net_file).resolve(strict=True)
     candidate_digest = file_sha256(candidate)
@@ -229,7 +229,7 @@ def assess_edit_applicability(ledger, *, candidate_net_file=None, identity_contr
         shape = Polygon([tuple(map(float, token.split(",")[:2])) for token in actual.get("shape", "").split()])
         requested = Polygon([tuple(map(float, point.split(","))) for point in _shape(params["shape"]).split()])
         checks["requested_shape"] = "pass" if shape.equals(requested) else "blocked"
-        from .junction_contour_control import assess_identity_control, assess_requested_geometry, geometry_delta, walking_area_quality
+        from .junction.junction_contour_control import assess_identity_control, assess_requested_geometry, geometry_delta, walking_area_quality
         control = assess_identity_control(source, root, params["node_id"], identity_control_report)
         result["contour_identity_control"] = control
         checks["native_contour_identity_control"] = control["status"]
