@@ -6,8 +6,6 @@ never mutates nodes, channelization, connections, lanes, or signal bindings.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import math
 import re
 import unicodedata
@@ -22,6 +20,8 @@ from astra_sumo.road_network.contracts import (
     RoadObjectRef,
     build_conflation_relation,
 )
+from astra_sumo.core.digests import stable_digest as _stable_digest
+from astra_sumo.road_network._validation import _require_aware
 
 
 ROAD_CONFLATION_SCHEMA = f"{ROAD_NETWORK_SCHEMA}/conflation-candidates/v1"
@@ -1995,11 +1995,6 @@ def _empty_osm_sumo_report(blocking_reasons: Sequence[str]) -> dict[str, Any]:
     }
 
 
-def _require_aware(value: datetime, field_name: str) -> None:
-    if value.tzinfo is None or value.utcoffset() is None:
-        raise ValueError(f"{field_name} must be timezone-aware")
-
-
 def _require_positive(value: float, field_name: str) -> None:
     if not math.isfinite(float(value)) or float(value) <= 0:
         raise ValueError(f"{field_name} must be finite and positive")
@@ -2021,8 +2016,3 @@ def _optional_float(value: Any) -> float | None:
 
 def _rounded(value: float | None, *, digits: int = 6) -> float | None:
     return None if value is None else round(float(value), digits)
-
-
-def _stable_digest(value: Any) -> str:
-    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()

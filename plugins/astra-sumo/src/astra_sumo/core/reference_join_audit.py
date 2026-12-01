@@ -19,6 +19,7 @@ from .junction_teacher_model import (
 from .detector_demand import lane_allows_passenger
 from .osm_network import _net_xy_to_latlon, _parse_utm_zone, _utm_to_latlon
 from .topology_audit import audit_topology_fragmentation
+from astra_sumo.core.topology_audit import _cluster_latlon as _junction_latlon
 
 
 STRUCTURAL_ONLY_PATTERN_SAMPLE_LIMIT = 40
@@ -1845,20 +1846,6 @@ def _coordinate_converter(root: ET.Element, net_file: Path) -> Callable[[float, 
         return lambda x, y: _net_xy_to_latlon(net, x, y)
     except Exception:  # noqa: BLE001 - optional sumolib projection has an explicit no-geo fallback.
         return None
-
-
-def _junction_latlon(
-    x: float,
-    y: float,
-    xy_to_latlon: Callable[[float, float], tuple[float, float]] | None,
-) -> tuple[float, float, str]:
-    if xy_to_latlon is None:
-        return y, x, "xy_fallback_no_geo_projection"
-    try:
-        lat, lon = xy_to_latlon(x, y)
-    except Exception:  # noqa: BLE001 - converter may be supplied by sumolib/pyproj and is best-effort.
-        return y, x, "xy_fallback_geo_projection_failed"
-    return lat, lon, "wgs84_from_sumo_projection"
 
 
 def _google_maps_url(case: dict[str, Any]) -> str:

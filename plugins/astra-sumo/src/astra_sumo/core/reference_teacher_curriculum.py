@@ -13,6 +13,7 @@ from astra_sumo.core.candidate_contracts import file_sha256
 from astra_sumo.core.reference_spatial_registration import (
     build_reference_spatial_registration,
 )
+from astra_sumo.core.reference_spatial_registration import _artifact
 
 
 SCHEMA = "torii.reference-teacher-curriculum/v1"
@@ -259,15 +260,6 @@ def _read_json_object(path: Path, label: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError(f"{label} must contain a JSON object")
     return value
-
-
-def _artifact(path: Path) -> dict[str, Any]:
-    resolved = path.resolve(strict=True)
-    return {
-        "path": str(resolved),
-        "size_bytes": resolved.stat().st_size,
-        "sha256": file_sha256(resolved),
-    }
 
 
 def _read_net_index(path: Path) -> dict[str, Any]:

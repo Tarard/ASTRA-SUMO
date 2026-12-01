@@ -15,6 +15,7 @@ from .digital_twin import SignalStream
 from .digital_twin_mapping import MapLaneBinding
 from .local_network_conversion import with_geometry_precision
 from .junction_boundary_rebuild import _signature
+from astra_sumo.core.digests import file_sha256 as _sha256_file
 
 
 OFFICIAL_TLS_REBUILD_SCHEMA_ID = "torii.official-tls-rebuild.v1"
@@ -1988,14 +1989,6 @@ def _result_to_dict(result: Any) -> dict[str, Any]:
     if hasattr(result, "model_dump"):
         return dict(result.model_dump(mode="json"))
     raise TypeError(f"unsupported command result: {type(result).__name__}")
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _write_json(path: Path, value: Mapping[str, Any]) -> None:

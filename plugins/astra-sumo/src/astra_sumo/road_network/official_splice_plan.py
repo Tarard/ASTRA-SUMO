@@ -43,6 +43,8 @@ from .official_lane_transition import (
     _project_coordinate,
     _project_point_to_axis,
 )
+from astra_sumo.core.digests import stable_digest as _stable_digest
+from astra_sumo.road_network.official_lane_transition import _promotion_input_hashes
 
 
 OFFICIAL_SPLICE_PLAN_SCHEMA = "torii.hamburg-official-map-hh-sib-splice-plan/v1"
@@ -655,18 +657,6 @@ def _load_json_like(value: Mapping[str, Any] | str | Path, label: str) -> tuple[
         raise OfficialSplicePlanError(f"{label} root must be an object")
     return payload, {"path": str(path), "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw), "identity_method": "file_bytes_sha256"}
 
-def _promotion_input_hashes(identity: Mapping[str, Any]) -> dict[str, Any]:
-    return {
-        "map_binding_reports": [item["sha256"] for item in identity["map_binding_reports"]],
-        "lane_axis_stitch_plan": identity["lane_axis_stitch_plan"]["canonical_sha256"],
-        "plainxml_manifest": identity["plainxml_manifest"]["sha256"],
-        "nodes": identity["nodes"]["sha256"],
-        "edges": identity["edges"]["sha256"],
-        "hh_sib_source_sha256": identity["hh_sib_source_sha256"],
-        "plainxml_candidate_id": identity["plainxml_candidate_id"],
-    }
-
-
 def _read_json_file(path: Path, label: str) -> dict[str, Any]:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
@@ -681,12 +671,6 @@ def _file_identity(path: Path) -> dict[str, Any]:
     if not path.is_file():
         raise OfficialSplicePlanError(f"input file does not exist: {path}")
     return {"path": str(path), "sha256": file_sha256(path), "bytes": path.stat().st_size}
-
-
-def _stable_digest(value: Any) -> str:
-    return hashlib.sha256(
-        json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
 
 
 def _threshold_payload(value: OfficialLaneAxisStitchThresholds) -> dict[str, Any]:

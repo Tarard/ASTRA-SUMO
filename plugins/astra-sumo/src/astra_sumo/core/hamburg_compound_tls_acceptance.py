@@ -12,6 +12,7 @@ from .hamburg_named_signal_binding import (
     HamburgSignalBindingError,
     _load_compound_tls_manifest,
 )
+from astra_sumo.core.hamburg_named_signal_binding import _official_movement_physical_key as _physical_key
 
 
 def build_hamburg_compound_movement_smoke_binding(
@@ -289,15 +290,6 @@ def _path_connection_keys(
         right_edge, right_index = lane_index[str(right)]
         pairs.append((left_edge, left_index, right_edge, right_index))
     return pairs
-
-
-def _physical_key(row: Mapping[str, Any]) -> tuple[str, int, str, int]:
-    return (
-        str(row["from_edge"]),
-        int(row["from_lane"]),
-        str(row["to_edge"]),
-        int(row["to_lane"]),
-    )
 
 
 def _movement_id(row: Mapping[str, Any]) -> str:

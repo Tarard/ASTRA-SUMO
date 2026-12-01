@@ -24,6 +24,7 @@ from .digital_twin import (
     parse_iso_datetime,
     parse_phenomenon_interval,
 )
+from astra_sumo.core.digests import file_sha256 as sha256_file
 
 
 HAMBURG_COUNT_SERVICE = "HH_STA_Verkehrsdaten_Kfz_Infrarotdetektoren"
@@ -3059,14 +3060,6 @@ def write_json(path: Path, value: Any) -> str:
     text = json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False, default=_json_default) + "\n"
     path.write_text(text, encoding="utf-8")
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _odata_timestamp(value: datetime) -> str:

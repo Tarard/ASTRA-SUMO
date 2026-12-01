@@ -37,6 +37,8 @@ from .adapters.hamburg_hh_sib import (
     HH_SIB_ADAPTER_SCHEMA,
     read_hamburg_hh_sib_snapshot,
 )
+from astra_sumo.core.digests import stable_digest as _stable_digest
+from astra_sumo.road_network._validation import _optional_text
 
 
 OFFICIAL_PLAINXML_SCHEMA = "torii.hamburg-hh-sib-official-plainxml-candidate/v1"
@@ -1060,11 +1062,6 @@ def _portable_report_sha256(report: Mapping[str, Any]) -> str:
     return _stable_digest(payload)
 
 
-def _stable_digest(value: Any) -> str:
-    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
-
-
 def _safe_id(value: str) -> str:
     normalized = re.sub(r"[^A-Za-z0-9_.-]+", "_", value).strip("_")
     if not normalized:
@@ -1120,13 +1117,6 @@ def _optional_finite_float(value: Any, field_name: str) -> float | None:
     if value is None:
         return None
     return _required_finite_float(value, field_name)
-
-
-def _optional_text(value: Any) -> str | None:
-    if value is None:
-        return None
-    normalized = str(value).strip()
-    return normalized or None
 
 
 def _is_within(path: Path, directory: Path) -> bool:

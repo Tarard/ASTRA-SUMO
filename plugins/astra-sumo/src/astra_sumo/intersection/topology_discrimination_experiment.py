@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import hashlib
-import json
 from pathlib import Path
 from typing import Any, Mapping
 from xml.etree import ElementTree as ET
@@ -13,6 +11,7 @@ from .topology_evidence import (
     assess_topology_hypothesis,
     build_topology_evidence,
 )
+from astra_sumo.core.digests import stable_digest as _stable_digest
 
 
 TOPOLOGY_HYPOTHESES = (
@@ -456,13 +455,3 @@ def _movement_metrics(variant: Mapping[str, Any]) -> dict[str, Any]:
             str(item.get("stable_movement_id")) for item in movements
         ),
     }
-
-
-def _stable_digest(payload: Any) -> str:
-    canonical = json.dumps(
-        payload,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(canonical).hexdigest()

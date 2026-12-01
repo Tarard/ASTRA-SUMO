@@ -19,6 +19,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from astra_sumo.core.artifact_io import write_json_atomic
+from astra_sumo.core.digests import stable_digest as _stable_digest
 
 
 HVS_HH_SIB_OVERLAY_SCHEMA = "torii.hamburg-hvs-hh-sib-exact-overlay/v1"
@@ -828,11 +829,6 @@ def _canonical_number(value: Any, field_name: str) -> int | float:
 
 def _intervals_overlap(a0: float, a1: float, b0: float, b1: float) -> bool:
     return max(a0, b0) < min(a1, b1)
-
-
-def _stable_digest(value: Any) -> str:
-    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
 
 
 def _require_sha256(value: str, field_name: str) -> str:
