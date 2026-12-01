@@ -14,6 +14,7 @@ from typing import Any, Mapping, Sequence
 
 from ..artifact_io import write_json_atomic
 from ..candidate_contracts import file_sha256
+from astra_sumo.core.official_tls_rebuild import _connection_key_from_dict as _official_movement_physical_key
 
 
 SIGNAL_BINDING_SCHEMA = "torii.hamburg-named-signal-binding/v1"
@@ -636,15 +637,6 @@ def _index_candidate_connections(root: ET.Element) -> dict[tuple[str, str], list
         }
         indexed.setdefault((controller, link_index), []).append(row)
     return indexed
-
-
-def _official_movement_physical_key(movement: Mapping[str, Any]) -> tuple[str, int, str, int]:
-    return (
-        str(movement["from_edge"]),
-        int(movement["from_lane"]),
-        str(movement["to_edge"]),
-        int(movement["to_lane"]),
-    )
 
 
 def _candidate_connection_physical_key(row: Mapping[str, Any]) -> tuple[str, int, str, int]:

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import csv
 import math
 import re
 import shutil
@@ -51,6 +50,7 @@ from .road_connectivity_teacher_model import (
 from .sumo_commands import run_sumo_load_audit
 from .tls_aggregation import demote_tls_ids
 from .local_network_conversion import with_geometry_precision
+from astra_sumo.core.cached_detector_demand import _write_dataclass_rows as _write_dataclass_csv
 
 
 HAMBURG_OFFICIAL_TLS_WORKFLOW_SCHEMA_ID = "torii.hamburg-official-tls-workflow.v1"
@@ -2612,19 +2612,6 @@ def _audit_primary_tls_bindings(
         ],
         "errors": errors,
     }
-
-
-def _write_dataclass_csv(path: Path, rows: Sequence[Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if not rows:
-        path.write_text("\n", encoding="utf-8")
-        return
-    fieldnames = list(rows[0].__dataclass_fields__)
-    with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fieldnames)
-        writer.writeheader()
-        for row in rows:
-            writer.writerow(row.__dict__)
 
 
 def _artifact_manifest(paths: Iterable[tuple[str, Path]]) -> list[dict[str, Any]]:

@@ -8,6 +8,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 import xml.etree.ElementTree as ET
+from astra_sumo.core.junction_teacher_model import _canonical_connection_sort_key
 
 
 # These are the operational mode groups that matter for the OSM-to-reference
@@ -4283,12 +4284,3 @@ def _lane_sort_key(lane: ET.Element) -> tuple[int, str]:
     except ValueError:
         index = 0
     return (index, lane.attrib.get("id", ""))
-
-
-def _canonical_connection_sort_key(connection: dict[str, str]) -> tuple[str, str, str, str]:
-    return (
-        connection.get("from", ""),
-        connection.get("fromLane", ""),
-        connection.get("to", ""),
-        connection.get("toLane", ""),
-    )

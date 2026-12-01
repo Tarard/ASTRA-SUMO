@@ -16,6 +16,8 @@ from .artifact_io import write_json_atomic, write_text_atomic
 from .candidate_contracts import file_sha256
 from .command_runner import run_command
 from .connection_mode_audit import audit_network_connection_mode
+from astra_sumo.core.cell_movement_routeability import _tripinfo_ids
+from astra_sumo.core.cell_movement_routeability import _write_xml
 
 # Vehicle classes the all-turn smoke may drive a movement with (vehicle_class_per_movement), in order of preference;
 # pedestrians and ships never drive a road movement.
@@ -528,28 +530,3 @@ def run_all_turn_movement_smoke(
         "report_file": str(report_file),
         "manifest_file": str(manifest_file),
     }
-
-
-def _tripinfo_ids(path: Path) -> tuple[str, ...]:
-    if not path.is_file():
-        return ()
-    try:
-        root = ET.parse(path).getroot()
-    except (OSError, ET.ParseError):
-        return ()
-    return tuple(
-        sorted(
-            element.attrib["id"]
-            for element in root.findall("tripinfo")
-            if element.attrib.get("id")
-        )
-    )
-
-
-def _write_xml(path: Path, root: ET.Element) -> None:
-    ET.indent(root, space="  ")
-    payload = ET.tostring(root, encoding="unicode")
-    write_text_atomic(
-        path,
-        f"<?xml version='1.0' encoding='utf-8'?>\n{payload}\n",
-    )

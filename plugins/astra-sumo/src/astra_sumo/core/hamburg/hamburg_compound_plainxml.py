@@ -21,6 +21,8 @@ from ..osm_workflow import export_plain_net_for_teacher_guided_repair
 
 from ..site_parameters import load_site_parameters
 from ..local_network_conversion import with_geometry_precision
+from astra_sumo.core.hamburg.hamburg_2349_channelized_geometry import _normal_edge_ids as _plain_edge_ids
+from astra_sumo.core.hamburg.hamburg_2349_channelized_geometry import _result_dict as _result_to_dict
 
 _SITE = load_site_parameters('hamburg_compound_plainxml')
 
@@ -965,36 +967,11 @@ def _display_groups(groups: frozenset[frozenset[str]]) -> list[list[str]]:
     return [sorted(group, key=_natural_key) for group in _ordered_groups(groups)]
 
 
-def _plain_edge_ids(root: ET.Element) -> set[str]:
-    return {
-        edge.attrib.get("id", "")
-        for edge in root.findall("edge")
-        if edge.attrib.get("id", "")
-        and not edge.attrib.get("id", "").startswith(":")
-        and edge.attrib.get("function", "") not in {"internal", "crossing", "walkingarea"}
-    }
-
-
 def _via_owner(via: str) -> str:
     if not via.startswith(":"):
         return ""
     token = via[1:].split("_", 1)[0]
     return token
-
-
-def _result_to_dict(result: Any) -> dict[str, Any]:
-    if hasattr(result, "to_dict"):
-        payload = dict(result.to_dict())
-    elif isinstance(result, Mapping):
-        payload = dict(result)
-    else:
-        payload = {
-            "status": getattr(result, "status", "fail"),
-            "returncode": getattr(result, "returncode", None),
-        }
-    if "status" not in payload:
-        payload["status"] = "pass" if payload.get("returncode") == 0 else "fail"
-    return payload
 
 
 def _require_sha256(value: str, field: str) -> None:

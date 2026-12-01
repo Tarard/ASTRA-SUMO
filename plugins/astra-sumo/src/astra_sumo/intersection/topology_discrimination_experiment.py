@@ -12,6 +12,8 @@ from .topology_evidence import (
     build_topology_evidence,
 )
 from astra_sumo.core.digests import stable_digest as _stable_digest
+from astra_sumo.intersection.materialization_experiment import _movement_metrics
+from astra_sumo.intersection.materialization_experiment import _representative_variant
 
 
 TOPOLOGY_HYPOTHESES = (
@@ -411,47 +413,4 @@ def _candidate_plan(
         "rollback_strategy": "omit_topology_patch_and_rebuild_from_hash_bound_osm",
         "automatic_topology_selection": False,
         "automatic_promotion_gate": "blocked",
-    }
-
-
-def _representative_variant(
-    movements: Mapping[str, Any],
-    semantic_classes: list[Mapping[str, Any]],
-) -> Mapping[str, Any] | None:
-    if len(semantic_classes) != 1:
-        return None
-    allowed_ids = set(map(str, semantic_classes[0].get("movement_variant_ids", ())))
-    variants = sorted(
-        (
-            item
-            for item in movements.get("variants", ())
-            if str(item.get("variant_id")) in allowed_ids
-        ),
-        key=lambda item: (str(item.get("method", "")), str(item.get("variant_id", ""))),
-    )
-    return variants[0] if variants else None
-
-
-def _movement_metrics(variant: Mapping[str, Any]) -> dict[str, Any]:
-    movements = list(variant.get("atomic_movements", ()))
-    turn_symbols = {"right": "r", "straight": "s", "left": "l", "uturn": "t"}
-    turn_counts: dict[str, int] = {}
-    for movement in movements:
-        symbol = turn_symbols.get(str(movement.get("turn", "")), "unknown")
-        turn_counts[symbol] = turn_counts.get(symbol, 0) + 1
-    return {
-        "derivation": "sole_movement_semantic_equivalence_class",
-        "representative_variant_id": variant.get("variant_id"),
-        "representative_method": variant.get("method"),
-        "movement_count": len(movements),
-        "incoming_approach_count": len(
-            {str(item.get("from_physical_approach_id")) for item in movements}
-        ),
-        "outgoing_approach_count": len(
-            {str(item.get("to_physical_approach_id")) for item in movements}
-        ),
-        "turn_counts": dict(sorted(turn_counts.items())),
-        "stable_movement_ids": sorted(
-            str(item.get("stable_movement_id")) for item in movements
-        ),
     }

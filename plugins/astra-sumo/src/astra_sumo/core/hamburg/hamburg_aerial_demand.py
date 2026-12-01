@@ -24,6 +24,7 @@ from ..digital_twin_mapping import (
 )
 from ..route_sampler import run_route_sampler
 from .hamburg_sensor_twin import build_station_detector_bank
+from astra_sumo.core.hamburg.hamburg_aerial_signal import _verified_artifact
 
 REQUEST_SCHEMA = "torii.hamburg-aerial-demand-request/v1"
 REPORT_SCHEMA = "torii.hamburg-aerial-demand/v1"
@@ -246,15 +247,6 @@ def generate_hamburg_aerial_demand(
     manifest_file = destination / "manifest.json"
     manifest_file.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     return {**report, "manifest_file": str(manifest_file), "manifest_sha256": file_sha256(manifest_file)}
-
-
-def _verified_artifact(value: Any, label: str) -> Path:
-    if not isinstance(value, Mapping) or not value.get("path") or not value.get("sha256"):
-        raise ValueError(f"request {label} must contain path and sha256")
-    path = Path(str(value["path"])).expanduser().resolve(strict=True)
-    if file_sha256(path) != str(value["sha256"]).lower():
-        raise ValueError(f"{label} SHA-256 does not match")
-    return path
 
 
 def _load_object(path: Path, label: str) -> dict[str, Any]:

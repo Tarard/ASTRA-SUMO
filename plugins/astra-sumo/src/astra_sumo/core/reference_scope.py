@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import csv
-import hashlib
 import json
 import math
 from collections import Counter
@@ -11,6 +10,7 @@ import xml.etree.ElementTree as ET
 
 from .command_runner import run_command
 from .local_network_conversion import with_geometry_precision
+from astra_sumo.core.reference_hierarchy import _short_output_path
 
 
 DETAIL_EDGE_TYPES = {
@@ -740,14 +740,6 @@ def _scope_warnings(
             "because they carry TLS-controlled connections"
         )
     return warnings
-
-
-def _short_output_path(output_dir: Path, prefix: str, suffix: str) -> Path:
-    candidate = output_dir / f"{prefix}{suffix}"
-    if len(str(candidate.resolve())) < 239:
-        return candidate
-    digest = hashlib.sha1(str(candidate).encode("utf-8")).hexdigest()[:10]
-    return output_dir / f"p_{digest}{suffix}"
 
 
 def _failure(error: str) -> dict[str, Any]:
