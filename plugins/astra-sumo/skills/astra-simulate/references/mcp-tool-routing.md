@@ -6,7 +6,7 @@ Which MCP tool, CLI command or `astra workflow` function does a job. Every CLI c
 
 The server exposes one profile per process. The plugin's MCP launcher reads `ASTRA_MCP_PROFILE` (unset means `default`); `astra mcp serve --profile <name>` sets the profile directly and defaults to `default`.
 
-- `default`: the ten tools in the table below.
+- `default`: the eleven tools in the table below.
 - `netedit`: `astra.netedit.open`, `astra.netedit.observe`, `astra.netedit.act` and `astra.netedit.close`. They share one persistent session, so separate CLI processes cannot chain them. The editing loop is in `$astra-build`.
 - `legacy`: 73 historical tools (`sumo_*` and `astra_auto_workflow`) for compatibility. Most `astra workflow` functions appear there under the same name, so their input schemas list the arguments.
 
@@ -22,6 +22,7 @@ The server exposes one profile per process. The plugin's MCP launcher reads `AST
 | `astra.signal.classify` | `astra signal classify <ocit-c.xml>` | OCIT-C signal-device inventory; read-only |
 | `astra.network.audit` | `astra network audit <net.xml> <out-dir> --profile quick` or `standard` | topology (`quick`), plus Connection Mode and overlapping junctions (`standard`); no SUMO run |
 | `astra.network.compare` | `astra network compare <source.net.xml> <candidate.net.xml> <out-dir>` | Connection Mode changes in the candidate |
+| `astra.network.import_matsim` | `astra network import-matsim <network.xml[.gz]> <out-dir> --name <stem>` | lossless MATSim network_v2 import with a roundtrip check; see `$astra-build` |
 | `astra.demand.audit` | `astra demand audit <expected-counts.csv> <e1-output.xml> <out-dir>` | expected counts against a SUMO E1 output, counted as `nVehEntered` |
 | `astra.review.create` | `astra review create <out-dir> --net-file <net.xml>` | review HTML over a network and its audit reports |
 

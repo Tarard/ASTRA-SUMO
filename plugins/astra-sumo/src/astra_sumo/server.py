@@ -17,6 +17,7 @@ from .mcp_contract_tools import (
     astra_netedit_open,
     astra_network_audit,
     astra_network_compare_mcp,
+    astra_network_import_matsim,
     astra_place_resolve,
     astra_preflight,
     astra_review_create,
@@ -71,7 +72,7 @@ def _register_tool(
 
 
 def _register_default_tools(server: FastMCP, prefix: str = "astra") -> None:
-    """Register the reduced 10-tool MCP surface under stable contract names."""
+    """Register the reduced 11-tool MCP surface under stable contract names."""
 
     _register_tool(
         server,
@@ -158,6 +159,23 @@ def _register_default_tools(server: FastMCP, prefix: str = "astra") -> None:
         description="Compare a source and candidate SUMO network with a differential audit. Writes only separate review artifacts.",
         read_only=False,
         destructive=True,
+        idempotent=False,
+        open_world=False,
+    )
+    _register_tool(
+        server,
+        astra_network_import_matsim,
+        name=f"{prefix}.network.import_matsim",
+        title="Import a MATSim network",
+        description=(
+            "Import a MATSim network_v2 file, optionally cut to a GeoJSON boundary and without listed modes, into a "
+            "SUMO net. Every MATSim value is kept as a matsim:* param or in a JSON sidecar, and a rebuild of the "
+            "MATSim file from the SUMO net is compared with the source. Writes only into a new or empty directory. "
+            "Status is measured, no_effect, or blocked. Signal timing, priorities, and junction shapes come from "
+            "netconvert, not MATSim."
+        ),
+        read_only=False,
+        destructive=False,
         idempotent=False,
         open_world=False,
     )

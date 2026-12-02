@@ -235,7 +235,8 @@ out of experiment configurations.
 
 ## MATSim networks
 
-ASTRA has no MATSim importer. `netconvert --matsim-files` (SUMO 1.27.1) changes the network:
+For a lossless import use `astra network import-matsim` (`matsim-to-sumo-import.md`). `netconvert --matsim-files`
+(SUMO 1.27.1) changes the network:
 
 - it reads `modes` as a space-separated list, so a comma list such as `car,bike` gives the link no vehicle class
   and no connections, without a warning;

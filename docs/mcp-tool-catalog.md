@@ -6,11 +6,11 @@ ASTRA provides a focused default MCP profile and an explicit legacy compatibilit
 
 The server supports three profiles selected with `create_server(profile=...)` or `ASTRA_MCP_PROFILE`:
 
-- `default` (default): the 10-tool core surface:
+- `default` (default): the 11-tool core surface:
   `astra.preflight`, `astra.config.inspect`, `astra.run.compare`,
   `astra.place.resolve`, `astra.intersection.classify`, `astra.signal.classify`,
-  `astra.network.audit`, `astra.network.compare`, `astra.demand.audit`,
-  `astra.review.create`.
+  `astra.network.audit`, `astra.network.compare`, `astra.network.import_matsim`,
+  `astra.demand.audit`, `astra.review.create`.
 - `legacy`: all historical tools listed below. Select this profile explicitly for compatibility.
 - `netedit`: the four-tool observation loop:
   `astra.netedit.open`, `astra.netedit.observe`, `astra.netedit.act`,
