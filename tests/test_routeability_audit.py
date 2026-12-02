@@ -344,6 +344,76 @@ def test_bounded_completion_rejects_abnormal_recovery_even_with_all_arrivals(tmp
     assert report["routeability_status"] == reason
 
 
+def _collision_run(tmp_path: Path, *, kind: str = "junction", teleports: int = 1, **options):
+    """Audit one vehicle that arrives on its route after SUMO reported one collision of ``kind``."""
+    net = tmp_path / "network.net.xml"
+    _write_od_network(net)
+    commands: list[list[str]] = []
+
+    def fake_runner(command, *, cwd, timeout_seconds):
+        if not _fake_route_stage(command, cwd):
+            commands.append(command)
+            cfg_path = cwd / command[command.index("-c") + 1]
+            cfg = ET.parse(cfg_path).getroot()
+            (cwd / cfg.find("output/summary-output").get("value")).write_text(
+                f'<summary><step time="59" loaded="1" inserted="1" arrived="1" running="0" waiting="0" teleports="{teleports}" '
+                'collisions="1"/></summary>', encoding="utf-8")
+            (cwd / cfg.find("output/tripinfo-output").get("value")).write_text(
+                '<tripinfos><tripinfo id="0" depart="0" arrival="10" duration="10"/></tripinfos>', encoding="utf-8")
+            _fake_vehicle_routes(cwd, cfg, cfg_path, 1)
+            if "--collision-output" in command and kind != "no_file":
+                route = ET.parse(cwd / cfg.find("input/route-files").get("value")).getroot().find("vehicle/route")
+                junction = "y" if route.get("edges").split()[0] == "a" else "x"
+                (cwd / command[command.index("--collision-output") + 1]).write_text(
+                    f'<collisions><collision time="12.00" type="{kind}" lane=":{junction}_0_0" collider="0" victim="0"/>'
+                    '</collisions>', encoding="utf-8")
+        return CommandResult(command=command, cwd=str(cwd), status="pass", returncode=0)
+
+    report = run_routeability_audit(net_file=net, output_dir=tmp_path / "audit", vehicle_count=1, initial_end=30, max_end=60,
+                                    binaries={"sumo": "sumo", "duarouter": "duarouter"}, command_runner=fake_runner, **options)
+    return report, commands
+
+
+def test_junction_collisions_are_a_review_item_when_the_caller_asks_and_every_vehicle_finished(tmp_path: Path) -> None:
+    report, commands = _collision_run(tmp_path, junction_collisions="review_required")
+
+    assert (report["status"], report["claim_status"], report["routeability_status"]) == (
+        "review_required", "review_required", "junction-collision-review")
+    # One attempt: every vehicle arrived, and a longer window does not undo a collision.
+    assert len(commands) == 1 and commands[0][commands[0].index("--collision.check-junctions") + 1] == "true"
+    assert "--collision-output" in commands[0] and "--ignore-junction-blocker" not in commands[0]
+    [row] = report["junction_collisions"]
+    assert (report["junction_collision_count"], row["time_s"], row["collider"]) == (1, 12.0, "0")
+    assert (row["junction"], row["collider_movement"]) in [("y", ["a", "b"]), ("x", ["b", "a"])]
+    assert report["simulation_settings"] == {"collision_check_junctions": True, "junction_collisions": "review_required"}
+    assert report["completion_policy"]["junction_collisions"] == "review_required"
+    assert "it is not a pass" in report["completion_policy"]["claim_boundary"]
+
+
+def test_junction_collisions_fail_unless_the_caller_asks_for_review(tmp_path: Path) -> None:
+    report, commands = _collision_run(tmp_path)
+
+    assert (report["status"], report["routeability_status"]) == ("fail", "collision-failure")
+    assert "--collision-output" not in commands[0]
+    assert report["simulation_settings"] == {"collision_check_junctions": True, "junction_collisions": "fail"}
+    assert report["junction_collisions"] == [] and len(commands) == 2
+
+
+@pytest.mark.parametrize(("kind", "teleports"), [("collision", 1), ("junction", 2), ("no_file", 1)])
+def test_only_junction_collisions_that_explain_every_teleport_become_a_review_item(tmp_path: Path, kind: str, teleports: int) -> None:
+    # A rear-end collision, a teleport that no collision explains and a missing collision file all stay failures.
+    report, _ = _collision_run(tmp_path, kind=kind, teleports=teleports, junction_collisions="review_required")
+
+    assert (report["status"], report["routeability_status"], report["junction_collisions"]) == ("fail", "collision-failure", [])
+
+
+def test_unknown_collision_policy_is_refused(tmp_path: Path) -> None:
+    net = tmp_path / "network.net.xml"
+    _write_od_network(net)
+    report = run_routeability_audit(net_file=net, output_dir=tmp_path / "audit", junction_collisions="ignore")
+    assert (report["status"], report["routeability_status"]) == ("fail", "construction-invalid")
+
+
 @pytest.mark.parametrize("fault", ["wrong_route", "missing", "unfinished", "replaced", "after_window"])
 def test_bounded_completion_requires_the_actual_complete_approved_vehicle_routes(tmp_path: Path, fault: str) -> None:
     net = tmp_path / "network.net.xml"

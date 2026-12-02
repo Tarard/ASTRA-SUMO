@@ -361,50 +361,106 @@ def inspect_routeability_outputs(
 
     status = "pass"
     routeability_status = "pass"
+    failed: list[str] = []
     if inspection.get("status") == "fail":
         status = "fail"
         routeability_status = "invalid-output"
+        failed.append("invalid-output")
     if loaded is None or arrived is None:
         status = "fail"
         routeability_status = "invalid-output"
         warnings.append("summary lacks loaded/arrived completion counts")
+        failed.append("invalid-output")
     if inserted is None:
         status = "fail"
         routeability_status = "invalid-output"
         warnings.append("summary lacks inserted completion count")
+        failed.append("invalid-output")
     if expected is not None and arrived is not None and arrived < expected:
         status = "fail"
         routeability_status = "incomplete"
         warnings.append(f"arrived {arrived}/{expected} vehicles at final summary step")
+        failed.append("incomplete")
     if loaded is not None and arrived is not None and arrived < loaded:
         status = "fail"
         routeability_status = "incomplete"
         warnings.append(f"arrived {arrived}/{loaded} loaded vehicles at final summary step")
+        failed.append("incomplete")
     if running > 0 or waiting > 0:
         status = "fail"
         routeability_status = "incomplete"
+        failed.append("incomplete")
     if discarded > 0:
         status = "fail"
         routeability_status = "discard-failure"
+        failed.append("discard-failure")
     if teleports > 0:
         status = "fail"
         routeability_status = "teleport-failure"
+        failed.append("teleport-failure")
     if collisions > 0:
         status = "fail"
         routeability_status = "collision-failure"
+        failed.append("collision-failure")
     if arrived is not None and trip_count != arrived:
         status = "fail"
         routeability_status = "output-mismatch"
         warnings.append(f"tripinfo has {trip_count} records but summary arrived count is {arrived}")
+        failed.append("output-mismatch")
 
     return {
         "status": status,
         "claim_status": "diagnostic-demo" if status == "pass" else "construction-invalid",
         "routeability_status": routeability_status,
+        "failed_checks": list(dict.fromkeys(failed)),
         "summary": summary,
         "tripinfo": tripinfo,
         "warnings": list(dict.fromkeys(warnings)),
     }
+
+
+JUNCTION_COLLISION_POLICIES = ("fail", "review_required")
+_JUNCTION_COLLISION_LIMIT = 50
+
+
+def _junction_collisions(collision_file: Path, net_file: Path, route_file: Path) -> list[dict[str, Any]] | None:
+    """The collisions of a run when every one of them happened inside a junction, else None.
+
+    Each row names the junction (from the internal lane SUMO reports), the time, the two vehicles and the movement
+    (edge into the junction, edge out of it) each was on, read from the approved routes and the edge ends of the net.
+    """
+    try:
+        collisions = ET.parse(collision_file).getroot().findall("collision")
+        if any(row.get("type") != "junction" or not (row.get("lane") or "").startswith(":") for row in collisions):
+            return None
+        junctions = {(row.get("lane") or "")[1:].rsplit("_", 2)[0] for row in collisions}
+        ends: dict[str, tuple[str | None, str | None]] = {}
+        for _, element in ET.iterparse(net_file, events=("end",)):
+            if element.tag == "edge":
+                if not element.get("function") and (element.get("from") in junctions or element.get("to") in junctions):
+                    ends[element.get("id")] = (element.get("from"), element.get("to"))
+                element.clear()
+            elif element.tag in {"junction", "connection", "tlLogic"}:
+                element.clear()
+        wanted = {row.get(key) for row in collisions for key in ("collider", "victim")}
+        routes = {row.get("id"): row.find("route").get("edges", "").split()
+                  for row in ET.parse(route_file).getroot().findall("vehicle") if row.get("id") in wanted}
+    except (OSError, ET.ParseError, AttributeError):
+        return None
+
+    def movement(vehicle: str | None, junction: str) -> list[str] | None:
+        edges = routes.get(vehicle, [])
+        return next(([a, b] for a, b in zip(edges, edges[1:])
+                     if ends.get(a, (None, None))[1] == junction and ends.get(b, (None, None))[0] == junction), None)
+
+    rows = []
+    for row in collisions:
+        junction = (row.get("lane") or "")[1:].rsplit("_", 2)[0]
+        rows.append({"junction": junction, "time_s": float(row.get("time", "nan")), "lane": row.get("lane"),
+                     "collider": row.get("collider"), "victim": row.get("victim"),
+                     "collider_movement": movement(row.get("collider"), junction),
+                     "victim_movement": movement(row.get("victim"), junction)})
+    return rows
 
 
 def run_routeability_audit(
@@ -424,6 +480,7 @@ def run_routeability_audit(
     expected_frozen_trip_sha256: str | None = None,
     source_lane_indices: Mapping[str, Mapping[str, str | None]] | None = None,
     diagnostic_outputs: bool = False,
+    junction_collisions: str = "fail",
 ) -> dict[str, Any]:
     """Test fixed requests or new source-reachable synthetic diagnostic OD.
 
@@ -432,7 +489,15 @@ def run_routeability_audit(
     endpoint positions. No candidate change may remove or replace requests.
     ``diagnostic_outputs`` also writes unfinished vehicle routes, collisions
     and the last-step positions of every attempt.
+
+    ``junction_collisions="review_required"`` changes one verdict: a run in which every vehicle completes its
+    approved route and the only events are collisions inside junctions (each teleport is one of them) is
+    ``review_required`` with the junctions and movements listed, not ``fail``. Junction collisions stay checked;
+    any other collision, teleport or unfinished vehicle still fails. The policy is recorded in the report
+    (``simulation_settings``).
     """
+    if junction_collisions not in JUNCTION_COLLISION_POLICIES:
+        return _construction_invalid("junction_collisions must be 'fail' or 'review_required'")
     if not prefix or Path(prefix).name != prefix or prefix in {".", ".."}:
         return _construction_invalid("prefix must be a single file-name component")
     output_dir = output_dir.resolve()
@@ -483,8 +548,13 @@ def run_routeability_audit(
             "begin_s": 0,
             "max_end_s": max_end,
             "time_to_teleport_s": max_end,
+            "junction_collisions": junction_collisions,
             "claim_boundary": "Every executable request must arrive normally on its complete approved route within the fixed maximum window. Removed-endpoint requests remain recorded outside the native subset and prevent full-cohort qualification. Running, waiting, discarded, teleported or collided vehicles fail. Recovery events still fail. This is topology diagnosis, not traffic-performance or calibration evidence.",
         }
+        if junction_collisions == "review_required":
+            payload["completion_policy"]["claim_boundary"] += (
+                " Exception requested by the caller: when every vehicle completes its approved route and the only"
+                " events are collisions inside junctions, the run is review_required and lists them; it is not a pass.")
         changes = observed_changes + _hash_changes({**input_hashes, **approved_hashes})
         payload["input_identities"] = [{"path": str(path), "sha256": digest} for path, digest in input_hashes.items()]
         payload["approved_route_artifacts"] = [{"path": str(path), "sha256": digest} for path, digest in approved_hashes.items()]
@@ -690,6 +760,7 @@ def run_routeability_audit(
             timeout_seconds=timeout_seconds,
             command_runner=command_runner,
             diagnostic_outputs=diagnostic_outputs,
+            junction_collisions=junction_collisions,
         )
         attempts.append(attempt)
         final_attempt = attempt
@@ -701,21 +772,26 @@ def run_routeability_audit(
         observed_changes.extend(_hash_changes({**input_hashes, **approved_hashes}))
         if observed_changes:
             break
-        if attempt["inspection"]["status"] == "pass":
+        # Every vehicle arrived in both cases; a longer window does not undo a collision.
+        if attempt["inspection"]["status"] in {"pass", "review_required"}:
             break
 
     assert final_attempt is not None
-    status = "pass" if final_attempt["inspection"]["status"] == "pass" else "fail"
+    final_status = final_attempt["inspection"]["status"]
+    status = final_status if final_status in {"pass", "review_required"} else "fail"
     warnings = []
     for attempt in attempts:
         warnings.extend(attempt["inspection"].get("warnings", []))
-    if status != "pass":
+    if status == "fail":
         warnings.append(f"routeability audit did not complete by max_end={max_end}")
 
     report = {
         "status": status,
-        "claim_status": "diagnostic-demo" if status == "pass" else "construction-invalid",
+        "claim_status": {"pass": "diagnostic-demo", "review_required": "review_required"}.get(status, "construction-invalid"),
         "routeability_status": final_attempt["inspection"]["routeability_status"],
+        "simulation_settings": {"collision_check_junctions": True, "junction_collisions": junction_collisions},
+        "junction_collisions": final_attempt["inspection"].get("junction_collisions", []),
+        "junction_collision_count": final_attempt["inspection"].get("junction_collision_count", 0),
         "net_file": str(net_file.resolve()),
         "net_sha256": file_sha256(net_file),
         "output_dir": str(output_dir),
@@ -749,6 +825,7 @@ def _run_attempt(
     timeout_seconds: float,
     command_runner: CommandRunner,
     diagnostic_outputs: bool = False,
+    junction_collisions: str = "fail",
 ) -> dict[str, Any]:
     summary_file = output_dir / f"{prefix}_end{end}_summary.xml"
     tripinfo_file = output_dir / f"{prefix}_end{end}_tripinfo.xml"
@@ -757,8 +834,11 @@ def _run_attempt(
     outputs = (summary_file, tripinfo_file, vehicle_route_file, config_file)
     collision_file = output_dir / f"{prefix}_end{end}_collisions.xml"
     position_file = output_dir / f"{prefix}_end{end}_last-step-positions.xml"
+    review_collisions = junction_collisions == "review_required"
     if diagnostic_outputs:
         outputs = (*outputs, collision_file, position_file)
+    elif review_collisions:
+        outputs = (*outputs, collision_file)
     if any(path.resolve() == source.resolve() or path.exists() and path.samefile(source) for path in outputs for source in (net_file, route_file)):
         return _failed_attempt(end=end, config_file=config_file, summary_file=summary_file, tripinfo_file=tripinfo_file,
             status="output-input-overlap", warnings=["simulation output paths overlap a protected network or approved route"])
@@ -803,6 +883,8 @@ def _run_attempt(
         "--time-to-teleport",
         str(time_to_teleport),
     ]
+    if review_collisions and not diagnostic_outputs:
+        command.extend(["--collision-output", collision_file.name])
     if diagnostic_outputs:
         command.extend(["--step-length", "1", "--collision.action", "teleport",
                         "--vehroute-output.write-unfinished", "true",
@@ -839,6 +921,17 @@ def _run_attempt(
         inspection["claim_status"] = "construction-invalid"
         inspection["routeability_status"] = "sumo-run-failed"
         inspection["warnings"] = list(inspection.get("warnings", [])) + ["SUMO routeability run failed"]
+    failed_checks = set(inspection.get("failed_checks", []))
+    if (review_collisions and command_pass and vehicle_routes["status"] == "pass" and inspection["status"] == "fail"
+            and "collision-failure" in failed_checks and failed_checks <= {"collision-failure", "teleport-failure"}):
+        rows = _junction_collisions(collision_file, net_file, route_file)
+        summary = inspection.get("summary") or {}
+        counted = _optional_int(summary.get("collisions")) or 0
+        # A collided vehicle is teleported, so more teleports than collisions means another kind of recovery.
+        if rows is not None and len(rows) == counted == (_optional_int(summary.get("teleports")) or 0):
+            inspection.update(status="review_required", claim_status="review_required",
+                              routeability_status="junction-collision-review", junction_collision_count=len(rows),
+                              junction_collisions=rows[:_JUNCTION_COLLISION_LIMIT])
     return {
         "end": end,
         "time_to_teleport_s": time_to_teleport,

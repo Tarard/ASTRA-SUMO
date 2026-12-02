@@ -14,6 +14,7 @@
 | `reference_net_file` | required for `reference_matched`, not allowed for `standard`: the reference `.net.xml` |
 | `source_osm_path` | optional frozen OSM XML; without it the bbox is downloaded from Overpass |
 | `timeout_seconds` | default 240; per call, not for the whole run: each netconvert, sumo and duarouter call and, without `source_osm_path`, each Overpass request (up to 3 attempts per tile) |
+| `traffic_side` | `auto` (default): left- or right-hand traffic from the country at the bbox centre; `right` or `left` sets it. Check `traffic_side` in the result; a failed lookup builds right-hand and opens the `traffic_side` review gate |
 
 ```json
 {"output_dir": "outputs/area-v1", "bbox": "<west>,<south>,<east>,<north>", "profile": "standard", "traffic_layers": "passenger"}
@@ -57,6 +58,9 @@
   `boundary_completeness_endpoints_file`. Without the SUMO binaries only the load is `blocked`, as for
   `routeability_audit`. Its load is four vehicles per entry and finds unreachable endpoints, not queues; for a
   heavier load or a comparison with another build under the same trips use `astra network load-replay`.
+- `routeability_audit` is `review_required` when every sampled vehicle finished its route and the only events were
+  collisions inside junctions; `routeability_audit.junction_collisions` lists the junction and the two movements of
+  each. Anything else that keeps a vehicle from arriving normally is `fail`.
 - `status: fail` means a broken build or structure. Open review items cap a sound run at `review_required` (exit code
   1); `review_required_gates` lists each such gate with its `reason`.
 - `netedit` and `sumo_gui` read `blocked` when the run reaches its final gates, because the cleanup opens no GUI,

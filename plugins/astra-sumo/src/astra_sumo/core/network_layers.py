@@ -60,8 +60,9 @@ _SIGNAL_RESTORE_BASIS = ("netconvert (SUMO 1.27.1, NBLoadedSUMOTLDef::patchIfCro
                          "valid crossings; the master program of each re-planned controller, every state cut to the "
                          "first cut's length, is loaded with --tllogic-files in a second conversion of the same input, "
                          "which replaces the first cut only when it differs from it in those programs alone (roundabouts "
-                         "compared by their outermost entries), holds each program as written, fewer controllers keep "
-                         "a changed timeline and no identity check that held fails")
+                         "compared by their outermost entries), holds each program as written or with consecutive "
+                         "phases of one state merged where no phase carries more than a duration and a state, fewer "
+                         "controllers keep a changed timeline and no identity check that held fails")
 _TLLOGIC_START = re.compile(rb'<tlLogic\b[^>]*\bid="([^"]*)"[^>]*\bprogramID="([^"]*)"')
 _ROUNDABOUT = re.compile(rb'^\s*<roundabout\b[^>]*\bnodes="([^"]*)"[^>]*\bedges="([^"]*)"[^>]*/>\s*$')
 _XML_ATTRIBUTE_ENTITIES = {"&quot;": '"', "&apos;": "'"}
@@ -516,19 +517,43 @@ def _write_signal_restore(master: Mapping[str, Any], planned: Iterable[Mapping[s
     return {"path": str(destination), "sha256": file_sha256(destination), "controller_count": len(root)}
 
 
+def _state_runs(logic: ET.Element) -> list[tuple[str, float]] | None:
+    """Each run of consecutive phases with one state and its seconds; None when a phase carries more than both."""
+    runs: list[tuple[str, float]] = []
+    for phase in logic.findall("phase"):
+        if set(phase.attrib) != {"duration", "state"}:
+            return None
+        state, seconds = phase.get("state", ""), float(phase.get("duration", "0"))
+        if runs and runs[-1][0] == state:
+            runs[-1] = (state, runs[-1][1] + seconds)
+        else:
+            runs.append((state, seconds))
+    return runs
+
+
+def _same_sequence(found: ET.Element, expected: ET.Element) -> bool:
+    """Whether two declarations differ only in how runs of phases with one state are split."""
+    runs = _state_runs(expected)
+    return (runs is not None and runs == _state_runs(found) and found.attrib == expected.attrib
+            and [_declaration(child) for child in found if child.tag != "phase"]
+            == [_declaration(child) for child in expected if child.tag != "phase"])
+
+
 def _rewritten_programs(sources: Mapping[tuple[str, str], str], restored: Mapping[str, Any],
                         planned: Iterable[Mapping[str, Any]]) -> list[list[str]]:
-    """Planned programs that the restored conversion does not hold exactly as written to the program file.
+    """Planned programs that the restored conversion does not hold as written to the program file.
 
     netconvert merges consecutive phases that became equal and does not renumber ``next``, so a program whose cut
-    phases merged would no longer run the master's sequence.
+    phases merged would no longer run the master's sequence. Where every phase carries a duration and a state only,
+    the merged program runs the same states for the same seconds and counts as held (_same_sequence).
     """
     rewritten = []
     for row in planned:
         key = (row["tl"], row["program_id"])
         expected = _cut_program(sources[key], row["state_length"])
         program = restored["programs"].get(key)
-        if program is None or _declaration(ET.fromstring(program["source"])) != _declaration(expected):
+        found = None if program is None else ET.fromstring(program["source"])
+        if found is None or (_declaration(found) != _declaration(expected) and not _same_sequence(found, expected)):
             rewritten.append(list(key))
     return rewritten
 
