@@ -11,7 +11,7 @@ from pyproj import Transformer
 
 from astra_sumo.cli import main
 from astra_sumo.core.candidate_contracts import file_sha256
-from astra_sumo.core.network_aerial_review import (
+from astra_sumo.core.network.network_aerial_review import (
     _draw, _network, build_network_aerial_review_request_schema, render_network_aerial_review,
 )
 from shapely.geometry import LineString

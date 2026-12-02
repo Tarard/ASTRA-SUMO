@@ -143,7 +143,7 @@ def _elements(path: Path) -> Iterator[ET.Element]:
 
 
 def read_net(net_file: Path) -> NetView:
-    from .network_layers import VEHICLE_LAYER_CLASSES
+    from .network.network_layers import VEHICLE_LAYER_CLASSES
     from .osm_access import _permission_set
 
     vehicle_classes = frozenset(VEHICLE_LAYER_CLASSES)

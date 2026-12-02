@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from astra_sumo.core import tls_replay
-from astra_sumo.core.tls_replay import (
+from astra_sumo.core.tls import tls_replay
+from astra_sumo.core.tls.tls_replay import (
     _resolve_comparison_window,
     _select_expected_rows_for_comparison,
     run_tls_detector_replay,

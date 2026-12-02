@@ -7,18 +7,18 @@ from pathlib import Path
 import re
 import xml.etree.ElementTree as ET
 
-from .artifact_io import copy_file_atomic, write_json_atomic
-from .candidate_contracts import file_sha256
-from .command_runner import run_command
-from .corridor_edit_ledger import _compare_tls_logic_semantics
-from .junction_rebuild.restoration import restore_off_scope_netconvert_artifacts
-from .local_network_conversion import loaded_turn_permissions, prepare_permission_preserving_input, with_geometry_precision
-from .osm_access import _permission_set
-from .network_geometry_freeze import compare_frozen_geometry
+from ..artifact_io import copy_file_atomic, write_json_atomic
+from ..candidate_contracts import file_sha256
+from ..command_runner import run_command
+from ..corridor_edit_ledger import _compare_tls_logic_semantics
+from ..junction_rebuild.restoration import restore_off_scope_netconvert_artifacts
+from ..local_network_conversion import loaded_turn_permissions, prepare_permission_preserving_input, with_geometry_precision
+from ..osm_access import _permission_set
+from ..network.network_geometry_freeze import compare_frozen_geometry
 from .road_scope import ROAD_HIERARCHY_TIERS, road_hierarchy_tier
-from .sumo_commands import run_sumo_load_audit
-from .tls_reference_cleanup import build_tls_reference_cleanup_variant
-from .xml_stream import DirectChildren, read_blocks
+from ..sumo_commands import run_sumo_load_audit
+from ..tls.tls_reference_cleanup import build_tls_reference_cleanup_variant
+from ..xml_stream import DirectChildren, read_blocks
 
 
 def _network(root, vehicle_class):

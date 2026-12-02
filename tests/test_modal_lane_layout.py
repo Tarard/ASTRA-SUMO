@@ -65,7 +65,7 @@ def _access_case():
 
 
 def test_raw_sidewalk_duplication_is_a_source_relative_failure():
-    from astra_sumo.core.network_nonmotor_access import compare_nonmotor_access
+    from astra_sumo.core.network.network_nonmotor_access import compare_nonmotor_access
 
     before = _access_case()
     after = deepcopy(before)
@@ -90,7 +90,7 @@ def test_raw_sidewalk_duplication_is_a_source_relative_failure():
 
 
 def test_renamed_walking_area_keeps_junction_access():
-    from astra_sumo.core.network_nonmotor_access import compare_nonmotor_access
+    from astra_sumo.core.network.network_nonmotor_access import compare_nonmotor_access
 
     before = _access_case()
     after = deepcopy(before)
@@ -104,7 +104,7 @@ def test_renamed_walking_area_keeps_junction_access():
 
 
 def test_declared_physical_sidewalk_removal_is_reported():
-    from astra_sumo.core.network_nonmotor_access import compare_nonmotor_access
+    from astra_sumo.core.network.network_nonmotor_access import compare_nonmotor_access
 
     before = _access_case()
     after = deepcopy(before)
@@ -125,7 +125,7 @@ def test_declared_physical_sidewalk_removal_is_reported():
 
 
 def test_declared_bicycle_turn_removal_is_not_an_unrequested_access_loss():
-    from astra_sumo.core.network_nonmotor_access import compare_nonmotor_access
+    from astra_sumo.core.network.network_nonmotor_access import compare_nonmotor_access
 
     before = _access_case()
     after = deepcopy(before)
@@ -141,7 +141,7 @@ def test_declared_bicycle_turn_removal_is_not_an_unrequested_access_loss():
 
 
 def test_pedestrian_connection_direction_does_not_change_bidirectional_access():
-    from astra_sumo.core.network_nonmotor_access import compare_nonmotor_access
+    from astra_sumo.core.network.network_nonmotor_access import compare_nonmotor_access
 
     before = _access_case()
     after = deepcopy(before)

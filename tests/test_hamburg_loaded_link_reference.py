@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.network_link_semantics import _compare, compare_loaded_link_semantics
+from astra_sumo.core.network.network_link_semantics import _compare, compare_loaded_link_semantics
 
 
 def test_complete_hamburg_references_use_the_adopted_native_stage(tmp_path):

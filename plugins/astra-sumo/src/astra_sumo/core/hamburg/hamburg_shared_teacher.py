@@ -13,7 +13,7 @@ from astra_sumo.intersection.schema import IntersectionIR, TLSPhase
 
 from ..junction_rebuild.replay_plans import build_shared_teacher_tls_controller_replay_plan
 from ..junction_rebuild.controller_replay import write_shared_teacher_tls_controller_replay_net
-from ..tls_aggregation import build_tls_signal_grouping_variant
+from ..tls.tls_aggregation import build_tls_signal_grouping_variant
 
 if TYPE_CHECKING:
     from .hamburg_teacher_cell import HamburgTeacherCellContract

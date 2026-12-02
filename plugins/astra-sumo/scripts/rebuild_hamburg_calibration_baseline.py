@@ -20,7 +20,7 @@ from astra_sumo.core.hamburg.hamburg_official import (
     download_resolved_hamburg_signal_assets,
 )
 from astra_sumo.core.osm_network import build_osm_network, parse_bbox
-from astra_sumo.core.road_scope import resolve_highway_classes
+from astra_sumo.core.road.road_scope import resolve_highway_classes
 
 
 def main() -> int:

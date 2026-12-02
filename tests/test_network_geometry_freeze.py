@@ -4,7 +4,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.network_geometry_freeze import compare_frozen_geometry, prepare_geometry_frozen_input
+from astra_sumo.core.network.network_geometry_freeze import compare_frozen_geometry, prepare_geometry_frozen_input
 
 
 def _network(tmp_path):

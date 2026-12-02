@@ -16,7 +16,7 @@ from astra_sumo.core.network_edit_operations import SCOPED_EDIT_TYPES, validate_
 
 @pytest.mark.parametrize("grade", [False, True])
 def test_overlap_connector_scope_follows_contained_flat_roads_only(grade):
-    from astra_sumo.core.network_geometry_freeze import _overlap_connector_scope
+    from astra_sumo.core.network.network_geometry_freeze import _overlap_connector_scope
     from astra_sumo.core.network_edit_operations import scoped_operation_scope
 
     root = ET.Element("net")
@@ -185,7 +185,7 @@ def test_real_hamburg_lane_count_plan_keeps_existing_signal_programs(tmp_path, c
     forged_scope["lane_count_scope_policy"] = "all_roads"
     with pytest.raises(ValueError, match="unsupported lane-count scope policy"):
         validate_local_conversion(forged_scope, source)
-    from astra_sumo.core.network_geometry_freeze import _freeze_geometry_hints
+    from astra_sumo.core.network.network_geometry_freeze import _freeze_geometry_hints
     legacy_root = deepcopy(original_input)
     automatic = frozenset(j.get("id") for j in legacy_root.findall("junction")
         if j.get("type") != "internal" and j.get("customShape", "false") not in {"true", "1"})
@@ -273,7 +273,7 @@ def test_native_ring1_lane_count_geometry_uses_declared_source_hints(tmp_path, m
         assert "1068722010" in plan["overlap_connector_edge_ids"]
         source_edge = ET.parse(source).getroot().find("edge[@id='1068722010']")
         candidate_edge = ET.parse(candidate).getroot().find("edge[@id='1068722010']")
-        from astra_sumo.core.network_geometry_freeze import _overlap_connector_scope
+        from astra_sumo.core.network.network_geometry_freeze import _overlap_connector_scope
         assert source_edge is not None and candidate_edge is not None
         assert {source_edge.get("from"), source_edge.get("to")} <= set(plan["mutable_junction_ids"])
         candidate_root = ET.parse(candidate).getroot()
@@ -295,7 +295,7 @@ def test_native_ring1_lane_count_geometry_uses_declared_source_hints(tmp_path, m
     from astra_sumo.core.hamburg.hamburg_map_kml import parse_hamburg_map_kml, bind_hamburg_map_kml_to_mapem
     from astra_sumo.core.hamburg.hamburg_junctions.source import _project_plan_to_network
     from astra_sumo.core.hamburg.hamburg_junctions.movements import _write_movement_candidate
-    from astra_sumo.core.network_geometry_freeze import compare_frozen_geometry
+    from astra_sumo.core.network.network_geometry_freeze import compare_frozen_geometry
     official = fixture.parent / "hamburg_ring1_official_sources_20261020_v1"
     catalog = json.loads((official / "manifest.json").read_text(encoding="utf-8"))
     paths = {}
@@ -337,7 +337,7 @@ def test_native_ring1_movement_only_keeps_contours_and_drives_saved_endpoints(tm
     from astra_sumo.core.hamburg.hamburg_junctions.movements import _write_movement_candidate
     from astra_sumo.core.connection_mode_audit import audit_network_connection_mode
     from astra_sumo.core.movement_routeability import run_candidate_movement_probes
-    from astra_sumo.core.network_geometry_freeze import compare_frozen_geometry
+    from astra_sumo.core.network.network_geometry_freeze import compare_frozen_geometry
 
     fixture = Path(__file__).parents[1] / "benchmarks/hamburg_ring1_road_scope_20261020_v1"
     metadata = json.loads((fixture / "movement-contour-input.json").read_text(encoding="utf-8"))
@@ -683,7 +683,7 @@ def test_lane_count_edit_preserves_survivor_permissions_and_declared_connections
         assert actual.find("edge[@id='middle']/lane").get("allow") == "passenger"
         assert target_pairs == {("in", "0", "middle", "0"), ("middle", "0", "out", "0")}
         import json
-        from astra_sumo.core.network_edit_applicability import verify_network_edit
+        from astra_sumo.core.network.network_edit_applicability import verify_network_edit
         facts = {"schema": "astra.network-facts/v1", "site_id": "lane-remap", "target_date": "2026-10-15",
             "coordinate_system": {"type": "network_xy_m", "location": dict(ET.parse(source).getroot().find("location").attrib)},
             "sources": [{"id": "fixture", "path": str(source), "sha256": digest, "source_date": None,

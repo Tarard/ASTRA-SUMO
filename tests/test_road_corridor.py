@@ -1,7 +1,7 @@
 import gzip
 from pathlib import Path
 
-from astra_sumo.core.road_corridor import (
+from astra_sumo.core.road.road_corridor import (
     audit_node_group_corridors,
     corridor_key_from_osm,
     parse_osm_way_context,

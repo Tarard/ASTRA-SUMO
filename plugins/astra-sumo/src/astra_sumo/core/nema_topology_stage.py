@@ -19,7 +19,7 @@ from .artifact_io import write_json_atomic
 from .candidate_contracts import file_sha256
 from .movement_routeability import run_all_turn_movement_smoke
 from .standard_nema_binding import build_standard_nema_phase_binding
-from .tls_ownership import audit_tls_ownership_rebuild
+from .tls.tls_ownership import audit_tls_ownership_rebuild
 from astra_sumo.core.digests import stable_digest as _stable_digest
 
 

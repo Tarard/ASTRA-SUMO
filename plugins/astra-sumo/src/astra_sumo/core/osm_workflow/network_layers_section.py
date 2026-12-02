@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Sequence
 
-from ..network_layers import (
+from ..network.network_layers import (
     VEHICLE_LAYER_CLASSES,
     derive_network_layer,
     master_network_layer,

@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from astra_sumo.core.candidate_contracts import file_sha256
-from astra_sumo.core.network_permissions import apply_service_passenger_permissions
+from astra_sumo.core.network.network_permissions import apply_service_passenger_permissions
 from astra_sumo.core.osm_access import _permission_set
 
 
@@ -82,7 +82,7 @@ def test_service_candidate_preserves_legacy_connection_permissions(tmp_path, ver
 @pytest.mark.parametrize('attributes', [{'allow':'all'}, {'allow':'bus bicycle'}, {'disallow':'passenger'},
                                         {'allow':'pedestrian delivery bicycle'}])
 def test_permission_patch_adds_only_passenger(attributes):
-    from astra_sumo.core.network_permissions import _add_passenger_to_lane
+    from astra_sumo.core.network.network_permissions import _add_passenger_to_lane
     lane=ET.Element('lane',attributes)
     before=_permission_set(lane.attrib)
     changed=_add_passenger_to_lane(lane)
@@ -93,7 +93,7 @@ def test_permission_patch_adds_only_passenger(attributes):
 @pytest.mark.parametrize('attributes', [{'allow':'pedestrian'}, {'allow':'bicycle pedestrian'}, {'allow':'bicycle scooter'},
                                         {'disallow':'all'}])
 def test_passenger_is_not_added_to_lanes_without_a_motorized_class(attributes):
-    from astra_sumo.core.network_permissions import _add_passenger_to_lane
+    from astra_sumo.core.network.network_permissions import _add_passenger_to_lane
     lane=ET.Element('lane',attributes)
     assert not _add_passenger_to_lane(lane)
     assert lane.attrib==attributes

@@ -7,7 +7,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from .xml_stream import DirectChildren, read_blocks
+from ..xml_stream import DirectChildren, read_blocks
 
 
 def normalize_road_name(value: str) -> str:

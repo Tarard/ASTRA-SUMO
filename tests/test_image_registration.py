@@ -7,7 +7,7 @@ from pyproj import CRS, Transformer
 import pytest
 
 from astra_sumo.core.image_registration import register_map_screenshot
-from astra_sumo.core.network_aerial_review import render_network_aerial_review
+from astra_sumo.core.network.network_aerial_review import render_network_aerial_review
 from test_network_aerial_review import _fixture
 
 

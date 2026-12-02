@@ -26,7 +26,7 @@ from .routeability_audit import run_routeability_audit
 from .sumo_commands import discover_binaries
 from .local_network_conversion import with_geometry_precision
 from .xml_stream import compact_tree, text_blocks
-from astra_sumo.core.tls_reference_cleanup import _artifact_record
+from astra_sumo.core.tls.tls_reference_cleanup import _artifact_record
 
 
 _CONNECTION_TAG = re.compile(r"<connection(?=\s)[^<>]*/>", re.DOTALL)

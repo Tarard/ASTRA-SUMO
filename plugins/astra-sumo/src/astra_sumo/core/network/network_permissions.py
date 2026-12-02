@@ -5,9 +5,9 @@ import math
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
-from .artifact_io import write_json_atomic
-from .command_runner import run_command
-from .local_network_conversion import with_geometry_precision
+from ..artifact_io import write_json_atomic
+from ..command_runner import run_command
+from ..local_network_conversion import with_geometry_precision
 
 
 SERVICE_PASSENGER_POLICIES = ("sumo_default", "allow_vehicle_service", "reference_match")
@@ -30,7 +30,7 @@ def _add_passenger_to_lane(lane: ET.Element, *, network_version: str | None = No
 
     Sidewalks, bike lanes and lanes that ``motor_vehicle=no`` narrowed keep their permissions.
     """
-    from .osm_access import _MOTOR_MODES, _permission_set
+    from ..osm_access import _MOTOR_MODES, _permission_set
     allowed = _permission_set(lane.attrib, network_version=network_version)
     if "passenger" in allowed or not allowed & _MOTOR_MODES:
         return False
@@ -44,9 +44,9 @@ def apply_service_passenger_permissions(
     netconvert_binary: str = "netconvert", sumo_binary: str = "sumo", timeout_seconds: float = 60,
 ) -> dict[str, object]:
     """Rebuild a separate candidate so external and internal permissions agree."""
-    from .candidate_contracts import file_sha256
-    from .osm_access import _external_lanes, _permission_set
-    from .source_movement_support import _candidate_modes, _index
+    from ..candidate_contracts import file_sha256
+    from ..osm_access import _external_lanes, _permission_set
+    from ..source_movement_support import _candidate_modes, _index
 
     selected_policy = _normalized_policy(policy)
     source = Path(net_file).resolve()

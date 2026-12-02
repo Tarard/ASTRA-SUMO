@@ -19,7 +19,7 @@ from typing import Any
 from astra_sumo.core.artifact_io import write_json_atomic
 from astra_sumo.core.candidate_contracts import file_sha256
 from astra_sumo.core.netedit import _which_netedit
-from astra_sumo.core.tls_ownership import audit_tls_ownership_rebuild
+from astra_sumo.core.tls.tls_ownership import audit_tls_ownership_rebuild
 
 
 PW_RENDERFULLCONTENT = 2
