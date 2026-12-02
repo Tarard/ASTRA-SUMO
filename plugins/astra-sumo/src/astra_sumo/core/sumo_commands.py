@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import functools
+import inspect
 import os
 import shutil
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -295,3 +298,39 @@ def run_minimal_smoke(
         "summary_path": str(summary_path) if summary_path.exists() else None,
         "tripinfo_path": str(tripinfo_path) if tripinfo_path.exists() else None,
     }
+
+
+# The SUMO program each executable argument of an MCP tool may name.
+_PROGRAMS_BY_ARGUMENT = {"sumo_binary": ("sumo", "sumo-gui"), "netconvert_binary": ("netconvert",)}
+
+
+def checked_program(value: str | None, argument: str) -> str | None:
+    """Return ``value`` if it names the SUMO program of ``argument``; raise ``ValueError`` otherwise.
+
+    An MCP caller chooses this string and the tool executes it, so it may only be the program itself: its bare
+    name or a path whose file name is that name, with or without ``.exe``.
+    """
+    if value is None:
+        return None
+    programs = _PROGRAMS_BY_ARGUMENT[argument]
+    name = str(value).replace("\\", "/").rsplit("/", 1)[-1].casefold()
+    if name.removesuffix(".exe") not in programs:
+        raise ValueError(f"{argument} must name {' or '.join(programs)}, got {value!r}")
+    return value
+
+
+def with_checked_programs(function: Callable[..., Any]) -> Callable[..., Any]:
+    """Wrap an MCP tool so each executable argument it receives passes ``checked_program`` first."""
+    arguments = [name for name in inspect.signature(function).parameters if name in _PROGRAMS_BY_ARGUMENT]
+    if not arguments:
+        return function
+
+    @functools.wraps(function)
+    def checked(*args: Any, **kwargs: Any) -> Any:
+        bound = inspect.signature(function).bind_partial(*args, **kwargs)
+        for name in arguments:
+            if name in bound.arguments:
+                checked_program(bound.arguments[name], name)
+        return function(*args, **kwargs)
+
+    return checked
