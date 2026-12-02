@@ -686,14 +686,14 @@ def test_native_contour_selection_matches_a_full_input_control(tmp_path, monkeyp
     if not shutil.which("netconvert"):
         pytest.skip("SUMO required")
     from unittest.mock import patch
-    from astra_sumo.core.hamburg_junctions.movements import _compile_junction_contours
+    from astra_sumo.core.hamburg.hamburg_junctions.movements import _compile_junction_contours
     source = _source(tmp_path)
     root = ET.parse(source).getroot()
     def proposal(network, identifier, **kwargs):
         shape = [tuple(map(float, point.split(","))) for point in network.find(f"junction[@id='{identifier}']").get("shape").split()]
         return {"status": "pass", "changed": True, "proposed_shape": shape, "native_boundary_refit": mode == "fused"}
-    monkeypatch.setattr("astra_sumo.core.hamburg_junction_contour.propose_junction_contour", proposal)
-    monkeypatch.setattr("astra_sumo.core.hamburg_junction_contour.propose_fused_junction_contour", proposal)
+    monkeypatch.setattr("astra_sumo.core.hamburg.hamburg_junction_contour.propose_junction_contour", proposal)
+    monkeypatch.setattr("astra_sumo.core.hamburg.hamburg_junction_contour.propose_fused_junction_contour", proposal)
     def compile_case(name):
         folder = tmp_path / name
         folder.mkdir()

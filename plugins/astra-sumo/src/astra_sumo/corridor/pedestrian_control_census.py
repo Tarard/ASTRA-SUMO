@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 from collections import Counter, defaultdict
 from collections.abc import Sequence
 from pathlib import Path
@@ -13,6 +12,7 @@ from .base import ContractModel, Sha256, StableToken
 from .canonicalizer import CanonicalEntity, CanonicalNetworkSnapshot
 from .enums import GateStatus
 from .ids import require_stable_id, stable_id
+from astra_sumo.core.digests import file_sha256 as _file_sha256
 
 
 ProgramSourceKind = Literal["embedded-net", "additional-file"]
@@ -850,11 +850,3 @@ def _raw_connection_xml_by_movement(
         movement_id: tuple(values)
         for movement_id, values in records.items()
     }
-
-
-def _file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()

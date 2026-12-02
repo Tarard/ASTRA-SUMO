@@ -6,8 +6,8 @@ import shutil
 from pathlib import Path
 from typing import Any
 from ..command_runner import run_command
-from ..junction_connection_audit import compare_pedestrian_crossing_signatures, compare_tls_movement_signatures
-from ..junction_teacher_model import extract_teacher_junction_model
+from ..junction.junction_connection_audit import compare_pedestrian_crossing_signatures, compare_tls_movement_signatures
+from ..junction.junction_teacher_model import extract_teacher_junction_model
 from .artifacts import _command_path, _command_report, _failure, _stage_file, _write_teacher_guided_report
 from .connections import write_teacher_connection_plan, write_teacher_vehicle_connection_attrs_net
 from .edge_mapping import _approach_endpoint_rebuild_plan, _valid_edge_map

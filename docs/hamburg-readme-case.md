@@ -28,7 +28,7 @@ Without `--mode native-full`, the script checks the archived evidence offline an
 
 The two `torii-v1-*` README figures depict the Binnenalster / Ring1 corridor, including LSA118.
 The registered five-junction preset contains nodes `104`, `118`, `119`, `200`, and `535`.
-Its definition is in [hamburg_corridor_candidate.py](../plugins/astra-sumo/src/astra_sumo/core/hamburg_corridor_candidate.py).
+Its definition is in [hamburg_corridor_candidate.py](../plugins/astra-sumo/src/astra_sumo/core/hamburg/hamburg_corridor_candidate.py).
 The four displayed station count streams are `35822`, `33023`, `30666`, and `26585`.
 
 This case is separate from the [Am Sandtorkai workflow](development-history/hamburg-sandtorkai-execution-loop-2026-07-20.md).

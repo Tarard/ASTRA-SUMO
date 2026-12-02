@@ -2,8 +2,8 @@ import json
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
-from astra_sumo.core.hamburg_collision_trace import read_trace_source
-from astra_sumo.core.hamburg_readme_control import prepare_nominal_osm_control
+from astra_sumo.core.hamburg.hamburg_collision_trace import read_trace_source
+from astra_sumo.core.hamburg.hamburg_readme_control import prepare_nominal_osm_control
 
 
 ROOT = Path(__file__).parents[1]

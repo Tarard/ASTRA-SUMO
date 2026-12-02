@@ -8,9 +8,9 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 import xml.etree.ElementTree as ET
-from ..junction_connection_audit import build_connection_signature, write_connection_signature
-from ..junction_movement_model import audit_movement_graph, build_movement_graph, write_movement_review
-from ..junction_teacher_model import _extract_teacher_junction_model, extract_junction_pattern_exemplar, materialize_exemplar_movement_signatures, slot_edge_map_from_exemplar
+from ..junction.junction_connection_audit import build_connection_signature, write_connection_signature
+from ..junction.junction_movement_model import audit_movement_graph, build_movement_graph, write_movement_review
+from ..junction.junction_teacher_model import _extract_teacher_junction_model, extract_junction_pattern_exemplar, materialize_exemplar_movement_signatures, slot_edge_map_from_exemplar
 from .artifacts import _failure, _write_teacher_guided_queue_csv
 from .cases import (
     _attach_junction_pattern_delta,

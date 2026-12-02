@@ -3,7 +3,7 @@
 import argparse
 import json
 
-from astra_sumo.core.hamburg_event_retiming import calibrate_departures
+from astra_sumo.core.hamburg.hamburg_event_retiming import calibrate_departures
 
 
 def main():

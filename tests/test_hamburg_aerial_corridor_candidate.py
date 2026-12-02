@@ -11,9 +11,9 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from astra_sumo import cli
-from astra_sumo.core import hamburg_aerial_corridor_candidate as candidate_module
-from astra_sumo.core.hamburg_junctions import movements as movement_module
-from astra_sumo.core.hamburg_aerial_corridor_candidate import (
+from astra_sumo.core.hamburg import hamburg_aerial_corridor_candidate as candidate_module
+from astra_sumo.core.hamburg.hamburg_junctions import movements as movement_module
+from astra_sumo.core.hamburg.hamburg_aerial_corridor_candidate import (
     _bind_official_lanes,
     _load_movement_plans,
     _project_plan_to_network,
@@ -397,7 +397,7 @@ def test_junction_contour_mode_is_explicit_and_validated(tmp_path, mode):
 
 
 def test_contour_scope_discovers_unlisted_road_junctions_without_counting_two_way_roads_twice():
-    from astra_sumo.core.hamburg_junctions.movements import _contour_target_ids
+    from astra_sumo.core.hamburg.hamburg_junctions.movements import _contour_target_ids
 
     root = ET.fromstring('<net><junction id="MAP"/><junction id="unlisted" type="priority"/><junction id="through" type="traffic_light"/></net>')
     for center, peers in [('unlisted', ['west', 'east', 'north']), ('through', ['west', 'east'])]:
@@ -438,7 +438,7 @@ def test_contour_build_keeps_verified_parts_and_rolls_back_failed_parts(tmp_path
             "preservation_pass": not (failure == "coverage" and identifier == "K")},
     )
     module.propose_fused_junction_contour = module.propose_junction_contour
-    monkeypatch.setitem(sys.modules, "astra_sumo.core.hamburg_junction_contour", module)
+    monkeypatch.setitem(sys.modules, "astra_sumo.core.hamburg.hamburg_junction_contour", module)
     commands = []
 
     def compile_from_original(command, **kwargs):

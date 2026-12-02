@@ -15,42 +15,42 @@ from astra_sumo.core.cached_detector_demand import (
 )
 from astra_sumo.core.artifact_io import write_json_atomic
 from astra_sumo.core.digital_twin_workflow import prepare_hamburg_corridor_digital_twin
-from astra_sumo.core.hamburg_compound_plainxml import (
+from astra_sumo.core.hamburg.hamburg_compound_plainxml import (
     materialize_hamburg_2394_compound_geometry_first_pass,
 )
-from astra_sumo.core.hamburg_2394_tls_materializer import (
+from astra_sumo.core.hamburg.hamburg_2394_tls_materializer import (
     materialize_hamburg_2394_tls_topology_candidate,
 )
-from astra_sumo.core.hamburg_corridor_tls_materializer import (
+from astra_sumo.core.hamburg.hamburg_corridor_tls_materializer import (
     materialize_hamburg_sandtorkai_corridor_tls_candidate,
 )
-from astra_sumo.core.hamburg_corridor_geometry_materializer import (
+from astra_sumo.core.hamburg.hamburg_corridor_geometry_materializer import (
     materialize_hamburg_sandtorkai_geometry_safe_candidate,
 )
-from astra_sumo.core.hamburg_mainline_scope_materializer import (
+from astra_sumo.core.hamburg.hamburg_mainline_scope_materializer import (
     materialize_hamburg_sandtorkai_mainline_scope_candidate,
 )
-from astra_sumo.core.hamburg_named_count_scope import (
+from astra_sumo.core.hamburg.hamburg_named_count_scope import (
     load_lsa_node_references,
     materialize_hamburg_count_station_inventory,
     materialize_hamburg_named_count_scope,
 )
-from astra_sumo.core.hamburg_named_detector_bindings import (
+from astra_sumo.core.hamburg.hamburg_named_detector_bindings import (
     materialize_hamburg_named_detector_bindings,
 )
-from astra_sumo.core.hamburg_named_replay import materialize_hamburg_named_replay
-from astra_sumo.core.hamburg_named_signal_observations import (
+from astra_sumo.core.hamburg.hamburg_named_replay import materialize_hamburg_named_replay
+from astra_sumo.core.hamburg.hamburg_named_signal_observations import (
     materialize_hamburg_named_signal_observations,
 )
 from astra_sumo.core.digital_twin import parse_iso_datetime
-from astra_sumo.core.hamburg_execution_workflow import (
+from astra_sumo.core.hamburg.hamburg_execution_workflow import (
     materialize_hamburg_execution_plan,
 )
-from astra_sumo.core.hamburg_official import SensorThingsClient
-from astra_sumo.core.hamburg_corridor_workflow import (
+from astra_sumo.core.hamburg.hamburg_official import SensorThingsClient
+from astra_sumo.core.hamburg.hamburg_corridor_workflow import (
     prepare_hamburg_sandtorkai_geometry_safe_corridor_package,
 )
-from astra_sumo.core.hamburg_official import SANDTORKAI_THREE_INTERSECTIONS
+from astra_sumo.core.hamburg.hamburg_official import SANDTORKAI_THREE_INTERSECTIONS
 from astra_sumo.core.official_tls_workflow import rebuild_hamburg_sandtorkai_official_tls
 from astra_sumo.core.route_sampler import run_route_sampler
 from astra_sumo.core.surface_overlap_audit import (

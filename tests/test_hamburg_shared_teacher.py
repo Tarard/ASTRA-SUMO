@@ -6,12 +6,12 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.hamburg_shared_teacher import (
+from astra_sumo.core.hamburg.hamburg_shared_teacher import (
     derive_hamburg_directional_components,
     materialize_hamburg_shared_controller_teacher,
     replay_hamburg_shared_teacher,
 )
-from astra_sumo.core.junction_rebuild_candidate import (
+from astra_sumo.core.junction.junction_rebuild_candidate import (
     build_scoped_teacher_tls_cell_replay_plan,
     build_shared_teacher_tls_controller_replay_plan,
 )

@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import hashlib
-import json
 from pathlib import Path
 from typing import Any, Mapping
 from xml.etree import ElementTree as ET
 
 from astra_sumo.core.artifact_io import write_text_atomic
+from astra_sumo.core.digests import stable_digest as _stable_digest
 
 
 EXPERIMENT_PROFILE = {
@@ -327,13 +326,3 @@ def _candidate_plan(assessment: Mapping[str, Any]) -> dict[str, Any]:
         "rollback_strategy": "omit_join_patch_and_rebuild_from_hash_bound_osm",
         "automatic_promotion_gate": "blocked",
     }
-
-
-def _stable_digest(payload: Any) -> str:
-    canonical = json.dumps(
-        payload,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(canonical).hexdigest()

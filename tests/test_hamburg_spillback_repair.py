@@ -3,9 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from astra_sumo.core.hamburg_spillback_repair import remove_deleted_service_stage
-from astra_sumo.core.hamburg_spillback_repair import prepare_hamburg_merge_coordination
-from astra_sumo.core.hamburg_collision_trace import read_trace_source
+from astra_sumo.core.hamburg.hamburg_spillback_repair import remove_deleted_service_stage
+from astra_sumo.core.hamburg.hamburg_spillback_repair import prepare_hamburg_merge_coordination
+from astra_sumo.core.hamburg.hamburg_collision_trace import read_trace_source
 
 
 def test_removed_service_keeps_every_clearance_and_retained_green():
@@ -47,7 +47,7 @@ def test_replay_frozen_merge_changes_only_one_declared_program():
     import gzip
     from pathlib import Path
     import xml.etree.ElementTree as ET
-    from astra_sumo.core.hamburg_spillback_repair import replay_frozen_merge_program
+    from astra_sumo.core.hamburg.hamburg_spillback_repair import replay_frozen_merge_program
 
     repo = Path(__file__).resolve().parents[1]
     source = ET.fromstring(gzip.decompress((repo / "benchmarks/hamburg_ring1_119_straight_order_20261023_v1/full-native/signal-programs.add.xml.gz").read_bytes()))
@@ -64,7 +64,7 @@ def test_replay_frozen_merge_changes_only_one_declared_program():
 
 
 def test_merge_tail_extension_keeps_cycle_clearance_and_other_programs():
-    from astra_sumo.core.hamburg_spillback_repair import extend_merge_tail
+    from astra_sumo.core.hamburg.hamburg_spillback_repair import extend_merge_tail
 
     control = ET.parse(Path(__file__).resolve().parents[1] / 'benchmarks/hamburg_ring1_spillback_repair_20261022_v1/proposals/merge_coordinated/control.add.xml').getroot()
     before = ET.tostring(control)
@@ -81,7 +81,7 @@ def test_merge_tail_extension_keeps_cycle_clearance_and_other_programs():
 
 @pytest.mark.parametrize("change", ["missing", "timing", "states"])
 def test_frozen_merge_replay_rejects_a_different_candidate(change):
-    from astra_sumo.core.hamburg_spillback_repair import replay_frozen_merge_program
+    from astra_sumo.core.hamburg.hamburg_spillback_repair import replay_frozen_merge_program
 
     old = ET.fromstring('<additional><tlLogic id="GS_266199063" type="actuated" programID="a">'
         '<phase duration="42" state="GGrrrr"/><phase duration="3" state="yyrrrr"/>'

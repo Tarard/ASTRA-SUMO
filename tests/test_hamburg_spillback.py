@@ -3,7 +3,7 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 
-from astra_sumo.core.hamburg_spillback import plot_hamburg_spillback, queue_episodes, read_queue_series, spillback_mask, static_green
+from astra_sumo.core.hamburg.hamburg_spillback import plot_hamburg_spillback, queue_episodes, read_queue_series, spillback_mask, static_green
 
 
 def test_spillback_requires_green_upstream_queue_and_every_planned_receiver():

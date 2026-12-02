@@ -7,7 +7,7 @@ import sys
 
 import sumo
 
-from astra_sumo.core.hamburg_readme_control import build_hamburg_readme_control
+from astra_sumo.core.hamburg.hamburg_readme_control import build_hamburg_readme_control
 
 
 def main():

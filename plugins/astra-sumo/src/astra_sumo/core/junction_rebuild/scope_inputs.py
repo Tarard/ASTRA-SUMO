@@ -7,7 +7,7 @@ from typing import Any
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from ..command_runner import run_command
-from ..junction_join_definition import build_junction_join_definition
+from ..junction.junction_join_definition import build_junction_join_definition
 from .artifacts import _command_report
 from .network import _connection_edges_are_adjacent, _edge_drop_requires_review, _net_junction_ids
 from .scope import (

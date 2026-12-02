@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from astra_sumo.core.hamburg_corridor_candidate import (
+from astra_sumo.core.hamburg.hamburg_corridor_candidate import (
     HamburgCorridorCandidateError,
     build_hamburg_corridor_candidate_evidence,
 )

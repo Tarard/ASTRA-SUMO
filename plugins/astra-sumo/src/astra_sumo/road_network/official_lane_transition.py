@@ -37,6 +37,7 @@ from .official_lane_stitch import (
     lane_axis_stitch_identity_payload,
     plan_hamburg_official_map_lane_axis_stitch,
 )
+from astra_sumo.core.digests import stable_digest as _stable_digest
 
 
 OFFICIAL_LANE_TRANSITION_GRAPH_SCHEMA = (
@@ -1389,13 +1390,6 @@ def _rms(values: Sequence[float]) -> float:
 
 def _rounded(value: float | None) -> float | None:
     return None if value is None else round(float(value), 6)
-
-
-def _stable_digest(value: Any) -> str:
-    payload = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode(
-        "utf-8"
-    )
-    return hashlib.sha256(payload).hexdigest()
 
 
 def _is_sha256(value: Any) -> bool:

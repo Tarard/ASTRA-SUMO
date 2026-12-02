@@ -9,9 +9,6 @@ rewrite, or traffic-light binding.
 
 from __future__ import annotations
 
-import hashlib
-import json
-import math
 from functools import lru_cache
 from itertools import combinations
 from typing import Any, Mapping
@@ -26,6 +23,8 @@ from .topology_evidence import (
     build_protected_topology_features,
     build_topology_evidence,
 )
+from astra_sumo.core.digests import stable_digest as _stable_digest
+from astra_sumo.intersection.road_detail import _finite_float
 
 
 SCHEMA_ID = "torii.intersection-archetype-profile/v1"
@@ -1325,24 +1324,6 @@ def _arm_count_class(count: int) -> str:
     return "unknown"
 
 
-def _finite_float(value: Any) -> float | None:
-    try:
-        result = float(value)
-    except (TypeError, ValueError):
-        return None
-    return result if math.isfinite(result) else None
-
-
 def _circular_separation(first: float, second: float) -> float:
     delta = abs((float(first) - float(second)) % 360.0)
     return min(delta, 360.0 - delta)
-
-
-def _stable_digest(payload: Any) -> str:
-    canonical = json.dumps(
-        payload,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(canonical).hexdigest()

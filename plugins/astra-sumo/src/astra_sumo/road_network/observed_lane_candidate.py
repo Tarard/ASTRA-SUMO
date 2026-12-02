@@ -9,7 +9,7 @@ from pathlib import Path
 from ..core.candidate_contracts import file_sha256
 from ..core.command_runner import run_command
 from ..core.connection_mode_audit import audit_network_connection_mode
-from ..core.hamburg_aerial_approach import (
+from ..core.hamburg.hamburg_aerial_approach import (
     _CONNECTION_ATTRIBUTES, _LANE_ATTRIBUTES, _connection_key, _preserved_edge, _set_lane_shape,
 )
 from ..core.osm_access import _permission_set

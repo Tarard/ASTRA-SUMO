@@ -6,8 +6,8 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.hamburg_z15_routes import FIELD, prepare_z15_k2_routes
-from astra_sumo.core.hamburg_readme_results import last_complete_summary_snapshot
+from astra_sumo.core.hamburg.hamburg_z15_routes import FIELD, prepare_z15_k2_routes
+from astra_sumo.core.hamburg.hamburg_readme_results import last_complete_summary_snapshot
 
 
 def test_z15_candidate_changes_only_routes_and_preserves_all_targets(tmp_path):
