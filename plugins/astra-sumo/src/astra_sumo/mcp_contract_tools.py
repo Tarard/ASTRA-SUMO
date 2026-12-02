@@ -17,6 +17,7 @@ from .tools.demand_tools import sumo_detector_count_audit
 from .tools.environment_tools import sumo_preflight
 from .tools.evidence_tools import sumo_compare_outputs, sumo_config_pair_preflight
 from .tools.intersection_tools import sumo_intersection_archetype_classify
+from .tools.matsim_tools import sumo_network_import_matsim
 from .tools.netedit_tools import (
     NeteditAction,
     NeteditObjectType,
@@ -34,6 +35,7 @@ from .tools.signal_tools import sumo_signal_device_profile_classify
 
 NetworkAuditProfile = Literal["quick", "standard"]
 NetworkCompareProfile = Literal["standard"]
+MatsimRegionRule = Literal["touch", "inside"]
 NeteditCloseMode = Literal["finalize", "abort"]
 TrafficSide = Literal["left", "right"]
 Sha256 = Annotated[str, Field(pattern=r"^[0-9a-fA-F]{64}$")]
@@ -390,6 +392,87 @@ def astra_network_compare_mcp(
     )
 
 
+def astra_network_import_matsim(
+    network_file: Annotated[
+        str,
+        Field(description="Path to the MATSim network_v2 XML (or .xml.gz) input; ASTRA only reads it."),
+    ],
+    output_dir: Annotated[
+        str,
+        Field(description="New or empty directory for the extract, SUMO files, sidecar, rebuild, and report."),
+    ],
+    name: Annotated[
+        str,
+        Field(description="File stem for the generated files, for example dresden."),
+    ] = "network",
+    boundary_file: Annotated[
+        str | None,
+        Field(description="Optional GeoJSON polygon; only links selected by rule are imported."),
+    ] = None,
+    boundary_crs: Annotated[
+        str,
+        Field(description="CRS of the boundary GeoJSON coordinates."),
+    ] = "EPSG:4326",
+    rule: Annotated[
+        MatsimRegionRule,
+        Field(
+            description=(
+                "touch keeps a link with a node inside the boundary or whose straight segment crosses it; "
+                "inside keeps a link only when both nodes are inside."
+            )
+        ),
+    ] = "touch",
+    exclude_modes: Annotated[
+        list[str] | None,
+        Field(description="MATSim modes to leave out, e.g. ['pt']; a link is dropped only when all its modes are listed."),
+    ] = None,
+    network_crs: Annotated[
+        str | None,
+        Field(description="CRS of the MATSim coordinates when the file has no coordinateReferenceSystem attribute."),
+    ] = None,
+    mode_map_file: Annotated[
+        str | None,
+        Field(description="Optional JSON {matsim_mode: [SUMO vClass, ...]} overriding single default entries."),
+    ] = None,
+    internal_links: Annotated[
+        bool,
+        Field(description="Build junction-internal lanes; the default keeps route length equal to MATSim link length."),
+    ] = False,
+    roundabouts_guess: Annotated[
+        bool,
+        Field(description="Let netconvert guess roundabouts."),
+    ] = False,
+) -> AstraToolResult:
+    raw = sumo_network_import_matsim(
+        network_file=network_file,
+        output_dir=output_dir,
+        name=name,
+        boundary_file=boundary_file,
+        boundary_crs=boundary_crs,
+        rule=rule,
+        exclude_modes=exclude_modes,
+        network_crs=network_crs,
+        mode_map_file=mode_map_file,
+        internal_links=internal_links,
+        roundabouts_guess=roundabouts_guess,
+    )
+    status = raw.get("status")
+    convert = raw.get("convert") or {}
+    if status == "measured":
+        summary = (
+            f"Imported {convert.get('links')} MATSim links with {convert.get('connections_written')} connections; "
+            "the rebuilt MATSim network matches the source."
+        )
+        next_actions = ["Keep the sidecar with the SUMO net; review netconvert-generated signals and priorities."]
+    elif status == "no_effect":
+        summary = "The extract kept no MATSim link; nothing was converted."
+        next_actions = ["Check the boundary, its CRS, the rule, and exclude_modes."]
+    else:
+        summary = f"MATSim import is blocked: {', '.join(raw.get('reasons') or ['unknown'])}."
+        next_actions = ["Review the blocked reason in payload; the importer does not drop or edit values to proceed."]
+    return _result(raw, summary=summary, next_actions=next_actions)
+
+
 def astra_demand_audit(
     expected_counts_csv: Annotated[
         str,
@@ -679,6 +762,7 @@ __all__ = [
     "astra_netedit_open",
     "astra_network_audit",
     "astra_network_compare",
+    "astra_network_import_matsim",
     "astra_place_resolve",
     "astra_preflight",
     "astra_review_create",

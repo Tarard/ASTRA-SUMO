@@ -20,8 +20,8 @@ its steps in order and read the named outputs. Open a reference only when a step
   arguments; `astra workflow selected <selection.json> --execute --json` runs one from `user_request`,
   `scenario_id`, `reason` and `arguments` (without `--execute` it only checks readiness).
 - MCP: the default profile serves `astra.place.resolve`, `astra.network.audit`, `astra.network.compare`,
-  `astra.intersection.classify`, `astra.signal.classify` and `astra.review.create`, which match the CLI commands
-  of the same name. Those commands print the MCP envelope: `status`, `findings` and `artifacts` at the top, every
+  `astra.network.import_matsim`, `astra.intersection.classify`, `astra.signal.classify` and `astra.review.create`,
+  which match the CLI commands of the same name. Those commands print the MCP envelope: `status`, `findings` and `artifacts` at the top, every
   other field (such as `warnings`) under `payload`. `ASTRA_MCP_PROFILE=netedit` serves the four `astra.netedit.*`
   tools. Everything else here is CLI-only.
 - Give every run a new output directory outside the input folders. Several commands reject an existing one.
@@ -32,7 +32,7 @@ its steps in order and read the named outputs. Open a reference only when a step
 |---|---|---|
 | Network for a place or bbox from OSM | `astra place resolve "<place>" --json` when only a name is given (check `payload.candidate_display_name`, take `payload.candidate_bbox`); write the cleanup request; `astra workflow sumo_osm_cleanup_workflow <request.json> --json` | `status`, `gate_status`, `claim_tiers`, `warnings`, `workflow_review_html_file`; fields and gates in `references/osm-to-sumo-workflow.md` |
 | Network as it was at a past date | `astra workflow sumo_osm_build_network` with `bbox`, `output_dir`, `historical_date` (Overpass form, such as `2013-06-01T00:00:00Z`); then the cleanup with `source_osm_path` set to the returned `source_osm_file` | as above |
-| Network from a MATSim `network.xml` | no ASTRA importer: `netconvert --matsim-files <network.xml> --matsim.keep-length true --output-file <new.net.xml>`, then `astra network audit` and `astra network routeability` on it | MATSim networks in `references/osm-to-sumo-workflow.md`: comma `modes` lists lose every vehicle class; compare link, lane and mode counts with the source |
+| Network from a MATSim `network.xml` | `astra network import-matsim <network.xml[.gz]> <new-dir> --name <stem> --json`, optionally `--boundary <area.geojson>` and `--exclude-modes pt`; then `astra network audit` and `astra network routeability` on it | `status`, `reasons`; `references/matsim-to-sumo-import.md` |
 | Check an existing network | `astra network audit <net.xml> <new-dir> --json` (`--profile quick` checks topology only); `astra network routeability <net.xml> <new-dir> --json`; optionally `astra network review-effects <net.xml> <new-dir> --parent-net-file <parent.net.xml> --json` to order findings by traffic effect | `findings`, report paths in `artifacts`, routeability `status` |
 | Compare a source and a candidate | `astra network compare <source.net.xml> <candidate.net.xml> <new-dir> --json`; `astra network routeability` on the candidate | Connection Mode changes the candidate introduces |
 | One typed edit: junction join or shape, lane connection, lane count, width, permissions, speed, stop line, duplicate signal | ledger with one operation; `astra network verify-edit <ledger.json> <new-dir> --json` (`--facts-file <facts.json>` also measures road facts) | `status`, `warnings`, `candidate_net_file`, `new_lane_service`; ledger format in `references/osm-to-sumo-workflow.md` |

@@ -26,6 +26,7 @@ def test_reduced_profile_is_the_safe_default() -> None:
 def test_reduced_profiles_do_not_load_the_legacy_bundle(profile: str) -> None:
     deferred_modules = {
         "astra_sumo.legacy_tools",
+        "astra_sumo.road_network.matsim_sumo",
         "astra_sumo.tools.digital_twin_tools",
         "astra_sumo.tools.road_network_tools",
         "astra_sumo.tools.run_tools",
@@ -42,7 +43,7 @@ def test_reduced_profiles_do_not_load_the_legacy_bundle(profile: str) -> None:
     subprocess.run([sys.executable, "-c", script], check=True)
 
 
-def test_default_profile_exposes_ten_short_tools() -> None:
+def test_default_profile_exposes_eleven_short_tools() -> None:
     tools = anyio.run(_list_tools, "default")
 
     assert [tool.name for tool in tools] == [
@@ -54,6 +55,7 @@ def test_default_profile_exposes_ten_short_tools() -> None:
         "astra.signal.classify",
         "astra.network.audit",
         "astra.network.compare",
+        "astra.network.import_matsim",
         "astra.demand.audit",
         "astra.review.create",
     ]
