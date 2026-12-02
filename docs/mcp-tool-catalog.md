@@ -28,6 +28,29 @@ Run routeability through the CLI:
 astra network routeability <network.net.xml> <output-dir> --json
 ```
 
+Draw the motion of one or two finished runs from their FCD output through the CLI
+(see [motion review](motion-review.md)):
+
+```powershell
+astra review motion <request.json> <new-dir> --json
+```
+
+Classify every passenger entry and exit (cut, dead end, interior gap), count the
+reachable entry-exit pairs and load every boundary endpoint in SUMO, which
+passes only when every vehicle arrives (`--static-only` skips SUMO):
+
+```powershell
+astra network boundary-completeness <network.net.xml> <output-dir> --bbox W,S,E,N --json
+```
+
+Replay one frozen trip file on several networks with the same seed and compare
+arrivals, collisions and standing vehicles (see [load replay](load-replay.md)):
+
+```powershell
+astra network load-replay <trips.xml> <new-dir> --net plain=<a.net.xml> --net astra=<b.net.xml> --json
+astra review replay-motion <new-dir>/load-replay.json <another-new-dir> --bbox W,S,E,N --begin 1800 --end 1860 --json
+```
+
 Run an allowlisted long, batch, Hamburg-specific, or candidate-generation
 capability with a JSON request:
 
@@ -136,11 +159,21 @@ SHA-256. Abort does not require a screenshot hash and closes without saving.
 - `sumo_network_review_html`
 
 `sumo_osm_cleanup_workflow` is CLI-only and is not registered in an MCP
-profile. Resolve a place to a bbox before the call. Its JSON request has seven
+profile. Resolve a place to a bbox before the call. Its JSON request has eight
 fields: `output_dir`, `bbox`, `profile`, `source_osm_path`, `traffic_layers`,
-`reference_net_file`, and `timeout_seconds`. The `reference_matched` profile is
-audit-only and does not repair the network. `sumo_osm_build_network` remains a
-low-level importer and is not a complete cleanup workflow. New product imports
+`network_layers`, `reference_net_file`, and `timeout_seconds`. The
+`reference_matched` profile is audit-only and does not repair the network. With
+`bicycle` or `pedestrian` in `traffic_layers`, the `standard` profile builds one
+`multimodal` master and, when a vehicle mode is requested too, cuts the
+`vehicle` layer from it by removing edges only; `network_layers` (`vehicle`,
+`multimodal`, not allowed for `reference_matched`) narrows the layers written.
+The result adds `master_net_file`, `network_layers` (per layer: `net_file`,
+`sha256`, `derived_from_sha256`, `modes`, `edge_count`, `removed_edge_count`,
+`identity`, `gate`), `passenger_gate_net_file`, `master_tls_cycles`,
+`routeability_long_signal_cycles`, `gate_status.network_layers`,
+`gate_status.master_tls_cycles` and `review_required_gates` (each open gate with
+its `reason`). `sumo_osm_build_network` remains a low-level importer and is not
+a complete cleanup workflow. New product imports
 use construction precision 6 and record the effective setting. Precision affects
 native geometry computation as well as coordinate output.
 

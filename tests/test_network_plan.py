@@ -2,8 +2,10 @@ import json
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
+import pytest
+
 from astra_sumo.core.network_permissions import apply_service_passenger_permissions
-from astra_sumo.core.network_plan import derive_network_plan
+from astra_sumo.core.network_plan import derive_network_plan, resolve_network_layers
 from astra_sumo.core.osm_workflow import (
     _junction_semantic_gate,
     _corridor_geometry_simplification_promotion_decision,
@@ -1040,6 +1042,37 @@ def test_network_plan_blocks_named_reference_without_reference_artifact() -> Non
     assert plan["reference_target"] == "manually cleaned reference network"
     assert plan["missing_blockers"] == ["reference_network_or_policy"]
     assert "reference SUMO .net.xml" in plan["next_question"]
+
+
+def test_standard_plan_selects_multimodal_profile_only_for_bicycle_or_pedestrian_layers() -> None:
+    vehicle = derive_network_plan(traffic_layers="passenger")
+    multimodal = derive_network_plan(traffic_layers="passenger,bicycle,pedestrian")
+    walking = derive_network_plan(traffic_layers=["passenger", "walk"])
+
+    assert (vehicle["netconvert_profile"], vehicle["multimodal_modes"], vehicle["network_layers"]) == (
+        "vehicle_core", [], ["vehicle"])
+    assert (multimodal["netconvert_profile"], multimodal["multimodal_modes"], multimodal["network_layers"]) == (
+        "multimodal", ["bicycle", "pedestrian"], ["multimodal", "vehicle"])
+    assert (walking["netconvert_profile"], walking["multimodal_modes"]) == ("multimodal", ["pedestrian"])
+    assert vehicle["primary_network_layer"] == multimodal["primary_network_layer"] == "vehicle"
+    # Without a vehicle mode no vehicle layer is cut; the plan names only the layer the cleanup writes.
+    cycling = derive_network_plan(traffic_layers="bicycle")
+    assert (cycling["network_layers"], cycling["primary_network_layer"]) == (["multimodal"], "multimodal")
+    assert resolve_network_layers(None, "bicycle") == cycling["network_layers"]
+    confirmed = derive_network_plan(highway_classes="arterial", traffic_layers="passenger,bicycle")
+    assert (confirmed["network_plan_status"], confirmed["netconvert_profile"], confirmed["multimodal_modes"]) == (
+        "confirmed", "multimodal", ["bicycle"])
+
+
+@pytest.mark.parametrize(("network_layers", "traffic_layers", "expected"), [
+    (None, "passenger", ["vehicle"]),
+    ("", "passenger,pedestrian", ["multimodal", "vehicle"]),
+    (None, "bicycle", ["multimodal"]),
+    ("vehicle", "passenger,bicycle", ["vehicle"]),
+    ("Multimodal, vehicle", "bus,walk", ["multimodal", "vehicle"]),
+])
+def test_requested_network_layers_follow_the_plan_and_the_traffic_layers(network_layers, traffic_layers, expected):
+    assert resolve_network_layers(network_layers, traffic_layers) == expected
 
 
 def test_network_plan_derives_reference_policy_from_reference_net(tmp_path: Path) -> None:

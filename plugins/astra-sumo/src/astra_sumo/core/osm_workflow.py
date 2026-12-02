@@ -3,11 +3,13 @@ from __future__ import annotations
 import json
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Any, Callable, Literal, Mapping
+from typing import Any, Callable, Literal, Mapping, Sequence
 
 from .osm_area import osm_map_url_bbox, osm_preview_url, resolve_osm_place
 from .connectivity import extract_largest_passenger_component_core, summarize_passenger_connectivity
+from .osm_workflow_record import write_osm_workflow_record
 from .connection_mode_audit import build_network_connection_mode_audit
+from .boundary_completeness import run_boundary_completeness_audit
 from .corridor_edit_ledger import build_corridor_edit_ledger
 from .corridor_simplification import build_corridor_geometry_simplification_variant
 from .command_runner import run_command
@@ -32,8 +34,17 @@ from .junction.junction_rebuild_candidate import (
 )
 from .junction.junction_teacher_model import extract_teacher_junction_model
 from .netedit import launch_netedit
+from .network_layers import (
+    VEHICLE_LAYER_CLASSES,
+    derive_network_layer,
+    master_network_layer,
+    measure_mode_components,
+    measure_plain_cycleway_tags,
+    measure_tls_cycles,
+    routes_through_controllers,
+)
 from .network_permissions import apply_service_passenger_permissions
-from .network_plan import NETWORK_PLAN_QUESTION, derive_network_plan  # noqa: F401
+from .network_plan import NETWORK_PLAN_QUESTION, derive_network_plan, resolve_network_layers  # noqa: F401
 from .osm_network import audit_tls, build_osm_network, build_routeability_probe, regional_map_baseline_for_bbox
 from .reference.reference_bbox import derive_reference_net_bbox
 from .reference.reference_hierarchy import audit_reference_hierarchy, build_reference_hierarchy_type_repair_variant
@@ -71,6 +82,8 @@ from .topology_audit import audit_topology_fragmentation
 from .workflow_review_html import build_workflow_review_html
 
 from .osm_workflow_helpers import (  # noqa: F401 - compatibility re-export
+    _boundary_completeness_gate_value,
+    _build_gate_value,
     _candidate_fields,
     _class_set,
     _command_path_for_cwd,
@@ -174,6 +187,7 @@ from .osm_workflow_tail import (  # noqa: F401 - compatibility re-export
     _teacher_guided_seed_candidate,
     _tls_connection_repair_promotion_decision,
     _cleanup_outcome,
+    _cleanup_review_required_gates,
     _tls_gate_value,
     _tls_semantic_delta_score,
     _topology_metric,
@@ -3699,7 +3713,7 @@ def _workflow_reference_visual_detail_section(
         reference_visual_detail_build_report = build_func(
             **visual_build_kwargs,
         )
-        if reference_visual_detail_build_report.get("status") != "pass":
+        if _build_gate_value(reference_visual_detail_build_report) not in {"pass", "review_required"}:
             return {
                 "status": "fail",
                 "claim_status": "construction-invalid",
@@ -3724,8 +3738,8 @@ def _workflow_reference_visual_detail_section(
                 "gate_status": {
                     "area_confirmation": "pass",
                     "road_level_scope": "pass",
-                    "network_build": _gate_value(build_report),
-                    "reference_visual_detail": _gate_value(reference_visual_detail_build_report),
+                    "network_build": _build_gate_value(build_report),
+                    "reference_visual_detail": _build_gate_value(reference_visual_detail_build_report),
                     "tls_reality_audit": "not_started",
                     "connectivity": "not_started",
                     "routeability_audit": "not_started",
@@ -3768,7 +3782,7 @@ def _workflow_reference_visual_detail_section(
                 "gate_status": {
                     "area_confirmation": "pass",
                     "road_level_scope": "pass",
-                    "network_build": _gate_value(build_report),
+                    "network_build": _build_gate_value(build_report),
                     "reference_visual_detail": "fail",
                     "tls_reality_audit": "not_started",
                     "connectivity": "not_started",
@@ -3900,6 +3914,153 @@ def _workflow_reference_matched_gate_section(
     }
 
 
+_NETWORK_LAYER_ERRORS = (OSError, ET.ParseError, ValueError)
+
+
+def _workflow_network_layers_section(
+    *,
+    master_net_file: Path,
+    layers: Sequence[str],
+    multimodal_master: bool,
+    multimodal_modes: Sequence[str],
+    output_dir: Path,
+    netconvert_binary: str,
+    sumo_binary: str,
+    timeout_seconds: float,
+    osm_file: Path | None = None,
+) -> dict[str, Any]:
+    """Cut the requested layers from the master and gate each of them.
+
+    A multimodal master yields a derived vehicle layer; otherwise the master is the vehicle layer. The multimodal
+    layer is the master, and its bicycle and pedestrian networks are measured without pruning. The passenger
+    gates run on ``gate_net_file``, which stays the master when no vehicle layer was cut.
+    """
+    entries: dict[str, dict[str, Any]] = {}
+    warnings: list[str] = []
+    gate_net_file = master_net_file
+    for layer in layers:
+        try:
+            if layer == "vehicle" and multimodal_master:
+                report = derive_network_layer(master_net_file, output_dir / "network_layers" / layer, layer,
+                                              netconvert_binary=netconvert_binary, sumo_binary=sumo_binary,
+                                              timeout_seconds=timeout_seconds)
+            else:
+                report = master_network_layer(master_net_file, layer)
+        except _NETWORK_LAYER_ERRORS as exc:
+            report = {"status": "blocked", "reason": "layer_not_written", "error": f"{type(exc).__name__}: {exc}"}
+        usable = report.get("status") in {"measured", "no_effect"} and bool(report.get("net_file"))
+        reason = str(report.get("reason", "") or ("" if usable else "layer_not_written"))
+        entry = {
+            "status": str(report.get("status", "blocked")),
+            "reason": reason,
+            "net_file": str(report.get("net_file", "")),
+            "sha256": str(report.get("sha256", "")),
+            "derived_from_sha256": str(report.get("derived_from_sha256", "")),
+            "modes": list(VEHICLE_LAYER_CLASSES) if layer == "vehicle" else list(multimodal_modes),
+            "edge_count": report.get("edge_count", 0),
+            "removed_edge_count": report.get("removed_edge_count", 0),
+            "identity": dict(report.get("identity") or {"status": "blocked", "reason": reason}),
+            "manifest_file": str(report.get("manifest_file", "")),
+            "gate": "pass" if usable else "blocked",
+        }
+        if not usable:
+            entry["gate_reason"] = reason
+            warnings.append(f"The {layer} network layer "
+                            + ("was written but is not usable" if entry["net_file"] else "was not written")
+                            + f" ({reason})"
+                            + ("; the passenger gates ran on the master instead (passenger_gate_net_file)"
+                               if layer == "vehicle" else "")
+                            + f". Inspect network_layers.{layer}.identity.")
+        elif entry["identity"].get("review_reason"):
+            # The layer is usable, but netconvert changed something the identity check lists for review.
+            entry.update(gate="review_required", gate_reason=str(entry["identity"]["review_reason"]))
+            controllers = entry["identity"].get("replanned_crossing_controllers") or []
+            warnings.append(f"The {layer} network layer needs review ({entry['gate_reason']}): netconvert re-planned "
+                            f"the crossing phases of {len(controllers)} controller(s) that lost a crossing. Inspect "
+                            f"network_layers.{layer}.identity.")
+        if layer == "multimodal":
+            try:
+                components = measure_mode_components(master_net_file, multimodal_modes)
+            except _NETWORK_LAYER_ERRORS as exc:
+                components = {"status": "blocked", "gate": "blocked", "reason": "mode_components_not_measured",
+                              "error": f"{type(exc).__name__}: {exc}"}
+            entry["components"] = components
+            if entry["gate"] == "pass" and components.get("gate") != "pass":
+                entry.update(gate=str(components.get("gate", "blocked")), gate_reason=str(components.get("reason", "")))
+            for mode, row in (components.get("modes") or {}).items():
+                if row.get("gate") != "pass":
+                    share = row.get("largest_component_share")
+                    warnings.append(f"The {mode} network of the multimodal layer needs review ({row.get('reason')}): its "
+                                    f"largest component holds {'no' if share is None else f'{share:.1%} of the'} "
+                                    f"{mode} edges, below {components['threshold']:.0%}.")
+            if "bicycle" in multimodal_modes and osm_file is not None and osm_file.is_file():
+                try:
+                    cycleways = measure_plain_cycleway_tags(osm_file, master_net_file)
+                except _NETWORK_LAYER_ERRORS as exc:
+                    cycleways = {"status": "blocked", "reason": "plain_cycleway_tags_not_measured",
+                                 "error": f"{type(exc).__name__}: {exc}"}
+                entry["plain_cycleway_tags"] = cycleways
+                if cycleways.get("without_bicycle_lane_count"):
+                    warnings.append(f"{cycleways['without_bicycle_lane_count']} road way(s) tagged with a plain "
+                                    "cycleway=lane or track got no bike lane in the multimodal layer; inspect "
+                                    "network_layers.multimodal.plain_cycleway_tags.")
+        if layer == "vehicle" and usable:
+            gate_net_file = Path(entry["net_file"])
+        entries[layer] = entry
+    try:
+        tls_cycles = measure_tls_cycles(master_net_file)
+    except _NETWORK_LAYER_ERRORS as exc:
+        tls_cycles = {"status": "blocked", "reason": "tls_cycles_not_measured", "error": f"{type(exc).__name__}: {exc}"}
+    # Every layer inherits the master's programs, so a long cycle is a review item of the run.
+    if tls_cycles.get("status") != "measured":
+        tls_cycles["gate"] = "blocked"
+    elif tls_cycles.get("long_cycle_controllers"):
+        tls_cycles.update(gate="review_required", reason="long_signal_cycles")
+        warnings.append(f"{len(tls_cycles['long_cycle_controllers'])} signal program(s) of the master have a cycle above "
+                        f"{tls_cycles['threshold_s']:.0f} s (up to {tls_cycles['max_cycle_s']:.0f} s); inspect "
+                        "master_tls_cycles before relying on their timing.")
+    else:
+        tls_cycles["gate"] = "pass"
+    gates = {entry["gate"] for entry in entries.values()}
+    gate = "blocked" if "blocked" in gates else "review_required" if "review_required" in gates else "pass"
+    # Every layer that sets the gate names its reason, in layer order.
+    gate_reason = ",".join(dict.fromkeys(entry["gate_reason"] for entry in entries.values()
+                                         if gate != "pass" and entry["gate"] == gate))
+    # Layers under review keep their reasons when another layer blocks the gate.
+    review_layers = {layer: entry["gate_reason"] for layer, entry in entries.items()
+                     if entry["gate"] == "review_required"}
+    return {"network_layers": entries, "gate": gate, "reason": gate_reason, "review_layers": review_layers,
+            "gate_net_file": gate_net_file, "master_tls_cycles": tls_cycles, "warnings": warnings}
+
+
+def _routeability_long_signal_cycles(
+    net_file: Path,
+    routeability_report: Mapping[str, Any] | None,
+    master_tls_cycles: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Unfinished routeability vehicles whose routes pass a signal program with a long cycle.
+
+    A vehicle can wait most of a long cycle at each such signal, so these routes may not finish inside the audit
+    window for a reason the cycle report already names. Empty when the audit passed or no cycle is long.
+    """
+    long_cycle_ids = [str(row.get("tl_id", "")) for row in master_tls_cycles.get("long_cycle_controllers") or []]
+    if not routeability_report or routeability_report.get("status") == "pass" or not long_cycle_ids:
+        return {}
+    vehicle_routes = (routeability_report.get("final_attempt") or {}).get("vehicle_routes") or {}
+    unfinished = [*map(str, vehicle_routes.get("missing_vehicle_ids") or []),
+                  *(str(row.get("vehicle_id", "")) for row in vehicle_routes.get("failures") or [])]
+    route_file = Path(str(routeability_report.get("route_file", "") or ""))
+    if not unfinished or not route_file.is_file():
+        return {}
+    try:
+        context = routes_through_controllers(net_file, route_file, unfinished, long_cycle_ids)
+    except _NETWORK_LAYER_ERRORS as exc:
+        return {"status": "blocked", "reason": "routes_not_read", "error": f"{type(exc).__name__}: {exc}"}
+    if context["vehicles_through_controllers_count"]:
+        context["reason"] = "unfinished_routes_cross_long_signal_cycles"
+    return context
+
+
 def run_osm_cleanup_workflow(
     *,
     output_dir: Path,
@@ -3907,6 +4068,7 @@ def run_osm_cleanup_workflow(
     profile: Literal["standard", "reference_matched"] = "standard",
     source_osm_path: Path | None = None,
     traffic_layers: str | set[str] | None = None,
+    network_layers: str | set[str] | None = None,
     reference_net_file: Path | None = None,
     timeout_seconds: float = 240.0,
 ) -> dict[str, Any]:
@@ -3917,11 +4079,16 @@ def run_osm_cleanup_workflow(
             raise ValueError("traffic_layers is required for profile='standard'")
         if reference_net_file is not None:
             raise ValueError("reference_net_file is not allowed for profile='standard'")
+        # Layers are cut from one master build; None takes the planned layers.
+        requested_network_layers = resolve_network_layers(network_layers, traffic_layers)
     else:
         if reference_net_file is None:
             raise ValueError("reference_net_file is required for profile='reference_matched'")
         if traffic_layers:
             raise ValueError("traffic_layers is not allowed for profile='reference_matched'")
+        if network_layers:
+            raise ValueError("network_layers is not allowed for profile='reference_matched'")
+        requested_network_layers = []
 
     is_reference_matched = profile == "reference_matched"
     place_name = None
@@ -3950,6 +4117,7 @@ def run_osm_cleanup_workflow(
     topology_min_cluster_nodes = 3
     run_routeability_audit_after_build = True
     run_connection_mode_audit_after_build = True
+    run_boundary_completeness_audit_after_build = True
     run_standard_nema_scan_after_build = True
     routeability_vehicle_count = None
     routeability_initial_end = None
@@ -4139,14 +4307,17 @@ def run_osm_cleanup_workflow(
         "max_tile_area_km2": max_tile_area_km2,
         "max_retries": max_retries,
         "retry_pause_seconds": retry_pause_seconds,
-        "netconvert_profile": "vehicle_core",
+        "netconvert_profile": str(network_plan.get("netconvert_profile") or "vehicle_core"),
     }
+    if build_kwargs["netconvert_profile"] == "multimodal":
+        build_kwargs["multimodal_modes"] = list(network_plan.get("multimodal_modes", []))
     if _supports_keyword(build_osm_network, "netconvert_binary"):
         build_kwargs["netconvert_binary"] = netconvert_binary
     if _supports_keyword(build_osm_network, "clip_source_ways_to_bbox"):
         build_kwargs["clip_source_ways_to_bbox"] = clip_source_ways_to_bbox
     build_report = build_osm_network(**build_kwargs)
-    if build_report.get("status") != "pass":
+    build_gate = _build_gate_value(build_report)
+    if build_gate not in {"pass", "review_required"}:
         return {
             "status": "fail",
             "claim_status": "construction-invalid",
@@ -4169,7 +4340,7 @@ def run_osm_cleanup_workflow(
             "gate_status": {
                 "area_confirmation": "pass",
                 "road_level_scope": "pass",
-                "network_build": _gate_value(build_report),
+                "network_build": build_gate,
                 "tls_reality_audit": "not_started",
                 "connectivity": "not_started",
                 "routeability_audit": "not_started",
@@ -4209,7 +4380,7 @@ def run_osm_cleanup_workflow(
             "gate_status": {
                 "area_confirmation": "pass",
                 "road_level_scope": "pass",
-                "network_build": _gate_value(build_report),
+                "network_build": build_gate,
                 "tls_reality_audit": "not_started",
                 "connectivity": "not_started",
                 "routeability_audit": "not_started",
@@ -4548,6 +4719,23 @@ def run_osm_cleanup_workflow(
         reference_visual_detail_tls_low_vehicle_control_report = _tls_section_result['reference_visual_detail_tls_low_vehicle_control_report']
     if _tls_section_result['reference_visual_detail_tls_low_vehicle_control_sumo_load_report'] is not _WORKFLOW_UNSET:
         reference_visual_detail_tls_low_vehicle_control_sumo_load_report = _tls_section_result['reference_visual_detail_tls_low_vehicle_control_sumo_load_report']
+    # The traffic-light audit and aggregation above ran once on the master; every layer is cut from its result.
+    master_net_file = net_file
+    network_layers_section: dict[str, Any] | None = None
+    if requested_network_layers:
+        network_layers_section = _workflow_network_layers_section(
+            master_net_file=master_net_file,
+            layers=requested_network_layers,
+            multimodal_master=build_kwargs["netconvert_profile"] == "multimodal",
+            multimodal_modes=list(network_plan.get("multimodal_modes", [])),
+            output_dir=output_dir,
+            netconvert_binary=netconvert_binary,
+            sumo_binary=sumo_binary,
+            timeout_seconds=timeout_seconds,
+            osm_file=osm_file,
+        )
+        # The passenger gates below run on the vehicle layer.
+        net_file = network_layers_section["gate_net_file"]
     raw_connectivity_report = summarize_passenger_connectivity(net_file)
     connectivity_report = raw_connectivity_report
     connectivity_quality = _connectivity_quality(connectivity_report)
@@ -5029,12 +5217,24 @@ def run_osm_cleanup_workflow(
             max_end=routeability_profile["routeability_audit_max_end"],
             timeout_seconds=timeout_seconds,
         )
+    routeability_long_signal_cycles = _routeability_long_signal_cycles(
+        net_file, routeability_audit_report, (network_layers_section or {}).get("master_tls_cycles") or {})
     connection_mode_audit_report = None
     if run_connection_mode_audit_after_build:
         connection_mode_audit_report = build_network_connection_mode_audit(
             net_file,
             output_dir=output_dir / "connection_mode_audit",
             prefix=f"{prefix}_connection_mode",
+        )
+    boundary_completeness_report = None
+    if run_boundary_completeness_audit_after_build:
+        # Every entry and exit of the request cut is loaded; the bbox decides which endpoints the cut created.
+        boundary_completeness_report = run_boundary_completeness_audit(
+            net_file=net_file,
+            output_dir=output_dir / "boundary_completeness",
+            prefix=f"{prefix}_boundary_completeness",
+            boundary=bbox,
+            timeout_seconds=timeout_seconds,
         )
     standard_nema_scan_report = None
     if run_standard_nema_scan_after_build:
@@ -5103,6 +5303,7 @@ def run_osm_cleanup_workflow(
         reference_visual_detail_service_permission_report,
         tls_report,
         tls_aggregation_report or {},
+        network_layers_section or {},
         reference_visual_detail_tls_report or {},
         reference_visual_detail_tls_aggregation_report or {},
         reference_visual_detail_tls_signal_grouping_report or {},
@@ -5152,6 +5353,7 @@ def run_osm_cleanup_workflow(
         corridor_geometry_simplification_promotion_report,
         routeability_audit_report or {},
         connection_mode_audit_report or {},
+        boundary_completeness_report or {},
         standard_nema_scan_report or {},
         netedit_report,
         reference_visual_detail_netedit_report,
@@ -5166,6 +5368,12 @@ def run_osm_cleanup_workflow(
         warnings.append(
             "scoped TLS cell batch contains blocked cells; keep them as review variants until pedestrian/internal "
             "link semantics and global reference gates pass"
+        )
+    if routeability_long_signal_cycles.get("vehicles_through_controllers_count"):
+        warnings.append(
+            f"{routeability_long_signal_cycles['vehicles_through_controllers_count']} of "
+            f"{routeability_long_signal_cycles['vehicle_count']} unfinished routeability vehicles pass a signal "
+            "program with a long cycle; inspect routeability_long_signal_cycles and master_tls_cycles."
         )
     if tls_summary["tls_review_complete"] == "no":
         warnings.append("TLS reality review still requires human Google Maps/current-or-user-targeted map inspection")
@@ -5250,7 +5458,7 @@ def run_osm_cleanup_workflow(
     gate_status = {
         "area_confirmation": "pass",
         "road_level_scope": "pass",
-        "network_build": _gate_value(build_report),
+        "network_build": build_gate,
         "tls_reality_audit": _tls_gate_value(tls_report, tls_summary),
         "connectivity": str(connectivity_quality["connectivity_gate"]),
         "netedit": _gate_value(netedit_report),
@@ -5264,7 +5472,12 @@ def run_osm_cleanup_workflow(
         else _gate_value(teacher_guided_scoped_tls_cell_batch_report)
     )
     if str(network_plan.get("network_profile", "")) == "reference_matched":
-        gate_status["reference_visual_detail"] = "pass" if reference_visual_detail_status in {"built", "same_as_vehicle_core"} else "fail"
+        if reference_visual_detail_status == "built":
+            gate_status["reference_visual_detail"] = _build_gate_value(reference_visual_detail_build_report)
+        elif reference_visual_detail_status == "same_as_vehicle_core":
+            gate_status["reference_visual_detail"] = "pass"
+        else:
+            gate_status["reference_visual_detail"] = "fail"
         gate_status["reference_bbox_scope"] = _reference_bbox_scope_gate(reference_bbox_scope_report)
         gate_status["reference_hierarchy_audit"] = _reference_hierarchy_gate(reference_hierarchy_audit_report)
         gate_status["reference_scope_audit"] = _reference_scope_gate(reference_scope_audit_report)
@@ -5338,7 +5551,11 @@ def run_osm_cleanup_workflow(
             "blocked" if junction_aggregation_report.get("status") == "pass" else _gate_value(junction_aggregation_report)
         )
     if routeability_audit_report is not None:
-        gate_status["routeability_audit"] = _gate_value(routeability_audit_report)
+        gate_status["routeability_audit"] = (
+            "review_required"
+            if routeability_audit_report.get("status") == "review_required"
+            else _gate_value(routeability_audit_report)
+        )
     gate_status["connection_mode_audit"] = _connection_mode_gate_value(
         connection_mode_audit_report
     )
@@ -5348,18 +5565,32 @@ def run_osm_cleanup_workflow(
         gate_status["netedit_connection_mode_review"] = gate_status[
             "connection_mode_audit"
         ]
+    gate_status["boundary_completeness"] = _boundary_completeness_gate_value(boundary_completeness_report)
     gate_status["standard_nema_scan"] = (
         "skipped" if standard_nema_scan_report is None else _gate_value(standard_nema_scan_report)
     )
+    if network_layers_section is not None:
+        gate_status["network_layers"] = network_layers_section["gate"]
+        gate_status["master_tls_cycles"] = str(network_layers_section["master_tls_cycles"].get("gate", "blocked"))
+    # Outside reference_matched the topology gate is the audit itself, whose blocked means suspicious dense
+    # junction clusters were found: a review item, not a broken network. Under reference_matched it is the
+    # parity with the reference and keeps failing the structure.
+    topology_review_when_blocked = (
+        ("topology_audit",) if str(network_plan.get("network_profile", "")) != "reference_matched" else ()
+    )
     structure_ok = (
-        gate_status["network_build"] == "pass"
+        gate_status["network_build"] in {"pass", "review_required"}
         and gate_status["connectivity"] in {"pass", "partial"}
-        and gate_status.get("topology_audit", "skipped") in {"pass", "skipped"}
-        and gate_status.get("routeability_audit", "skipped") in {"pass", "blocked", "skipped"}
+        and gate_status.get("topology_audit", "skipped")
+        in ({"pass", "blocked", "skipped"} if topology_review_when_blocked else {"pass", "skipped"})
+        and gate_status.get("routeability_audit", "skipped") in {"pass", "blocked", "review_required", "skipped"}
         and gate_status.get("connection_mode_audit", "skipped")
         in {"pass", "review_required", "skipped"}
+        and gate_status.get("boundary_completeness", "skipped") in {"pass", "blocked", "review_required", "skipped"}
         and gate_status.get("standard_nema_scan", "skipped") in {"pass", "skipped"}
-        and gate_status.get("reference_visual_detail", "skipped") in {"pass", "skipped"}
+        and gate_status.get("network_layers", "skipped") in {"pass", "review_required", "skipped"}
+        and gate_status.get("master_tls_cycles", "skipped") in {"pass", "review_required", "skipped"}
+        and gate_status.get("reference_visual_detail", "skipped") in {"pass", "review_required", "skipped"}
         and gate_status.get("reference_bbox_scope", "skipped") in {"pass", "skipped"}
         and gate_status.get("reference_hierarchy_audit", "skipped") in {"pass", "skipped"}
         and gate_status.get("reference_scope_audit", "skipped") in {"pass", "skipped"}
@@ -5374,7 +5605,31 @@ def run_osm_cleanup_workflow(
         and gate_status["netedit"] in {"pass", "blocked"}
         and gate_status["sumo_gui"] in {"pass", "blocked"}
     )
-    workflow_status, workflow_claim = _cleanup_outcome(structure_ok, gate_status["tls_reality_audit"])
+    review_required_gates = _cleanup_review_required_gates(
+        gate_status,
+        {
+            "network_build": build_report,
+            "reference_visual_detail": reference_visual_detail_build_report,
+            "tls_reality_audit": tls_summary,
+            "topology_audit": topology_audit_report,
+            "routeability_audit": routeability_audit_report,
+            "connection_mode_audit": connection_mode_audit_report,
+            "boundary_completeness": boundary_completeness_report,
+            "network_layers": network_layers_section,
+            "master_tls_cycles": (None if network_layers_section is None
+                                  else network_layers_section["master_tls_cycles"]),
+        },
+        review_when_blocked=topology_review_when_blocked,
+    )
+    if gate_status.get("network_layers") == "blocked":
+        # A blocked layer fails the run; the layers under review keep their reasons.
+        review_required_gates.extend({"gate": "network_layers", "layer": layer, "reason": reason}
+                                     for layer, reason in network_layers_section["review_layers"].items())
+    workflow_status, workflow_claim = _cleanup_outcome(
+        structure_ok,
+        gate_status["tls_reality_audit"],
+        [entry["gate"] for entry in review_required_gates],
+    )
     bbox_regional_map_baseline = regional_map_baseline_for_bbox(bbox, label=cleaned_place_name or "SUMO network area")
     tls_regional_map_baseline = dict(tls_summary.get("regional_map_baseline") or {})
     provider_counts = tls_regional_map_baseline.get("regional_map_provider_counts")
@@ -5470,6 +5725,7 @@ def run_osm_cleanup_workflow(
     report = {
         "status": workflow_status,
         "claim_status": workflow_claim,
+        "review_required_gates": review_required_gates,
         "area_input": cleaned_place_name or bbox,
         "area_resolution_status": area_status,
         **(_candidate_fields(place_report) if place_report is not None else {**_candidate_fields(None), "candidate_bbox": bbox}),
@@ -6662,6 +6918,28 @@ def run_osm_cleanup_workflow(
         "connection_mode_manifest_file": ""
         if connection_mode_audit_report is None
         else str(connection_mode_audit_report.get("manifest_file", "")),
+        "boundary_completeness_status": gate_status["boundary_completeness"],
+        "boundary_completeness_reasons": []
+        if boundary_completeness_report is None
+        else list(boundary_completeness_report.get("reasons", [])),
+        "boundary_completeness_finding_count": 0
+        if boundary_completeness_report is None
+        else int(boundary_completeness_report.get("finding_count", 0)),
+        "boundary_completeness_vehicle_count": 0
+        if boundary_completeness_report is None
+        else int((boundary_completeness_report.get("load") or {}).get("vehicle_count", 0)),
+        "boundary_completeness_arrived_count": 0
+        if boundary_completeness_report is None
+        else int((boundary_completeness_report.get("load") or {}).get("arrived_count", 0)),
+        "boundary_completeness_report_file": ""
+        if boundary_completeness_report is None
+        else str(boundary_completeness_report.get("report_file", "")),
+        "boundary_completeness_endpoints_file": ""
+        if boundary_completeness_report is None
+        else str(boundary_completeness_report.get("endpoints_file", "")),
+        "boundary_completeness_review_overlay_file": ""
+        if boundary_completeness_report is None
+        else str(boundary_completeness_report.get("review_overlay_file", "")),
         "standard_nema_scan_status": "skipped"
         if standard_nema_scan_report is None
         else str(standard_nema_scan_report.get("nema_binding_status", standard_nema_scan_report.get("status", "fail"))),
@@ -6897,6 +7175,14 @@ def run_osm_cleanup_workflow(
         "sumo_gui_network_file": sumo_gui_report.get("sumo_gui_network_file", str(net_file)),
         "net_file": str(net_file),
         "raw_net_file": str(raw_net_file),
+        "master_net_file": str(master_net_file),
+        "network_layers": {} if network_layers_section is None else network_layers_section["network_layers"],
+        "master_tls_cycles": {} if network_layers_section is None else network_layers_section["master_tls_cycles"],
+        # The network the passenger gates started from, before any connected-core pruning.
+        "passenger_gate_net_file": (
+            "" if network_layers_section is None else str(network_layers_section["gate_net_file"])
+        ),
+        "routeability_long_signal_cycles": routeability_long_signal_cycles,
         "connected_core_file": "" if connected_core_report is None else str(connected_core_report.get("connected_core_file", "")),
         "connected_core_discarded_components_review_file": ""
         if connected_core_report is None
@@ -7035,6 +7321,7 @@ def run_osm_cleanup_workflow(
         "teacher_guided_direct_replay_reference_promotion": teacher_guided_direct_replay_reference_promotion_report,
         "routeability_audit": routeability_audit_report or {},
         "connection_mode_audit": connection_mode_audit_report or {},
+        "boundary_completeness": boundary_completeness_report or {},
         "standard_nema_scan": standard_nema_scan_report or {},
         "netedit": netedit_report,
         "reference_visual_detail_netedit": reference_visual_detail_netedit_report,
@@ -7135,4 +7422,6 @@ def run_osm_cleanup_workflow(
             "workflow_review_html": workflow_review_html_report,
         }
     )
+    # The one-screen project record: stage rows, first incomplete stage, next action and the network handoff.
+    report.update(write_osm_workflow_record(report, output_dir=output_dir))
     return report

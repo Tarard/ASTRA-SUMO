@@ -169,6 +169,10 @@ they need not have ordinary road `tlLogic` programs. NetEdit is optional for
 flagged visual review and is not part of the automatic proof. Routeability and
 SUMO load remain separate gates because an edge-level route can succeed while
 one lane has no connection or a TLS signal group is bound incorrectly.
+`core/boundary_completeness.py` adds the boundary view that sampled
+routeability lacks: it classifies every passenger entry and exit, counts the
+reachable entry-exit pairs and loads every boundary endpoint through the same
+routeability runner.
 
 The current Ingolstadt same-bbox run covers 2,274 junctions and 13,169 direct
 movements. All 13,169 internal paths are structurally valid; 2,164 junctions
@@ -262,12 +266,66 @@ Current anchors:
 For reference-matched workflows, the planner must keep `vehicle_core` and
 `reference_visual_detail` separate. Passenger routeability claims belong to
 `vehicle_core`; NetEdit and reference-topology comparisons belong to
-`reference_visual_detail`.
+`reference_visual_detail`. These are two separate builds with different IDs.
+
+For standard workflows with bicycle or pedestrian layers, the planner chooses
+one `multimodal` master build. Every other layer is cut from the access-corrected
+master by removing edges only, so its edge, lane, junction and signal IDs, lane
+permissions, coordinate frame (netOffset and projection) and the signal timeline
+of each retained link match the master. netconvert recomputes junction shapes,
+lane geometry and lengths, junction types and connection right of way around the
+removed edges; the layer measures and reports those changes. Phase indices are
+specific to each layer. netconvert re-plans the program of a controller that
+lost a crossing; a second conversion of the same input loads the master program
+back with `--tllogic-files`, its states cut to the layer's links, and replaces
+the first cut only when nothing else changed. Re-planned crossing timelines the
+restore cannot keep are reported for review.
+Traffic-light checks run once on the master. Passenger checks run on the
+`vehicle` layer, which is cut only when a vehicle mode is requested too;
+otherwise they run on the master. The master does not let netconvert join
+signals across cycleways and paths: it loads the controller groups of a
+vehicle-road build of the same input as a node file, without that build's
+crossing signals. Each crossing signal keeps its own controller, and so does
+the one signal of a group left with no other; every other controller id and
+member matches a vehicle-only build. Where OSM maps the signals at the stop
+lines of a junction whose centre has none, the node file gives the centre one
+controller (`SL_<node>`) and demotes the stop-line signals within 36 m of it.
+A centre whose program is longer than 90 s in a vehicle-only build with the
+node file is split into its nodes or dropped. The master is then streamed: a
+centre above 90 s, or two controllers less than two cars (15 m) apart on a lane that
+are green together for less than half of the shorter green, changes the node
+file. Once no centre is long, the node file also joins split junctions: nodes
+with three or more vehicle-road neighbours linked by a vehicle edge that the
+junction polygons cut to under 1 m, or to under 7.5 m (one car with its gap)
+between two nodes of one controller, each group taking in the rest of any
+multi-node controller it touches (at most 30 m across). Where a join only opens
+a turn that an OSM restriction with its via node in the group forbids, the join
+stays and a connection file deletes that turn; the next master is checked
+again. A join that loses a mandatory turn, still changes a restriction after
+the deletion, gives a centre a program over 90 s or leaves its own controller
+in a series trap that no demotion resolves is dropped. With the joins settled, every lane open
+to passenger cars that is narrower than 2.5 m (OSM width tags split over two
+directions give 1.2-1.75 m) is widened through an edge file the master loads, so
+that passing cars no longer overlap. In the same round, a passenger lane that
+kept no connection at a junction the node file signalised gets the connections
+of the vehicle-road build back through the connection file; lanes are matched
+by their position among the vehicle lanes, and an edge whose lane count differs
+is reported and left alone. The master is rebuilt at most six times.
+The build reports the node-file rows that did not take effect, the joins, the
+turns it deleted, the lanes it reconnected and the crossings that lost or
+gained a signal.
 
 ## Layer 3: Executor
 
 The executor runs bounded stages that transform or audit artifacts. Each stage
 should eventually accept a `WorkflowState` and return a `StageResult`.
+
+The OSM cleanup workflow ends by writing a project record next to its outputs:
+`workflow.manifest.json` (inputs with hashes, one row per stage with status,
+reason and artifact hash, `first_incomplete_stage`, `next_action`, counts of
+what the build changed) and `network-handoff.json` (the networks to pass on).
+`core/osm_workflow_record.py` derives both from the gates of the finished run
+and decides nothing.
 
 Current state: `WorkflowState` and most `StageResult` values are reporting
 adapters built after the legacy OSM workflow has run.  They are not yet the
