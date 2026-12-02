@@ -240,7 +240,7 @@ def build_corridor_geometry_simplification_variant(
         }
 
     from .junction_rebuild.restoration import restore_off_scope_netconvert_artifacts
-    from .network_geometry_freeze import compare_frozen_geometry
+    from .network.network_geometry_freeze import compare_frozen_geometry
     restoration = restore_off_scope_netconvert_artifacts(source_file=net_file, target_file=variant_file,
         mutable_junction_ids=mutable_nodes, mutable_edge_ids=mutable_edges, expand_mutable_edge_endpoints=False)
     geometry = compare_frozen_geometry(source_file=net_file, candidate_file=variant_file,

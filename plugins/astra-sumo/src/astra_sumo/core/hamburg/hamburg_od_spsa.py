@@ -17,7 +17,7 @@ from ..detector_demand import read_net, read_csv_rows, write_csv
 from ..detector_demand_replay import run_point_detector_demand
 from .hamburg_readme_results import STATIONS
 from ..lane_section_hold import read_lane_intentions
-from ..road_hierarchy import _path, _paths
+from ..road.road_hierarchy import _path, _paths
 from ..spsa import InitialSPSAGainUnavailable, calibrate_spsa
 
 

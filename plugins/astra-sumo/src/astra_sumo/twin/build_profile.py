@@ -1627,7 +1627,7 @@ def run_verify_edit(goal: BuildGoal, *, ledger_file: Path, facts_path: Path, out
     re-derived it, which needs ``goal_bytes`` and ``verifier``).
 
     Its command runner writes transient ``astra-command-*`` directories under the system temp directory."""
-    from ..core.network_edit_applicability import verify_network_edit
+    from ..core.network.network_edit_applicability import verify_network_edit
 
     artifacts = [lane_artifact_path(row.path, repository_root) for row in goal.guards.lane_artifacts]
     for row, path in zip(goal.guards.lane_artifacts, artifacts):

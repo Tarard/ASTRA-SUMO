@@ -4,8 +4,8 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.network_permissions import apply_service_passenger_permissions
-from astra_sumo.core.network_plan import derive_network_plan, resolve_network_layers
+from astra_sumo.core.network.network_permissions import apply_service_passenger_permissions
+from astra_sumo.core.network.network_plan import derive_network_plan, resolve_network_layers
 from astra_sumo.core.osm_workflow import (
     _junction_semantic_gate,
     _corridor_geometry_simplification_promotion_decision,

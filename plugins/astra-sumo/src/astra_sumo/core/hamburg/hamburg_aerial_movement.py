@@ -24,7 +24,7 @@ from ..aerial_curve_trace import curve_has_support, trace_probability_curve
 from ..candidate_contracts import file_sha256
 from ..digital_twin import parse_mapem
 from .hamburg_map_kml import bind_hamburg_map_kml_to_mapem, parse_hamburg_map_kml
-from ..network_source_policy import _year, resolve_network_source_policy
+from ..network.network_source_policy import _year, resolve_network_source_policy
 
 
 REQUEST_SCHEMA = "torii.hamburg-aerial-movement-request/v1"

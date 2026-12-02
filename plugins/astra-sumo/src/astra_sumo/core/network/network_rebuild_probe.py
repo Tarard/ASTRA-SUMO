@@ -6,13 +6,13 @@ from pathlib import Path
 import math
 import xml.etree.ElementTree as ET
 
-from .artifact_io import copy_file_atomic, write_json_atomic
-from .candidate_contracts import file_sha256
-from .command_runner import run_command
+from ..artifact_io import copy_file_atomic, write_json_atomic
+from ..candidate_contracts import file_sha256
+from ..command_runner import run_command
 from .network_geometry_freeze import compare_frozen_geometry, prepare_geometry_frozen_input
-from .osm_access import correct_osm_access_permissions, _non_permission_state
-from .sumo_commands import run_sumo_load_audit
-from .junction_rebuild.restoration import restore_off_scope_netconvert_artifacts
+from ..osm_access import correct_osm_access_permissions, _non_permission_state
+from ..sumo_commands import run_sumo_load_audit
+from ..junction_rebuild.restoration import restore_off_scope_netconvert_artifacts
 
 
 def run_permission_geometry_probe(*, source_net: Path, source_osm: Path, output_dir: Path,

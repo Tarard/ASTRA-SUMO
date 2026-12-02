@@ -15,7 +15,7 @@ from ..command_runner import run_command
 from ..connection_mode_audit import audit_network_connection_mode
 from .hamburg_aerial_approach import build_hamburg_aerial_approach_candidate
 from ..routeability_audit import run_routeability_audit
-from ..network_link_semantics import load_warning_messages
+from ..network.network_link_semantics import load_warning_messages
 from ..topology_signal_rebuild import rebuild_topology_test_signals
 from ..surface_overlap_audit import audit_sumo_lane_junction_surface_overlaps
 from .hamburg_junctions.boundaries import (
@@ -456,7 +456,7 @@ def _construction_status(technical_pass, link_status):
 
 def _measure_final_links(*, source_net, candidate_net, groups, context, join_conversion, boundary_rebuild,
                          approach_rebuild, materialization, output_dir, sumo_binary, timeout_seconds):
-    from ..network_link_semantics import compare_loaded_link_semantics
+    from ..network.network_link_semantics import compare_loaded_link_semantics
 
     mutable, references = set(), {}
 

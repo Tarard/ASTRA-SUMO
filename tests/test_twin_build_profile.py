@@ -1456,7 +1456,7 @@ def test_d1_a_chain_cannot_add_a_failure_the_goal_source_lacks(tmp_path):
 def test_run_verify_edit_runs_the_goal_frozen_trips_with_the_parent_effective_facts(tmp_path, monkeypatch):
     # Review finding (Missing-1): verify-edit regenerated each seed's requests from the ledger source and the twin
     # only compared hashes afterwards; the goal's frozen trip files are now the source audit's input.
-    from astra_sumo.core import network_edit_applicability
+    from astra_sumo.core.network import network_edit_applicability
 
     built = _goal(tmp_path, _x4(), seeds=[42, 17])
     loaded, _, _, facts_path, _ = built
@@ -1752,7 +1752,7 @@ def test_an_edited_parent_profile_is_refused_because_it_does_not_re_derive(tmp_p
     # G0-rejected candidate (gate edited to improved), an arbitrary net (inputs.net swapped with its own sha), a forged
     # effective fact table (a 0.7 m wrong width scored improved) or an unrun L2 (movement_guard pointed at "{}" or at
     # another candidate's record) into an accepted chain.
-    from astra_sumo.core import network_edit_applicability
+    from astra_sumo.core.network import network_edit_applicability
 
     clean = _x4()
     faulted = copy.deepcopy(clean)
@@ -2394,7 +2394,7 @@ def test_cli_goal_create_build_and_offline_profiles(tmp_path, monkeypatch):
 
 @pytest.mark.skipif(not shutil.which("netconvert") or not shutil.which("sumo"), reason="SUMO binaries required")
 def test_cli_judges_an_inverse_typed_op_through_verify_edit(tmp_path, monkeypatch):
-    from astra_sumo.core.network_edit_applicability import verify_network_edit
+    from astra_sumo.core.network.network_edit_applicability import verify_network_edit
     from test_network_edit_operations import _source
 
     monkeypatch.setattr(sys, "dont_write_bytecode", sys.dont_write_bytecode)

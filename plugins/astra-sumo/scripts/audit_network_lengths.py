@@ -3,7 +3,7 @@
 import argparse
 import json
 
-from astra_sumo.core.network_length_audit import audit_network_lengths
+from astra_sumo.core.network.network_length_audit import audit_network_lengths
 
 
 def main():

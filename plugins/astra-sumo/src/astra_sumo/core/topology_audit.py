@@ -16,7 +16,7 @@ from .artifact_io import write_json_atomic
 from .osm_network import _net_xy_to_latlon
 from .sumolib_load_check import SumolibLoadCheck
 from .xml_stream import DirectChildren, binary_blocks
-from .road_corridor import (
+from .road.road_corridor import (
     enrich_clusters_with_corridor_audit,
     graph_from_topology_inputs,
     parse_osm_way_context,

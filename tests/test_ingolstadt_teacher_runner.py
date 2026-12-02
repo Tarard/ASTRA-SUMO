@@ -499,7 +499,8 @@ def test_reference_matched_run_blocks_mismatched_reference_bbox(tmp_path: Path) 
 
 
 def test_bounded_slice_continues_after_a_build_with_open_review_items(tmp_path: Path, monkeypatch) -> None:
-    from astra_sumo.core import osm_network, sumo_commands, teacher_corridor, tls_reference_cleanup
+    from astra_sumo.core import osm_network, sumo_commands, teacher_corridor
+    from astra_sumo.core.tls import tls_reference_cleanup
 
     script = _load_script()
     raw_net, teacher = tmp_path / "raw.net.xml", tmp_path / "teacher.net.xml"

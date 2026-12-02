@@ -15,14 +15,14 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from ..command_runner import run_command
 from ..junction_rebuild.restoration import _restore_replayed_geometry_attrs
-from ..network_plan import NETWORK_PLAN_QUESTION
+from ..network.network_plan import NETWORK_PLAN_QUESTION
 from ..osm_area import osm_preview_url
-from ..road_connectivity_teacher_model import (
+from ..road.road_connectivity_teacher_model import (
     write_internal_movement_owner_layered_teacher_replay_candidate,
     write_road_connection_topology_replay_candidate,
     write_road_connectivity_split_root_alias_repair_candidate,
 )
-from ..tls_aggregation import build_tls_aggregation_variant
+from ..tls.tls_aggregation import build_tls_aggregation_variant
 from ..topology_audit import compare_topology_canonical_cells
 from .helpers import (
     _candidate_fields,

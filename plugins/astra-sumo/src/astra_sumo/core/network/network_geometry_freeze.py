@@ -7,12 +7,12 @@ import math
 import xml.etree.ElementTree as ET
 from shapely.geometry import LineString, Polygon
 
-from .candidate_contracts import file_sha256
+from ..candidate_contracts import file_sha256
 
 
 def _lane_count_automatic_pedestrian_nodes(root):
     """Keep automatic pedestrian junctions available for walking-area rebuilding."""
-    from .osm_access import _permission_set
+    from ..osm_access import _permission_set
 
     pedestrian_nodes = {edge.get(end) for edge in root.findall("edge") if not edge.get("function")
         for lane in edge.findall("lane") if "pedestrian" in _permission_set(lane.attrib, network_version=root.get("version", "0.0"))

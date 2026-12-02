@@ -22,17 +22,17 @@ from ..junction.junction_rebuild_candidate import (
     run_teacher_guided_repair_queue,
 )
 from ..netedit import launch_netedit
-from ..network_layers import (
+from ..network.network_layers import (
     routes_through_controllers,
 )
-from ..network_permissions import apply_service_passenger_permissions
-from ..network_plan import derive_network_plan, resolve_network_layers
+from ..network.network_permissions import apply_service_passenger_permissions
+from ..network.network_plan import derive_network_plan, resolve_network_layers
 from ..osm_network import audit_tls, build_osm_network, build_routeability_probe, regional_map_baseline_for_bbox
 from ..traffic_side import TRAFFIC_SIDES, resolve_traffic_side
 from ..reference.reference_bbox import derive_reference_net_bbox
 from ..reference.reference_hierarchy import audit_reference_hierarchy, build_reference_hierarchy_type_repair_variant
 from ..reference.reference_join_audit import audit_reference_join_patterns
-from ..road_connectivity_teacher_model import audit_road_connectivity_parity
+from ..road.road_connectivity_teacher_model import audit_road_connectivity_parity
 from ..reference.reference_scope import (
     audit_reference_scope,
     build_reference_bbox_variant,
@@ -41,7 +41,7 @@ from ..reference.reference_scope import (
 from ..routeability_audit import run_routeability_audit
 from ..standard_nema_binding import build_standard_nema_phase_binding
 from ..sumo_gui import launch_sumo_gui
-from ..tls_aggregation import (
+from ..tls.tls_aggregation import (
     build_tls_aggregation_variant,
     build_tls_low_vehicle_control_variant,
     build_tls_non_controller_junction_demotion_variant,

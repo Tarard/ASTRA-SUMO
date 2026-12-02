@@ -4,8 +4,8 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from .reference.reference_policy import analyze_reference_network_policy, load_reference_policy_report
-from .road_scope import DRIVE_HIGHWAYS, resolve_highway_classes
+from ..reference.reference_policy import analyze_reference_network_policy, load_reference_policy_report
+from ..road.road_scope import DRIVE_HIGHWAYS, resolve_highway_classes
 
 
 MOVEMENT_LAYER_OPTIONS = ("passenger", "bicycle", "pedestrian", "bus")

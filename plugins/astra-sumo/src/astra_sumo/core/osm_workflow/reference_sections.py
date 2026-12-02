@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from ..tls_gap_mapping import (
+from ..tls.tls_gap_mapping import (
     audit_tls_gap_variant_semantics,
     build_tls_gap_destination_mapping,
     build_tls_gap_repair_variant,

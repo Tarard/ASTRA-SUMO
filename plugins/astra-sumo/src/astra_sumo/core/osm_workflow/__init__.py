@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from ..network_plan import NETWORK_PLAN_QUESTION, derive_network_plan, resolve_network_layers  # noqa: F401
-from ..road_scope import (  # noqa: F401 - compatibility re-export
+from ..network.network_plan import NETWORK_PLAN_QUESTION, derive_network_plan, resolve_network_layers  # noqa: F401
+from ..road.road_scope import (  # noqa: F401 - compatibility re-export
     ROAD_LEVEL_SCOPE_OPTIONS,
     RECOMMENDED_ROAD_LEVEL_SCOPE,
 )

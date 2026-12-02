@@ -8,11 +8,11 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 import xml.etree.ElementTree as ET
 
-from .command_runner import run_command
-from .connection_mode_audit import audit_network_connection_mode
-from .local_network_conversion import with_geometry_precision
-from .osm_network import SumolibTlsView
-from .xml_stream import DirectChildren, binary_blocks, rewrite_indented
+from ..command_runner import run_command
+from ..connection_mode_audit import audit_network_connection_mode
+from ..local_network_conversion import with_geometry_precision
+from ..osm_network import SumolibTlsView
+from ..xml_stream import DirectChildren, binary_blocks, rewrite_indented
 from astra_sumo.core.connection_mode_audit import _as_int as _safe_int
 
 

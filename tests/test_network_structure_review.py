@@ -3,7 +3,7 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 import pytest
 
-from astra_sumo.core.network_structure_review import review_network_structures
+from astra_sumo.core.network.network_structure_review import review_network_structures
 
 
 def _network() -> ET.Element:

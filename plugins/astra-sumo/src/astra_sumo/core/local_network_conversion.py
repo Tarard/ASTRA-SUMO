@@ -891,7 +891,7 @@ def _expected_conversion_input(record, root):
             or frozen["frozen_input"] != record["input"]
             or file_sha256(path) != original["sha256"] or path.read_bytes() != expected):
         raise ValueError("Frozen geometry input does not match its source-derived edit input.")
-    from .network_geometry_freeze import _freeze_geometry_hints, _lane_count_automatic_pedestrian_nodes
+    from .network.network_geometry_freeze import _freeze_geometry_hints, _lane_count_automatic_pedestrian_nodes
     root = deepcopy(root)
     policy = frozen.get("junction_contour_policy")
     if policy not in {None, "preserve", "preserve_motor", "rebuild_scope"} or (

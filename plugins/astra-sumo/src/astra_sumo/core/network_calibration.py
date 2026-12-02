@@ -438,7 +438,7 @@ def _measure(fact: NetworkFact, root: ET.Element, transform, mode="release",
                 raise ValueError("Expected movements extend beyond the declared incoming lanes.")
             pairs = {pair for pair in actual if pair[0] in incoming}
             if "junction_ids" in selector:
-                from .network_edit_applicability import _boundary_access
+                from .network.network_edit_applicability import _boundary_access
                 members = set(_list(selector["junction_ids"], "Movement junction IDs"))
                 outgoing = set(_list(selector["outgoing_lane_ids"], "Outgoing lane IDs"))
                 if (incoming | outgoing) - lanes.keys():

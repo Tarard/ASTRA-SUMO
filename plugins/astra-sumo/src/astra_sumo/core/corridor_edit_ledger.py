@@ -23,7 +23,7 @@ from .candidate_contracts import (
 from .command_runner import run_command
 from .map_review import build_map_review_evidence, validate_map_review_evidence
 from .network_edit_operations import SCOPED_EDIT_TYPES, validate_scoped_operation, write_scoped_edit_plan, check_scoped_edit
-from .network_geometry_freeze import compare_frozen_geometry
+from .network.network_geometry_freeze import compare_frozen_geometry
 from .junction_rebuild.restoration import restore_off_scope_netconvert_artifacts
 from .local_network_conversion import with_geometry_precision, legacy_edge_edit_scope, legacy_additive_edit_scope
 
@@ -1538,7 +1538,7 @@ def run_corridor_candidate_gates(
         "modal_connectivity": modal_report,
     }
     if edit_ledger_file is not None:
-        from .network_edit_applicability import assess_edit_applicability
+        from .network.network_edit_applicability import assess_edit_applicability
 
         try:
             edit_path = edit_ledger_file.resolve(strict=True)

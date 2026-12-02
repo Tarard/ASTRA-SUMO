@@ -32,7 +32,7 @@ from .candidate_contracts import file_sha256
 from .command_runner import run_command
 from .movement_routeability import run_all_turn_movement_smoke
 from .sumo_commands import discover_binaries, run_sumo_load_audit
-from .tls_ownership import audit_tls_ownership_rebuild
+from .tls.tls_ownership import audit_tls_ownership_rebuild
 
 
 _OWNER_SCHEMA = "torii.teacher-free-materialization-owner/v1"
