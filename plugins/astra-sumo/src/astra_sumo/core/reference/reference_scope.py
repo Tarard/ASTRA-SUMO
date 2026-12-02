@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 from ..command_runner import run_command
 from ..local_network_conversion import with_geometry_precision
 from astra_sumo.core.reference.reference_hierarchy import _short_output_path
+from astra_sumo.core.command_results import command_result_dict
 
 
 DETAIL_EDGE_TYPES = {
@@ -598,11 +599,7 @@ def _network_counts(net_file: Path) -> dict[str, int]:
 
 
 def _result_to_dict(result: Any) -> dict[str, Any]:
-    if hasattr(result, "to_dict"):
-        return dict(result.to_dict())
-    if hasattr(result, "model_dump"):
-        return dict(result.model_dump(mode="json"))
-    return dict(result)
+    return command_result_dict(result, unknown="raise")
 
 
 def _parse_bbox_text(value: str) -> tuple[float, float, float, float]:

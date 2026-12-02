@@ -22,6 +22,7 @@ from .command_runner import run_command
 from .sumolib_load_check import SumolibLoadCheck
 from .xml_stream import DirectChildren, binary_blocks, read_blocks
 from astra_sumo.core.digests import file_sha256 as _file_sha256
+from astra_sumo.core.command_results import command_result_dict
 
 
 DEFAULT_ALLOWED_HIGHWAYS = {
@@ -580,17 +581,7 @@ def _retrying_crashed_commands(
 
 
 def _result_to_dict(result: Any) -> dict[str, Any]:
-    if hasattr(result, "to_dict"):
-        return result.to_dict()
-    if isinstance(result, Mapping):
-        return dict(result)
-    return {
-        "status": "fail",
-        "returncode": None,
-        "stdout": "",
-        "stderr": "",
-        "error": f"unexpected command result type: {type(result).__name__}",
-    }
+    return command_result_dict(result)
 
 
 def _relative_to_root(path: Path, root: Path) -> str:

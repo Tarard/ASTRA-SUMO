@@ -32,6 +32,7 @@ from ..surface_overlap_audit import audit_sumo_lane_junction_surface_overlaps
 from ..site_parameters import load_site_parameters
 from ..local_network_conversion import with_geometry_precision
 from astra_sumo.core.hamburg.hamburg_corridor_geometry_materializer import _canonicalize_net_file
+from astra_sumo.core.command_results import command_result_dict
 
 _SITE = load_site_parameters('hamburg_mainline_scope_materializer')
 
@@ -447,6 +448,4 @@ def _weak_components(
 
 
 def _result_dict(result: object) -> dict[str, object]:
-    if hasattr(result, "to_dict"):
-        return result.to_dict()  # type: ignore[no-any-return]
-    return dict(result)  # type: ignore[arg-type]
+    return command_result_dict(result, unknown="raise")
