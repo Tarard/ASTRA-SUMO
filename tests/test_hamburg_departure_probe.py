@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from astra_sumo.core.hamburg_departure_probe import shift_entry_requests, single_pass_structure
+from astra_sumo.core.hamburg.hamburg_departure_probe import shift_entry_requests, single_pass_structure
 
 
 def test_entry_shift_preserves_vehicles_routes_lane_targets_and_other_departures():
@@ -78,7 +78,7 @@ def test_frozen_early_native_passages_rule_out_only_the_fixed_population_advance
 
 
 def test_initialization_fetch_replays_frozen_official_data_without_changing_targets(tmp_path, monkeypatch):
-    from astra_sumo.core import hamburg_official
+    from astra_sumo.core.hamburg import hamburg_official
 
     root = Path(__file__).parents[1]
     source = root / "benchmarks/hamburg_ring1_initialization_counts_20261021_v1"

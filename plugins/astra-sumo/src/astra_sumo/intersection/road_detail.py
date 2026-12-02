@@ -14,13 +14,12 @@ remains review-only.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import math
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 from .schema import OSMPatch
+from astra_sumo.core.digests import stable_digest as _stable_digest
 
 
 SCHEMA_ID = "torii.intersection-road-detail/v1"
@@ -885,9 +884,3 @@ def _finite_float(value: Any) -> float | None:
     except (TypeError, ValueError):
         return None
     return number if math.isfinite(number) else None
-
-
-def _stable_digest(payload: Any) -> str:
-    return hashlib.sha256(
-        json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()

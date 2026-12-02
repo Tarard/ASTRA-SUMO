@@ -7,12 +7,12 @@ bindings, or SUMO network materialization.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import math
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
+from astra_sumo.core.digests import stable_digest as _stable_digest
+from astra_sumo.road_network._validation import _require_aware
 
 
 ROAD_NETWORK_SCHEMA = "torii.road-network-semantics/v1"
@@ -576,11 +576,6 @@ def _validate_validity(valid_from: datetime | None, valid_to: datetime | None) -
         raise ValueError("valid_to must be later than valid_from")
 
 
-def _require_aware(value: datetime, field_name: str) -> None:
-    if value.tzinfo is None or value.utcoffset() is None:
-        raise ValueError(f"{field_name} must be timezone-aware")
-
-
 def _require_sha256(value: str, field_name: str) -> None:
     normalized = str(value).lower()
     if len(normalized) != 64 or any(character not in "0123456789abcdef" for character in normalized):
@@ -593,8 +588,3 @@ def _iso(value: datetime | None) -> str | None:
 
 def _ref_label(ref: RoadObjectRef) -> str:
     return f"{ref.namespace}:{ref.object_type}:{ref.object_id}"
-
-
-def _stable_digest(value: Any) -> str:
-    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()

@@ -31,7 +31,7 @@ from astra_sumo.core.osm_workflow import (
     _tls_connection_repair_promotion_decision,
     export_plain_net_for_teacher_guided_repair,
 )
-from astra_sumo.core.reference_bbox import derive_reference_net_bbox
+from astra_sumo.core.reference.reference_bbox import derive_reference_net_bbox
 
 
 def test_corridor_geometry_simplification_promotes_only_monotonic_candidate() -> None:

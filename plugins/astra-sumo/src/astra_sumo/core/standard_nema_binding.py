@@ -26,6 +26,7 @@ from .routeability_audit import run_routeability_audit
 from .sumo_commands import discover_binaries
 from .local_network_conversion import with_geometry_precision
 from .xml_stream import compact_tree, text_blocks
+from astra_sumo.core.tls_reference_cleanup import _artifact_record
 
 
 _CONNECTION_TAG = re.compile(r"<connection(?=\s)[^<>]*/>", re.DOTALL)
@@ -2273,16 +2274,6 @@ def _write_manifest(
         },
         sort_keys=True,
     )
-
-
-def _artifact_record(path: Path, *, role: str) -> dict[str, Any]:
-    resolved = path.resolve()
-    return {
-        "path": str(resolved),
-        "role": role,
-        "size_bytes": resolved.stat().st_size,
-        "sha256": file_sha256(resolved),
-    }
 
 
 def _persist_input_failure(

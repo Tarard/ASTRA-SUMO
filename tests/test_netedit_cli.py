@@ -738,7 +738,7 @@ def test_physical_input_preflight_rejects_any_user_held_key(
     class Windll:
         user32 = User32()
 
-    monkeypatch.setattr(netedit.ctypes, "windll", Windll())
+    monkeypatch.setattr(netedit.ctypes, "windll", Windll(), raising=False)
 
     with pytest.raises(RuntimeError, match=f"0x{held_key:02X}"):
         netedit._assert_physical_input_idle(

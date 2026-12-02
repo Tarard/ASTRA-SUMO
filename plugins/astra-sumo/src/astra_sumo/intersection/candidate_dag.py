@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 from collections import defaultdict
-import hashlib
-import json
 from typing import Any
 
 from .archetype_profile import CLASSIFIER_VERSION, SCHEMA_ID
+from astra_sumo.core.digests import stable_digest as _stable_digest
 
 
 _TOPOLOGY_HYPOTHESES = (
@@ -464,13 +463,3 @@ def _postconditions(topology_hypothesis: str) -> list[str]:
         "declared physical junction identities remain unchanged",
         *common,
     ]
-
-
-def _stable_digest(payload: Any) -> str:
-    canonical = json.dumps(
-        payload,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(canonical).hexdigest()

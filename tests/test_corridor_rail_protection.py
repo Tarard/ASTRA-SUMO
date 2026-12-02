@@ -42,7 +42,7 @@ def test_historic_rail_tag_does_not_cancel_parking_access_protection():
 @pytest.mark.parametrize("railway,allowed", [("razed", True), ("tram", False)])
 def test_join_preflight_uses_the_same_rail_classification(monkeypatch, railway, allowed):
     from astra_sumo.core.network_edit_operations import validate_scoped_operation
-    from astra_sumo.core import junction_boundary_rebuild
+    from astra_sumo.core.junction import junction_boundary_rebuild
     root = ET.fromstring(f'<net><junction id="a"/><junction id="b"/><edge id="road" from="a" to="b" type="highway.primary">'
                          f'<lane id="road_0" index="0" allow="passenger"/><param key="railway" value="{railway}"/>'
                          '<param key="razed:railway" value="tram"/></edge></net>')

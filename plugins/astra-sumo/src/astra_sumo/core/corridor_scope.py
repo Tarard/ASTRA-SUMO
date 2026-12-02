@@ -16,6 +16,7 @@ from pyproj import CRS, Transformer
 from .command_runner import run_command
 from .detector_demand import lane_allows_passenger, read_net
 from .local_network_conversion import with_geometry_precision
+from astra_sumo.core.digests import file_sha256 as _sha256_file
 
 
 COMPACT_CORRIDOR_SCHEMA_ID = "torii.compact-corridor-scope.v1"
@@ -830,14 +831,6 @@ def _result_to_dict(result: Any) -> dict[str, Any]:
     if hasattr(result, "model_dump"):
         return dict(result.model_dump(mode="json"))
     raise TypeError(f"unsupported command result: {type(result).__name__}")
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _sha256_json(value: Any) -> str:

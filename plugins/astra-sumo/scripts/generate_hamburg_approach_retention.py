@@ -2,7 +2,7 @@
 import argparse
 import json
 
-from astra_sumo.core.hamburg_scope_anchors import write_hamburg_approach_retention
+from astra_sumo.core.hamburg.hamburg_scope_anchors import write_hamburg_approach_retention
 
 
 if __name__ == "__main__":

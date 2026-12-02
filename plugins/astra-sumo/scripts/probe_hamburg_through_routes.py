@@ -7,8 +7,8 @@ import sys
 
 import sumo
 
-from astra_sumo.core.hamburg_through_routes import prepare_hamburg_through_prior, probe_hamburg_through_routes
-from astra_sumo.core.hamburg_initialization import run_hamburg_initialization
+from astra_sumo.core.hamburg.hamburg_through_routes import prepare_hamburg_through_prior, probe_hamburg_through_routes
+from astra_sumo.core.hamburg.hamburg_initialization import run_hamburg_initialization
 
 
 def main():

@@ -17,7 +17,7 @@ from ..core.candidate_contracts import file_sha256
 from ..core.command_runner import run_command
 from ..core.connection_mode_audit import audit_network_connection_mode
 from ..core.osm_access import _permission_set
-from ..core.hamburg_aerial_approach import _parse, _project_polyline
+from ..core.hamburg.hamburg_aerial_approach import _parse, _project_polyline
 from .observed_lane_candidate import _signal_signature
 from .official_plainxml import _netconvert_projection, _write_xml
 

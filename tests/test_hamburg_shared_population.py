@@ -5,9 +5,9 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.hamburg_collision_trace import read_trace_source
-from astra_sumo.core.hamburg_readme_results import vehicle_field_passage_rows
-from astra_sumo.core.hamburg_shared_population import prepare_shared_population
+from astra_sumo.core.hamburg.hamburg_collision_trace import read_trace_source
+from astra_sumo.core.hamburg.hamburg_readme_results import vehicle_field_passage_rows
+from astra_sumo.core.hamburg.hamburg_shared_population import prepare_shared_population
 
 
 ROOT = Path(__file__).parents[1]

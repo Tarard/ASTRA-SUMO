@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from astra_sumo.core.hamburg_corridor_candidate import (
+from astra_sumo.core.hamburg.hamburg_corridor_candidate import (
     bind_hamburg_corridor_tls_clusters,
     build_hamburg_corridor_candidate_evidence,
     select_hamburg_corridor,

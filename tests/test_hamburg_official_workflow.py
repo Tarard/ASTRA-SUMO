@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import pytest
 
-from astra_sumo.core.hamburg_junctions.workflow import _remap_lane_origins
+from astra_sumo.core.hamburg.hamburg_junctions.workflow import _remap_lane_origins
 
 
 def test_sequential_lane_edits_retain_source_identity_and_drop_removed_bindings(tmp_path):
@@ -49,7 +49,7 @@ def test_ring1_added_motor_lane_inherits_bus_access_from_its_source(tmp_path):
 
 
 def test_sumo_content_hash_ignores_presentation_and_keeps_model_values(tmp_path):
-    from astra_sumo.core.hamburg_junctions.workflow import sumo_xml_content_sha256
+    from astra_sumo.core.hamburg.hamburg_junctions.workflow import sumo_xml_content_sha256
 
     first, second, changed = (tmp_path / name for name in ("first.xml", "second.xml", "changed.xml"))
     first.write_text('<!--generated at Windows path--><net>\n <lane id="road_0" speed="10"/>\n</net>', encoding="utf-8")
@@ -61,7 +61,7 @@ def test_sumo_content_hash_ignores_presentation_and_keeps_model_values(tmp_path)
 
 @pytest.mark.parametrize("protected", [True, False])
 def test_connection_exclusions_protect_official_pairs_and_nonmotor_access(tmp_path, protected):
-    from astra_sumo.core.hamburg_junctions.workflow import _apply_connection_edits
+    from astra_sumo.core.hamburg.hamburg_junctions.workflow import _apply_connection_edits
 
     source = tmp_path / "source.xml"
     source.write_text('''<net><edge id="in" from="a" to="j"><lane id="in_0" index="0" allow="passenger bicycle"/></edge>

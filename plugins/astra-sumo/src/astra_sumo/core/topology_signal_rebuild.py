@@ -17,7 +17,7 @@ from typing import Any
 
 from .candidate_contracts import file_sha256
 from .connection_mode_audit import audit_network_connection_mode
-from .hamburg_aerial_signal import allocate_stage_green_seconds, build_protected_signal_stages, _tls_link_flows
+from .hamburg.hamburg_aerial_signal import allocate_stage_green_seconds, build_protected_signal_stages, _tls_link_flows
 
 
 def insert_red_clearance_phases(logic: ET.Element, seconds_after_phase: Mapping[int, float]) -> dict[str, Any]:

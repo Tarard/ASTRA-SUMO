@@ -11,13 +11,13 @@ from astra_sumo.core import route_sampler
 from astra_sumo.core.candidate_contracts import file_sha256
 from astra_sumo.core.digital_twin import CanonicalCount, write_canonical_counts
 from astra_sumo.core.digital_twin_mapping import DetectorMapping
-from astra_sumo.core.hamburg_aerial_demand import (
+from astra_sumo.core.hamburg.hamburg_aerial_demand import (
     _build_official_station_edge_flows,
     _diversify_equivalent_routes,
     _scenario_group_policies,
     generate_hamburg_aerial_demand,
 )
-from astra_sumo.core.hamburg_sensor_twin import build_station_detector_bank
+from astra_sumo.core.hamburg.hamburg_sensor_twin import build_station_detector_bank
 
 
 def _mapping(stream_id: int, edge: str, lane: str, position: float) -> DetectorMapping:

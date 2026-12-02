@@ -12,13 +12,13 @@ import xml.etree.ElementTree as ET
 import numpy as np
 import pytest
 
-from astra_sumo.core import hamburg_od_spsa as workflow
-from astra_sumo.core.hamburg_od_definition import audit_hamburg_od_definition
-from astra_sumo.core.hamburg_od_spsa import prepare_hamburg_od_baseline, write_hamburg_od_demand
+from astra_sumo.core.hamburg import hamburg_od_spsa as workflow
+from astra_sumo.core.hamburg.hamburg_od_definition import audit_hamburg_od_definition
+from astra_sumo.core.hamburg.hamburg_od_spsa import prepare_hamburg_od_baseline, write_hamburg_od_demand
 
 
 def _mixed_explicit_prior(tmp_path):
-    from astra_sumo.core.hamburg_primary_branch_repair import NEW_TAIL, OLD_TAIL
+    from astra_sumo.core.hamburg.hamburg_primary_branch_repair import NEW_TAIL, OLD_TAIL
 
     frozen = Path(__file__).parents[1] / "benchmarks/hamburg_ring1_primary_branch_repair_20261023_v1/prepared"
     source = tmp_path / "explicit"
@@ -225,7 +225,7 @@ def test_new_study_can_stop_on_unsafe_native_evaluation_without_an_update(tmp_pa
 
 
 def test_explicit_od_native_measurement_reuses_full_count_validation(tmp_path):
-    from astra_sumo.core.hamburg_od_spsa import summarize_hamburg_od_measurement
+    from astra_sumo.core.hamburg.hamburg_od_spsa import summarize_hamburg_od_measurement
     source = Path(__file__).resolve().parents[1] / "benchmarks/hamburg_ring1_directed_backlog_20261023_v1/merge-evaluation"
     prepared, proposal = tmp_path / "prepared", tmp_path / "proposal"
     prepared.mkdir()
@@ -336,7 +336,7 @@ def test_parallel_unsafe_pair_records_both_and_checks_safety_before_zero(tmp_pat
 
 
 def test_workflow_rejects_reused_backend_mismatch_before_any_native_call(tmp_path, monkeypatch):
-    from astra_sumo.core import hamburg_od_reuse
+    from astra_sumo.core.hamburg import hamburg_od_reuse
 
     prepared, settings = _pair_workflow_fixture(tmp_path)
 
@@ -388,7 +388,7 @@ def test_cli_forwards_runtime_options_and_freezes_actual_library_metadata(tmp_pa
     assert metadata["runtime"]["PYTHONPATH"] == str(execution / "implementation")
     assert (execution / "run.py").read_bytes() == script.read_bytes()
     if backend == "libsumo":
-        library = Path(sumo.__file__).parent.parent / "libsumo/_libsumo.pyd"
+        library = Path(sumo.__file__).parent.parent / "libsumo" / ("_libsumo.pyd" if sys.platform == "win32" else "_libsumo.so")
         assert metadata["versions"]["libsumo"] == "1.27.1"
         assert metadata["libsumo_sha256"] == hashlib.sha256(library.read_bytes()).hexdigest()
     else:

@@ -6,7 +6,7 @@ import json
 from typing import Any
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from ..junction_teacher_model import _extract_teacher_junction_model
+from ..junction.junction_teacher_model import _extract_teacher_junction_model
 from .edge_mapping import (
     _candidate_edge_by_exact_or_unsplit_id,
     _candidate_nodes_from_exact_teacher_approach_edges,

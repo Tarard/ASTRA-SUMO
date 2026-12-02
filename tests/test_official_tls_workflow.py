@@ -16,7 +16,7 @@ from astra_sumo.core.ocit_c import (
     OcitVehicleTopologyMovement,
     PrimarySignalGroupValidation,
 )
-from astra_sumo.core.hamburg_teacher_cell import HamburgOfficialMovementPath
+from astra_sumo.core.hamburg.hamburg_teacher_cell import HamburgOfficialMovementPath
 
 
 def test_product_runtime_does_not_expose_legacy_plan_rebuild_entrypoints() -> None:

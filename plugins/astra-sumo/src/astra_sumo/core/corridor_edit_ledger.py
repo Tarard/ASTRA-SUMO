@@ -1557,7 +1557,7 @@ def run_corridor_candidate_gates(
             if (materialization_evidence["status"] == "pass" and len(edit_ledger.get("operations", [])) == 1
                     and edit_ledger["operations"][0].get("operation") == "set_junction_shape"
                     and assess_edit_applicability(edit_ledger)["status"] == "pass"):
-                from .junction_contour_control import build_identity_control
+                from .junction.junction_contour_control import build_identity_control
                 try:
                     control = build_identity_control(edit_ledger, output_dir=output_dir,
                         netconvert_binary=netconvert_binary or str(Path(sumo_binary).with_name("netconvert" + Path(sumo_binary).suffix)),

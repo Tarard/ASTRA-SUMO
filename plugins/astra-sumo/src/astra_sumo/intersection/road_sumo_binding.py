@@ -14,10 +14,9 @@ traffic-control proof.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Mapping, Sequence
 from typing import Any
+from astra_sumo.core.digests import stable_digest as _stable_digest
 
 
 ROAD_SUMO_BINDING_SCHEMA = "torii.intersection-road-sumo-binding/v1"
@@ -363,13 +362,3 @@ def _mapping_sequence(value: Any, field_name: str) -> list[Mapping[str, Any]]:
 
 def _is_sha256(value: str) -> bool:
     return len(value) == 64 and all(character in "0123456789abcdef" for character in value)
-
-
-def _stable_digest(value: Any) -> str:
-    encoded = json.dumps(
-        value,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()

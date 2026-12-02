@@ -9,8 +9,8 @@ import pytest
 
 from astra_sumo.core.artifact_io import write_json_atomic
 from astra_sumo.core.candidate_contracts import file_sha256
-from astra_sumo.core.hamburg_scope_anchors import write_hamburg_approach_retention
-from astra_sumo.core.hamburg_network_calibration import evaluate_hamburg_calibration_snapshot
+from astra_sumo.core.hamburg.hamburg_scope_anchors import write_hamburg_approach_retention
+from astra_sumo.core.hamburg.hamburg_network_calibration import evaluate_hamburg_calibration_snapshot
 from astra_sumo.core.network_calibration import evaluate_network_calibration
 from test_network_calibration import _case
 

@@ -9,11 +9,11 @@ import pytest
 
 from astra_sumo.core.digital_twin import MapConnection, MapLane, parse_mapem
 from astra_sumo.core.digital_twin_mapping import bind_map_lanes_to_network
-from astra_sumo.core.hamburg_movement_path import (
+from astra_sumo.core.hamburg.hamburg_movement_path import (
     HAMBURG_SANDTORKAI_CONNECTION_EVIDENCE,
     derive_hamburg_official_movement_paths,
 )
-from astra_sumo.core.hamburg_teacher_cell import (
+from astra_sumo.core.hamburg.hamburg_teacher_cell import (
     HamburgOfficialMovementPath,
     HamburgTeacherCellContract,
     build_hamburg_teacher_cell_contract,

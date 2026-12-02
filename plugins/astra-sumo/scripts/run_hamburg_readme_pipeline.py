@@ -7,7 +7,7 @@ import sys
 
 import sumo
 
-from astra_sumo.core.hamburg_readme_pipeline import localize_hamburg_lane_waypoints, prepare_hamburg_readme_run, run_hamburg_readme_prepared
+from astra_sumo.core.hamburg.hamburg_readme_pipeline import localize_hamburg_lane_waypoints, prepare_hamburg_readme_run, run_hamburg_readme_prepared
 
 
 def main():

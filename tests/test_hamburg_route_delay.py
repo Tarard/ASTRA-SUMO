@@ -4,7 +4,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.hamburg_route_delay import censored_route_intervals, diagnose_hamburg_z15
+from astra_sumo.core.hamburg.hamburg_route_delay import censored_route_intervals, diagnose_hamburg_z15
 
 
 def fixture():

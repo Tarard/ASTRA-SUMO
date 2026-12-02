@@ -6,7 +6,7 @@ from collections import Counter
 from typing import Any
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from ..junction_teacher_model import match_teacher_approaches
+from ..junction.junction_teacher_model import match_teacher_approaches
 from .geometry import _edge_lane_shapes, _load_geometry_anchor_edges, _translated_edge_lane_shapes
 from .network import (
     _approaches,

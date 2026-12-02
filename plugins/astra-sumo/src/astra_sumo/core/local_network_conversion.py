@@ -917,7 +917,7 @@ def _expected_conversion_input(record, root):
 
 def validate_join_boundary_conversion(report, source_file):
     """Reconstruct the post-join conversion input and its retained exterior."""
-    from .junction_boundary_rebuild import _groups, _diagnostic_signal_view
+    from .junction.junction_boundary_rebuild import _groups, _diagnostic_signal_view
     source = Path(source_file).resolve(strict=True)
     original = report["source_network"]
     joined = report["joined_network"]

@@ -14,8 +14,8 @@ from sumolib import checkBinary
 from sumolib.miscutils import getFreeSocketPort
 
 from astra_sumo.core.candidate_contracts import file_sha256
-from astra_sumo.core import hamburg_aerial_approach as approach_module
-from astra_sumo.core.hamburg_aerial_approach import (
+from astra_sumo.core.hamburg import hamburg_aerial_approach as approach_module
+from astra_sumo.core.hamburg.hamburg_aerial_approach import (
     _approach_proposal,
     _boundary_adjustment_scope,
     _preserved_boundary_edge,
@@ -789,7 +789,7 @@ def test_added_lane_restores_a_distant_road_after_native_conversion(tmp_path, mo
 @pytest.mark.parametrize("field,value,valid", [("speed", "13.890000", True), ("width", "3.200000", True),
     ("speed", "13.891", False), ("width", "3.201", False)])
 def test_edge_preservation_distinguishes_numeric_formatting_from_changed_operating_values(field, value, valid):
-    from astra_sumo.core.hamburg_aerial_approach import _preserved_edge
+    from astra_sumo.core.hamburg.hamburg_aerial_approach import _preserved_edge
     expected = ET.fromstring('<edge id="road" from="A" to="B"><lane id="road_0" index="0" speed="13.89" width="3.20" shape="0,0 10,0"/></edge>')
     actual = deepcopy(expected)
     actual.find("lane").set(field, value)
@@ -798,7 +798,7 @@ def test_edge_preservation_distinguishes_numeric_formatting_from_changed_operati
 
 @pytest.mark.parametrize("actual,restored", [("13.890000000130", True), ("13.891", False), ("13.890", True)])
 def test_declared_speed_roundoff_is_restored_without_relaxing_preservation(actual, restored):
-    from astra_sumo.core.hamburg_aerial_approach import _restore_speed_roundoff
+    from astra_sumo.core.hamburg.hamburg_aerial_approach import _restore_speed_roundoff
     expected = ET.fromstring('<edge id="road"><lane index="0" speed="13.89"/></edge>')
     candidate = ET.fromstring(f'<edge id="road"><lane id="road_0" index="0" speed="{actual}"/></edge>')
     records = _restore_speed_roundoff({"road": expected}, {"road": candidate})

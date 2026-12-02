@@ -4,7 +4,6 @@ from collections import Counter
 from contextlib import ExitStack, nullcontext
 import csv
 import gzip
-import hashlib
 import math
 import os
 from importlib.util import find_spec
@@ -22,6 +21,7 @@ from .artifact_io import atomic_writer, copy_file_atomic, write_json_atomic
 from .command_runner import run_command
 from .sumolib_load_check import SumolibLoadCheck
 from .xml_stream import DirectChildren, binary_blocks, read_blocks
+from astra_sumo.core.digests import file_sha256 as _file_sha256
 
 
 DEFAULT_ALLOWED_HIGHWAYS = {
@@ -607,14 +607,6 @@ def _command_path(path: Path, root: Path) -> str:
 def _write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
-
-
-def _file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def _origin_name_output_summary(net_file: Path) -> dict[str, Any]:
