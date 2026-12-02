@@ -27,6 +27,7 @@ from .sumo_commands import discover_binaries
 from .local_network_conversion import with_geometry_precision
 from .xml_stream import compact_tree, text_blocks
 from astra_sumo.core.tls.tls_reference_cleanup import _artifact_record
+from astra_sumo.core.command_results import command_result_dict
 
 
 _CONNECTION_TAG = re.compile(r"<connection(?=\s)[^<>]*/>", re.DOTALL)
@@ -1888,15 +1889,7 @@ def _nema_logic_semantics(logic: ET.Element) -> dict[str, Any]:
 
 
 def _result_to_dict(result: Any) -> dict[str, Any]:
-    if hasattr(result, "to_dict"):
-        return dict(result.to_dict())
-    if isinstance(result, Mapping):
-        return dict(result)
-    return {
-        "status": "fail",
-        "returncode": None,
-        "error": f"unexpected command result type: {type(result).__name__}",
-    }
+    return command_result_dict(result)
 
 
 def _not_run_runtime(reason: str) -> dict[str, Any]:

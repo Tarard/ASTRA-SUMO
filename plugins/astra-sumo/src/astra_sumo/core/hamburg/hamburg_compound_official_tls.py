@@ -62,6 +62,7 @@ from ..surface_overlap_audit import (
 
 from ..site_parameters import load_site_parameters
 from ..local_network_conversion import with_geometry_precision
+from astra_sumo.core.command_results import command_result_dict
 
 _SITE = load_site_parameters('hamburg_compound_official_tls')
 
@@ -1416,11 +1417,7 @@ def _require_hash(path: Path, expected: str, label: str) -> None:
 
 
 def _result_dict(result: Any) -> dict[str, Any]:
-    if isinstance(result, Mapping):
-        return dict(result)
-    if hasattr(result, "to_dict"):
-        return dict(result.to_dict())
-    raise TypeError(f"unsupported command result: {type(result).__name__}")
+    return command_result_dict(result, unknown="raise")
 
 
 def _normalize_node(value: str) -> str:
