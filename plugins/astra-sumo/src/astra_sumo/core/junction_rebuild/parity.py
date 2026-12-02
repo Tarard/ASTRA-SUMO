@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 import xml.etree.ElementTree as ET
-from ..junction_teacher_model import _extract_teacher_junction_model
+from ..junction.junction_teacher_model import _extract_teacher_junction_model
 from .edge_mapping import _valid_edge_map
 from .network import (
     ROAD_CONTINUITY_COUNT_FIELDS,

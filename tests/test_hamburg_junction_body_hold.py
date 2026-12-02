@@ -4,8 +4,8 @@ from pathlib import Path
 import pytest
 
 from astra_sumo.core.command_runner import CommandResult
-from astra_sumo.core.hamburg_collision_trace import read_trace_source
-from astra_sumo.core import hamburg_junction_body_hold
+from astra_sumo.core.hamburg.hamburg_collision_trace import read_trace_source
+from astra_sumo.core.hamburg import hamburg_junction_body_hold
 
 
 ROOT = Path(__file__).parents[1]

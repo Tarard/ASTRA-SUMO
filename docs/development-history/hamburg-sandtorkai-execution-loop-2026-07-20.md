@@ -110,7 +110,7 @@ conversation memory.
   two-hour window, and 15-minute simulation/formal comparison files. Node
   `2349` has no official infrared count stream; the artifacts are therefore
   useful for calibration but remain `partial`, not full-corridor demand.
-  The new `core/hamburg_named_detector_bindings.py` stage then converts the
+  The new `core/hamburg/hamburg_named_detector_bindings.py` stage then converts the
   WGS84 detector points with explicit EPSG:25832 metadata and records every
   nearby passenger lane. Eight of 19 fields pass the strict unique-lane gate;
   11 are automatically withheld because of distance or parallel-lane
@@ -127,8 +127,8 @@ conversation memory.
   keyboard-layout check; they remain non-promoting review evidence.
 
 The W2b endpoint census is now implemented in
-`core/hamburg_named_signal_observations.py` and
-`core/hamburg_official.py`, with CLI
+`core/hamburg/hamburg_named_signal_observations.py` and
+`core/hamburg/hamburg_official.py`, with CLI
 `scripts/census_hamburg_signal_coverage.py`. It performs only bounded first
 and latest-record queries and writes a screening-only, hash-bound manifest.
 The real run is
@@ -144,7 +144,7 @@ interpolated weekend signal.
 Only after W2b is complete will the workflow return to the W4 teleport gate.
 The W2 `2403` signal asset blocker remains explicit; no guessed historical
 phase is allowed. The W0 implementation is now
-available in `core/hamburg_named_scope.py` and the reproducible CLI is
+available in `core/hamburg/hamburg_named_scope.py` and the reproducible CLI is
 `scripts/freeze_hamburg_named_scope.py`. Its current real-input output is
 `artifacts/hamburg_sandtorkai_twin_20260719/official_first_named_corridor_v1/workflow/w0_named_scope_v2/named-corridor-scope.manifest.json`.
 That manifest proves the three official node identities and seven HH-SIB link
@@ -162,7 +162,7 @@ It has seven selected official links and 26 directed geometry edges. Its
 because legal lane connections and signal bindings have not yet been produced.
 
 The new official-first geometry entry point is
-`core/hamburg_official_corridor_geometry.py` with CLI
+`core/hamburg/hamburg_official_corridor_geometry.py` with CLI
 `scripts/build_hamburg_official_corridor_geometry.py`. It consumes the frozen
 HH-SIB axis plus the official local MAP PlainXML cells for `2349` and `2394`,
 keeps `2403` as a road/control boundary, and emits only versioned candidates.
@@ -254,7 +254,7 @@ Three-node signal promotion remains blocked until 2403 has a machine-bindable
 MAP/KML/OCIT-C asset triplet.
 
 The reusable TLD-to-MAP binding slice is now implemented in
-`core/hamburg_named_signal_binding.py` with the CLI
+`core/hamburg/hamburg_named_signal_binding.py` with the CLI
 `scripts/build_hamburg_named_signal_binding.py`. It reuses the existing
 SensorThings stream shape and never fabricates a phase or rewrites the
 candidate network. The real run is
@@ -272,8 +272,8 @@ vehicle movements at each available node and records `2403` as
 resumable plan, not a substitute for the missing official asset.
 
 W2a is now a separate, reusable preflight in
-`core/hamburg_named_signal_observations.py` and
-`core/hamburg_official.py`, with CLI
+`core/hamburg/hamburg_named_signal_observations.py` and
+`core/hamburg/hamburg_official.py`, with CLI
 `scripts/screen_hamburg_signal_windows.py`. It performs one bounded official
 query per candidate-window/stream pair and records `present`, `empty`, or
 `error` without treating a positive hint as a two-hour completeness proof.
@@ -289,7 +289,7 @@ complete candidates, with only `07-11` and `07-18` returning any streams
 (8/16 each).
 
 The count-acquisition stage now called W3a was first implemented in
-`core/hamburg_named_count_scope.py` with the
+`core/hamburg/hamburg_named_count_scope.py` with the
 reproducible entry point `scripts/build_hamburg_named_counts.py`. It reuses the
 existing `SensorThingsClient`, count parsers, Saturday-window ranking, warm-up
 timeline, and canonical-count writer. The real run is
@@ -305,7 +305,7 @@ single compact hand-off is `counts.corridor.aggregate.15min.csv`, grouped by
 official node and direction. The W3a execution gate passes for diagnostics,
 while full node coverage keeps automatic promotion blocked.
 
-W4 is implemented in `core/hamburg_named_replay.py` with the reproducible
+W4 is implemented in `core/hamburg/hamburg_named_replay.py` with the reproducible
 entry point `scripts/build_hamburg_named_replay.py`. It reuses ASTRA's existing
 count parser, virtual-detector aggregation, edge constraints, route support,
 `routeSampler.py`, and E1/E2 writers. The real run is
@@ -337,7 +337,7 @@ the replay promotable: low-confidence lane snaps and missing historical signal
 observations remain separate automatic gates.
 
 The signal-history hand-off is implemented in
-`core/hamburg_named_signal_observations.py` with the reproducible entry point
+`core/hamburg/hamburg_named_signal_observations.py` with the reproducible entry point
 `scripts/build_hamburg_named_signal_observations.py` and MCP tool
 `sumo_hamburg_sandtorkai_signal_observations`. It consumes the exact W2
 binding artifact, uses the official v1.0 primary observation service for the
@@ -389,7 +389,7 @@ missing, and its weekday timestamp is not eligible for the requested Saturday
 experiment.
 
 The Codex loop is now executable through
-`core/hamburg_execution_workflow.py`, the CLI
+`core/hamburg/hamburg_execution_workflow.py`, the CLI
 `scripts/run_hamburg_execution_plan.py`, and MCP tool
 `sumo_hamburg_sandtorkai_execution_plan`. The v2 contract accepts dated W0,
 W1, W3a, W2, W3b, and W4 manifests. W3a is official count acquisition and

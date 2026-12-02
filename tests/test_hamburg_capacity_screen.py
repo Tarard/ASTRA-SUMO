@@ -2,7 +2,7 @@ from fractions import Fraction
 
 import numpy as np
 
-from astra_sumo.core.hamburg_capacity_screen import nominal_capacity, rational_service_upper_bound
+from astra_sumo.core.hamburg.hamburg_capacity_screen import nominal_capacity, rational_service_upper_bound
 
 
 def test_nominal_capacity_is_one_lane_and_keeps_transition_time_out_of_green():

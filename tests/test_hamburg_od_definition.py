@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from astra_sumo.core.hamburg_od_definition import audit_hamburg_od_definition
+from astra_sumo.core.hamburg.hamburg_od_definition import audit_hamburg_od_definition
 
 
 def test_frozen_corridor_ports_keep_all_fields_and_detect_internal_trip_ends(tmp_path):

@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-import hashlib
 import heapq
-import json
 import math
 from types import SimpleNamespace
 from typing import Any
@@ -11,6 +9,7 @@ from typing import Any
 from astra_sumo.road_semantics import filtered_osm_modes, is_osm_passenger_way
 
 from .schema import OSMPatch
+from astra_sumo.core.digests import stable_digest as _stable_digest
 
 
 _SUPPORT_HIGHWAYS = {
@@ -805,13 +804,3 @@ def _bearing_from_to(first: Any, second: Any) -> float:
         )
         + 360.0
     ) % 360.0
-
-
-def _stable_digest(payload: Any) -> str:
-    canonical = json.dumps(
-        payload,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(canonical).hexdigest()

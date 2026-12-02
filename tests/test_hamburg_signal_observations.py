@@ -10,7 +10,7 @@ from typing import Any, Callable, Mapping
 
 from astra_sumo.core.digital_twin import SignalStream
 from astra_sumo.core.digital_twin_workflow import _primary_metadata_circuit_breaker_reason
-from astra_sumo.core.hamburg_official import (
+from astra_sumo.core.hamburg.hamburg_official import (
     HAMBURG_SIGNAL_SERVICE,
     OFFICIAL_SIGNAL_CATALOG_URL,
     SANDTORKAI_THREE_INTERSECTIONS,

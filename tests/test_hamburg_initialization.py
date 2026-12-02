@@ -7,8 +7,8 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from astra_sumo.core.detector_demand import read_csv_rows
-from astra_sumo.core.hamburg_initialization import add_initialization_population, prepare_hamburg_entry_alternative, prepare_hamburg_initialization
-from astra_sumo.core.hamburg_readme_results import vehicle_field_passage_rows
+from astra_sumo.core.hamburg.hamburg_initialization import add_initialization_population, prepare_hamburg_entry_alternative, prepare_hamburg_initialization
+from astra_sumo.core.hamburg.hamburg_readme_results import vehicle_field_passage_rows
 
 
 def population():

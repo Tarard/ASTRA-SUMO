@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import csv
 from dataclasses import asdict
 from datetime import date
 from pathlib import Path
@@ -53,7 +52,7 @@ from .digital_twin_mapping import (
     write_virtual_e2_additional,
     write_virtual_expected_counts,
 )
-from .hamburg_official import (
+from .hamburg.hamburg_official import (
     HAMBURG_SANDTORKAI_SIGNAL_SNAPSHOT_DATE,
     OFFICIAL_COUNT_METADATA_URL,
     OFFICIAL_SIGNAL_CATALOG_API_URL,
@@ -82,6 +81,7 @@ from .ocit_c import (
 )
 from .official_tls_workflow import rebuild_hamburg_sandtorkai_official_tls
 from .route_sampler import run_route_sampler
+from astra_sumo.core.official_tls_workflow import _write_dataclass_csv
 
 
 def prepare_hamburg_corridor_digital_twin(
@@ -1131,19 +1131,6 @@ def _write_signal_streams(path: Path, streams: Sequence[SignalStream]) -> None:
 def _normalize_node_id(value: str) -> str:
     text = str(value).strip()
     return str(int(text)) if text.isdigit() else text
-
-
-def _write_dataclass_csv(path: Path, rows: Sequence[Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if not rows:
-        path.write_text("\n", encoding="utf-8")
-        return
-    fieldnames = list(rows[0].__dataclass_fields__)
-    with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fieldnames)
-        writer.writeheader()
-        for row in rows:
-            writer.writerow(row.__dict__)
 
 
 def _artifact_manifest(paths: Sequence[Path]) -> list[dict[str, Any]]:

@@ -5,12 +5,12 @@ import json
 from datetime import date
 from pathlib import Path
 
-from astra_sumo.core.hamburg_named_count_scope import (
+from astra_sumo.core.hamburg.hamburg_named_count_scope import (
     HamburgNamedCountScopeError,
     load_lsa_node_references,
     materialize_hamburg_named_count_scope,
 )
-from astra_sumo.core.hamburg_official import SensorThingsClient
+from astra_sumo.core.hamburg.hamburg_official import SensorThingsClient
 
 
 def main() -> int:

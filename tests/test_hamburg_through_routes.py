@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.hamburg_through_routes import prepare_hamburg_through_prior
+from astra_sumo.core.hamburg.hamburg_through_routes import prepare_hamburg_through_prior
 
 
 ROOT = Path(__file__).parents[1]
@@ -47,7 +47,8 @@ def test_through_prior_preserves_requests_targets_and_previous_residential_share
         assert ET.tostring(vehicle) == ET.tostring(candidate)
         assert {k: v for k, v in before[identity].items() if k != "profile_index"} == {k: v for k, v in after[identity].items() if k != "profile_index"}
     assert changed == report["changed_by_population"]
-    assert read(out, "demand.rou.xml") == read(CASE / "inputs", "demand.rou.xml")
+    assert read(out, "demand.rou.xml").replace(b"\r\n", b"\n") == read(CASE / "inputs", "demand.rou.xml").replace(
+        b"\r\n", b"\n")
 
 
 @pytest.mark.parametrize("fault", ["unsafe", "wrong_identity", "stale_source"])
