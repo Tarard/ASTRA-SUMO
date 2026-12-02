@@ -7,7 +7,7 @@ from typing import Any, Mapping
 
 import pytest
 
-from astra_sumo.core.hamburg_named_signal_observations import (
+from astra_sumo.core.hamburg.hamburg_named_signal_observations import (
     HamburgSignalObservationError,
     census_hamburg_named_signal_stream_coverage,
     materialize_hamburg_named_signal_observations,

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from astra_sumo.core.detector_demand import read_csv_rows, write_csv
-from astra_sumo.core.hamburg_readme_pipeline import calibrate_hamburg_native_counts
+from astra_sumo.core.hamburg.hamburg_readme_pipeline import calibrate_hamburg_native_counts
 
 
 @pytest.mark.parametrize("collision,expected_trials", [(0, 2), (1, 1)])
@@ -34,8 +34,8 @@ def test_feedback_keeps_reference_on_regression_and_stops_on_collision(tmp_path,
         (directory / "passage-reconciliation.json").write_text('{"reconciled":true}', encoding="utf-8")
         return {"diagnostic_field_MAE": 13, "diagnostic_max_abs_error": 60}
 
-    monkeypatch.setattr("astra_sumo.core.hamburg_readme_pipeline.run_point_detector_demand", native)
-    monkeypatch.setattr("astra_sumo.core.hamburg_readme_results.summarize_hamburg_readme", summary)
+    monkeypatch.setattr("astra_sumo.core.hamburg.hamburg_readme_pipeline.run_point_detector_demand", native)
+    monkeypatch.setattr("astra_sumo.core.hamburg.hamburg_readme_results.summarize_hamburg_readme", summary)
     result = calibrate_hamburg_native_counts(repository=root, reference_case=reference,
         output_dir=tmp_path / "feedback", sumo_binary="unused")
     assert len(calls) == expected_trials

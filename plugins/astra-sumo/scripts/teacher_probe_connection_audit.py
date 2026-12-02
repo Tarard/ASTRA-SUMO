@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from astra_sumo.core.junction_connection_audit import build_connection_signature
+from astra_sumo.core.junction.junction_connection_audit import build_connection_signature
 
 
 def _compact_signature(net_file: Path, junction_id: str) -> dict[str, Any]:

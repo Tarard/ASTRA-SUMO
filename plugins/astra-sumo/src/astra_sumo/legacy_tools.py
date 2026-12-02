@@ -7,7 +7,7 @@ from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 
-from .core.hamburg_corridor_candidate import (
+from .core.hamburg.hamburg_corridor_candidate import (
     bind_hamburg_corridor_tls_clusters,
     select_hamburg_corridor,
 )

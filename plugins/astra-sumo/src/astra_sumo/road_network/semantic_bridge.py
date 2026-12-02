@@ -18,8 +18,6 @@ The returned ``road_network_evidence`` object is compatible with
 from __future__ import annotations
 
 import copy
-import hashlib
-import json
 import re
 from collections.abc import Mapping, Sequence
 from datetime import datetime
@@ -41,6 +39,8 @@ from astra_sumo.road_network.contracts import (
     build_conflation_relation,
     project_road_detail_evidence,
 )
+from astra_sumo.core.digests import stable_digest as _stable_digest
+from astra_sumo.road_network._validation import _require_aware, _validate_optional_time
 
 
 ROAD_SEMANTIC_BRIDGE_SCHEMA = f"{ROAD_NETWORK_SCHEMA}/semantic-bridge/v1"
@@ -819,18 +819,3 @@ def _gate_status(blocking_reasons: Sequence[str], review_reasons: Sequence[str])
     if review_reasons:
         return "review_required"
     return "pass"
-
-
-def _validate_optional_time(value: datetime | None, field_name: str) -> None:
-    if value is not None:
-        _require_aware(value, field_name)
-
-
-def _require_aware(value: datetime, field_name: str) -> None:
-    if value.tzinfo is None or value.utcoffset() is None:
-        raise ValueError(f"{field_name} must be timezone-aware")
-
-
-def _stable_digest(value: Any) -> str:
-    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()

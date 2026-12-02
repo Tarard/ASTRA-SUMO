@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from astra_sumo.core.hamburg_aerial_approach import build_hamburg_aerial_approach_candidate
+from astra_sumo.core.hamburg.hamburg_aerial_approach import build_hamburg_aerial_approach_candidate
 
 
 def test_frozen_hamburg_existing_approaches_and_remaining_transition_offsets(tmp_path, monkeypatch):

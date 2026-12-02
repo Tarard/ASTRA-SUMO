@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from astra_sumo.core.hamburg_named_scope import (
+from astra_sumo.core.hamburg.hamburg_named_scope import (
     HamburgNamedScopeError,
     freeze_hamburg_named_scope,
 )

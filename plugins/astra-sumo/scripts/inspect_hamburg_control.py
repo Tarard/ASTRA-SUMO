@@ -7,7 +7,7 @@ import sys
 
 import sumo
 
-from astra_sumo.core.hamburg_control_probe import inspect_hamburg_control
+from astra_sumo.core.hamburg.hamburg_control_probe import inspect_hamburg_control
 
 
 def main():

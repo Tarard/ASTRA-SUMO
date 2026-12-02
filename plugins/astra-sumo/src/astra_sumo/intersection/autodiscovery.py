@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 from collections import defaultdict
-import hashlib
-import json
 import math
 from pathlib import Path
 from typing import Any
@@ -16,6 +14,8 @@ from .physical_cell import (
     shortest_paths,
 )
 from .schema import OSMPatch
+from astra_sumo.core.digests import file_sha256 as _file_sha256
+from astra_sumo.core.digests import stable_digest as _stable_digest
 
 
 def discover_teacher_free_intersections(
@@ -317,21 +317,3 @@ def _aggregate_pedestrian_audit_status(audits: list[dict[str, Any]]) -> str:
     if any(audit["audit_status"] == "blocked" for audit in audits):
         return "blocked"
     return "review_ready"
-
-
-def _file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def _stable_digest(payload: Any) -> str:
-    canonical = json.dumps(
-        payload,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(canonical).hexdigest()

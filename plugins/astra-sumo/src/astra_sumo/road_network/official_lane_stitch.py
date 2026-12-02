@@ -32,6 +32,7 @@ from pyproj import CRS, Transformer
 from astra_sumo.core.candidate_contracts import file_sha256
 
 from .official_plainxml import OFFICIAL_PLAINXML_SCHEMA
+from astra_sumo.core.digests import stable_digest as _stable_digest
 
 
 OFFICIAL_LANE_AXIS_STITCH_SCHEMA = "torii.hamburg-official-map-hh-sib-lane-axis-stitch-plan/v1"
@@ -1301,11 +1302,6 @@ def _mean(values: Sequence[float]) -> float:
 
 def _rounded(value: float | None) -> float | None:
     return None if value is None else round(float(value), 6)
-
-
-def _stable_digest(value: Any) -> str:
-    payload = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()
 
 
 def _is_sha256(value: Any) -> bool:

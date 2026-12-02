@@ -7,7 +7,7 @@ import sys
 
 import sumo
 
-from astra_sumo.core.hamburg_junction_body_hold import probe_hamburg_junction_body_hold
+from astra_sumo.core.hamburg.hamburg_junction_body_hold import probe_hamburg_junction_body_hold
 
 
 def main():

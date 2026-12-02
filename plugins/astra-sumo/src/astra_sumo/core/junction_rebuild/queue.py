@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 import xml.etree.ElementTree as ET
 from ..command_runner import run_command
-from ..junction_teacher_model import extract_teacher_junction_model
+from ..junction.junction_teacher_model import extract_teacher_junction_model
 from .artifacts import (
     _command_path,
     _command_report,

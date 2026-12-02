@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from astra_sumo.core.hamburg_capacity_screen import screen_hamburg_capacity
+from astra_sumo.core.hamburg.hamburg_capacity_screen import screen_hamburg_capacity
 
 
 def main():

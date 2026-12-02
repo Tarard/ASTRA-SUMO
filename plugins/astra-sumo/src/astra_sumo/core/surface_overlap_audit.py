@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from collections.abc import Mapping
 from typing import Any, Iterable, Sequence
+from astra_sumo.core.digests import file_sha256 as _sha256_file
 
 
 Point = tuple[float, float]
@@ -723,14 +723,6 @@ def _add_scaled(point: Point, vector: Point, scale: float) -> Point:
 
 def _distance_squared(first: Point, second: Point) -> float:
     return (first[0] - second[0]) ** 2 + (first[1] - second[1]) ** 2
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _write_report(path: Path, report: dict[str, Any]) -> None:

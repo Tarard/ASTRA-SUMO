@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import xml.etree.ElementTree as ET
@@ -17,6 +16,7 @@ from .osm_network import (
     mapillary_url,
     regional_map_fields,
 )
+from astra_sumo.core.digests import file_sha256 as _file_sha256
 
 
 MAP_REVIEW_EVIDENCE_SCHEMA = "torii.map_review_evidence.v1"
@@ -650,14 +650,6 @@ def _same_path(value: object, expected: Path) -> bool:
         return Path(str(value)).resolve() == expected.resolve()
     except OSError:
         return False
-
-
-def _file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _canonical_json(value: Mapping[str, Any]) -> str:

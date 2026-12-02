@@ -11,7 +11,7 @@ from typing import Any, Mapping
 from .artifact_io import write_json_atomic, write_text_atomic
 from .candidate_contracts import file_sha256
 from .corridor_edit_ledger import _write_review_overlay
-from .junction_teacher_model import (
+from .junction.junction_teacher_model import (
     compare_junction_pattern_records,
     extract_junction_pattern_index,
 )

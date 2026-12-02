@@ -30,6 +30,7 @@ from .tls_ownership import (
     audit_topology_variant_tls_ownership,
     tls_scope_inventory,
 )
+from astra_sumo.core.teacher_free_materialization_workflow import _command_built_file
 
 
 def run_topology_variant(
@@ -491,15 +492,6 @@ def _blocked_variant(
     summary_file = destination / "summary.json"
     write_json_atomic(summary_file, summary, sort_keys=True)
     return {**summary, "summary_file": str(summary_file)}
-
-
-def _command_built_file(result: Mapping[str, Any], path: Path) -> bool:
-    return (
-        result.get("status") == "pass"
-        and result.get("returncode") == 0
-        and path.is_file()
-        and path.stat().st_size > 0
-    )
 
 
 def _junction_ids(net_file: Path) -> set[str]:

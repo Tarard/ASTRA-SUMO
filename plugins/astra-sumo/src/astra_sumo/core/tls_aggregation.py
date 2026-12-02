@@ -13,6 +13,7 @@ from .connection_mode_audit import audit_network_connection_mode
 from .local_network_conversion import with_geometry_precision
 from .osm_network import SumolibTlsView
 from .xml_stream import DirectChildren, binary_blocks, rewrite_indented
+from astra_sumo.core.connection_mode_audit import _as_int as _safe_int
 
 
 TlsPhysicalConnectionKey = tuple[str, str, str, str, str]
@@ -1081,13 +1082,6 @@ def _request_marks_foe(
     bits = request.attrib.get("foes", "")
     offset = len(bits) - second - 1
     return 0 <= offset < len(bits) and bits[offset] == "1"
-
-
-def _safe_int(value: Any) -> int | None:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def _demote_uncontrolled_tls_artifacts(net_file: Path) -> dict[str, Any]:

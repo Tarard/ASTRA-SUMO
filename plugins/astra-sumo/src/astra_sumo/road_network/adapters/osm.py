@@ -18,6 +18,7 @@ from xml.etree import ElementTree as ET
 
 from astra_sumo.road_network.contracts import ROAD_NETWORK_SCHEMA, RoadObjectRef
 from astra_sumo.road_semantics import filtered_osm_modes, is_osm_passenger_way
+from astra_sumo.road_network._validation import _require_aware, _time_alignment_status, _validate_optional_time
 
 
 OSM_ADAPTER_SCHEMA = f"{ROAD_NETWORK_SCHEMA}/osm-source-snapshot/v1"
@@ -291,27 +292,3 @@ def _is_gzip(path: Path, raw_bytes: bytes) -> bool:
 
 def _local_name(tag: str) -> str:
     return tag.rsplit("}", 1)[-1]
-
-
-def _time_alignment_status(
-    target_time: datetime,
-    valid_from: datetime | None,
-    valid_to: datetime | None,
-) -> tuple[str, str]:
-    if valid_from is None and valid_to is None:
-        return "review_required", "source_validity_not_declared"
-    if valid_from is None or valid_to is None:
-        return "blocked", "source_validity_interval_incomplete"
-    if not valid_from <= target_time < valid_to:
-        return "blocked", "target_time_outside_declared_validity"
-    return "pass", "target_time_inside_declared_validity"
-
-
-def _validate_optional_time(value: datetime | None, field_name: str) -> None:
-    if value is not None:
-        _require_aware(value, field_name)
-
-
-def _require_aware(value: datetime, field_name: str) -> None:
-    if value.tzinfo is None or value.utcoffset() is None:
-        raise ValueError(f"{field_name} must be timezone-aware")

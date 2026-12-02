@@ -12,7 +12,7 @@ from astra_sumo.core.digital_twin_mapping import (
     build_local_lane_graph,
 )
 from astra_sumo.core.digital_twin import parse_mapem
-from astra_sumo.core.hamburg_movement_path import (
+from astra_sumo.core.hamburg.hamburg_movement_path import (
     HAMBURG_SANDTORKAI_CONNECTION_EVIDENCE,
     HamburgMovementPathError,
     derive_hamburg_official_movement_paths,

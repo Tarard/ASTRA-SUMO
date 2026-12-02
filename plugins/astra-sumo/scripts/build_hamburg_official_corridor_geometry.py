@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from astra_sumo.core.hamburg_official_corridor_geometry import (
+from astra_sumo.core.hamburg.hamburg_official_corridor_geometry import (
     HamburgOfficialCorridorGeometryError,
     materialize_hamburg_official_corridor_geometry,
 )

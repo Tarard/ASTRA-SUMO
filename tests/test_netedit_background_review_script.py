@@ -413,7 +413,7 @@ def test_dpi_awareness_is_enabled_once_before_capture(monkeypatch: pytest.Monkey
         )
 
     monkeypatch.setattr(script.sys, "platform", "win32")
-    monkeypatch.setattr(script.ctypes, "windll", type("Windll", (), {"user32": FakeUser32()})())
+    monkeypatch.setattr(script.ctypes, "windll", type("Windll", (), {"user32": FakeUser32()})(), raising=False)
     script._DPI_AWARENESS = None
 
     assert script._enable_dpi_awareness()["context"] == "per-monitor-v2"
@@ -453,7 +453,7 @@ def test_keyboard_layout_context_detects_chinese_input(
 
     monkeypatch.setattr(script.sys, "platform", "win32")
     monkeypatch.setattr(script, "_windows_modules", lambda: (None, FakeGui(), None, None))
-    monkeypatch.setattr(script.ctypes, "windll", type("Windll", (), {"user32": FakeUser32()})())
+    monkeypatch.setattr(script.ctypes, "windll", type("Windll", (), {"user32": FakeUser32()})(), raising=False)
 
     result = script._keyboard_layout_context()
 
@@ -486,7 +486,7 @@ def test_keyboard_layout_context_checks_target_window_not_foreground(
 
     monkeypatch.setattr(script.sys, "platform", "win32")
     monkeypatch.setattr(script, "_windows_modules", lambda: (None, FakeGui(), None, None))
-    monkeypatch.setattr(script.ctypes, "windll", type("Windll", (), {"user32": FakeUser32()})())
+    monkeypatch.setattr(script.ctypes, "windll", type("Windll", (), {"user32": FakeUser32()})(), raising=False)
 
     result = script._keyboard_layout_context(99)
 
@@ -520,7 +520,7 @@ def test_background_review_switches_only_its_netedit_window_to_english(
 
     monkeypatch.setattr(script, "_keyboard_layout_context", lambda _hwnd: next(contexts))
     monkeypatch.setattr(script, "_windows_modules", lambda: (None, FakeGui(), None, None))
-    monkeypatch.setattr(script.ctypes, "windll", type("Windll", (), {"user32": FakeUser32()})())
+    monkeypatch.setattr(script.ctypes, "windll", type("Windll", (), {"user32": FakeUser32()})(), raising=False)
 
     result = script._ensure_english_window_layout(99)
 

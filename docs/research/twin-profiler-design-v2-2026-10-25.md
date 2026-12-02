@@ -406,7 +406,7 @@ a) COR, correspondence unresolved.
   - If no mapping fits within tol_eff, the profile says "a geometry error is likely under every mapping tried". That is still no proof: other mappings (another edge, split or merged lanes, a missing lane) are not covered.
   - If some mapping fits, the fact stays COR. A fit under some mapping never proves the geometry correct.
 - Applied to 2349: lanes 2 and 3 (2.560 m and 2.815 m mean lateral offset) are "correspondence unresolved; geometry neither confirmed nor refuted". The profiler escalates them with a review render that draws the alternatives.
-- One human signature per site writes `correspondence.lock.json`, which feeds `confirmed_map_lane_ids` (`core/hamburg_network_calibration.py:104`).
+- One human signature per site writes `correspondence.lock.json`, which feeds `confirmed_map_lane_ids` (`core/hamburg/hamburg_network_calibration.py:104`).
 
 b) SRC, source conflict.
 - Two sources disagree by more than 2·sqrt(s1² + s2²), or the source date gap exceeds 365 days.
@@ -478,7 +478,7 @@ Sort order: class (INT > TOP > CTL > GEO > ATTR), then the sum of normalized num
 **9) DYNAMICS AS GUARDS, NEVER A GRADIENT.** Deterministic movement probes (L2) come first. The seed-level routeability guard (L3) applies only the hard rule (see Noise and acceptance).
 
 **10) PRODUCERS**
-- P1 Hamburg MAP/KML via `write_hamburg_network_facts` (`core/hamburg_network_calibration.py:101`). It emits lane_count and movements as unresolved, and surface and signal_group with expected=None, so release pass is unreachable from this adapter alone.
+- P1 Hamburg MAP/KML via `write_hamburg_network_facts` (`core/hamburg/hamburg_network_calibration.py:101`). It emits lane_count and movements as unresolved, and surface and signal_group with expected=None, so release pass is unreachable from this adapter alone.
 - P2 `core/reference_net_facts.py` (new, about 180 lines; all 9 kinds from a clean net, same ids). It powers K1 and K2.
 - P3 human aerial labels on `astra review render` output.
 - P4 OSM tags, a build-fidelity lint only, never field targets (M5+).
@@ -819,7 +819,7 @@ Otherwise M2 stops, and nothing is raised automatically. A human revises K, the 
 | HO-C1 shape390 | 5-min within-bin shape | **report-only diagnostic.** The 390 values have been tracked since commit 0735062 (2026-10-20), before the 275 case existed. Manual tuning could have read them, and code lineage searches cannot rule out that a human looked. It is never a promotion gate |
 | HO-C2 fresh perturbation draws | robustness on unseen keys | keyed draws from M2 (promotion pass, M4 confirmatory comparison); M5 adds secret keys committed by sha256 and revealed at the end |
 | HO-C3 day 2 (2026-10-12, a Monday like 10-19) | Refit demand with the same solver and budget, once for the parent structure and once for the candidate structure, then run both and compare. The claim is that the **structure-plus-refitting procedure** transfers better, not that the structure is field-correct | a human must freeze it first, with online access |
-| HO-C4 TLD signal states | observed against simulated green windows (`materialize_hamburg_named_signal_observations`, `core/hamburg_named_signal_observations.py:242`) | conditional; coverage is partial |
+| HO-C4 TLD signal states | observed against simulated green windows (`materialize_hamburg_named_signal_observations`, `core/hamburg/hamburg_named_signal_observations.py:242`) | conditional; coverage is partial |
 
 **BUILD HOLDOUTS** (ids HO-B*)
 - HO-B1: facts held out by approach or junction, never at random per fact, because one `set_edge_shape` moves every lane of an edge.
@@ -899,8 +899,8 @@ Caching and speed-ups are deliberately not first priorities. Valid bounds, basel
 | Large networks with unknown routes | — | route_flows class through `run_route_sampler_ensemble` (`core/route_sampler.py:723`) after `audit_route_sensor_incidence` |
 
 **DE-HAMBURGIZE** (later, through the implementation flow)
-- `core/hamburg_od_spsa.py` asserts 21 pairs and 294 cells (`:90`, `:155`), so it cannot run on the 275 case, which has 22 pairs and 308 cells. It also hard-codes 130 rows (`:288`) and ThreadPoolExecutor(max_workers=2) (`:372`).
-- `vehicle_field_passage_rows` hard-codes 3600, 900 and 13 (`core/hamburg_readme_results.py:67-69`).
+- `core/hamburg/hamburg_od_spsa.py` asserts 21 pairs and 294 cells (`:90`, `:155`), so it cannot run on the 275 case, which has 22 pairs and 308 cells. It also hard-codes 130 rows (`:288`) and ThreadPoolExecutor(max_workers=2) (`:372`).
+- `vehicle_field_passage_rows` hard-codes 3600, 900 and 13 (`core/hamburg/hamburg_readme_results.py:67-69`).
 - All of these constants move into the scenario manifest.
 
 ## Loop integration (hmz + Codex reviewer)
@@ -1015,7 +1015,7 @@ Build:
 - `core/standard_nema_binding.py`: `_normalize_signed_angle` and `_turn_from_delta` `:1218-1230`, reused by the direction check.
 - `core/digital_twin.py`: `:137-144`, `:441-451`.
 - `corridor/synthetic_networks.py`: `:62`, `:100`, `:1040-1064`.
-- `core/hamburg_network_calibration.py`: `:101`.
+- `core/hamburg/hamburg_network_calibration.py`: `:101`.
 
 **Benchmark alias resolution** is ported from `benchmarks/hamburg_ring1_healthy_joint_od_feedback_20261024_v1/freeze_evidence.py:82-92`, an 11-line `read(case, name)`, with two changes:
 - The base is the **packet root**. The chronological packet keeps `byte-references.json` there, with 325 aliases keyed `cases/<case>/...`, while the frozen `read()` loads `case/'byte-references.json'`.
