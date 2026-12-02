@@ -46,6 +46,7 @@ from .network_layers import (
 from .network_permissions import apply_service_passenger_permissions
 from .network_plan import NETWORK_PLAN_QUESTION, derive_network_plan, resolve_network_layers  # noqa: F401
 from .osm_network import audit_tls, build_osm_network, build_routeability_probe, regional_map_baseline_for_bbox
+from .traffic_side import TRAFFIC_SIDES, resolve_traffic_side
 from .reference.reference_bbox import derive_reference_net_bbox
 from .reference.reference_hierarchy import audit_reference_hierarchy, build_reference_hierarchy_type_repair_variant
 from .junction.junction_connection_audit import (
@@ -4071,9 +4072,12 @@ def run_osm_cleanup_workflow(
     network_layers: str | set[str] | None = None,
     reference_net_file: Path | None = None,
     timeout_seconds: float = 240.0,
+    traffic_side: Literal["auto", "right", "left"] = "auto",
 ) -> dict[str, Any]:
     if profile not in {"standard", "reference_matched"}:
         raise ValueError("profile must be 'standard' or 'reference_matched'")
+    if traffic_side not in TRAFFIC_SIDES:
+        raise ValueError("traffic_side must be 'auto', 'right' or 'left'")
     if profile == "standard":
         if not traffic_layers:
             raise ValueError("traffic_layers is required for profile='standard'")
@@ -4315,6 +4319,11 @@ def run_osm_cleanup_workflow(
         build_kwargs["netconvert_binary"] = netconvert_binary
     if _supports_keyword(build_osm_network, "clip_source_ways_to_bbox"):
         build_kwargs["clip_source_ways_to_bbox"] = clip_source_ways_to_bbox
+    # SUMO builds right-hand traffic unless told otherwise; the side is resolved from the area's country.
+    traffic_side_report = resolve_traffic_side(traffic_side, bbox, overpass_url=overpass_url,
+                                               timeout_seconds=min(float(timeout_seconds), 120.0))
+    if _supports_keyword(build_osm_network, "traffic_side"):
+        build_kwargs["traffic_side"] = traffic_side_report["traffic_side"]
     build_report = build_osm_network(**build_kwargs)
     build_gate = _build_gate_value(build_report)
     if build_gate not in {"pass", "review_required"}:
@@ -5216,6 +5225,14 @@ def run_osm_cleanup_workflow(
             initial_end=routeability_profile["routeability_audit_initial_end"],
             max_end=routeability_profile["routeability_audit_max_end"],
             timeout_seconds=timeout_seconds,
+            # The question here is whether the network lets every trip through. A collision inside a junction whose
+            # vehicles all finish their routes is a review item (SUMO's handling of large joined junctions, signal
+            # programs without clearance), not a broken network. The two driver settings of the TUM Ingolstadt
+            # model are not used: with --ignore-junction-blocker 15 this sample had one more junction collision in
+            # Ingolstadt (2 against 1) and in central Dresden (1 against 0), and driving on after yellow raised the
+            # junction collisions of the 1x Dresden load from 26 to 34; its signal programs have 2-3 s of all-red
+            # after the yellow, the programs netconvert makes mostly have none.
+            junction_collisions="review_required",
         )
     routeability_long_signal_cycles = _routeability_long_signal_cycles(
         net_file, routeability_audit_report, (network_layers_section or {}).get("master_tls_cycles") or {})
@@ -5572,6 +5589,7 @@ def run_osm_cleanup_workflow(
     if network_layers_section is not None:
         gate_status["network_layers"] = network_layers_section["gate"]
         gate_status["master_tls_cycles"] = str(network_layers_section["master_tls_cycles"].get("gate", "blocked"))
+    gate_status["traffic_side"] = str(traffic_side_report.get("gate", "review_required"))
     # Outside reference_matched the topology gate is the audit itself, whose blocked means suspicious dense
     # junction clusters were found: a review item, not a broken network. Under reference_matched it is the
     # parity with the reference and keeps failing the structure.
@@ -5590,6 +5608,7 @@ def run_osm_cleanup_workflow(
         and gate_status.get("standard_nema_scan", "skipped") in {"pass", "skipped"}
         and gate_status.get("network_layers", "skipped") in {"pass", "review_required", "skipped"}
         and gate_status.get("master_tls_cycles", "skipped") in {"pass", "review_required", "skipped"}
+        and gate_status.get("traffic_side", "skipped") in {"pass", "review_required", "skipped"}
         and gate_status.get("reference_visual_detail", "skipped") in {"pass", "review_required", "skipped"}
         and gate_status.get("reference_bbox_scope", "skipped") in {"pass", "skipped"}
         and gate_status.get("reference_hierarchy_audit", "skipped") in {"pass", "skipped"}
@@ -5618,6 +5637,7 @@ def run_osm_cleanup_workflow(
             "network_layers": network_layers_section,
             "master_tls_cycles": (None if network_layers_section is None
                                   else network_layers_section["master_tls_cycles"]),
+            "traffic_side": traffic_side_report,
         },
         review_when_blocked=topology_review_when_blocked,
     )
@@ -5726,6 +5746,7 @@ def run_osm_cleanup_workflow(
         "status": workflow_status,
         "claim_status": workflow_claim,
         "review_required_gates": review_required_gates,
+        "traffic_side": traffic_side_report,
         "area_input": cleaned_place_name or bbox,
         "area_resolution_status": area_status,
         **(_candidate_fields(place_report) if place_report is not None else {**_candidate_fields(None), "candidate_bbox": bbox}),

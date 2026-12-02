@@ -27,6 +27,10 @@ from typing import Any
 SPLIT_EDGE_M = 1.0
 CONTROLLER_SPLIT_EDGE_M = 7.5
 SPLIT_SPAN_M = 30.0
+# The widest group joined without a controller closure or a controller or median edge (geometry clusters, road
+# links, short edges). Without a limit such chains made joins of 54-118 m in the human-reference exam. At 30 m the
+# TUM Ingolstadt build lost 27 of its human joins, 10 of them 30-42 m wide; 9 were 30-40 m.
+JOIN_SPAN_M = 40.0
 # Whether an unsignalised node with two neighbours inside a junction polygon joins that junction. Off: on central
 # Dresden it joined 759 groups instead of 106 and removed the first or last edge of 105 of 2,265 boundary trips. With
 # it, a 1.5 m edge limit, _WIDEN_BEFORE_JOINS, two join rounds and _STOP_LINE_SUB_CLUSTERS together, 92.9-98.8 % of the
@@ -34,6 +38,75 @@ SPLIT_SPAN_M = 30.0
 # The five were measured together, not one by one. The 1.5 m limit did not keep the Koenneritzstrasse join either:
 # the turn-restriction check dropped it.
 SPLIT_ATTACH_TWO_NEIGHBOUR_NODES = False
+# The median crossing between the two carriageways of an unsignalised junction: two opposite edges, each shorter
+# than a car (CONTROLLER_SPLIT_EDGE_M) and each left only by giving way. A car waits on each with its tail in the
+# junction the other has to cross, and neither moves again. Such a pair of junctions is joined. On central Dresden
+# (10 pairs, Koenneritzstrasse/Friedrichstrasse among them) nine seeds of the 1x boundary load then left no standing
+# vehicle, against 57 in four of the seeds before. 98.5 % arrived within the hour against 98.8 %: with these joins
+# and the ones the plain finish keeps, more traffic reaches a centre downstream that gives each approach 12 s of
+# green. The joins need the master finished on its plain files: some open turns that OSM restrictions forbid.
+SPLIT_JOIN_YIELDING_MEDIANS = True
+# The join distance of netconvert's own junction join (--junctions.join-dist), whose node clusters are joined as
+# well; None leaves them out. The rules above join what stores no vehicle; a person who cleans a network joins what
+# is one intersection on the ground. Against the manually cleaned TUM Ingolstadt network (912 joined junctions) the
+# joins of the whole city went from 172 to 2,019 and the share of its joins that are one junction here from 5 % to
+# 61 %, which is what netconvert's join has alone; 83 % of the joins that can be judged hold nodes of one of its
+# junctions (85 % before). 15, 20 and 30 m found 64-66 % and agreed in 81, 79 and 72 %. On central Dresden 99.3,
+# 99.4 and 98.7 % of the 1x boundary load arrived (98.4, 97.8 and 99.0 % before) with 5-7 collisions a run
+# instead of 1-3, most of them at one joined junction of 23 nodes. A limit of 14 nodes, the largest join of the
+# reference, would cost 1.6 points of that share.
+GEOMETRY_JOIN_DISTANCE_M: float | None = 10.0
+# Where a service road meets a public road, OSM often splits the service road again a few metres in (a car park
+# entrance, a house access). netconvert's join leaves that second node out: it counts only the neighbours a car can
+# reach, and a service road is closed to cars by default. A service-road junction linked to a junction on a public
+# road by a service road shorter than this is joined to it; None leaves these pairs out. Among the neighbouring
+# junction pairs of Ingolstadt that netconvert does not join, the TUM reference has 77-80 % of these in one junction
+# (west and east half alike), against 43 % of two service-road junctions and 5 % of two path junctions. In the build
+# of the whole city the share of its joins found went from 61.2 to 66.7 %, the joins that agree stayed at 83 %.
+# Off by default (10.0 turns it on): added to netconvert's clusters it cost 11 joins net over eight cases of the
+# human-reference exam (found minus joins over two human junctions).
+ACCESS_JOIN_DISTANCE_M: float | None = None
+# The rules at the top read the net as cars see it: a service road is closed to them by default, so a junction with
+# a service road counts as fewer arms and a service edge as no link. A person who joins junctions in netedit sees the
+# shapes: two junctions whose shapes leave nothing of the road between them look like one. An edge of a public or
+# service road (not a path) that the junction shapes cut to under this length links its two nodes when each has three
+# or more neighbours over every road class; None leaves this out. Among the neighbouring junction pairs of
+# Ingolstadt that netconvert's join and the access pairs leave apart, the TUM reference has 71 % of the service
+# links, 64 % of the major and 51 % of the minor road links under 0.5 m in one junction, and 18 % of the paths; at
+# 12 m and more it is under 1 %. In the build of the whole city the share of its joins found went from 66.7 to
+# 76.5 % and the joins that agree with it from 83.2 to 81.5 %; the two halves of the city gave the same shares.
+# At 1 m the shares were 78 and 80 % (netconvert's clusters with the pairs, not a build), with paths 79 and 76 %.
+# Off by default (0.5 turns it on): those people join more than others. Added to netconvert's clusters it cost 229
+# joins net over eight cases of the human-reference exam and gained only on TUM Ingolstadt (+46); over 17 cases
+# netconvert's clusters with the safety joins alone scored 513 against 393 with this and the access pairs.
+ROAD_SPLIT_EDGE_M: float | None = None
+# Whether the three neighbours of ROAD_SPLIT_EDGE_M count footway, cycleway and path edges. In the multimodal master a
+# footway stub or a kerb node then makes a third arm: in the human-reference exam (Hamburg TAVF, Berlin
+# Doerpfeldstrasse) seven joins the people kept apart came from road edges cut to 0.2-0.26 m between such nodes.
+# False counts the neighbours over public and service roads only. Measured with False: exam over-joins 15/4/13 ->
+# 12/3/9 (TAVF, Doerpfeldstrasse 2023 and 2026), but the TUM Ingolstadt build found 540 instead of 588 of its human
+# joins (69.0 % against 75.1 %) at 83.3 % instead of 82.6 % agreement: those people join across footway stubs.
+ROAD_SPLIT_COUNT_PATHS = True
+_PUBLIC_ROAD_CLASSES = frozenset({
+    "motorway", "motorway_link", "trunk", "trunk_link", "primary", "primary_link", "secondary", "secondary_link",
+    "tertiary", "tertiary_link", "unclassified", "residential", "living_street", "road"})
+# Whether a group holding two or more junctions of one roundabout ring is left unjoined. netconvert 1.27.1 crashes
+# (0xC0000005) when <join> rows merge nodes of a ring it loaded as a roundabout from OSM (junction=roundabout): the
+# roundabout keeps edges the join deleted. Monaco: two such joins on a 58 m ring crashed a 33 KB extract 10 of 10
+# times; without the ring joins the full master built 100 of 100 times. The exam also had small roundabouts joined
+# into one junction that the people kept as rings (Dublin, Luxembourg).
+SKIP_ROUNDABOUT_RING_JOINS = True
+# A join can leave a node outside it that only the joined junction reaches: each of its edges runs to or from the
+# joined junction, one each way, and one of them is cut by the new junction polygon to under POCKET_EDGE_M (a U-turn
+# pocket). The rules above read the net before the join, where these edges are still metres long. A vehicle bound
+# for the pocket stops inside the joined junction and the next green runs into it. Brunswick, Willy-Brandt-Platz
+# (netconvert's clusters with the safety joins only): a 0.2 m edge to the turn-around node 28007025 left 11 of 300
+# vehicles running and 3 collisions, the same in two builds. A pocket node that netconvert's own cluster holds with
+# the group is taken into the join (netconvert and the human net join it); otherwise the join is dropped.
+# None leaves pockets alone.
+POCKET_EDGE_M: float | None = 1.0
+# SUMO does not load a net with a junction of more links than this ("Junction logic ... is larger than allowed").
+JUNCTION_LINK_LIMIT = 256
 _WAY_ID = re.compile(r"-?(\d+)")
 
 
@@ -46,8 +119,12 @@ class NetView:
     passenger_links: dict[str, set[str]] = field(default_factory=dict)  # from edge: to edges
     controller_nodes: dict[str, set[str]] = field(default_factory=dict)  # tl: junctions it signals
     cycles: dict[str, float] = field(default_factory=dict)
+    yielding_edges: set[str] = field(default_factory=set)  # edges whose every link onto another edge gives way
+    link_counts: dict[str, int] = field(default_factory=dict)  # junction: links in its right-of-way logic
+    road_edges: set[str] = field(default_factory=set)  # edges whose OSM class is a public or a service road
     incoming: dict[str, list[str]] = field(default_factory=dict)
     outgoing: dict[str, list[str]] = field(default_factory=dict)
+    roundabouts: list[frozenset[str]] = field(default_factory=list)  # the junctions of each roundabout ring
 
 
 def _elements(path: Path) -> Iterator[ET.Element]:
@@ -72,6 +149,7 @@ def read_net(net_file: Path) -> NetView:
     vehicle_classes = frozenset(VEHICLE_LAYER_CLASSES)
     view = NetView()
     lane_classes: dict[str, frozenset[str]] = {}
+    link_states: dict[str, set[str]] = {}
     for element in _elements(Path(net_file)):
         if element.tag == "edge" and not element.get("function"):
             lengths, passenger, vehicle = [], False, False
@@ -83,11 +161,17 @@ def read_net(net_file: Path) -> NetView:
                 passenger |= "passenger" in classes
                 vehicle |= bool(classes & vehicle_classes)
             view.edges[element.get("id")] = (element.get("from"), element.get("to"), lengths, passenger, vehicle)
+            road = (element.get("type") or "").split("|")[0].removeprefix("highway.")
+            if road == "service" or road in _PUBLIC_ROAD_CLASSES:
+                view.road_edges.add(element.get("id"))
             view.incoming.setdefault(element.get("to"), []).append(element.get("id"))
             view.outgoing.setdefault(element.get("from"), []).append(element.get("id"))
         elif element.tag == "junction" and element.get("type") != "internal":
             view.junctions[element.get("id")] = (element.get("type") or "", float(element.get("x", "0")),
                                                  float(element.get("y", "0")))
+            view.link_counts[element.get("id")] = len(element.findall("request"))
+        elif element.tag == "roundabout":
+            view.roundabouts.append(frozenset((element.get("nodes") or "").split()))
         elif element.tag == "tlLogic" and element.get("id") not in view.cycles:
             view.cycles[element.get("id")] = round(sum(float(phase.get("duration", "0"))
                                                        for phase in element.findall("phase")), 6)
@@ -95,12 +179,15 @@ def read_net(net_file: Path) -> NetView:
             from_edge, to_edge = element.get("from"), element.get("to")
             if element.get("tl"):
                 view.controller_nodes.setdefault(element.get("tl"), set()).add(view.edges[from_edge][1])
+            if to_edge in view.edges:
+                link_states.setdefault(from_edge, set()).add(element.get("state") or "")
             # A connection with its own permissions (a turn only buses may take) is open to those classes only.
             own = "passenger" in _permission_set(element.attrib) if {"allow", "disallow"} & element.attrib.keys() else True
             if own and to_edge in view.edges \
                     and "passenger" in lane_classes.get(f"{from_edge}_{element.get('fromLane')}", ()) \
                     and "passenger" in lane_classes.get(f"{to_edge}_{element.get('toLane')}", ()):
                 view.passenger_links.setdefault(from_edge, set()).add(to_edge)
+    view.yielding_edges = {edge_id for edge_id, states in link_states.items() if states == {"m"}}
     return view
 
 
@@ -110,9 +197,66 @@ def cluster_id(nodes: Iterable[str]) -> str:
     return "cluster_" + "_".join(ordered[:4]) + (f"_#{len(ordered) - 4}more" if len(ordered) > 4 else "")
 
 
+def pocket_nodes(view: NetView, junction: str, edge_m: float) -> set[str]:
+    """The nodes of ``view`` whose every edge runs to or from ``junction``, with an edge each way and one of them
+    shorter than ``edge_m`` on every lane (see POCKET_EDGE_M)."""
+    neighbours = {view.edges[edge_id][1] for edge_id in view.outgoing.get(junction, ())}         | {view.edges[edge_id][0] for edge_id in view.incoming.get(junction, ())}
+    found = set()
+    for node_id in neighbours - {junction}:
+        incoming, outgoing = view.incoming.get(node_id, []), view.outgoing.get(node_id, [])
+        if incoming and outgoing and all(view.edges[edge_id][0] == junction for edge_id in incoming)                 and all(view.edges[edge_id][1] == junction for edge_id in outgoing)                 and any(max(view.edges[edge_id][2], default=0.0) < edge_m for edge_id in incoming + outgoing):
+            found.add(node_id)
+    return found
+
+
+def cluster_groups(node_ids: Iterable[str]) -> list[list[str]]:
+    """The node groups that the joined-node ids of a netconvert run name (``cluster_a_b_c``).
+
+    The run needs a --max-join-ids above its largest cluster: an id cut to ``..._#3more`` names no group here.
+    """
+    groups = []
+    for node_id in node_ids:
+        parts = node_id[len("cluster_"):].split("_") if node_id.startswith("cluster_") else []
+        if len(parts) > 1 and not any(part.startswith("#") or not part for part in parts):
+            groups.append(sorted(parts))
+    return sorted(groups)
+
+
+def access_junction_pairs(node_file: Path, edge_file: Path, *, distance_m: float) -> list[list[str]]:
+    """Pairs of a junction on a public road and a service-road junction that a short service road links.
+
+    Read from the plain node and edge files of an import without joins. Both nodes have three or more neighbours.
+    The edges between them are service roads, the shortest under ``distance_m`` (along its shape, or the straight
+    line between the nodes). One node has an edge of a public road class, the other has none.
+    """
+    position = {element.get("id"): (float(element.get("x", "0")), float(element.get("y", "0")))
+                for element in _elements(Path(node_file)) if element.tag == "node"}
+    neighbours: dict[str, set[str]] = {}
+    public: set[str] = set()
+    links: dict[tuple[str, str], tuple[bool, float]] = {}  # node pair: only service roads between them, shortest
+    for element in _elements(Path(edge_file)):
+        start, end = element.get("from"), element.get("to")
+        if element.tag != "edge" or start == end or start not in position or end not in position:
+            continue
+        road = (element.get("type") or "").split("|")[0].removeprefix("highway.")
+        neighbours.setdefault(start, set()).add(end)
+        neighbours.setdefault(end, set()).add(start)
+        if road in _PUBLIC_ROAD_CLASSES:
+            public.update((start, end))
+        shape = [tuple(float(value) for value in point.split(",")[:2]) for point in (element.get("shape") or "").split()]
+        shape = shape if len(shape) > 1 else [position[start], position[end]]
+        length = sum(math.dist(a, b) for a, b in zip(shape, shape[1:]))
+        key = (start, end) if start < end else (end, start)
+        service, shortest = links.get(key, (True, length))
+        links[key] = (service and road == "service", min(shortest, length))
+    return sorted([a, b] for (a, b), (service, length) in links.items()
+                  if service and length < distance_m and (a in public) != (b in public)
+                  and len(neighbours[a]) >= 3 and len(neighbours[b]) >= 3)
+
+
 def split_junction_groups(
     view: NetView, *, edge_m: float | None = None, span_m: float | None = None, excluded: Iterable[str] = (),
-    controller_edge_m: float | None = None,
+    controller_edge_m: float | None = None, geometry_groups: Iterable[Iterable[str]] = (),
 ) -> dict[str, Any]:
     """Node groups linked by vehicle edges shorter than ``edge_m`` that start or end at a node with 3+ neighbours.
 
@@ -122,9 +266,20 @@ def split_junction_groups(
     controller signals links them when it is shorter than ``controller_edge_m``. A group takes in every node of a
     controller that signals two or more junctions and has a node in the group, so that a join never splits a
     controller; a group that grew that way to more than ``span_m`` across is skipped, and so is every group with a
-    node in ``excluded``. A group that the controller edges made wider than ``span_m`` is not joined as a whole:
-    one junction that wide gridlocks. Its parts linked by the edges under ``edge_m`` are judged on their own
-    instead.
+    node in ``excluded``. Two unsignalised junctions with 3+ neighbours are linked as well when the two edges
+    between them are both shorter than ``controller_edge_m`` and both in ``view.yielding_edges``
+    (SPLIT_JOIN_YIELDING_MEDIANS). A group that the controller or median edges made wider than ``span_m`` is not
+    joined as a whole: one junction that wide gridlocks. Its parts linked by the edges under ``edge_m`` are judged
+    on their own instead.
+
+    An edge in ``view.road_edges`` shorter than ROAD_SPLIT_EDGE_M links its nodes as well when each has 3+
+    neighbours over the edges of every class, whether or not cars may use the edge.
+
+    ``geometry_groups`` are node groups found elsewhere (cluster_groups of a --junctions.join run). A group whose
+    nodes are all junctions of the view links them like the edges under ``edge_m`` do; any other is counted in
+    ``geometry_groups_not_in_net`` and left out. The stop-line signals of a cluster stay in it: without them the
+    joined junction has no signal between the signals of its approaches (central Dresden: 51-60 % of the 1x
+    boundary load arrived, against 99 % with them).
     """
     edge_m = SPLIT_EDGE_M if edge_m is None else edge_m
     span_m = SPLIT_SPAN_M if span_m is None else span_m
@@ -151,18 +306,42 @@ def split_junction_groups(
     for tl_id, nodes in multi.items():
         for node_id in nodes:
             node_controllers.setdefault(node_id, set()).add(tl_id)
-    plain, by_controller = [], []
+    every_neighbour: dict[str, set[str]] = {}
+    for edge_id, (start, end, *_) in view.edges.items():
+        if start != end and (ROAD_SPLIT_COUNT_PATHS or edge_id in view.road_edges):
+            every_neighbour.setdefault(start, set()).add(end)
+            every_neighbour.setdefault(end, set()).add(start)
+    plain, by_controller, yielding, by_road = [], [], set(), []
     for edge_id, (start, end, lengths, _, vehicle) in sorted(view.edges.items()):
-        if not (vehicle and start != end and lengths):
+        if start == end or not lengths:
             continue
+        if (ROAD_SPLIT_EDGE_M is not None and edge_id in view.road_edges and max(lengths) < ROAD_SPLIT_EDGE_M
+                and len(every_neighbour[start]) >= 3 and len(every_neighbour[end]) >= 3):
+            by_road.append((start, end))
+        if not vehicle:
+            continue
+        junctions = len(neighbours.get(start, ())) >= 3 and len(neighbours.get(end, ())) >= 3
         if max(lengths) < edge_m and joinable(start, end) and joinable(end, start):
             plain.append((start, end))
-        elif (max(lengths) < controller_edge_m and len(neighbours.get(start, ())) >= 3
-              and len(neighbours.get(end, ())) >= 3 and signalled_by.get(start, set()) & signalled_by.get(end, set())):
+        elif max(lengths) < controller_edge_m and junctions and signalled_by.get(start, set()) & signalled_by.get(end, set()):
             by_controller.append((start, end))
+        elif (SPLIT_JOIN_YIELDING_MEDIANS and max(lengths) < controller_edge_m and junctions
+              and edge_id in view.yielding_edges and not signalled_by.get(start) and not signalled_by.get(end)):
+            yielding.add((start, end))
+    by_median = sorted(pair for pair in yielding if pair[::-1] in yielding)
+    by_geometry, geometry_count, geometry_unknown = [], 0, 0
+    for nodes in geometry_groups:
+        nodes = sorted(set(nodes))
+        if len(nodes) < 2 or any(node_id not in view.junctions for node_id in nodes):
+            geometry_unknown += 1
+            continue
+        geometry_count += 1
+        by_geometry += [(nodes[0], other) for other in nodes[1:]]
+    links = plain + by_road + by_geometry
 
-    def grouping(pairs: list[tuple[str, str]]) -> tuple[list[set[str]], set[str]]:
-        """The node groups the linked pairs form, each closed over its multi-node controllers, and the linked nodes."""
+    def grouping(pairs: list[tuple[str, str]]) -> tuple[list[set[str]], set[str], set[frozenset[str]]]:
+        """The node groups the linked pairs form, each closed over its multi-node controllers, the linked nodes, and
+        the groups in which a controller closure merged two or more separately linked parts."""
         parent: dict[str, str] = {}
 
         def find(node_id: str) -> str:
@@ -179,6 +358,7 @@ def split_junction_groups(
             grouped.setdefault(find(node_id), set()).add(node_id)
         groups = [set(nodes) for nodes in grouped.values() if len(nodes) > 1]
         seeded = set().union(*groups) if groups else set()
+        origins = [frozenset(nodes) for nodes in groups]
         changed = True
         while changed:
             changed = False
@@ -191,7 +371,9 @@ def split_junction_groups(
                     if groups[other] & nodes:
                         nodes |= groups.pop(other)
                         changed = True
-        return groups, seeded
+        # The linked parts are disjoint, so a group holding two of them was merged by a controller closure.
+        merged = {frozenset(nodes) for nodes in groups if sum(1 for origin in origins if origin <= nodes) > 1}
+        return groups, seeded, merged
 
     def span(nodes: set[str]) -> float:
         points = [view.junctions[node_id][1:] for node_id in nodes if node_id in view.junctions]
@@ -199,28 +381,80 @@ def split_junction_groups(
 
     kept, skipped = [], []
 
-    def judge(nodes: set[str], seeded: set[str]) -> None:
+    wider = by_controller + by_median
+    wider_linked = {node_id for pair in wider for node_id in pair}
+
+    def limit(nodes: set[str], seeded: set[str], merged: set[frozenset[str]], level: int) -> float:
+        """span_m for a group a controller closure grew or merged, or a controller or median edge made;
+        JOIN_SPAN_M otherwise. A closure that merges two linked parts adds no node, yet it makes one junction of
+        two (human-reference exam, LuST: two signal junctions 27-30 m apart passed the 40 m limit)."""
+        if nodes - seeded or frozenset(nodes) in merged or (level == 0 and nodes & wider_linked):
+            return span_m
+        return max(span_m, JOIN_SPAN_M)
+
+    def judge(nodes: set[str], seeded: set[str], merged: set[frozenset[str]], level: int) -> None:
         row = {"nodes": sorted(nodes), "span_m": round(span(nodes), 2), "added_controller_nodes": sorted(nodes - seeded)}
         if nodes & excluded:
             skipped.append({**row, "reason": "excluded_after_check"})
-        elif row["added_controller_nodes"] and row["span_m"] > span_m:
-            skipped.append({**row, "reason": "controller_closure_too_wide"})
+        elif SKIP_ROUNDABOUT_RING_JOINS and any(len(ring & nodes) > 1 for ring in view.roundabouts):
+            skipped.append({**row, "reason": "roundabout_ring_join"})
+        elif row["span_m"] > limit(nodes, seeded, merged, level):
+            reason = ("controller_closure_too_wide" if row["added_controller_nodes"] or frozenset(nodes) in merged
+                      else "group_too_wide")
+            skipped.append({**row, "reason": reason})
         else:
             kept.append(row)
 
-    plain_groups, plain_seeded = grouping(plain)
-    groups, seeded = grouping(plain + by_controller) if by_controller else (plain_groups, plain_seeded)
+    # Every joined group stays within its limit, whatever linked it: chained geometry clusters and road links made
+    # joins of 54-118 m in the human-reference exam (Bologna, Hamburg TAVF, Berlin), each one junction in SUMO. A
+    # group that is too wide falls back to the parts that stronger links make: without the controller and median
+    # edges, then without the road links, then each geometry cluster on its own (with the edges under ``edge_m``
+    # among the nodes no cluster holds), and inside a cluster that is still too wide, the edges under ``edge_m``.
+    # Going from a chain straight to the short edges dropped every cluster of the chain, also the clusters that fit
+    # (human-reference exam: Dublin, HaTS, InTAS and Bad Hersfeld lost signal junctions netconvert's join has).
+    layers: list[tuple[list[tuple[str, str]], str]] = []
+    for pairs, reason in ((links + wider, ""), (links, "controller_or_median_group_too_wide"),
+                          (plain + by_geometry, "road_linked_group_too_wide"),
+                          (by_geometry, "geometry_chain_too_wide"),
+                          (plain, "geometry_group_too_wide")):
+        if not layers or (pairs and set(pairs) != set(layers[-1][0])):
+            layers.append((pairs, reason))
     controller_linked = {node_id for pair in by_controller for node_id in pair}
+
+    def settle(nodes: set[str], seeded: set[str], merged: set[frozenset[str]], level: int) -> None:
+        if span(nodes) <= limit(nodes, seeded, merged, level) or level + 1 >= len(layers) or nodes & excluded:
+            judge(nodes, seeded, merged, level)
+            return
+        reason = layers[level + 1][1]
+        if level == 0 and reason == "controller_or_median_group_too_wide":
+            reason = "controller_group_too_wide" if nodes & controller_linked else "median_group_too_wide"
+        skipped.append({"nodes": sorted(nodes), "span_m": round(span(nodes), 2),
+                        "added_controller_nodes": sorted(nodes - seeded), "reason": reason})
+        inside = [pair for pair in layers[level + 1][0] if pair[0] in nodes and pair[1] in nodes]
+        parts, part_seeded, part_merged = grouping(inside)
+        if reason == "geometry_chain_too_wide" and level + 2 < len(layers):
+            # Each cluster that fits is judged on its own; the nodes of the others and the nodes no cluster holds
+            # keep the short edges among them.
+            fitting = [part for part in parts if span(part) <= limit(part, part_seeded, part_merged, level + 1)]
+            for part in sorted(fitting, key=lambda rows: sorted(rows)):
+                judge(part, part_seeded, part_merged, level + 1)
+            left = nodes - set().union(*fitting) if fitting else set(nodes)
+            rest = [pair for pair in layers[level + 2][0] if pair[0] in left and pair[1] in left]
+            rest_parts, rest_seeded, rest_merged = grouping(rest)
+            for part in sorted(rest_parts, key=lambda rows: sorted(rows)):
+                settle(part, rest_seeded, rest_merged, level + 2)
+            return
+        for part in sorted(parts, key=lambda rows: sorted(rows)):
+            settle(part, part_seeded, part_merged, level + 1)
+
+    groups, seeded, merged = grouping(layers[0][0])
     for nodes in sorted(groups, key=lambda rows: sorted(rows)):
-        if nodes & controller_linked and span(nodes) > span_m:
-            skipped.append({"nodes": sorted(nodes), "span_m": round(span(nodes), 2),
-                            "added_controller_nodes": sorted(nodes - seeded), "reason": "controller_group_too_wide"})
-            for part in sorted((group for group in plain_groups if group <= nodes), key=lambda rows: sorted(rows)):
-                judge(part, plain_seeded)
-        else:
-            judge(nodes, seeded)
+        settle(nodes, seeded, merged, 0)
     return {"edge_m": edge_m, "controller_edge_m": controller_edge_m, "span_m": span_m,
-            "linker_edge_count": len(plain) + len(by_controller), "controller_linker_edge_count": len(by_controller),
+            "linker_edge_count": len(plain) + len(wider), "controller_linker_edge_count": len(by_controller),
+            "road_linker_edge_count": len(by_road),
+            "median_linker_edge_count": len(by_median),
+            "geometry_group_count": geometry_count, "geometry_groups_not_in_net": geometry_unknown,
             "groups": kept, "skipped": skipped}
 
 

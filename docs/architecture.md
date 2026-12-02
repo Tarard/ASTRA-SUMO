@@ -174,6 +174,14 @@ routeability lacks: it classifies every passenger entry and exit, counts the
 reachable entry-exit pairs and loads every boundary endpoint through the same
 routeability runner.
 
+In the OSM cleanup workflow the sampled routeability run asks whether the
+network lets every trip through. It keeps junction-collision checking on, and a
+run in which every vehicle completes its approved route and the only events are
+collisions inside junctions is `review_required`, with the junctions and the two
+movements of each collision in the report; unfinished, discarded or otherwise
+teleported vehicles and every other collision still fail. The policy is recorded
+in the report. Every other caller of the runner keeps the strict verdict.
+
 The current Ingolstadt same-bbox run covers 2,274 junctions and 13,169 direct
 movements. All 13,169 internal paths are structurally valid; 2,164 junctions
 pass, 110 require evidence review, and zero fail structurally. The review queue
@@ -297,23 +305,48 @@ are green together for less than half of the shorter green, changes the node
 file. Once no centre is long, the node file also joins split junctions: nodes
 with three or more vehicle-road neighbours linked by a vehicle edge that the
 junction polygons cut to under 1 m, or to under 7.5 m (one car with its gap)
-between two nodes of one controller, each group taking in the rest of any
-multi-node controller it touches (at most 30 m across). Where a join only opens
-a turn that an OSM restriction with its via node in the group forbids, the join
-stays and a connection file deletes that turn; the next master is checked
-again. A join that loses a mandatory turn, still changes a restriction after
-the deletion, gives a centre a program over 90 s or leaves its own controller
-in a series trap that no demotion resolves is dropped. With the joins settled, every lane open
+between two nodes of one controller or between two unsignalised junctions whose
+two median edges can both only be left by giving way, each group taking in the
+rest of any multi-node controller it touches (at most 30 m across). An edge of
+a public or service road cut to under 0.5 m links its two nodes too when each
+has three or more neighbours over every road class, whether or not cars may use
+the edge. The node
+clusters that netconvert's own junction join (`--junctions.join`, 10 m) finds in
+the same input are joined as well: a build that writes plain nodes only names
+them, and they go through the same checks. So does a service-road junction
+that a service road under 10 m links to a junction on a public road (a car park
+entrance split a few metres in), which that join leaves out. Where a join
+only opens a turn that an OSM restriction with its via node in the group
+forbids, the join stays and the turn is taken out when the master is finished
+(below). A join that loses a mandatory turn, gets a program over 90 s,
+makes a junction of more than 256 links (SUMO does not load it) or leaves its
+own controller in a series trap that no demotion resolves is dropped; one more
+round then joins the split junctions among the nodes of the dropped clusters. With the joins settled, every lane open
 to passenger cars that is narrower than 2.5 m (OSM width tags split over two
 directions give 1.2-1.75 m) is widened through an edge file the master loads, so
 that passing cars no longer overlap. In the same round, a passenger lane that
 kept no connection at a junction the node file signalised gets the connections
 of the vehicle-road build back through the connection file; lanes are matched
 by their position among the vehicle lanes, and an edge whose lane count differs
-is reported and left alone. The master is rebuilt at most six times.
+is reported and left alone. The master is rebuilt at most ten times.
 The build reports the node-file rows that did not take effect, the joins, the
 turns it deleted, the lanes it reconnected and the crossings that lost or
 gained a signal.
+
+The master is finished on netconvert's plain XML. Every import also writes its
+plain files (nodes, edges, connections, signal programs, types). They hold no
+derived data, so an edit there is exactly what the next compile builds; a
+`.net.xml` is compiled output and is not edited. `core/plain_network.py` copies
+the plain connection file without the rows that let passenger cars take the
+forbidden turns and compiles the final master from the plain nodes, edges and
+types and the lane-width edge file; netconvert makes the signal programs for
+the connections that are left. This replaces `<delete>` rows: netconvert drops
+the pending turn deletions of an edge, OSM restrictions included, when a join
+replaces the edge's node. The finished master is checked against the
+restrictions once more, and what it still breaks is reported. A master
+compiled from plain files differs from the import in one more way: netconvert
+makes every crossing at a signalised node prioritized when it loads it, so
+turning vehicles give way to pedestrians there.
 
 ## Layer 3: Executor
 

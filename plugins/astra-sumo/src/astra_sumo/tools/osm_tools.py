@@ -803,6 +803,7 @@ def sumo_osm_cleanup_workflow(
     network_layers: str | None = None,
     reference_net_file: str | None = None,
     timeout_seconds: float = 240.0,
+    traffic_side: Literal["auto", "right", "left"] = "auto",
 ) -> dict[str, Any]:
     return run_osm_cleanup_workflow(
         output_dir=Path(output_dir),
@@ -813,4 +814,5 @@ def sumo_osm_cleanup_workflow(
         network_layers=network_layers,
         reference_net_file=Path(reference_net_file) if reference_net_file else None,
         timeout_seconds=timeout_seconds,
+        traffic_side=traffic_side,
     )

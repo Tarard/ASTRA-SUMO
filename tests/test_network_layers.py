@@ -403,7 +403,11 @@ def test_multimodal_master_keeps_the_signal_groups_of_the_vehicle_roads(tmp_path
     assert grouping["skipped_controllers"] == []
 
 
-def test_multimodal_master_gives_crossing_signals_their_own_controller(tmp_path):
+def test_multimodal_master_gives_crossing_signals_their_own_controller(tmp_path, monkeypatch):
+    # With _GROUP_CROSSING_SIGNALS off a crossing signal always keeps its own controller (the rule under test).
+    from astra_sumo.core import osm_network
+
+    monkeypatch.setattr(osm_network, "_GROUP_CROSSING_SIGNALS", False)
     netconvert, _ = _binaries()
     osm = Path(__file__).parent / "fixtures/osm_multimodal_crossing_signal_groups.osm.xml"
     common = {"bbox": "10.9975,47.9990,11.0030,48.0010", "source_osm_path": osm, "clip_source_ways_to_bbox": False,
@@ -683,6 +687,28 @@ def test_restore_that_netconvert_rewrites_keeps_the_first_cut(tmp_path):
     assert not restore["restored"]["replaced_first_cut"] and report["native_conversion_count"] == 2
     assert (report["status"], report["identity"]["failed_checks"]) == ("blocked", ["controlled_link_timelines_equal"])
     assert file_sha256(Path(report["net_file"])) == restore["first_cut"]["sha256"]
+
+
+def test_restored_program_with_merged_equal_phases_counts_as_held_unless_a_phase_names_a_next():
+    planned = [{"tl": "J", "program_id": "0", "state_length": 2}]
+    master = ('<tlLogic id="J" type="static" programID="0" offset="0"><phase duration="32" state="GrG"/>'
+              '<phase duration="5" state="Grr"/><phase duration="3" state="yrr"{next}/></tlLogic>')
+    # Cut to two columns the first two phases are equal; netconvert writes them as one phase of 37 s.
+    merged = {"programs": {("J", "0"): {"source": '<tlLogic id="J" type="static" programID="0" offset="0">'
+                                                  '<phase duration="37"  state="Gr"/><phase duration="3" state="yr"{next}/>'
+                                                  '</tlLogic>'}}}
+
+    def restored(next_phase: str) -> dict:
+        return {"programs": {key: {"source": row["source"].format(next=next_phase)}
+                             for key, row in merged["programs"].items()}}
+
+    assert network_layers._rewritten_programs({("J", "0"): master.format(next="")}, restored(""), planned) == []
+    # With a next the merge shifts the phase it names.
+    assert network_layers._rewritten_programs(
+        {("J", "0"): master.format(next=' next="0"')}, restored(' next="0"'), planned) == [["J", "0"]]
+    # Other seconds are another program.
+    longer = {"programs": {("J", "0"): {"source": merged["programs"][("J", "0")]["source"].format(next="").replace("37", "38")}}}
+    assert network_layers._rewritten_programs({("J", "0"): master.format(next="")}, longer, planned) == [["J", "0"]]
 
 
 def test_restore_that_cannot_be_written_keeps_the_first_cut(tmp_path, monkeypatch):
