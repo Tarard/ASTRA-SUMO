@@ -1,21 +1,26 @@
 from __future__ import annotations
 
+from collections import Counter
+from contextlib import ExitStack, nullcontext
 import csv
 import gzip
 import math
 import os
 from importlib.util import find_spec
 import shutil
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Mapping, NamedTuple
+from typing import Any, Callable, Iterable, Iterator, Mapping, NamedTuple
 from urllib import error, parse, request
 import unicodedata
 import xml.etree.ElementTree as ET
 
-from .artifact_io import copy_file_atomic, write_json_atomic
+from .artifact_io import atomic_writer, copy_file_atomic, write_json_atomic
 from .command_runner import run_command
+from .sumolib_load_check import SumolibLoadCheck
+from .xml_stream import DirectChildren, binary_blocks, read_blocks
 from astra_sumo.core.digests import file_sha256 as _file_sha256
 
 
@@ -311,15 +316,17 @@ def _node_in_bbox(node: ET.Element, bbox: Bbox) -> bool:
     return bbox.west <= lon <= bbox.east and bbox.south <= lat <= bbox.north
 
 
-def _way_intersects_bbox(refs: list[str], nodes: dict[str, ET.Element], bbox: Bbox) -> bool:
+def _node_point(node: ET.Element) -> tuple[float, ...] | None:
+    try:
+        point = tuple(float(node.attrib[key]) for key in ("lon", "lat"))
+    except (KeyError, ValueError):
+        return None
+    return point if all(map(math.isfinite, point)) else None
+
+
+def _way_intersects_bbox(refs: list[str], points_by_id: Mapping[str, tuple[float, ...] | None], bbox: Bbox) -> bool:
     """Select by original segments, including crossings with both ends outside."""
-    points = []
-    for ref in refs:
-        try:
-            point = tuple(float(nodes[ref].attrib[key]) for key in ("lon", "lat"))
-        except (KeyError, ValueError):
-            point = None
-        points.append(point if point is not None and all(map(math.isfinite, point)) else None)
+    points = [points_by_id.get(ref) for ref in refs]
     for start, end in zip(points, points[1:]):
         if start is None or end is None:
             continue
@@ -346,6 +353,55 @@ def _relation_way_refs(relation: ET.Element) -> set[str]:
     return refs
 
 
+def _write_kept_osm(source: Path, target: Path, kept: Mapping[str, set], *, namespaced: bool) -> int:
+    """Write the kept source elements as ``ET.tostring`` writes a new <osm> root holding them; return the node count.
+
+    The root takes the source root's attributes and holds the bounds, then the kept nodes, ways and relations, each
+    group in source order. Nodes are kept by id, ways and relations by their position among their kind. The groups
+    are spooled to temporary files because merged tiles interleave them. A source that declares namespaces is
+    written as one tree, since ElementTree names the namespaces of the whole tree.
+    """
+    groups: dict[str, list[ET.Element]] = {name: [] for name in ("bounds", "node", "way", "relation")}
+    positions = {"way": 0, "relation": 0}
+    kept_node_count = 0
+    with ExitStack() as stack:
+        spools = {name: stack.enter_context(tempfile.TemporaryFile()) for name in groups}
+        with _open_xml(source, "rt") as handle:
+            stream = DirectChildren(read_blocks(handle))
+            for element in stream:
+                group = "bounds" if element.tag in {"bounds", "bound"} else element.tag
+                if group == "node":
+                    keep = element.attrib.get("id") in kept["node"]
+                    kept_node_count += keep
+                elif group in positions:
+                    keep = positions[group] in kept[group]
+                    positions[group] += 1
+                else:
+                    keep = group == "bounds"
+                if keep and namespaced:
+                    groups[group].append(element)
+                elif keep:
+                    spools[group].write(ET.tostring(element, encoding="utf-8"))
+        root = ET.Element("osm", stream.root.attrib)
+        for elements in groups.values():
+            root.extend(elements)
+        payload = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with atomic_writer(target) as raw:
+            with (gzip.GzipFile(filename="", mode="wb", compresslevel=9, fileobj=raw)
+                  if target.suffix == ".gz" else nullcontext(raw)) as handle:
+                if not any(spool.tell() for spool in spools.values()):
+                    handle.write(payload)
+                    return kept_node_count
+                # The root start tag, every kept element with its tail, then the end tag.
+                handle.write(payload.removesuffix(b" />") + b">")
+                for spool in spools.values():
+                    spool.seek(0)
+                    shutil.copyfileobj(spool, handle)
+                handle.write(b"</osm>")
+    return kept_node_count
+
+
 def filter_osm_by_highways(
     source: Path,
     target: Path,
@@ -357,26 +413,31 @@ def filter_osm_by_highways(
     include_railway: bool = False,
     allowed_railways: set[str] | None = None,
 ) -> dict[str, Any]:
-    """Select complete source ways; bbox selection never cuts their geometry."""
+    """Select complete source ways; bbox selection never cuts their geometry.
+
+    The source is read one top-level element at a time, so a city extract stays small in memory: a first pass
+    takes node coordinates and forced construction ways, a second decides ways and relations, a third writes the
+    kept elements grouped as bounds, nodes, ways and relations.
+    """
     from .road_scope import HIGHWAY_CLASS_PRESETS
 
-    with _open_xml(source, "rt") as handle:
-        root = ET.parse(handle).getroot()
-
-    nodes_by_id = {node.attrib["id"]: node for node in root.findall("node")}
-    bbox_node_refs = None
-    if bbox is not None:
-        bbox_node_refs = {node.attrib["id"] for node in root.findall("node") if _node_in_bbox(node, bbox)}
-
     requested_forced_way_ids = set(forced_way_ids or ())
-    forced_construction_way_ids = {
-        way.attrib.get("id", "")
-        for way in root.findall("way")
-        if way.attrib.get("id", "") in requested_forced_way_ids
-        and _highway_value(way) == "construction"
-    }
+    points_by_id: dict[str, tuple[float, ...] | None] = {}
+    bbox_node_refs = None if bbox is None else set()
+    forced_construction_way_ids = set()
+    if bbox is not None or requested_forced_way_ids:
+        with _open_xml(source, "rt") as handle:
+            for element in DirectChildren(read_blocks(handle)):
+                if element.tag == "node" and bbox is not None:
+                    node_id = element.attrib["id"]
+                    points_by_id[node_id] = _node_point(element)
+                    if _node_in_bbox(element, bbox):
+                        bbox_node_refs.add(node_id)
+                elif (element.tag == "way" and element.attrib.get("id", "") in requested_forced_way_ids
+                        and _highway_value(element) == "construction"):
+                    forced_construction_way_ids.add(element.attrib.get("id", ""))
 
-    kept_ways = []
+    kept_way_positions = set()
     kept_way_ids = set()
     kept_node_refs = set()
     dropped_ways = 0
@@ -384,7 +445,28 @@ def filter_osm_by_highways(
     dropped_ways_outside_reference_scope = 0
     kept_railway_ways = 0
     dropped_vehicle_area_way_ids = []
-    for way in root.findall("way"):
+    restriction_refs: list[tuple[int, set[str]]] = []
+    namespaces: list[tuple[str, str]] = []
+
+    def source_ways() -> Iterator[tuple[int, ET.Element]]:
+        """Each way with its position among the ways; restriction relations and namespaces are noted on the way."""
+        way_position = relation_position = 0
+        with _open_xml(source, "rt") as handle:
+            stream = DirectChildren(read_blocks(handle), record_namespaces=True)
+            for element in stream:
+                if element.tag == "way":
+                    yield way_position, element
+                    way_position += 1
+                elif element.tag == "relation":
+                    tags = {tag.attrib.get("k"): tag.attrib.get("v") for tag in element.findall("tag")}
+                    if tags.get("type") == "restriction":
+                        restriction_refs.append((relation_position, _relation_way_refs(element)))
+                    relation_position += 1
+                elif element.tag == "node" and "id" not in element.attrib:
+                    raise KeyError("id")  # Every node needs an id, as in a full node index.
+            namespaces.extend(stream.namespaces)
+
+    for position, way in source_ways():
         way_id = way.attrib.get("id", "")
         highway = _highway_value(way)
         railway = _tag_value(way, "railway")
@@ -418,50 +500,25 @@ def filter_osm_by_highways(
                 dropped_ways_outside_reference_scope += 1
                 continue
             refs = _way_node_refs(way)
-            if len(refs) < 2 or (bbox is not None and not _way_intersects_bbox(refs, nodes_by_id, bbox)):
+            if len(refs) < 2 or (bbox is not None and not _way_intersects_bbox(refs, points_by_id, bbox)):
                 dropped_ways_outside_bbox += 1
                 continue
-            kept_ways.append(way)
+            kept_way_positions.add(position)
             kept_way_ids.add(way.attrib["id"])
             kept_node_refs.update(refs)
             kept_railway_ways += int(keep_railway and highway is None)
         elif highway is not None:
             dropped_ways += 1
-
-    kept_nodes = [
-        node for node in root.findall("node")
-        if node.attrib.get("id") in kept_node_refs
-    ]
-
-    kept_relations = []
-    for relation in root.findall("relation"):
-        tags = {tag.attrib.get("k"): tag.attrib.get("v") for tag in relation.findall("tag")}
-        if tags.get("type") == "restriction" and _relation_way_refs(relation) & kept_way_ids:
-            kept_relations.append(relation)
-
-    out_root = ET.Element("osm", root.attrib)
-    for child in root:
-        if child.tag in {"bounds", "bound"}:
-            out_root.append(child)
-    for node in kept_nodes:
-        out_root.append(node)
-    for way in kept_ways:
-        out_root.append(way)
-    for relation in kept_relations:
-        out_root.append(relation)
-
-    target.parent.mkdir(parents=True, exist_ok=True)
-    payload = ET.tostring(out_root, encoding="utf-8", xml_declaration=True)
-    if target.suffix == ".gz":
-        target.write_bytes(gzip.compress(payload))
-    else:
-        target.write_bytes(payload)
+    del points_by_id
+    kept_relation_positions = {position for position, refs in restriction_refs if refs & kept_way_ids}
+    kept_node_count = _write_kept_osm(source, target, {"node": kept_node_refs, "way": kept_way_positions,
+                                                       "relation": kept_relation_positions}, namespaced=bool(namespaces))
 
     stats = {
-        "kept_nodes": len(kept_nodes),
-        "kept_ways": len(kept_ways),
+        "kept_nodes": kept_node_count,
+        "kept_ways": len(kept_way_positions),
         "dropped_ways": dropped_ways,
-        "kept_relations": len(kept_relations),
+        "kept_relations": len(kept_relation_positions),
     }
     if dropped_vehicle_area_way_ids:
         stats["dropped_vehicle_area_way_ids"] = sorted(dropped_vehicle_area_way_ids)
@@ -547,39 +604,43 @@ def _origin_name_output_summary(net_file: Path) -> dict[str, Any]:
     if not net_file.is_file():
         summary["reason"] = "sumo_net_not_created"
         return summary
+
+    # The network is read one top-level element at a time; counts are kept only when the whole file parses.
+    road_edge_count = parameter_count = observed_edge_count = 0
+    observed_tokens: set[str] = set()
     try:
-        root = ET.parse(net_file).getroot()
+        for edge in DirectChildren(binary_blocks(net_file)):
+            if edge.tag != "edge":
+                continue
+            edge_id = edge.attrib.get("id", "")
+            function = edge.attrib.get("function", "").strip().casefold()
+            if edge_id.startswith(":") or function not in {"", "normal"}:
+                continue
+            road_edge_count += 1
+            edge_has_observed_origin = False
+            for container in (edge, *edge.findall("lane")):
+                for parameter in container.findall("param"):
+                    if parameter.attrib.get("key", "").casefold() != "origid":
+                        continue
+                    raw_value = parameter.attrib.get("value", "").strip()
+                    if not raw_value:
+                        continue
+                    edge_has_observed_origin = True
+                    parameter_count += 1
+                    observed_tokens.update(
+                        token
+                        for token in raw_value.replace(",", " ").replace(";", " ").split()
+                        if token
+                    )
+            if edge_has_observed_origin:
+                observed_edge_count += 1
     except (OSError, ET.ParseError) as exc:
         summary["reason"] = f"sumo_net_not_parseable:{type(exc).__name__}"
         return summary
-
-    observed_tokens: set[str] = set()
-    for edge in root.findall("edge"):
-        edge_id = edge.attrib.get("id", "")
-        function = edge.attrib.get("function", "").strip().casefold()
-        if edge_id.startswith(":") or function not in {"", "normal"}:
-            continue
-        summary["road_edge_count"] += 1
-        edge_has_observed_origin = False
-        for container in (edge, *edge.findall("lane")):
-            for parameter in container.findall("param"):
-                if parameter.attrib.get("key", "").casefold() != "origid":
-                    continue
-                raw_value = parameter.attrib.get("value", "").strip()
-                if not raw_value:
-                    continue
-                edge_has_observed_origin = True
-                summary["observed_orig_id_parameter_count"] += 1
-                observed_tokens.update(
-                    token
-                    for token in raw_value.replace(",", " ").replace(";", " ").split()
-                    if token
-                )
-        if edge_has_observed_origin:
-            summary["road_edge_with_observed_orig_id_count"] += 1
+    summary["road_edge_count"] = road_edge_count
+    summary["road_edge_with_observed_orig_id_count"] = observed_edge_count
+    summary["observed_orig_id_parameter_count"] = parameter_count
     summary["observed_orig_id_token_count"] = len(observed_tokens)
-    road_edge_count = int(summary["road_edge_count"])
-    observed_edge_count = int(summary["road_edge_with_observed_orig_id_count"])
     if road_edge_count == 0:
         summary["status"] = "not_applicable"
         summary["reason"] = "no_external_road_edges"
@@ -731,10 +792,41 @@ def _merge_type_file_options(*options: list[str]) -> list[str]:
     return ["--type-files", ",".join(type_files)]
 
 
-def _netconvert_profile_options(profile: str | None) -> list[str]:
+MULTIMODAL_NETCONVERT_PROFILE = "multimodal"
+# Lanes only: no signal guessing or rebuild, although crossings and bike links still change the programs netconvert
+# generates. The signal groups come from a vehicle-road build (_vehicle_signal_groups), not from --tls.join on the
+# master. No --sidewalks.guess* (they duplicate separately mapped sidewalks) and no type maps (the Pedestrians map
+# removes pedestrian access from untagged roads, the Bicycle map creates compound "cycleway.lane|highway.x" types).
+MULTIMODAL_MODE_OPTIONS = {
+    "bicycle": ("--osm.bike-access",),
+    "pedestrian": ("--osm.sidewalks", "--osm.crossings", "--crossings.guess", "--walkingareas"),
+}
+
+
+def _multimodal_modes(normalized_profile: str, modes: str | Iterable[str] | None) -> list[str]:
+    pieces = modes.split(",") if isinstance(modes, str) else list(modes or [])
+    requested = {str(item).strip().lower() for item in pieces if str(item).strip()}
+    if normalized_profile != MULTIMODAL_NETCONVERT_PROFILE:
+        if requested:
+            raise ValueError("multimodal_modes is only used by netconvert_profile='multimodal'")
+        return []
+    if modes is None:
+        requested = set(MULTIMODAL_MODE_OPTIONS)
+    unknown = sorted(requested - set(MULTIMODAL_MODE_OPTIONS))
+    if unknown:
+        raise ValueError("unsupported multimodal_modes: " + ", ".join(unknown))
+    if not requested:
+        raise ValueError("netconvert_profile='multimodal' needs bicycle, pedestrian or both in multimodal_modes")
+    return sorted(requested)
+
+
+def _netconvert_profile_options(profile: str | None, multimodal_modes: str | Iterable[str] | None = None) -> list[str]:
     normalized = (profile or "vehicle_core").strip().lower().replace("-", "_")
     if normalized in {"", "default", "vehicle", "vehicle_core"}:
         return []
+    if normalized == MULTIMODAL_NETCONVERT_PROFILE:
+        return [option for mode in _multimodal_modes(normalized, multimodal_modes)
+                for option in MULTIMODAL_MODE_OPTIONS[mode]]
     if normalized in REFERENCE_VISUAL_PROFILES:
         return [
             "--osm.bike-access",
@@ -751,6 +843,1144 @@ def _netconvert_profile_options(profile: str | None) -> list[str]:
             "actuated",
         ]
     raise ValueError(f"unsupported netconvert_profile: {profile}")
+
+
+def _completed_elements(handle: Any) -> Iterator[ET.Element]:
+    """Each element at its end, in the order of ET.iterparse, dropping every finished top-level element."""
+    with handle:
+        context = ET.iterparse(handle, events=("start", "end"))
+        _, root = next(context)
+        depth = 0
+        for event, element in context:
+            if event == "start":
+                depth += 1
+                continue
+            yield element
+            depth -= 1
+            if depth == 0:
+                root.remove(element)
+
+
+_SPLIT_CONTROLLER_LIMIT = 20
+# traffic_signals values for a light that turns red only to let pedestrians or cyclists cross.
+_CROSSING_ONLY_SIGNAL_VALUES = frozenset({"crossing", "pedestrian_crossing", "cyclist_crossing", "hawk"})
+
+
+def _tag_values(tags: Mapping[str, str], key: str) -> set[str]:
+    return {value.strip() for value in (tags.get(key) or "").split(";") if value.strip()}
+
+
+def _is_crossing_signal(tags: Mapping[str, str], road_neighbours: int) -> bool:
+    """Whether a signal node serves a crossing, from its OSM tags and its neighbour count on the vehicle roads.
+
+    ``highway=crossing`` is a crossing signal wherever it sits; such nodes on a junction, kept in their group, still
+    gave 222-306 s programs on central Dresden extracts. The other crossing tags count only off a junction (at most two
+    neighbours): a crossing-only ``traffic_signals`` value, ``crossing=traffic_signals`` or ``crossing:signals=yes``.
+    On a junction they mark the junction's own signal, and so does ``crossing=traffic_signals`` on a
+    ``highway=traffic_signals`` stop line with ``traffic_signals:direction``.
+    """
+    if tags.get("highway") == "crossing":
+        return True
+    if road_neighbours > 2:
+        return False
+    if _tag_values(tags, "traffic_signals") & _CROSSING_ONLY_SIGNAL_VALUES:
+        return True
+    marked = "traffic_signals" in _tag_values(tags, "crossing") or tags.get("crossing:signals") == "yes"
+    return marked and not (tags.get("highway") == "traffic_signals" and "traffic_signals:direction" in tags)
+
+
+def _carries_crossing(tags: Mapping[str, str]) -> bool:
+    """Whether OSM puts a crossing on a signal node, wherever it sits (see _STOP_LINE_CROSSING_SIGNALS)."""
+    return (tags.get("highway") == "crossing" or bool(_tag_values(tags, "crossing") - {"no"})
+            or tags.get("crossing:signals") == "yes"
+            or bool(_tag_values(tags, "traffic_signals") & _CROSSING_ONLY_SIGNAL_VALUES))
+
+
+# Stop-line signal centres. OSM maps a signal at the stop line of each approach, so netconvert gives every approach
+# its own controller and the junction itself stays a priority node. A junction (a node with 3+ road neighbours, or
+# nodes of that kind linked by road chains of at most _STOP_LINE_CLUSTER_DISTANCE_M) whose external passenger
+# approaches all, up to _STOP_LINE_SIGNAL_SLACK of them, carry a signal within _STOP_LINE_SIGNAL_DISTANCE_M upstream
+# gets one controller "SL_<smallest node id>". Every signal within that distance on an approach and the signals on
+# the chains inside the junction serve it and become priority nodes; a joined group gives up the members that serve
+# a centre. Signals that carry a crossing (_is_crossing_signal, _carries_crossing, or a footway, cycleway or path
+# through the node) follow _STOP_LINE_CROSSING_SIGNALS. An approach that ends at a dead end within _STOP_LINE_STUB_M
+# (a road the extract cuts) does not count. When a cluster does not qualify, each of its nodes without a controller
+# is tried alone. The distances run node to node, which at a wide junction is about 10 m more than along the lanes.
+# The values are module constants: a request cannot set them.
+_STOP_LINE_SIGNAL_DISTANCE_M = 36.0
+_STOP_LINE_CLUSTER_DISTANCE_M = 30.0
+_STOP_LINE_SUB_CLUSTER_DISTANCE_M = 20.0
+# Whether a cluster that does not qualify as a whole is tried in parts (sub-clusters at the distance above, then
+# without its members whose approaches all lack a signal) before its single nodes. Off, like the other parts of
+# the v10 trial: see split_junctions.SPLIT_ATTACH_TWO_NEIGHBOUR_NODES for the measurement.
+_STOP_LINE_SUB_CLUSTERS = False
+_STOP_LINE_STUB_M = 30.0
+_STOP_LINE_SIGNAL_SLACK = 0
+# What happens to the crossing signals that served a centre: "keep" their own controller, "join" the centre's
+# controller, or "demote" them to priority nodes like the stop lines. A kept crossing signal that blocks the centre
+# is demoted by the series check below once the master shows it.
+_STOP_LINE_CROSSING_SIGNALS = "keep"
+_STOP_LINE_CENTRE_PREFIX = "SL_"
+_STOP_LINE_CENTRE_LIMIT = 20
+_RAIL_NODE_TYPES = frozenset({"rail_crossing", "rail_signal"})
+# netconvert fits a program into its 90 s cycle only up to 7 sequential green groups; a multi-node centre gets one
+# group per incoming edge, so 8 or more keep 31 s green and 3 s yellow each (272 s, 408 s on central Dresden). A centre
+# above _STOP_LINE_CYCLE_LIMIT_S is replaced by its members that qualify alone, and a single-node centre above it is
+# dropped. The vehicle-road check build catches most of them; the master catches the ones that its paths add.
+_STOP_LINE_CYCLE_LIMIT_S = 90.0
+_STOP_LINE_GUARD_ROUNDS = 3
+# Two controllers in series on a vehicle lane with less than two cars of storage between them (a car takes 7.5 m
+# with its gap) pass, per cycle, the cars their common green lets through and the one car the block holds; with no
+# common green and no storage the lane is blocked for good. When the common green is under
+# _SERIES_MIN_COMMON_GREEN_SHARE of the shorter green, the signal node of the pair is demoted (_series_demotions) and
+# the master rebuilt, at most _SIGNAL_REBUILD_ROUNDS times. On central Dresden, 0.5 left as many signalised crossings
+# in the core as no centres at all (436 against 420) and cleared the 0.5x boundary load as well as 1.0 did (2-15 of
+# 1224 vehicles unfinished against 4-12, 17-33 when only pairs without common green go). With one car (7.5 m) as the
+# limit, a cycle crossing signal 11 m behind a centre, in antiphase, passed one car per lane and cycle at 1x load.
+_SERIES_STORAGE_M = 15.0
+_SERIES_WALK_LANES = 4
+_SERIES_HORIZON_CAP_S = 3600
+_SERIES_MIN_COMMON_GREEN_SHARE = 0.5
+_SIGNAL_REBUILD_ROUNDS = 8
+_JOIN_ROUNDS = 1
+
+
+class _PlainRoadGraph(NamedTuple):
+    nodes: dict[str, tuple[float, float, str, str | None]]  # id: x, y, type, tl
+    edges: dict[str, tuple[str, str, float, bool]]  # road edges only, id: from, to, length, allows passenger
+    incoming: dict[str, list[str]]
+    neighbours: dict[str, set[str]]
+    pair_length: dict[tuple[str, str], float]
+    controlled_into: dict[str, set[str]]  # edge id: controllers of the signalised connections into it
+
+
+def _polyline_length(points: list[tuple[float, float]]) -> float:
+    return sum(math.dist(a, b) for a, b in zip(points, points[1:]))
+
+
+def _plain_road_graph(plain_prefix: Path) -> _PlainRoadGraph | None:
+    """The vehicle roads of a plain netconvert output: edges whose lanes allow a vehicle-layer class."""
+    from .network_layers import VEHICLE_LAYER_CLASSES
+    from .osm_access import _permission_set
+
+    node_path, edge_path, tll_path = (Path(f"{plain_prefix}.{suffix}.xml") for suffix in ("nod", "edg", "tll"))
+    if not (node_path.is_file() and edge_path.is_file()):
+        return None
+    nodes: dict[str, tuple[float, float, str, str | None]] = {}
+    for element in _completed_elements(node_path.open("rb")):
+        if element.tag == "node":
+            nodes[element.get("id")] = (float(element.get("x", 0)), float(element.get("y", 0)),
+                                        element.get("type") or "", element.get("tl"))
+    road_classes = frozenset(VEHICLE_LAYER_CLASSES)
+    permissions: dict[tuple[str | None, str | None], frozenset[str]] = {}
+
+    def allowed(attributes: Mapping[str, str]) -> frozenset[str]:
+        key = (attributes.get("allow"), attributes.get("disallow"))
+        if key not in permissions:
+            permissions[key] = frozenset(_permission_set(attributes))
+        return permissions[key]
+
+    edges: dict[str, tuple[str, str, float, bool]] = {}
+    for element in _completed_elements(edge_path.open("rb")):
+        if element.tag != "edge" or element.get("from") not in nodes or element.get("to") not in nodes:
+            continue
+        lanes = [lane.attrib for lane in element.findall("lane")]
+        classes = frozenset().union(*(allowed(lane if "allow" in lane or "disallow" in lane else element.attrib)
+                                      for lane in lanes or [element.attrib]))
+        if not classes & road_classes:
+            continue
+        start, end = (nodes[element.get(key)][:2] for key in ("from", "to"))
+        if element.get("length"):
+            length = float(element.get("length"))
+        else:
+            shape = [tuple(map(float, point.split(",")[:2])) for point in (element.get("shape") or "").split()]
+            length = _polyline_length([start, *shape, end])
+        edges[element.get("id")] = (element.get("from"), element.get("to"), length, "passenger" in classes)
+    incoming: dict[str, list[str]] = {}
+    neighbours: dict[str, set[str]] = {}
+    pair_length: dict[tuple[str, str], float] = {}
+    for edge_id, (start, end, length, _) in sorted(edges.items()):
+        if start == end:
+            continue
+        incoming.setdefault(end, []).append(edge_id)
+        neighbours.setdefault(start, set()).add(end)
+        neighbours.setdefault(end, set()).add(start)
+        for pair in ((start, end), (end, start)):
+            pair_length[pair] = min(length, pair_length.get(pair, length))
+    controlled_into: dict[str, set[str]] = {}
+    if tll_path.is_file():
+        for element in _completed_elements(tll_path.open("rb")):
+            if element.tag == "connection" and element.get("tl") and element.get("to") in edges:
+                controlled_into.setdefault(element.get("to"), set()).add(element.get("tl"))
+    return _PlainRoadGraph(nodes, edges, incoming, neighbours, pair_length, controlled_into)
+
+
+def _upstream_signals(graph: _PlainRoadGraph, edge_id: str, limit_m: float) -> tuple[str, float, list[tuple[str, float]]]:
+    """Follow the traffic on ``edge_id`` back through two-neighbour nodes to the first other node.
+
+    Returns that node, its distance along the road and the signals passed within ``limit_m``, nearest first: nodes
+    with at most two neighbours whose signalised connections lead into the walked edge, with their distance to the
+    end of ``edge_id``.
+    """
+    signals: list[tuple[str, float]] = []
+    distance, seen = 0.0, set()
+    while True:
+        start, end, length, _ = graph.edges[edge_id]
+        distance += length
+        seen.add(edge_id)
+        neighbour_count = len(graph.neighbours.get(start, ()))
+        if neighbour_count <= 2 and distance <= limit_m and graph.controlled_into.get(edge_id):
+            signals.append((start, distance))
+        upstream = [row for row in graph.incoming.get(start, ())
+                    if graph.edges[row][0] not in (end, start) and row not in seen]
+        if neighbour_count != 2 or not upstream:
+            return start, distance, signals
+        edge_id = upstream[0]
+
+
+def _chain_end(graph: _PlainRoadGraph, first: str, second: str, junctions: set[str], limit_m: float) -> tuple[str, float]:
+    """The node where the road from ``first`` through ``second`` stops having two neighbours, and its distance."""
+    previous, current, distance = first, second, graph.pair_length[(first, second)]
+    while distance <= limit_m and current not in junctions and len(graph.neighbours.get(current, ())) == 2:
+        following = next(iter(graph.neighbours[current] - {previous}))
+        previous, current = current, following
+        distance += graph.pair_length[(previous, current)]
+    return current, distance
+
+
+def _node_order(node_id: str) -> tuple[int, str]:
+    return len(node_id), node_id
+
+
+def _stop_line_centres(
+    graph: _PlainRoadGraph,
+    *,
+    source_nodes: set[str],
+    crossing_signals: set[str],
+    grouped_signals: set[str],
+    signal_distance_m: float,
+    cluster_distance_m: float,
+    slack: int,
+    stub_m: float,
+    split_clusters: set[str] | None = None,
+    dropped_nodes: set[str] | None = None,
+) -> dict[str, Any]:
+    """Junction centres that the stop-line signals around them should control, and the signals that served them.
+
+    Junction nodes linked by a road chain of at most ``cluster_distance_m`` form one cluster; every chain between two
+    nodes of a cluster lies inside it. A signalised junction node takes part when it is a member of a joined group
+    (``grouped_signals``) or a crossing signal, but it is never a centre on its own. Approaches are the road edges into
+    the cluster from outside it, and only passenger approaches decide, as in netconvert's --tls.guess-signals: at
+    least two signalised, at most ``slack`` without a signal and fewer missing than found. An approach whose walk
+    ends at a dead end within ``stub_m`` does not count. When a cluster of several nodes does not qualify, each of
+    its nodes is tried alone. The long-cycle guard passes the ids of the clusters to try node by node at once
+    (``split_clusters``) and the nodes that are never a centre on their own (``dropped_nodes``).
+    """
+    split_clusters, dropped_nodes = split_clusters or set(), dropped_nodes or set()
+    junctions = {node_id for node_id, (_, _, node_type, tl) in graph.nodes.items()
+                 if node_type not in _RAIL_NODE_TYPES and len(graph.neighbours.get(node_id, ())) >= 3
+                 and (tl is None or node_id in grouped_signals or node_id in crossing_signals)}
+
+    def cluster(nodes: set[str], distance_m: float) -> list[list[str]]:
+        """The nodes linked by road chains of at most ``distance_m`` through no other junction, smallest id first."""
+        parent = {node_id: node_id for node_id in nodes}
+
+        def find(node_id: str) -> str:
+            while parent[node_id] != node_id:
+                parent[node_id] = parent[parent[node_id]]
+                node_id = parent[node_id]
+            return node_id
+
+        for node_id in sorted(nodes):
+            for neighbour in sorted(graph.neighbours[node_id]):
+                end, distance = _chain_end(graph, node_id, neighbour, junctions, distance_m)
+                if end != node_id and end in nodes and distance <= distance_m:
+                    parent[find(end)] = find(node_id)
+        grouped: dict[str, list[str]] = {}
+        for node_id in nodes:
+            grouped.setdefault(find(node_id), []).append(node_id)
+        return sorted((sorted(rows, key=_node_order) for rows in grouped.values()), key=lambda rows: _node_order(rows[0]))
+
+    clusters = cluster(junctions, cluster_distance_m)
+    limit_m = max(signal_distance_m, cluster_distance_m, stub_m)
+
+    def centre(members: list[str]) -> tuple[dict[str, Any] | None, str]:
+        inside = set(members)
+        approaches, inner, stubs = [], [], []
+        for node_id in members:
+            for edge_id in graph.incoming.get(node_id, ()):
+                if graph.edges[edge_id][0] == node_id:
+                    continue
+                end, distance, signals = _upstream_signals(graph, edge_id, limit_m)
+                if end in inside:
+                    inner.extend(node for node, _ in signals)
+                    continue
+                if len(graph.neighbours.get(end, ())) == 1 and distance <= stub_m:
+                    stubs.append(edge_id)
+                    continue
+                within = [(node, round(at, 2)) for node, at in signals if at <= signal_distance_m]
+                approaches.append({"edge": edge_id, "junction": node_id, "passenger": graph.edges[edge_id][3],
+                                   "signal": within[0][0] if within else None,
+                                   "signal_distance_m": within[0][1] if within else None,
+                                   "signals": [node for node, _ in within]})
+        passenger = [row for row in approaches if row["passenger"]]
+        found = sum(1 for row in passenger if row["signal"])
+        missing = len(passenger) - found
+        if found < 2 or missing > slack or missing >= found:
+            return None, ("no_signalised_approach" if not found else "unsignalised_approach" if missing
+                          else "fewer_than_two_signalised_approaches")
+        if not inside <= source_nodes:
+            return None, "node_not_in_source_osm"
+        served = sorted(({node for row in approaches for node in row["signals"]} | set(inner)) - inside, key=_node_order)
+        return {
+            "tl": _STOP_LINE_CENTRE_PREFIX + members[0], "nodes": members,
+            "diameter_m": round(max((math.dist(graph.nodes[a][:2], graph.nodes[b][:2])
+                                     for a in members for b in members), default=0.0), 2),
+            "passenger_approach_count": len(passenger), "signalised_passenger_approach_count": found,
+            "approaches": approaches, "dead_end_stub_edges": stubs,
+            "inner_signal_nodes": sorted(set(inner), key=_node_order),
+            "signalised_member_nodes": [node for node in members if graph.nodes[node][3]],
+            "demoted_signal_nodes": [node for node in served if node in source_nodes and node not in crossing_signals],
+            "crossing_signal_nodes": [node for node in served if node in source_nodes and node in crossing_signals],
+            "grouped_signal_nodes": [node for node in served if node in grouped_signals],
+        }, ""
+
+    def unsignalised_side(node_id: str, inside: set[str]) -> bool:
+        """Whether a cluster member has external passenger approaches and none of them carries a signal."""
+        signalised = []
+        for edge_id in graph.incoming.get(node_id, ()):
+            if graph.edges[edge_id][0] == node_id or not graph.edges[edge_id][3]:
+                continue
+            end, distance, signals = _upstream_signals(graph, edge_id, limit_m)
+            if end not in inside and not (len(graph.neighbours.get(end, ())) == 1 and distance <= stub_m):
+                signalised.append(any(at <= signal_distance_m for _, at in signals))
+        return bool(signalised) and not any(signalised)
+
+    def parts(members: list[str]) -> tuple[list[dict[str, Any]], list[str]]:
+        """Centres among the parts of a cluster that does not qualify, and the nodes left for the single tries.
+
+        The members are re-clustered at _STOP_LINE_SUB_CLUSTER_DISTANCE_M first: a 30 m chain often takes the two
+        carriageways of a junction together with a side junction. Of what is left, members whose external approaches
+        all lack a signal are peeled off until none is left to peel, and the rest is clustered again.
+        """
+        found, rest = [], []
+        for part in cluster(set(members), _STOP_LINE_SUB_CLUSTER_DISTANCE_M):
+            row = centre(part)[0] if len(part) > 1 and _STOP_LINE_CENTRE_PREFIX + part[0] not in split_clusters else None
+            if row:
+                found.append(row)
+            else:
+                rest.extend(part)
+        keep = set(rest)
+        while len(keep) > 1:
+            peeled = {node_id for node_id in keep if unsignalised_side(node_id, keep)}
+            if not peeled or peeled == keep:
+                break
+            keep -= peeled
+        if len(keep) > 1 and keep != set(rest):
+            left = [node_id for node_id in rest if node_id not in keep]
+            for part in cluster(keep, cluster_distance_m):
+                row = (centre(part)[0] if len(part) > 1 and _STOP_LINE_CENTRE_PREFIX + part[0] not in split_clusters
+                       else None)
+                if row:
+                    found.append(row)
+                else:
+                    left.extend(part)
+            rest = left
+        return found, sorted(rest, key=_node_order)
+
+    centres, rejected, fallback, guarded = [], Counter(), 0, []
+    for members in clusters:
+        tl_id = _STOP_LINE_CENTRE_PREFIX + members[0]
+        if len(members) == 1 and members[0] in dropped_nodes:
+            guarded.append({"tl": tl_id, "nodes": members, "action": "dropped"})
+            continue
+        row, reason = (None, "long_cycle") if tl_id in split_clusters else centre(members)
+        if row is not None:
+            centres.append(row)
+            continue
+        rejected[reason] += 1
+        if len(members) > 1:
+            # A cluster that does not qualify as a whole: its parts, then each of its nodes may still qualify. A
+            # cluster the long-cycle guard split goes to single nodes at once. A node that already has a
+            # controller keeps it.
+            found, rest = (parts(members) if _STOP_LINE_SUB_CLUSTERS and tl_id not in split_clusters
+                           else ([], members))
+            singles = [row for row, _ in (centre([node_id]) for node_id in rest
+                                          if graph.nodes[node_id][3] is None and node_id not in dropped_nodes)
+                       if row is not None]
+            centres.extend([*found, *singles])
+            fallback += len(found) + len(singles)
+            if tl_id in split_clusters:
+                guarded.append({"tl": tl_id, "nodes": members, "action": "single_nodes",
+                                "single_centres": [row["tl"] for row in singles]})
+    # A signal that served two centres is demoted once.
+    demoted = sorted({node for row in centres for node in row["demoted_signal_nodes"]}, key=_node_order)
+    return {
+        "signal_distance_m": signal_distance_m, "cluster_distance_m": cluster_distance_m, "slack": slack,
+        "stub_m": stub_m, "junction_node_count": len(junctions), "junction_cluster_count": len(clusters),
+        "multi_node_junction_cluster_count": sum(1 for rows in clusters if len(rows) > 1),
+        "centre_count": len(centres), "multi_node_centre_count": sum(1 for row in centres if len(row["nodes"]) > 1),
+        "single_node_fallback_centre_count": fallback,
+        "centre_node_count": sum(len(row["nodes"]) for row in centres),
+        "demoted_signal_node_count": len(demoted),
+        "served_crossing_signal_node_count": len({node for row in centres for node in row["crossing_signal_nodes"]}),
+        "served_grouped_signal_node_count": len({node for row in centres for node in row["grouped_signal_nodes"]}),
+        "rejected_cluster_counts": dict(sorted(rejected.items())), "long_cycle_fallbacks": guarded,
+        "centres": centres, "demoted_signal_nodes": demoted,
+    }
+
+
+def _program_cycles(path: Path, prefix: str) -> dict[str, float]:
+    """Cycle of every program in a net or plain tll file whose controller id starts with ``prefix``."""
+    cycles: dict[str, float] = {}
+    for element in _completed_elements(path.open("rb")):
+        if element.tag == "tlLogic" and element.get("id", "").startswith(prefix):
+            cycles[element.get("id")] = round(sum(float(phase.get("duration", "0"))
+                                                  for phase in element.findall("phase")), 6)
+    return cycles
+
+
+def _signal_node_rows(
+    patched: list[tuple[str, str, str]], centres: list[dict[str, Any]], demoted: Iterable[str],
+) -> tuple[list[tuple[str, str, str | None]], list[str]]:
+    """Node file rows: joined groups without the members that serve a centre or are demoted, centres, demotions.
+
+    A joined group left with fewer than two members dissolves, and its last member keeps its own controller.
+    """
+    centre_nodes = {node_id: row["tl"] for row in centres for node_id in row["nodes"]}
+    demoted = set(demoted) - set(centre_nodes)
+    groups: dict[str, list[tuple[str, str]]] = {}
+    for node_id, node_type, tl_id in patched:
+        if node_id not in demoted and node_id not in centre_nodes:
+            groups.setdefault(tl_id, []).append((node_id, node_type))
+    dissolved = sorted({tl_id for _, _, tl_id in patched} - {tl_id for tl_id, rows in groups.items() if len(rows) > 1})
+    rows: list[tuple[str, str, str | None]] = [
+        (node_id, node_type, tl_id) for tl_id, members in groups.items() if len(members) > 1
+        for node_id, node_type in members]
+    rows += [(node_id, "traffic_light", tl_id) for node_id, tl_id in centre_nodes.items()]
+    rows += [(node_id, "priority", None) for node_id in sorted(demoted, key=_node_order)]
+    return rows, dissolved
+
+
+def _series_demotions(
+    graph: _PlainRoadGraph, traps: Iterable[Mapping[str, Any]], *, source_nodes: set[str], centre_nodes: set[str],
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """The signal node to demote for each series trap of the master, and the traps that keep both signals.
+
+    A node can be demoted when it is not a centre node, has at most two road neighbours (a stop line or crossing
+    off the junction) and comes from the source OSM. When both can, the downstream one goes: drivers keep the
+    first stop line they meet.
+    """
+    demoted: set[str] = set()
+    unresolved = []
+    for trap in traps:
+        candidates = [trap[key] for key in ("downstream_node", "upstream_node")
+                      if trap[key] in source_nodes and trap[key] not in centre_nodes
+                      and len(graph.neighbours.get(trap[key], ())) <= 2]
+        if candidates:
+            demoted.add(candidates[0])
+        else:
+            unresolved.append(dict(trap))
+    return sorted(demoted, key=_node_order), unresolved
+
+
+def _series_signal_traps(net_file: Path) -> dict[str, Any]:
+    """Pairs of controllers in series on a vehicle lane with less than _SERIES_STORAGE_M (two cars) between them.
+
+    From each signalised vehicle link the walk follows the lane it leads into, and further through unsignalised
+    connections, while the summed length of these normal lanes stays below _SERIES_STORAGE_M and at most
+    _SERIES_WALK_LANES lanes; a signalised link of another controller on the way closes a pair. The two links'
+    greens (G or g, per second over the least common multiple of both cycles, capped at _SERIES_HORIZON_CAP_S) are
+    compared: a pair is a trap when both links turn green but are green together for less than
+    _SERIES_MIN_COMMON_GREEN_SHARE of the shorter green.
+    """
+    storage_m, walk_lanes = _SERIES_STORAGE_M, _SERIES_WALK_LANES
+    min_share, horizon_cap_s = _SERIES_MIN_COMMON_GREEN_SHARE, _SERIES_HORIZON_CAP_S
+    from .network_layers import VEHICLE_LAYER_CLASSES
+    from .osm_access import _permission_set
+
+    vehicle_classes = frozenset(VEHICLE_LAYER_CLASSES)
+    lane_length: dict[str, float] = {}
+    edge_to: dict[str, str] = {}
+    out: dict[str, list[tuple[str, str | None, int]]] = {}
+    programs: dict[str, tuple[int, list[str]]] = {}
+    for element in _completed_elements(net_file.open("rb")):
+        if element.tag == "edge" and not element.get("function"):
+            edge_to[element.get("id")] = element.get("to")
+            for lane in element.findall("lane"):
+                attributes = lane.attrib if "allow" in lane.attrib or "disallow" in lane.attrib else element.attrib
+                if _permission_set(attributes) & vehicle_classes:
+                    lane_length[lane.get("id")] = float(lane.get("length", "0"))
+        elif element.tag == "tlLogic" and element.get("id") not in programs:
+            seconds = [phase.get("state", "") for phase in element.findall("phase")
+                       for _ in range(max(1, round(float(phase.get("duration", "0")))))]
+            offset = round(float(element.get("offset", "0") or 0))
+            programs[element.get("id")] = (offset, seconds)
+        elif element.tag == "connection" and element.get("from") in edge_to:
+            from_lane = f"{element.get('from')}_{element.get('fromLane')}"
+            to_lane = f"{element.get('to')}_{element.get('toLane')}"
+            if from_lane in lane_length and to_lane in lane_length:
+                out.setdefault(from_lane, []).append(
+                    (to_lane, element.get("tl"), int(element.get("linkIndex", "-1"))))
+    green_cache: dict[tuple[str, int], list[bool]] = {}
+
+    def green(tl_id: str, index: int) -> list[bool]:
+        if (tl_id, index) not in green_cache:
+            _, seconds = programs[tl_id]
+            green_cache[(tl_id, index)] = [len(state) > index and state[index] in "Gg" for state in seconds]
+        return green_cache[(tl_id, index)]
+
+    pairs: dict[tuple[str, int, str, int], dict[str, Any]] = {}
+    for from_lane, links in out.items():
+        for to_lane, tl_id, index in links:
+            if not tl_id or tl_id not in programs or lane_length[to_lane] >= storage_m:
+                continue
+            frontier = [(to_lane, lane_length[to_lane], 1)]
+            while frontier:
+                lane, storage, depth = frontier.pop()
+                for next_lane, next_tl, next_index in out.get(lane, ()):
+                    if next_tl and next_tl != tl_id and next_tl in programs:
+                        key = (tl_id, index, next_tl, next_index)
+                        if key not in pairs or storage < pairs[key]["storage_m"]:
+                            pairs[key] = {"upstream_tl": tl_id, "upstream_link": index,
+                                          "upstream_node": edge_to[from_lane.rsplit("_", 1)[0]],
+                                          "upstream_lane": from_lane, "downstream_tl": next_tl,
+                                          "downstream_link": next_index, "downstream_lane": lane,
+                                          "downstream_node": edge_to[lane.rsplit("_", 1)[0]],
+                                          "storage_m": round(storage, 2)}
+                    elif not next_tl and depth < walk_lanes and storage + lane_length[next_lane] < storage_m:
+                        frontier.append((next_lane, storage + lane_length[next_lane], depth + 1))
+    traps = []
+    for (up_tl, up_index, down_tl, down_index), row in sorted(pairs.items()):
+        up, down = green(up_tl, up_index), green(down_tl, down_index)
+        up_offset, down_offset = programs[up_tl][0], programs[down_tl][0]
+        horizon = min(math.lcm(len(up), len(down)), horizon_cap_s)
+        up_green = down_green = common = 0
+        for second in range(horizon):
+            a, b = up[(second - up_offset) % len(up)], down[(second - down_offset) % len(down)]
+            up_green, down_green, common = up_green + a, down_green + b, common + (a and b)
+        shorter = min(up_green, down_green)
+        row.update(horizon_s=horizon, upstream_green_s=up_green, downstream_green_s=down_green, common_green_s=common)
+        if shorter and common < min_share * shorter:
+            traps.append(row)
+    return {"storage_m": storage_m, "min_common_green_share": min_share, "pair_count": len(pairs),
+            "trap_count": len(traps), "no_common_green_count": sum(1 for row in traps if not row["common_green_s"]),
+            "traps": traps}
+
+
+def _vehicle_signal_groups(
+    *,
+    filtered_osm: Path,
+    root: Path,
+    work_dir: Path,
+    allowed_highways: set[str],
+    tls_join_distance_m: float,
+    input_options: list[str],
+    include_railway: bool,
+    allowed_railways: set[str] | None,
+    netconvert_binary: str,
+    command_runner: Callable[..., Any],
+    timeout_seconds: float,
+    split_clusters: Iterable[str] = (),
+    dropped_nodes: Iterable[str] = (),
+    long_centres: Iterable[str] = (),
+    series_traps: Iterable[Mapping[str, Any]] = (),
+    joins: Iterable[Iterable[str]] = (),
+) -> dict[str, Any]:
+    """Signal groups of a vehicle-road build of the same input, as a node file for the multimodal master.
+
+    netconvert's --tls.join clusters signals across short edges of any class. In a multimodal build the short
+    footway, cycleway and crossing segments link neighbouring junctions, so whole blocks become one controller.
+    The vehicle-road build runs the same join on the vehicle highways only; every node whose controller id differs
+    from its own id gets that id in the node file, which the master loads instead of --tls.join.
+
+    Crossing signals (``_is_crossing_signal``, neighbours counted on the reference OSM's highway ways) stay out of
+    every group and keep their own controller. On vehicle roads only they control no conflict, so the join takes
+    them in by distance alone. In the master each brings crossings and bike links, and netconvert gives every signal
+    group of a joined program its own green. Central Dresden: Georgplatz joined 9 junction and 8 crossing signals
+    into a 612 s, 54-phase program, 90 s without the crossings. A joined controller keeps the reference build's id
+    while two or more of its signals remain; a group left with one signal dissolves, and that signal keeps its own.
+
+    The same file carries the stop-line centres (_stop_line_centres) and the signals they demote. A check build of
+    the vehicle roads with the node file shows each centre's program; a centre above _STOP_LINE_CYCLE_LIMIT_S is
+    split into its nodes or dropped. The master check passes back the centres it found long (``long_centres``),
+    the fallbacks already made (``split_clusters``, ``dropped_nodes``) and its series traps (``series_traps``).
+    ``joins`` are split-junction groups (split_junctions.split_junction_groups) the node file joins.
+    """
+    from .road_scope import HIGHWAY_CLASS_PRESETS
+
+    highways = sorted(set(allowed_highways) & HIGHWAY_CLASS_PRESETS["full_vehicle"])
+    report: dict[str, Any] = {"source": "vehicle_reference_build", "reference_highways": highways,
+                              "tls_join_distance_m": tls_join_distance_m, "node_file": None}
+    if not highways:
+        return {**report, "status": "no_effect", "reason": "no_vehicle_highways"}
+    reference_osm = work_dir / "vehicle_reference.osm.xml.gz"
+    plain_prefix = work_dir / "vehicle_reference"
+    filter_osm_by_highways(filtered_osm, reference_osm, set(highways), include_railway=include_railway,
+                           allowed_railways=allowed_railways)
+    command = [netconvert_binary, "--osm-files", _relative_to_root(reference_osm, root),
+               "--plain-output-prefix", _relative_to_root(plain_prefix, root), *input_options,
+               "--no-internal-links", "--tls.join", "--tls.join-dist", f"{tls_join_distance_m:g}"]
+    result = _result_to_dict(command_runner(command, cwd=root, timeout_seconds=timeout_seconds))
+    report.update(reference_osm={"path": str(reference_osm.resolve()), "sha256": _file_sha256(reference_osm)},
+                  command=command, returncode=result.get("returncode"))
+    plain_nodes = Path(f"{plain_prefix}.nod.xml")
+    controllers: dict[str, list[tuple[str, str]]] = {}
+    try:
+        if result.get("status") != "pass" or not plain_nodes.is_file():
+            raise ET.ParseError("no plain node output")
+        for element in _completed_elements(plain_nodes.open("rb")):
+            if element.tag == "node" and element.get("tl"):
+                controllers.setdefault(element.get("tl"), []).append(
+                    (element.get("id"), element.get("type") or "traffic_light"))
+    except ET.ParseError:
+        return {**report, "status": "blocked", "reason": "vehicle_signal_reference_build_failed"}
+    members = {node_id for rows in controllers.values() for node_id, _ in rows}
+    source_nodes: set[str] = set()
+    member_tags: dict[str, dict[str, str]] = {}
+    neighbours: dict[str, set[str]] = {node_id: set() for node_id in members}
+    for element in _completed_elements(_open_xml(reference_osm, "rt")):
+        if element.tag == "node":
+            source_nodes.add(element.get("id"))
+            if element.get("id") in members:
+                member_tags[element.get("id")] = {tag.get("k"): tag.get("v") for tag in element.findall("tag")}
+        elif element.tag == "way" and any(tag.get("k") == "highway" for tag in element.findall("tag")):
+            refs = [nd.get("ref") for nd in element.findall("nd")]
+            for index, ref in enumerate(refs):
+                if ref in members:
+                    neighbours[ref].update(refs[max(index - 1, 0):index] + refs[index + 1:index + 2])
+    crossing_signals = {node_id for node_id, tags in member_tags.items()
+                        if _is_crossing_signal(tags, len(neighbours[node_id] - {node_id}))}
+    patched, skipped, split = [], [], []
+    for tl_id, members in sorted(controllers.items()):
+        if all(node_id == tl_id for node_id, _ in members):
+            continue
+        missing = sorted(node_id for node_id, _ in members if node_id not in source_nodes)
+        if missing or "," in tl_id:
+            skipped.append({"tl": tl_id, "reason": "node_not_in_source_osm" if missing else "node_has_several_controllers",
+                            "nodes": missing or [node_id for node_id, _ in members]})
+            continue
+        kept = [(node_id, node_type) for node_id, node_type in members if node_id not in crossing_signals]
+        if len(kept) < len(members):
+            split.append({"tl": tl_id, "crossing_signal_nodes": [node_id for node_id, _ in members
+                                                                 if node_id in crossing_signals],
+                          "junction_signal_nodes": [node_id for node_id, _ in kept], "dissolved": len(kept) < 2})
+        if len(kept) > 1:
+            patched.extend((node_id, node_type, tl_id) for node_id, node_type in kept)
+    report.update(controller_count=len(controllers), joined_controller_count=len({tl for _, _, tl in patched}),
+                  patched_node_count=len(patched), skipped_controllers=skipped,
+                  crossing_signal_node_count=sum(len(row["crossing_signal_nodes"]) for row in split),
+                  split_controller_count=len(split), split_controllers=split[:_SPLIT_CONTROLLER_LIMIT])
+    centres: list[dict[str, Any]] = []
+    rows: list[tuple[str, str, str | None]] = list(patched)
+    joins = [sorted(nodes) for nodes in joins]
+    split_clusters, dropped_nodes = set(split_clusters or ()), set(dropped_nodes or ())
+    node_file = work_dir / "vehicle_signal_groups.nod.xml"
+    graph = _plain_road_graph(plain_prefix)
+    if graph is None:
+        report["stop_line_centres"] = {"status": "blocked", "reason": "reference_plain_edges_missing"}
+    else:
+        kept_signals = {node_id for node_id, _, _ in patched} | {
+            node_id for row in skipped for node_id, _ in controllers[row["tl"]]}
+        # A footway, cycleway or path through a signal node gives it a crossing in the master as well.
+        signal_nodes = {node_id for rows in controllers.values() for node_id, _ in rows}
+        on_paths: set[str] = set()
+        for element in _completed_elements(_open_xml(filtered_osm, "rt")):
+            if element.tag == "way":
+                highway = next((tag.get("v") for tag in element.findall("tag") if tag.get("k") == "highway"), None)
+                if highway and highway not in HIGHWAY_CLASS_PRESETS["full_vehicle"]:
+                    on_paths.update(nd.get("ref") for nd in element.findall("nd") if nd.get("ref") in signal_nodes)
+        tagged = crossing_signals | {node_id for node_id, tags in member_tags.items() if _carries_crossing(tags)}
+        crossings = tagged | on_paths
+        check_prefix = work_dir / "vehicle_reference_check"
+        check_command = [netconvert_binary, "--osm-files", _relative_to_root(reference_osm, root),
+                         "--plain-output-prefix", _relative_to_root(check_prefix, root), *input_options,
+                         "--no-internal-links", "--node-files", _relative_to_root(node_file, root)]
+        pending, guard_rounds = set(long_centres or ()), []
+        for guard_round in range(_STOP_LINE_GUARD_ROUNDS + 1):
+            found = _stop_line_centres(graph, source_nodes=source_nodes, crossing_signals=crossings,
+                                       grouped_signals=kept_signals, signal_distance_m=_STOP_LINE_SIGNAL_DISTANCE_M,
+                                       cluster_distance_m=_STOP_LINE_CLUSTER_DISTANCE_M,
+                                       slack=_STOP_LINE_SIGNAL_SLACK, stub_m=_STOP_LINE_STUB_M,
+                                       split_clusters=split_clusters, dropped_nodes=dropped_nodes)
+            centres = found.pop("centres")
+            by_tl = {row["tl"]: row for row in centres}
+            centre_nodes = {node_id for row in centres for node_id in row["nodes"]}
+            served_crossings = {node_id for row in centres for node_id in row["crossing_signal_nodes"]}
+            series_demoted, unresolved = _series_demotions(graph, series_traps or (), source_nodes=source_nodes,
+                                                           centre_nodes=centre_nodes)
+            demoted = {*found["demoted_signal_nodes"], *series_demoted,
+                       *(served_crossings if _STOP_LINE_CROSSING_SIGNALS == "demote" else ())}
+            rows, dissolved = _signal_node_rows(patched, centres, demoted)
+            _write_signal_node_file(node_file, rows, joins)
+            long = {tl_id for tl_id in pending if tl_id in by_tl}
+            pending = set()
+            if not long and centres and guard_round < _STOP_LINE_GUARD_ROUNDS:
+                # The vehicle-road build with the node file shows the centre programs netconvert makes.
+                checked = _result_to_dict(command_runner(check_command, cwd=root, timeout_seconds=timeout_seconds))
+                check_tll = Path(f"{check_prefix}.tll.xml")
+                cycles = (_program_cycles(check_tll, _STOP_LINE_CENTRE_PREFIX)
+                          if checked.get("status") == "pass" and check_tll.is_file() else {})
+                long = {tl_id for tl_id, cycle in cycles.items() if cycle > _STOP_LINE_CYCLE_LIMIT_S and tl_id in by_tl}
+                guard_rounds.append({"returncode": checked.get("returncode"), "centre_programs": len(cycles),
+                                     "long_centres": {tl_id: cycles[tl_id] for tl_id in sorted(long)}})
+            if not long or guard_round == _STOP_LINE_GUARD_ROUNDS:
+                break
+            for tl_id in long:
+                if len(by_tl[tl_id]["nodes"]) > 1:
+                    split_clusters.add(tl_id)
+                else:
+                    dropped_nodes.add(by_tl[tl_id]["nodes"][0])
+        found.update(kept_path_crossing_signal_node_count=len(served_crossings - tagged),
+                     cycle_limit_s=_STOP_LINE_CYCLE_LIMIT_S, guard_rounds=guard_rounds,
+                     split_clusters=sorted(split_clusters, key=_node_order),
+                     dropped_nodes=sorted(dropped_nodes, key=_node_order),
+                     series_demoted_signal_nodes=series_demoted, unresolved_series_traps=unresolved,
+                     unresolved_series_trap_controllers=sorted(
+                         {trap[key] for trap in unresolved for key in ("upstream_tl", "downstream_tl")}),
+                     dissolved_joined_controllers=dissolved)
+        detail_file = work_dir / "stop_line_centres.json"
+        write_json_atomic(detail_file, {**found, "centres": centres})
+        report["stop_line_centres"] = {
+            "status": "measured" if centres else "no_effect",
+            **{key: value for key, value in found.items()
+               if key not in ("demoted_signal_nodes", "series_demoted_signal_nodes", "unresolved_series_traps",
+                              "long_cycle_fallbacks")},
+            "long_cycle_fallback_count": len(found["long_cycle_fallbacks"]),
+            "series_demoted_signal_node_count": len(series_demoted), "unresolved_series_trap_count": len(unresolved),
+            "crossing_signals": _STOP_LINE_CROSSING_SIGNALS, "detail_file": str(detail_file.resolve()),
+            "centres": [{key: row[key] for key in ("tl", "nodes", "passenger_approach_count",
+                                                   "signalised_passenger_approach_count", "demoted_signal_nodes",
+                                                   "crossing_signal_nodes")}
+                        for row in centres[:_STOP_LINE_CENTRE_LIMIT]]}
+        report.update(demoted_signal_node_count=sum(1 for _, node_type, tl_id in rows if tl_id is None),
+                      demoted_crossing_signal_node_count=sum(
+                          1 for node_id, _, tl_id in rows if tl_id is None and node_id in crossings),
+                      kept_crossing_signal_node_count=len(served_crossings - {node_id for node_id, _, tl_id in rows
+                                                                             if tl_id is None}))
+    report.update(centre_controller_count=len(centres), centre_node_count=sum(len(row["nodes"]) for row in centres),
+                  split_clusters=sorted(split_clusters, key=_node_order),
+                  dropped_nodes=sorted(dropped_nodes, key=_node_order), joins=joins)
+    if not rows and not joins:
+        reason = "every_joined_group_dissolved" if split else "no_joined_vehicle_signals"
+        return {**report, "status": "no_effect", "reason": reason}
+    if graph is None:
+        _write_signal_node_file(node_file, rows, joins)
+    return {**report, "status": "measured", "node_file": str(node_file.resolve()),
+            "node_file_sha256": _file_sha256(node_file)}
+
+
+def _write_signal_node_file(
+    path: Path, rows: Iterable[tuple[str, str, str | None]], joins: Iterable[Iterable[str]] = (),
+) -> None:
+    nodes = ET.Element("nodes")
+    for node_id, node_type, tl_id in rows:
+        ET.SubElement(nodes, "node", {"id": node_id, "type": node_type, **({"tl": tl_id} if tl_id else {})})
+    for group in joins:
+        ET.SubElement(nodes, "join", {"nodes": " ".join(group)})
+    ET.indent(nodes)
+    path.write_bytes(ET.tostring(nodes, encoding="utf-8", xml_declaration=True))
+
+
+_SIGNAL_TYPES = frozenset({"traffic_light", "traffic_light_right_on_red", "traffic_light_unregulated"})
+
+
+def _signal_node_file_master_check(node_file: Path, net_file: Path) -> dict[str, Any]:
+    """Whether every row of the signal node file took effect in the master, its centre cycles, crossings and traps.
+
+    A row with a ``tl`` took effect when its node is a signal junction and a connection from an edge ending there
+    carries that controller; a priority row, when its node is not a signal junction. A demoted row was a signal node
+    in the reference build, so its crossings would have been signalised without the node file; a centre node was a
+    priority node, so its signalised crossings are new. ``series_traps`` lists every pair of _series_signal_traps.
+
+    A row whose node a <join> row joined took effect when the joined junction exists and, for a row with a ``tl``,
+    is a signal junction (netconvert names its controller after the cluster). The programs of joined junctions that
+    took a centre are checked against the cycle limit like the centres.
+    """
+    from .split_junctions import cluster_id
+
+    root = ET.parse(node_file).getroot()
+    rows = [(element.get("id"), element.get("type"), element.get("tl")) for element in root if element.tag == "node"]
+    joined_into = {node_id: cluster_id(element.get("nodes", "").split())
+                   for element in root if element.tag == "join" for node_id in element.get("nodes", "").split()}
+    wanted = {node_id for node_id, _, _ in rows} | set(joined_into.values())
+    edge_to: dict[str, str] = {}
+    crossing_edges: set[str] = set()
+    junctions: dict[str, tuple[str, list[str]]] = {}
+    controllers_at: dict[str, set[str]] = {}
+    controlled_crossings: set[str] = set()
+    for element in _completed_elements(net_file.open("rb")):
+        if element.tag == "edge":
+            if element.get("function") == "crossing":
+                crossing_edges.add(element.get("id"))
+            elif not element.get("function"):
+                edge_to[element.get("id")] = element.get("to")
+        elif element.tag == "junction" and element.get("id") in wanted:
+            junctions[element.get("id")] = (element.get("type") or "", (element.get("intLanes") or "").split())
+        elif element.tag == "connection" and element.get("tl"):
+            node_id = edge_to.get(element.get("from"))
+            if node_id in wanted:
+                controllers_at.setdefault(node_id, set()).add(element.get("tl"))
+            for key in ("from", "to"):
+                if element.get(key) in crossing_edges:
+                    controlled_crossings.add(element.get(key))
+
+    def crossings(node_id: str) -> set[str]:
+        return {lane.rsplit("_", 1)[0] for lane in junctions.get(node_id, ("", []))[1]} & crossing_edges
+
+    not_applied, lost, gained, centre_clusters = [], set(), set(), set()
+    for node_id, node_type, tl_id in rows:
+        target = joined_into.get(node_id, node_id)
+        found_type = junctions.get(target, (None, []))[0]
+        found_tls = sorted(controllers_at.get(target, ()))
+        if target != node_id:
+            applied = found_type in _SIGNAL_TYPES if tl_id else found_type is not None
+            if tl_id and tl_id.startswith(_STOP_LINE_CENTRE_PREFIX):
+                centre_clusters.add(target)
+        else:
+            applied = (found_type in _SIGNAL_TYPES and tl_id in found_tls) if tl_id else (
+                found_type is not None and found_type not in _SIGNAL_TYPES)
+        if not applied:
+            not_applied.append({"node": node_id, "type": node_type, "tl": tl_id, "found_type": found_type,
+                                "found_tls": found_tls, **({"joined_into": target} if target != node_id else {})})
+        if target != node_id:
+            continue
+        if tl_id is None:
+            lost |= crossings(node_id)
+        elif tl_id.startswith(_STOP_LINE_CENTRE_PREFIX):
+            gained |= crossings(node_id) & controlled_crossings
+    cycles = _program_cycles(net_file, _STOP_LINE_CENTRE_PREFIX)
+    cluster_cycles = {tl_id: cycle for tl_id, cycle in _program_cycles(net_file, "cluster_").items()
+                      if tl_id in centre_clusters}
+    longest = sorted({**cycles, **cluster_cycles}.items(), key=lambda row: (-row[1], row[0]))
+    series = _series_signal_traps(net_file)
+    return {
+        "status": "review_required" if not_applied else "pass",
+        **({"reason": "node_file_rows_not_applied"} if not_applied else {}),
+        "node_file_row_count": len(rows), "not_applied_count": len(not_applied),
+        "missing_node_count": sum(1 for row in not_applied if row["found_type"] is None),
+        "join_count": len(set(joined_into.values())), "joined_row_count": sum(1 for row in rows if row[0] in joined_into),
+        "missing_join_count": len(set(joined_into.values()) - set(junctions)),
+        "not_applied": not_applied[:_STOP_LINE_CENTRE_LIMIT],
+        "crossings_unsignalised_at_demoted_nodes": len(lost),
+        "crossings_signalised_at_centres": len(gained),
+        "signalised_crossing_count": len(controlled_crossings),
+        "centre_controller_count": len(cycles) + len(cluster_cycles),
+        "centre_cycle_max_s": longest[0][1] if longest else None,
+        "long_centre_cycles": {tl_id: cycle for tl_id, cycle in longest
+                               if cycle > _STOP_LINE_CYCLE_LIMIT_S and tl_id in cycles},
+        "long_joined_cycles": {tl_id: cycle for tl_id, cycle in cluster_cycles.items()
+                               if cycle > _STOP_LINE_CYCLE_LIMIT_S},
+        "series_pair_count": series["pair_count"], "series_trap_count": series["trap_count"],
+        "series_no_common_green_count": series["no_common_green_count"],
+        "series_traps": series["traps"],
+    }
+
+
+# OSM width tags split over two directions, or a two-way way with lanes=1, give lanes of 1.25-1.75 m. A 1.8 m car on
+# such a lane overlaps the opposite lane, and SUMO reports the passing vehicles as junction collisions (central
+# Dresden: 16 of 22 at low load). Lanes open to passenger cars are widened to this width.
+_MIN_PASSENGER_LANE_WIDTH_M = 2.5
+# Widening grows the junction polygons, so more edges are swallowed when the joins come after it. Off: see
+# split_junctions.SPLIT_ATTACH_TWO_NEIGHBOUR_NODES for the measurement.
+_WIDEN_BEFORE_JOINS = False
+
+
+def _narrow_passenger_lanes(net_file: Path, min_width_m: float) -> dict[str, list[tuple[int, float]]]:
+    """Normal-edge lanes open to passenger cars that are narrower than ``min_width_m``: edge -> (index, width)."""
+    from .osm_access import _permission_set
+
+    narrow: dict[str, list[tuple[int, float]]] = {}
+    for element in _completed_elements(net_file.open("rb")):
+        if element.tag != "edge" or element.get("function"):
+            continue
+        for lane in element.findall("lane"):
+            attributes = lane.attrib if "allow" in lane.attrib or "disallow" in lane.attrib else element.attrib
+            width = float(lane.get("width") or element.get("width") or 3.2)
+            if width < min_width_m and "passenger" in _permission_set(attributes):
+                narrow.setdefault(element.get("id"), []).append((int(lane.get("index", "0")), round(width, 3)))
+    return narrow
+
+
+def _write_lane_width_patch(path: Path, narrow: Mapping[str, Iterable[tuple[int, float]]]) -> None:
+    edges = ET.Element("edges")
+    for edge_id, lanes in sorted(narrow.items()):
+        edge = ET.SubElement(edges, "edge", {"id": edge_id})
+        for index, _ in lanes:
+            ET.SubElement(edge, "lane", {"index": str(index), "width": f"{_MIN_PASSENGER_LANE_WIDTH_M:g}"})
+    ET.indent(edges)
+    path.write_bytes(ET.tostring(edges, encoding="utf-8", xml_declaration=True))
+
+
+def _write_turn_patch(path: Path, deletions: Mapping[str, Iterable[Mapping[str, str]]],
+                      restored: Mapping[str, Iterable[tuple[int, str, int]]] | None = None) -> None:
+    """A connection file that deletes the turns a kept join would open against an OSM turn restriction and states
+    the connections of the edges whose dead lanes were restored (_dead_lane_repairs).
+
+    netconvert takes the stated connections of an edge as all of them, so a deleted turn is left out of that edge's
+    rows instead of being deleted afterwards.
+    """
+    restored = restored or {}
+    connections = ET.Element("connections")
+    banned = {(row["from"], row["to"]) for rows in deletions.values() for row in rows}
+    for _, rows in sorted(deletions.items()):
+        for row in rows:
+            if row["from"] not in restored:
+                ET.SubElement(connections, "delete", {"from": row["from"], "to": row["to"]})
+    for edge_id, rows in sorted(restored.items()):
+        for from_lane, to_edge, to_lane in rows:
+            if (edge_id, to_edge) not in banned:
+                ET.SubElement(connections, "connection", {"from": edge_id, "to": to_edge, "fromLane": str(from_lane),
+                                                          "toLane": str(to_lane)})
+    ET.indent(connections)
+    path.write_bytes(ET.tostring(connections, encoding="utf-8", xml_declaration=True))
+
+
+def _dead_lane_repairs(net_file: Path, node_file: Path) -> dict[str, Any]:
+    """Passenger lanes left without a connection at the junctions the node file signalises, and the connections
+    that give them back.
+
+    netconvert divides the lanes of an approach differently at a signalised node than at a priority node. Where the
+    node file made an inner node of a signal centre signalised, an approach can lose a lane: at Pirnaischer Platz one
+    of two left-turn lanes kept no connection, and every left-turning car queued in the other. The vehicle-road
+    reference build of the same input (before the node file) still connects that lane. A lane is matched by its
+    position among the vehicle lanes of its edge; an edge or target whose vehicle lane count differs from the
+    reference is left alone. ``connections`` holds, per repaired edge, all its connections for the turn patch.
+    """
+    from .network_layers import VEHICLE_LAYER_CLASSES
+    from .osm_access import _permission_set
+
+    reference_con, reference_edg = (node_file.with_name(f"vehicle_reference.{kind}.xml") for kind in ("con", "edg"))
+    signalised = {node.get("id") for node in ET.parse(node_file).getroot().findall("node")
+                  if node.get("type") == "traffic_light"}
+    if not signalised or not reference_con.is_file() or not reference_edg.is_file():
+        return {"status": "not_applicable", "reason": "no_signalised_node_or_reference", "connections": {}}
+    vehicle_classes = frozenset(VEHICLE_LAYER_CLASSES)
+    lanes: dict[str, tuple[str, list[int], set[int]]] = {}  # edge: to node, vehicle lane indices, passenger lane indices
+    links: dict[str, list[tuple[int, str, int]]] = {}
+    for element in _completed_elements(net_file.open("rb")):
+        if element.tag == "edge" and not element.get("function"):
+            vehicle, passenger = [], set()
+            for lane in element.findall("lane"):
+                attributes = lane.attrib if "allow" in lane.attrib or "disallow" in lane.attrib else element.attrib
+                classes = _permission_set(attributes)
+                if classes & vehicle_classes:
+                    vehicle.append(int(lane.get("index", "0")))
+                if "passenger" in classes:
+                    passenger.add(int(lane.get("index", "0")))
+            lanes[element.get("id")] = (element.get("to"), sorted(vehicle), passenger)
+        elif element.tag == "connection" and not element.get("from", ":").startswith(":") \
+                and not element.get("to", ":").startswith(":"):
+            links.setdefault(element.get("from"), []).append(
+                (int(element.get("fromLane", "0")), element.get("to"), int(element.get("toLane", "0"))))
+    reference_lanes = {edge.get("id"): int(edge.get("numLanes", "1")) for edge in ET.parse(reference_edg).getroot().findall("edge")}
+    reference_links: dict[str, list[tuple[int, str, int]]] = {}
+    for row in ET.parse(reference_con).getroot().findall("connection"):
+        if row.get("to") and row.get("fromLane") is not None and row.get("toLane") is not None:
+            reference_links.setdefault(row.get("from"), []).append((int(row.get("fromLane")), row.get("to"), int(row.get("toLane"))))
+    connections: dict[str, list[tuple[int, str, int]]] = {}
+    repaired, unmatched = [], []
+    for edge_id, (node_id, vehicle, passenger) in sorted(lanes.items()):
+        if node_id not in signalised or edge_id not in links:
+            continue
+        dead = sorted(passenger - {from_lane for from_lane, _, _ in links[edge_id]})
+        if not dead:
+            continue
+        row = {"edge": edge_id, "junction": node_id, "dead_lanes": dead}
+        if len(vehicle) != reference_lanes.get(edge_id):
+            unmatched.append({**row, "reason": "vehicle_lane_count_differs_from_reference"})
+            continue
+        targets = {to_edge for from_lane, to_edge, _ in reference_links.get(edge_id, ()) if vehicle[from_lane] in dead}
+        targets = {to_edge for to_edge in targets if to_edge in lanes and len(lanes[to_edge][1]) == reference_lanes.get(to_edge)}
+        if not targets:
+            unmatched.append({**row, "reason": "no_reference_connection_for_the_lane"})
+            continue
+        restored = [(vehicle[from_lane], to_edge, lanes[to_edge][1][to_lane])
+                    for from_lane, to_edge, to_lane in reference_links[edge_id] if to_edge in targets]
+        kept = [link for link in links[edge_id] if link[1] not in targets or link[0] not in vehicle]
+        connections[edge_id] = sorted(set(kept + restored))
+        repaired.append({**row, "targets": sorted(targets)})
+    return {"status": "measured" if repaired else "no_effect", "edge_count": len(repaired),
+            "dead_lane_count": sum(len(row["dead_lanes"]) for row in repaired), "edges": repaired[:_STOP_LINE_CENTRE_LIMIT],
+            "unmatched_edge_count": len(unmatched), "unmatched_edges": unmatched[:_STOP_LINE_CENTRE_LIMIT],
+            "connections": connections}
+
+
+def _settle_master_signals(
+    signal_grouping: dict[str, Any], result: dict[str, Any], *, net_file: Path, osm_file: Path,
+    regroup: Callable[..., dict[str, Any]], rebuild: Callable[[], dict[str, Any]],
+    lane_width_patch: Path | None = None, turn_patch: Path | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Check the master against its signal node file and rebuild it while the check finds something to change.
+
+    The vehicle-road build cannot show the green groups that paths and crossings add, nor the programs of crossing
+    signals, so each master is streamed: a centre program above the cycle limit gets the long-cycle fallback and a
+    series trap the demotion of _series_demotions. Once no centre is long, the passenger lanes narrower than
+    _MIN_PASSENGER_LANE_WIDTH_M are widened through ``lane_width_patch``, an edge file the master loads; wider lanes
+    grow the junction polygons (with _WIDEN_BEFORE_JOINS off, the widening waits for the joins). Then the split
+    junctions of the master (split_junctions.split_junction_groups) are joined, in up to _JOIN_ROUNDS rounds of
+    groups that touch no earlier join. A join that only opens turns an OSM restriction forbids is kept and those
+    connections are deleted through ``turn_patch``, a connection file the master loads; the next master is checked
+    again. A join that loses a mandatory turn, still changes a restriction after the deletion, gives a centre a long
+    program or leaves its controller in a series trap that no demotion resolves is dropped, and its nodes are left
+    out of the next round. When the joins are settled, the lanes that lost their connections get them back
+    (_dead_lane_repairs). The master is rebuilt with the new files at most _SIGNAL_REBUILD_ROUNDS times; what the
+    last check still finds stays in the report.
+    """
+    from .split_junctions import (cluster_id, osm_turn_restrictions, read_net, restriction_changes,
+                                  split_junction_groups)
+
+    rounds: list[dict[str, Any]] = []
+    traps_seen: dict[tuple[str, ...], dict[str, Any]] = {}
+    long_seen: set[str] = set()
+    joins: list[list[str]] = []
+    fresh: list[list[str]] = []
+    join_state, base_view, restrictions, excluded = "pending", None, [], set()
+    joining: dict[str, Any] = {"status": "not_run", "rounds": []}
+    deletions: dict[str, list[dict[str, str]]] = {}
+    dropped_joins: set[str] = set()
+    lane_repair: dict[str, Any] = {"status": "not_run"}
+    restored: dict[str, list[tuple[int, str, int]]] = {}
+    widening: dict[str, Any] = {"status": "not_run" if lane_width_patch is not None else "not_applicable"}
+    while result.get("status") == "pass" and net_file.is_file():
+        check = _signal_node_file_master_check(Path(signal_grouping["node_file"]), net_file)
+        traps = check.pop("series_traps")
+        traps_file = Path(signal_grouping["node_file"]).with_name(f"master_series_traps_round{len(rounds) + 1}.json")
+        write_json_atomic(traps_file, {"net_file": str(net_file.resolve()), "traps": traps})
+        new_traps = {key: row for row in traps if (key := tuple(row[name] for name in (
+            "upstream_node", "downstream_node", "upstream_lane", "downstream_lane"))) not in traps_seen}
+        long = sorted(set(check["long_centre_cycles"]) - long_seen)
+        changed = False
+        if join_state == "guard":
+            changes = restriction_changes(base_view, read_net(net_file), fresh, restrictions)
+            by_cluster: dict[str, list[dict[str, Any]]] = {}
+            for row in changes:
+                by_cluster.setdefault(cluster_id(row["group"]), []).append(row)
+            dropped, patched = set(check["long_joined_cycles"]), False
+            for cluster, rows in sorted(by_cluster.items()):
+                if (turn_patch is not None and cluster not in deletions and cluster not in dropped
+                        and all(row.get("links") for row in rows)):
+                    deletions[cluster] = [{"restriction": row["id"], "from": start, "to": end}
+                                          for row in rows for start, end in row["links"]]
+                    patched = True
+                else:
+                    dropped.add(cluster)
+            for cluster in dropped:
+                deletions.pop(cluster, None)
+            dropped_joins |= dropped
+            if turn_patch is not None:
+                _write_turn_patch(turn_patch, deletions, restored)
+                joining.update(turn_patch_file=str(turn_patch.resolve()), turn_patch_sha256=_file_sha256(turn_patch))
+            current = joining["rounds"][-1]
+            if "restriction_changes" not in current:
+                # The first check of a round shows what its joins changed; a later check only confirms the deletions.
+                current.update(restriction_change_count=len(changes), restriction_changes=changes[:_STOP_LINE_CENTRE_LIMIT])
+            current.update(long_joined_cycles=check["long_joined_cycles"],
+                           dropped_joins=sorted({*current.get("dropped_joins", ()), *dropped}))
+            joining.update(
+                restriction_change_count=sum(row.get("restriction_change_count", 0) for row in joining["rounds"]),
+                restriction_changes=[change for row in joining["rounds"]
+                                     for change in row.get("restriction_changes", ())][:_STOP_LINE_CENTRE_LIMIT],
+                long_joined_cycles=check["long_joined_cycles"], dropped_joins=sorted(dropped_joins),
+                deleted_turn_count=sum(len(rows) for rows in deletions.values()),
+                deleted_turns=dict(sorted(deletions.items())))
+            if dropped:
+                excluded |= {node_id for nodes in joins if cluster_id(nodes) in dropped for node_id in nodes}
+                joins = [nodes for nodes in joins if cluster_id(nodes) not in dropped]
+                fresh = [nodes for nodes in fresh if cluster_id(nodes) not in dropped]
+            changed = bool(dropped or patched)
+            if not patched:
+                join_state = "pending" if len(joining["rounds"]) < _JOIN_ROUNDS else "done"
+                base_view = None
+        quiet = not (new_traps or long or changed)
+        widened = False
+        if (lane_width_patch is not None and widening["status"] == "not_run" and quiet
+                and (_WIDEN_BEFORE_JOINS or join_state == "done")):
+            narrow = _narrow_passenger_lanes(net_file, _MIN_PASSENGER_LANE_WIDTH_M)
+            _write_lane_width_patch(lane_width_patch, narrow)
+            widening = {"status": "measured" if narrow else "no_effect", "min_width_m": _MIN_PASSENGER_LANE_WIDTH_M,
+                        "edge_count": len(narrow), "lane_count": sum(len(lanes) for lanes in narrow.values()),
+                        "narrowest_m": min((width for lanes in narrow.values() for _, width in lanes), default=None),
+                        "patch_file": str(lane_width_patch.resolve()), "patch_sha256": _file_sha256(lane_width_patch)}
+            widened = bool(narrow)
+        # A master without narrow lanes needs no rebuild for the widening: its joins are found in the same round.
+        if (not widened and join_state == "pending" and (widening["status"] != "not_run" or not _WIDEN_BEFORE_JOINS)
+                and not (long or changed)):
+            base_view = read_net(net_file)
+            found = split_junction_groups(base_view, excluded=excluded)
+            # Groups that touch an earlier join would need that join's restrictions checked again; they wait.
+            fresh = [row["nodes"] for row in found["groups"]
+                     if not any(node_id.startswith("cluster_") for node_id in row["nodes"])]
+            measured = {"edge_m": found["edge_m"], "controller_edge_m": found["controller_edge_m"],
+                        "span_m": found["span_m"], "linker_edge_count": found["linker_edge_count"],
+                        "controller_linker_edge_count": found["controller_linker_edge_count"],
+                        "skipped_groups": found["skipped"][:_STOP_LINE_CENTRE_LIMIT],
+                        "skipped_group_count": len(found["skipped"])}
+            joining["rounds"].append({**measured, "new_join_count": len(fresh),
+                                      "waiting_group_count": len(found["groups"]) - len(fresh)})
+            if len(joining["rounds"]) == 1:
+                joining.update(measured)
+            if fresh:
+                joins += fresh
+                restrictions = restrictions or osm_turn_restrictions(osm_file)
+                join_state, changed = "guard", True
+            else:
+                join_state, base_view = "done", None
+        repaired = False
+        if turn_patch is not None and join_state == "done" and quiet and not changed:
+            if lane_repair["status"] == "not_run":
+                lane_repair = _dead_lane_repairs(net_file, Path(signal_grouping["node_file"]))
+                restored = lane_repair.pop("connections")
+                if restored:
+                    _write_turn_patch(turn_patch, deletions, restored)
+                    lane_repair.update(turn_patch_file=str(turn_patch.resolve()), turn_patch_sha256=_file_sha256(turn_patch))
+                    repaired = True
+            elif lane_repair["status"] == "measured" and "remaining_dead_lane_count" not in lane_repair:
+                # The master after the repair: what the stated connections did not bring back.
+                after = _dead_lane_repairs(net_file, Path(signal_grouping["node_file"]))
+                lane_repair["remaining_dead_lane_count"] = after.get("dead_lane_count", 0)
+        joining.update(status="measured" if joins else "no_effect" if joining["rounds"] else "not_run",
+                       join_count=len(joins), joined_node_count=sum(len(nodes) for nodes in joins))
+        rounds.append({"round": len(rounds) + 1, "node_file_sha256": signal_grouping["node_file_sha256"], **check,
+                       "new_series_trap_count": len(new_traps), "series_traps_file": str(traps_file.resolve())})
+        if not (new_traps or long or changed or widened or repaired) or len(rounds) > _SIGNAL_REBUILD_ROUNDS:
+            break
+        traps_seen.update(new_traps)
+        long_seen.update(long)
+        def regrouped_with(joins: list[list[str]]) -> dict[str, Any]:
+            return regroup(split_clusters=signal_grouping.get("split_clusters", ()),
+                           dropped_nodes=signal_grouping.get("dropped_nodes", ()), long_centres=long,
+                           series_traps=list(traps_seen.values()), joins=joins)
+
+        regrouped = regrouped_with(joins)
+        # A joined junction gets a controller of its own. Where no demotion frees that controller from a series
+        # trap, the join goes and its nodes keep the controllers they had.
+        trapped = {cluster_id(nodes) for nodes in joins} & set(
+            (regrouped.get("stop_line_centres") or {}).get("unresolved_series_trap_controllers", ()))
+        if trapped and regrouped.get("status") != "blocked":
+            excluded |= {node_id for nodes in joins if cluster_id(nodes) in trapped for node_id in nodes}
+            joins = [nodes for nodes in joins if cluster_id(nodes) not in trapped]
+            dropped_joins |= trapped
+            for cluster in trapped:
+                deletions.pop(cluster, None)
+            traps_seen = {key: row for key, row in traps_seen.items()
+                          if not {row.get("upstream_tl"), row.get("downstream_tl")} & trapped}
+            if turn_patch is not None:
+                _write_turn_patch(turn_patch, deletions, restored)
+                joining.update(turn_patch_file=str(turn_patch.resolve()), turn_patch_sha256=_file_sha256(turn_patch))
+            joining.update(join_count=len(joins), dropped_joins=sorted(dropped_joins),
+                           series_trap_joins=sorted({*joining.get("series_trap_joins", ()), *trapped}),
+                           deleted_turn_count=sum(len(rows) for rows in deletions.values()),
+                           deleted_turns=dict(sorted(deletions.items())))
+            regrouped = regrouped_with(joins)
+        if regrouped.get("status") == "blocked":
+            break
+        signal_grouping = regrouped
+        result = rebuild()
+    final = rounds[-1] if rounds else {"status": "blocked", "reason": "master_build_failed"}
+    return {**signal_grouping, "master_rebuild_count": max(len(rounds) - 1, 0), "master_rounds": rounds,
+            "master_check": final, "split_junction_joins": joining, "lane_widening": widening,
+            "lane_repair": lane_repair}, result
 
 
 def _normalized_netconvert_profile(profile: str | None) -> str:
@@ -788,6 +2018,7 @@ def build_osm_network(
     command_runner: Callable[..., Any] = run_command,
     download_func: Callable[..., bytes] = download_osm,
     netconvert_profile: str | None = "vehicle_core",
+    multimodal_modes: str | Iterable[str] | None = None,
     output_precision: int | None = None,
     allowed_way_ids: set[str] | None = None,
     forced_way_ids: set[str] | None = None,
@@ -802,6 +2033,8 @@ def build_osm_network(
 
     The legacy clip_source_ways_to_bbox option selects whole intersecting ways;
     it does not geometrically clip them at the rectangle boundary.
+    multimodal_modes (bicycle, pedestrian; default both) selects the lane options
+    of netconvert_profile="multimodal" and is rejected by every other profile.
     """
     try:
         if output_precision is not None and (isinstance(output_precision, bool)
@@ -817,8 +2050,9 @@ def build_osm_network(
             historical_date=historical_date,
             include_railway=include_railway,
         )
-        profile_options = _netconvert_profile_options(netconvert_profile)
+        profile_options = _netconvert_profile_options(netconvert_profile, multimodal_modes)
         normalized_profile = _normalized_netconvert_profile(netconvert_profile)
+        resolved_multimodal_modes = _multimodal_modes(normalized_profile, multimodal_modes)
         normalized_traffic_side, traffic_side_options = _traffic_side_options(
             traffic_side
         )
@@ -911,10 +2145,12 @@ def build_osm_network(
                     **forced_way_report,
                 },
             )
+        # No U-turns at junctions, but a dead end keeps its turnaround: without one every cul-de-sac traps the
+        # vehicles that enter it (central Dresden: 179 of them, boundary_completeness dead_end_without_turnaround).
         turnaround_options = (
             []
             if normalized_profile in REFERENCE_VISUAL_PROFILES
-            else ["--no-turnarounds"]
+            else ["--no-turnarounds.except-deadend"]
         )
         type_options, type_warnings = (
             _reference_visual_type_options(
@@ -960,6 +2196,39 @@ def build_osm_network(
             path = Path(filename)
             path = path if path.is_absolute() else root / path
             type_map_inputs.append({"path": str(path.resolve()), "sha256": _file_sha256(path)})
+        geo_boundary_options = (["--keep-edges.in-geo-boundary", parsed_geo_boundary]
+                                if parsed_geo_boundary is not None else [])
+        tls_join_options = ["--tls.join", "--tls.join-dist", f"{tls_join_distance_m:g}"]
+        signal_grouping: dict[str, Any] | None = None
+        lane_width_patch: Path | None = None
+        turn_patch: Path | None = None
+        signal_warnings: list[str] = []
+        if normalized_profile == MULTIMODAL_NETCONVERT_PROFILE:
+            def group_signals(**fallbacks: Any) -> dict[str, Any]:
+                return _vehicle_signal_groups(
+                    filtered_osm=filtered_osm, root=root, work_dir=logs_dir / f"{prefix}_signal_groups",
+                    allowed_highways=allowed, tls_join_distance_m=tls_join_distance_m,
+                    input_options=["--proj.utm", *traffic_side_options, *type_options, *geo_boundary_options],
+                    include_railway=include_railway, allowed_railways=allowed_railways,
+                    netconvert_binary=netconvert_binary, command_runner=command_runner,
+                    timeout_seconds=timeout_seconds, **fallbacks)
+
+            signal_grouping = group_signals()
+            if signal_grouping["status"] == "blocked":
+                signal_warnings.append("The vehicle-road signal reference build failed; netconvert joined the "
+                                       "multimodal signals across every road class instead.")
+            else:
+                node_file = signal_grouping["node_file"]
+                tls_join_options = [] if node_file is None else ["--node-files", _relative_to_root(Path(node_file), root)]
+                if node_file is not None:
+                    # The settle loop fills this patch once the joins are settled (_narrow_passenger_lanes).
+                    lane_width_patch = logs_dir / f"{prefix}_lane_widths.edg.xml"
+                    _write_lane_width_patch(lane_width_patch, {})
+                    tls_join_options += ["--edge-files", _relative_to_root(lane_width_patch, root)]
+                    # Filled by the same loop with the turns a kept join would open (_write_turn_patch).
+                    turn_patch = logs_dir / f"{prefix}_join_turns.con.xml"
+                    _write_turn_patch(turn_patch, {})
+                    tls_join_options += ["--connection-files", _relative_to_root(turn_patch, root)]
         from .local_network_conversion import with_geometry_precision
 
         command = with_geometry_precision([
@@ -975,17 +2244,11 @@ def build_osm_network(
             *turnaround_options,
             "--osm.all-attributes",
             OSM_ORIGINAL_NAME_OUTPUT_OPTION,
-            "--tls.join",
-            "--tls.join-dist",
-            f"{tls_join_distance_m:g}",
+            *tls_join_options,
             *type_options,
             *profile_options,
             *([] if output_precision is None else ["--precision", str(output_precision)]),
-            *(
-                ["--keep-edges.in-geo-boundary", parsed_geo_boundary]
-                if parsed_geo_boundary is not None
-                else []
-            ),
+            *geo_boundary_options,
             "--verbose",
         ])
         effective_precision = int(command[command.index("--precision") + 1])
@@ -1037,6 +2300,16 @@ def build_osm_network(
                     f"overpass_retry_count={overpass_report['retry_count'] if overpass_report else 0}",
                     f"netconvert_profile={normalized_profile}",
                     "netconvert_profile_options=" + " ".join(profile_options),
+                    "multimodal_modes=" + ",".join(resolved_multimodal_modes),
+                    *(
+                        [
+                            f"signal_grouping={signal_grouping['status']}",
+                            "signal_grouping_command=" + " ".join(signal_grouping.get("command", [])),
+                            f"signal_grouping_node_file={signal_grouping['node_file'] or ''}",
+                        ]
+                        if signal_grouping is not None
+                        else []
+                    ),
                     "netconvert_type_options=" + " ".join(type_options),
                     "netconvert_output_original_names_requested=true",
                     "netconvert_output_original_names_option="
@@ -1051,6 +2324,14 @@ def build_osm_network(
         result = _result_to_dict(
             command_runner(command, cwd=root, timeout_seconds=timeout_seconds)
         )
+        if signal_grouping is not None and signal_grouping.get("node_file"):
+            signal_grouping, result = _settle_master_signals(
+                signal_grouping, result, net_file=net_file, osm_file=filtered_osm, lane_width_patch=lane_width_patch,
+                turn_patch=turn_patch, regroup=group_signals,
+                rebuild=lambda: _result_to_dict(command_runner(command, cwd=root, timeout_seconds=timeout_seconds)))
+            if signal_grouping["master_check"]["status"] != "pass":
+                signal_warnings.append(f"{signal_grouping['master_check']['not_applied_count']} signal node file "
+                                       "rows did not take effect in the master.")
         _write_text(
             netconvert_log,
             "\n".join(
@@ -1092,18 +2373,33 @@ def build_osm_network(
         )
 
     status = "pass" if result.get("status") == "pass" and tls_cleanup["status"] == "pass" and net_file.exists() and access_correction["status"] != "blocked" else "fail"
-    warnings = list(type_warnings)
-    if status == "pass" and access_correction.get("connectivity_review_required"):
+    warnings = [*type_warnings, *signal_warnings]
+    review_reason = None
+    reverted = (access_correction.get("added_class_movements") or {}).get("reverted_by_class") or {}
+    if reverted:
+        warnings.append("OSM access correction reverted lane-class additions without a loaded movement: "
+                        + ", ".join(f"{name} {count}" for name, count in reverted.items()) + ".")
+    if status == "pass" and access_correction.get("status") == "review_required":
         status = "review_required"
-        warnings.append("Newly allowed vehicle classes require a separate connectivity review.")
+        if access_correction.get("connectivity_review_required"):
+            review_reason = "newly_allowed_modes_require_connectivity_review"
+            warnings.append("Newly allowed vehicle classes without a loaded movement could not be reverted.")
+        else:
+            review_reason = "osm_access_findings_open"
+            open_reasons = Counter(finding.get("reason", "unknown") for row in access_correction.get("review", [])
+                                   for finding in row.get("findings", [row]))
+            warnings.append("OSM access correction left findings open: "
+                            + ", ".join(f"{name} {count}" for name, count in sorted(open_reasons.items())) + ".")
     claim_status = "diagnostic-demo" if status in {"pass", "review_required"} else "construction-invalid"
     if not net_file.exists():
         warnings.append(f"net file was not created: {net_file}")
     origin_name_output = _origin_name_output_summary(net_file)
+    review_fields = {"reason": review_reason} if review_reason else {}
     build_manifest = {
         "schema": OSM_BUILD_PROVENANCE_SCHEMA,
         "status": status,
         "claim_status": claim_status,
+        **review_fields,
         "build_scope": {
             "bbox": bbox,
             "geo_boundary": parsed_geo_boundary,
@@ -1145,6 +2441,8 @@ def build_osm_network(
             "result": result,
             "profile": normalized_profile,
             "profile_options": profile_options,
+            "multimodal_modes": resolved_multimodal_modes,
+            **({"signal_grouping": signal_grouping} if signal_grouping is not None else {}),
             "type_options": type_options,
             "type_map_inputs": type_map_inputs,
             "output_original_names": origin_name_output,
@@ -1177,6 +2475,7 @@ def build_osm_network(
     return {
         "status": status,
         "claim_status": claim_status,
+        **review_fields,
         "bbox": bbox,
         "geo_boundary": parsed_geo_boundary,
         "tls_join_distance_m": tls_join_distance_m,
@@ -1204,6 +2503,8 @@ def build_osm_network(
         "netconvert_profile": normalized_profile,
         "netconvert_precision": effective_precision,
         "netconvert_profile_options": profile_options,
+        "netconvert_multimodal_modes": resolved_multimodal_modes,
+        **({"netconvert_signal_grouping": signal_grouping} if signal_grouping is not None else {}),
         "netconvert_type_map_inputs": type_map_inputs,
         "netconvert_output_original_names": origin_name_output,
         "osm_access_correction": access_correction,
@@ -1496,8 +2797,9 @@ def _iter_osm_signal_nodes(osm_file: Path) -> list[dict[str, Any]]:
     opener = gzip.open if osm_file.suffix == ".gz" else open
     signals = []
     with opener(osm_file, "rt", encoding="utf-8") as handle:
-        for _event, elem in ET.iterparse(handle, events=("end",)):
-            if elem.tag == "node":
+        # Every top-level element is dropped once read, so ways and relations do not pile up in the tree.
+        for element in DirectChildren(read_blocks(handle)):
+            for elem in element.iter("node"):
                 tags = {tag.attrib.get("k"): tag.attrib.get("v") for tag in elem.findall("tag")}
                 if tags.get("highway") == "traffic_signals":
                     signals.append(
@@ -1507,7 +2809,6 @@ def _iter_osm_signal_nodes(osm_file: Path) -> list[dict[str, Any]]:
                             "lon": float(elem.attrib["lon"]),
                         }
                     )
-                elem.clear()
     return signals
 
 
@@ -1518,21 +2819,126 @@ def _nearest_signal(lat: float, lon: float, signals: list[dict[str, Any]]) -> tu
     return best["osm_signal_id"], haversine_m(lat, lon, best["lat"], best["lon"])
 
 
-def _edge_name_lookup(net_file: Path) -> dict[str, str]:
-    names = {}
-    current_edge = None
-    for event, elem in ET.iterparse(net_file, events=("start", "end")):
-        if event == "start" and elem.tag == "edge":
-            current_edge = elem.attrib.get("id")
-            if elem.attrib.get("name"):
-                names[current_edge] = elem.attrib["name"]
-        elif event == "end":
-            if elem.tag == "param" and current_edge and elem.attrib.get("key") in {"name", "origId"}:
-                names.setdefault(current_edge, elem.attrib.get("value", ""))
-            elif elem.tag == "edge":
-                current_edge = None
-            elem.clear()
-    return names
+def _record_edge_name(names: dict[str, str], edge: ET.Element) -> None:
+    """Name an edge by its name attribute, else by its first name or origId parameter, edge or lane level."""
+    edge_id = edge.attrib.get("id")
+    if edge.attrib.get("name"):
+        names[edge_id] = edge.attrib["name"]
+    if edge_id:
+        for parameter in edge.iter("param"):
+            if parameter.attrib.get("key") in {"name", "origId"}:
+                names.setdefault(edge_id, parameter.attrib.get("value", ""))
+
+
+def _sumolib_lane_position(lane_counts: Mapping[str, int], edge_id: str, spelled: str) -> int:
+    """The lane list position sumolib's ``edge.getLane(int(spelled))`` reads, raising as it raises."""
+    count = lane_counts[edge_id]
+    index = int(spelled)
+    if not -count <= index < count:
+        raise IndexError("list index out of range")
+    return index % count
+
+
+class SumolibTlsView:
+    """What ``sumolib.net.readNet(net_file, withPrograms=True)`` loads about traffic lights, fed one top-level
+    element at a time with ``add`` and then ``finish``, both with the document root.
+
+    It keeps the location, the coordinates of the first junction of each non-internal id, the junction ids sumolib
+    creates (non-internal junctions and the end junctions of plain edges), the end junctions and lane count of each
+    plain edge (a later edge of the same id only adds lanes) and, per traffic light in order of first appearance,
+    its loaded connections as ``(from edge, lane position, to edge, lane position)`` in document order. Connections
+    from internal edges or touching crossings, walking areas or macro connectors are not loaded. Each element is
+    first checked as sumolib loads it, so a network sumolib cannot load raises the error sumolib raises.
+    """
+
+    def __init__(self) -> None:
+        self.location: dict[str, str] | None = None
+        self.coordinates: dict[str, tuple[float, float]] = {}
+        self.node_ids: set[str] = set()
+        self.edge_ends: dict[str, tuple[str | None, str | None]] = {}
+        self.controllers: dict[str, list[tuple[str, int, str, int]]] = {}
+        self._names: dict[str, str] = {}
+        self._check = SumolibLoadCheck(with_programs=True)
+        self.lane_counts = self._check.lane_counts
+        self.unloaded_edges = self._check.unloaded_edges
+
+    def _shared(self, value: str | None) -> str | None:
+        return None if value is None else self._names.setdefault(value, value)
+
+    def finish(self, root: ET.Element) -> None:
+        self._check.finish(root)
+
+    def add(self, element: ET.Element, root: ET.Element) -> None:
+        self._check.add(element, root)
+        attributes = element.attrib
+        if element.tag == "edge":
+            if attributes.get("function", "") == "":
+                edge_id = attributes["id"]
+                if edge_id not in self.edge_ends:
+                    ends = (self._shared(attributes.get("from")), self._shared(attributes.get("to")))
+                    self.edge_ends[edge_id] = ends
+                    self.node_ids.update(node_id for node_id in ends if node_id is not None)
+        elif element.tag == "junction":
+            junction_id = attributes["id"]
+            if junction_id[0] != ":":
+                self.node_ids.add(self._shared(junction_id))
+                if junction_id not in self.coordinates:
+                    self.coordinates[junction_id] = (float(attributes["x"]), float(attributes["y"]))
+        elif element.tag == "tlLogic":
+            self.controllers.setdefault(attributes["id"], [])
+        elif element.tag == "connection":
+            first = attributes["from"]
+            if first[0] == ":":
+                return
+            last = attributes["to"]
+            if first in self.unloaded_edges or last in self.unloaded_edges:
+                return
+            first_lane = _sumolib_lane_position(self.lane_counts, first, attributes["fromLane"])
+            last_lane = _sumolib_lane_position(self.lane_counts, last, attributes["toLane"])
+            tl_id = attributes.get("tl", "")
+            if tl_id:
+                int(attributes["linkIndex"])
+                self.controllers.setdefault(tl_id, []).append((first, first_lane, last, last_lane))
+        elif element.tag == "location":
+            self.location = dict(attributes)
+
+
+def _streamed_tls_network(net_file: Path) -> tuple[SumolibTlsView, dict[str, str]]:
+    """Read the sumolib traffic-light view and the edge names of a network in one streamed pass."""
+    view = SumolibTlsView()
+    names: dict[str, str] = {}
+    stream = DirectChildren(binary_blocks(net_file))
+    for element in stream:
+        if element.tag == "edge":
+            _record_edge_name(names, element)
+        view.add(element, stream.root)
+    view.finish(stream.root)
+    return view, names
+
+
+def _streamed_lane_shapes(net_file: Path, wanted: set[tuple[str, int]]) -> dict[tuple[str, int], list[tuple[float, float]]]:
+    """The 2D shapes sumolib loads for the wanted ``(plain edge, lane position)`` lanes, read in one pass."""
+    import sumolib.net  # type: ignore
+
+    if not wanted:
+        return {}
+    wanted_edges = {edge_id for edge_id, _ in wanted}
+    positions: dict[str, int] = {}
+    shapes: dict[tuple[str, int], list[tuple[float, float]]] = {}
+    for element in DirectChildren(binary_blocks(net_file)):
+        if element.tag != "edge" or element.attrib.get("function", "") != "":
+            continue
+        edge_id = element.attrib["id"]
+        if edge_id not in wanted_edges:
+            continue
+        for lane in element.findall("lane"):
+            position = positions.get(edge_id, 0)
+            positions[edge_id] = position + 1
+            if (edge_id, position) in wanted:
+                shapes[(edge_id, position)] = [
+                    (x, y) for x, y, _z in sumolib.net.convertShape(lane.attrib.get("shape", ""))
+                ]
+    return shapes
 
 
 def _parse_utm_zone(proj_parameter: str) -> int:
@@ -1609,38 +3015,60 @@ def extract_tls_candidates(
     except ModuleNotFoundError as exc:
         raise RuntimeError("sumolib is required for TLS coordinate extraction") from exc
 
-    net = sumolib.net.readNet(str(net_file), withPrograms=True)
+    # A streamed pass replaces the sumolib object model of the whole network; the projection is sumolib's,
+    # from the network location alone.
+    network, edge_names = _streamed_tls_network(net_file)
+    net = sumolib.net.Net()
+    location = network.location
+    if location is not None:
+        net.setLocation(location["netOffset"], location["convBoundary"], location["origBoundary"], location["projParameter"])
+    nodes = network.coordinates
+    controllers = {
+        tls_id: connections
+        for tls_id, connections in network.controllers.items()
+        if len(connections) >= min_connections
+    }
+    del network
     signals = _iter_osm_signal_nodes(osm_file) if osm_file is not None else []
-    edge_names = _edge_name_lookup(net_file)
+    # Lane shapes are read only for controllers without a junction of their own id.
+    shapes = _streamed_lane_shapes(
+        net_file,
+        {
+            lane
+            for tls_id, connections in controllers.items()
+            if tls_id not in nodes
+            for first, first_lane, last, last_lane in connections
+            for lane in ((first, first_lane), (last, last_lane))
+        },
+    )
     rows = []
-    for tls in net.getTrafficLights():
-        connections = tls.getConnections()
-        if len(connections) < min_connections:
-            continue
+    for tls_id, connections in controllers.items():
         try:
-            node = net.getNode(tls.getID())
-            lat, lon = _net_xy_to_latlon(net, node.getCoord()[0], node.getCoord()[1])
+            x, y = nodes[tls_id]
+            lat, lon = _net_xy_to_latlon(net, x, y)
         except Exception:  # noqa: BLE001 - malformed third-party TLS objects use lane-shape fallback.
+            lanes = [lane for first, first_lane, last, last_lane in connections for lane in ((first, first_lane), (last, last_lane))]
+            if any(lane not in shapes for lane in lanes):
+                shapes.update(_streamed_lane_shapes(net_file, set(lanes)))
             points = []
-            for incoming_lane, outgoing_lane, _ in connections:
-                for lane in (incoming_lane, outgoing_lane):
-                    shape = lane.getShape()
-                    if shape:
-                        points.extend([shape[0], shape[-1]])
+            for lane in lanes:
+                shape = shapes[lane]
+                if shape:
+                    points.extend([shape[0], shape[-1]])
             if not points:
                 continue
             x = sum(point[0] for point in points) / len(points)
             y = sum(point[1] for point in points) / len(points)
             lat, lon = _net_xy_to_latlon(net, x, y)
         signal_id, signal_distance = _nearest_signal(lat, lon, signals)
-        incoming_edge_ids = sorted({incoming_lane.getEdge().getID() for incoming_lane, _, _ in connections})
-        outgoing_edge_ids = sorted({outgoing_lane.getEdge().getID() for _, outgoing_lane, _ in connections})
+        incoming_edge_ids = sorted({first for first, _, _, _ in connections})
+        outgoing_edge_ids = sorted({last for _, _, last, _ in connections})
         incoming_names = sorted({edge_names.get(edge_id, "") for edge_id in incoming_edge_ids if edge_names.get(edge_id, "")})
         outgoing_names = sorted({edge_names.get(edge_id, "") for edge_id in outgoing_edge_ids if edge_names.get(edge_id, "")})
         has_osm_signal = signal_distance is not None and signal_distance <= 35.0
         rows.append(
             {
-                "tls_id": tls.getID(),
+                "tls_id": tls_id,
                 "lat": f"{lat:.7f}",
                 "lon": f"{lon:.7f}",
                 "connection_count": len(connections),
@@ -1654,7 +3082,7 @@ def extract_tls_candidates(
                 "google_maps_url": google_maps_url(lat, lon),
                 "google_audit_status": "needs_google_review",
                 "google_audit_note": "",
-                **regional_map_fields(lat, lon, label=f"SUMO TLS {tls.getID()}"),
+                **regional_map_fields(lat, lon, label=f"SUMO TLS {tls_id}"),
                 **google_maps_baseline_fields(google_maps_temporal_scope, google_maps_target_date),
             }
         )
@@ -2049,34 +3477,64 @@ def _lane_allows_passenger(lane: ET.Element) -> bool:
 
 
 def read_net_edges(path: Path) -> tuple[dict[str, EdgeInfo], dict[str, set[str]]]:
+    """Read the plain edges of a network and the edges each one connects to, one top-level element at a time.
+
+    A connection counts when both of its edges are plain edges of the network. When an edge follows a
+    connection in the file, the connections are read again once every edge is known. An edge without an id
+    raises ``KeyError`` after the whole file has parsed, as for a parsed tree.
+    """
     edges: dict[str, EdgeInfo] = {}
     connections: dict[str, set[str]] = {}
-    root = ET.parse(path).getroot()
-    for edge in root.findall("edge"):
-        edge_id = edge.attrib["id"]
-        if edge.attrib.get("function") or edge_id.startswith(":"):
-            continue
-        params = [
-            param.attrib.get("value", "")
-            for param in edge.findall("param")
-            if param.attrib.get("key") in {"name", "bridge:name", "loc_name", "alt_name", "destination"}
-            and param.attrib.get("value")
-        ]
-        if edge.attrib.get("name"):
-            params.append(edge.attrib["name"])
-        lanes = edge.findall("lane")
-        edges[edge_id] = EdgeInfo(
-            edge_id=edge_id,
-            from_node=edge.attrib.get("from", ""),
-            to_node=edge.attrib.get("to", ""),
-            name_values=tuple(params),
-            allows_passenger=any(_lane_allows_passenger(lane) for lane in lanes),
-        )
-    for connection in root.findall("connection"):
+
+    def connect(connection: ET.Element) -> None:
         from_edge = connection.attrib.get("from")
         to_edge = connection.attrib.get("to")
         if from_edge in edges and to_edge in edges:
             connections.setdefault(from_edge, set()).add(to_edge)
+
+    failure: KeyError | None = None
+    connection_seen = edge_after_connection = False
+    for element in DirectChildren(binary_blocks(path)):
+        if failure is not None:
+            continue
+        if element.tag == "connection":
+            connection_seen = True
+            if not edge_after_connection:
+                connect(element)
+            continue
+        if element.tag != "edge":
+            continue
+        edge_after_connection |= connection_seen
+        try:
+            edge_id = element.attrib["id"]
+        except KeyError as exc:
+            failure = exc
+            continue
+        if element.attrib.get("function") or edge_id.startswith(":"):
+            continue
+        params = [
+            param.attrib.get("value", "")
+            for param in element.findall("param")
+            if param.attrib.get("key") in {"name", "bridge:name", "loc_name", "alt_name", "destination"}
+            and param.attrib.get("value")
+        ]
+        if element.attrib.get("name"):
+            params.append(element.attrib["name"])
+        lanes = element.findall("lane")
+        edges[edge_id] = EdgeInfo(
+            edge_id=edge_id,
+            from_node=element.attrib.get("from", ""),
+            to_node=element.attrib.get("to", ""),
+            name_values=tuple(params),
+            allows_passenger=any(_lane_allows_passenger(lane) for lane in lanes),
+        )
+    if failure is not None:
+        raise failure
+    if edge_after_connection:
+        connections.clear()
+        for element in DirectChildren(binary_blocks(path)):
+            if element.tag == "connection":
+                connect(element)
     return edges, connections
 
 
