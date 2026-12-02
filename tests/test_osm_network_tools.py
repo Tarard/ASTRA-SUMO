@@ -12,6 +12,14 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from astra_sumo.core import osm_workflow
+from astra_sumo.core.osm_workflow import (
+    cleanup,
+    network_layers_section,
+    reference_sections,
+    teacher_guided_section,
+    teacher_replay,
+    tls_section,
+)
 import astra_sumo.core.osm_network as osm_network_module
 from astra_sumo.core.connectivity import (
     extract_largest_passenger_component_core,
@@ -42,6 +50,9 @@ from astra_sumo.core.osm_workflow import _run_road_connectivity_split_root_alias
 from astra_sumo.core.osm_workflow import _sumo_load_net
 from astra_sumo.core.topology_audit import audit_topology_fragmentation
 from astra_sumo.tools.osm_tools import resolve_highway_classes, sumo_osm_build_network
+
+# A stage looks its dependencies up in its own module, so a test replaces a dependency in every stage that uses it.
+_OSM_WORKFLOW_STAGES = (cleanup, network_layers_section, reference_sections, teacher_guided_section, teacher_replay, tls_section)
 
 
 def _patch_cleanup_stages(monkeypatch, work_dir: Path, connectivity_report: dict[str, object]) -> dict[str, Mock]:
@@ -198,7 +209,10 @@ def _patch_cleanup_stages(monkeypatch, work_dir: Path, connectivity_report: dict
             "status": "measured", "gate": "pass"}),
     }
     for name, mock in mocks.items():
-        monkeypatch.setattr(osm_workflow, name, mock)
+        users = [module for module in _OSM_WORKFLOW_STAGES if hasattr(module, name)]
+        assert users, name
+        for module in users:
+            monkeypatch.setattr(module, name, mock)
     return mocks
 
 
