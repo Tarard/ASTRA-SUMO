@@ -554,8 +554,10 @@ def filter_osm_by_highways(
     return stats
 
 
-# Windows exit codes of a crashed process (access violation, stack buffer overrun, heap corruption).
-_CRASH_RETURN_CODES = frozenset({3221225477, -1073741819, 3221226505, -1073740791, 3221225844, -1073741452})
+# Exit codes of a crashed process. Windows: access violation, stack buffer overrun, heap corruption. Elsewhere the
+# negative number of the signal that ended it: SIGILL, SIGABRT, SIGBUS, SIGFPE, SIGSEGV.
+_CRASH_RETURN_CODES = frozenset({3221225477, -1073741819, 3221226505, -1073740791, 3221225844, -1073741452,
+                                 -4, -6, -7, -8, -11})
 # How often a crashed netconvert run is repeated with the same inputs. netconvert 1.27.1 crashes now and then on
 # inputs that build at other times: the Dublin M50 master crashed once and then built in each of its replays, and
 # the Monaco master crashed in 5-15 % of runs (human-reference exam). The output is checked as any other.

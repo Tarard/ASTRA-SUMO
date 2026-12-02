@@ -4007,3 +4007,6 @@ def test_crashed_netconvert_runs_are_repeated_and_recorded() -> None:
     assert failing(["netconvert"])["returncode"] == 1 and len(calls) == 1
     crashing = _retrying_crashed_commands(lambda command, **kwargs: calls.append(1) or {"returncode": -1073741819}, [])
     assert crashing(["netconvert"])["returncode"] == -1073741819 and len(calls) == 4
+    signalled: list[dict[str, object]] = []
+    segfault = _retrying_crashed_commands(lambda command, **kwargs: {"returncode": -11}, signalled)
+    assert segfault(["netconvert"])["returncode"] == -11 and [row["retry"] for row in signalled] == [1, 2]
