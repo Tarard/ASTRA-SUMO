@@ -13,18 +13,18 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-from .command_runner import run_command
-from .junction_rebuild.restoration import _restore_replayed_geometry_attrs
-from .network_plan import NETWORK_PLAN_QUESTION
-from .osm_area import osm_preview_url
-from .road_connectivity_teacher_model import (
+from ..command_runner import run_command
+from ..junction_rebuild.restoration import _restore_replayed_geometry_attrs
+from ..network_plan import NETWORK_PLAN_QUESTION
+from ..osm_area import osm_preview_url
+from ..road_connectivity_teacher_model import (
     write_internal_movement_owner_layered_teacher_replay_candidate,
     write_road_connection_topology_replay_candidate,
     write_road_connectivity_split_root_alias_repair_candidate,
 )
-from .tls_aggregation import build_tls_aggregation_variant
-from .topology_audit import compare_topology_canonical_cells
-from .osm_workflow_helpers import (
+from ..tls_aggregation import build_tls_aggregation_variant
+from ..topology_audit import compare_topology_canonical_cells
+from .helpers import (
     _candidate_fields,
     _command_path_for_cwd,
     _command_result_report,
@@ -51,7 +51,7 @@ from .osm_workflow_helpers import (
     _synthesize_missing_plain_edge_types,
     _teacher_owner_ids,
 )
-from .local_network_conversion import with_geometry_precision, prepare_permission_preserving_input
+from ..local_network_conversion import with_geometry_precision, prepare_permission_preserving_input
 
 PARTIAL_MAIN_COMPONENT_RATIO = 0.98
 

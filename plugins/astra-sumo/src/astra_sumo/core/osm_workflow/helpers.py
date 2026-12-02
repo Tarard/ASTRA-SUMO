@@ -16,11 +16,11 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from .road_connectivity_teacher_model import (
+from ..road_connectivity_teacher_model import (
     canonical_road_connectivity_bundle,
     compare_road_connectivity_bundles,
 )
-from .road_scope import RECOMMENDED_ROAD_LEVEL_SCOPE, ROAD_LEVEL_SCOPE_OPTIONS
+from ..road_scope import RECOMMENDED_ROAD_LEVEL_SCOPE, ROAD_LEVEL_SCOPE_OPTIONS
 
 TLS_SEMANTIC_DELTA_KEYS = {
     "tl_logic_count",

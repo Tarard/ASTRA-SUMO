@@ -73,8 +73,8 @@ def test_cleanup_workflow_builds_with_the_resolved_side(tmp_path: Path, monkeypa
         seen.update(kwargs)
         raise RuntimeError("stop after the build call")
 
-    monkeypatch.setattr(osm_workflow, "build_osm_network", fake_build)
-    monkeypatch.setattr(osm_workflow, "resolve_traffic_side", lambda requested, bbox, **kwargs: {
+    monkeypatch.setattr(osm_workflow.cleanup, "build_osm_network", fake_build)
+    monkeypatch.setattr(osm_workflow.cleanup, "resolve_traffic_side", lambda requested, bbox, **kwargs: {
         "requested": requested, "traffic_side": "left", "gate": "pass", "status": "measured"})
     with pytest.raises(RuntimeError, match="stop after the build call"):
         run_osm_cleanup_workflow(output_dir=tmp_path / "out", bbox="-6.33,53.32,-6.22,53.37", profile="standard",
