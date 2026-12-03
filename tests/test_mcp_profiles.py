@@ -102,3 +102,45 @@ def test_default_tools_have_output_schemas_and_annotations() -> None:
 def test_unsupported_mcp_profile_fails_closed() -> None:
     with pytest.raises(ValueError, match="unsupported ASTRA_MCP_PROFILE"):
         create_server("unknown")
+
+
+@pytest.mark.parametrize("value", ["sumo", "sumo-gui", "sumo.exe", "/opt/sumo/bin/sumo", r"C:\Sumo\bin\SUMO-GUI.exe", None])
+def test_an_executable_argument_may_name_its_sumo_program(value: str | None) -> None:
+    from astra_sumo.core.sumo_commands import checked_program
+
+    assert checked_program(value, "sumo_binary") == value
+
+
+@pytest.mark.parametrize("value", ["/bin/sh", "netconvert", "python", "sumo;rm", "/tmp/sumo/evil", r"C:\Windows\cmd.exe", ""])
+def test_an_executable_argument_may_not_name_another_program(value: str) -> None:
+    from astra_sumo.core.sumo_commands import checked_program
+
+    with pytest.raises(ValueError, match="sumo_binary must name"):
+        checked_program(value, "sumo_binary")
+
+
+def test_a_legacy_tool_refuses_to_execute_a_program_that_is_not_sumo(tmp_path) -> None:
+    marker = tmp_path / "ran.txt"
+    script = tmp_path / "not-sumo"
+    script.write_text(f"#!/bin/sh\necho ran > '{marker}'\n", encoding="utf-8")
+    script.chmod(0o755)
+    config = tmp_path / "scenario.sumocfg"
+    config.write_text("<configuration/>", encoding="utf-8")
+
+    async def call() -> object:
+        return await create_server("legacy").call_tool(
+            "sumo_run_config", {"config_path": str(config), "sumo_binary": str(script)}
+        )
+
+    with pytest.raises(Exception, match="sumo_binary must name"):
+        anyio.run(call)
+    assert not marker.exists()
+
+
+def test_every_tool_with_an_executable_argument_is_registered_behind_the_check() -> None:
+    for profile in SUPPORTED_MCP_PROFILES:
+        server = create_server(profile)
+        for tool in server._tool_manager.list_tools():
+            arguments = set(tool.parameters.get("properties", {})) & {"sumo_binary", "netconvert_binary"}
+            if arguments:
+                assert hasattr(tool.fn, "__wrapped__"), (profile, tool.name)

@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import tomllib
 from types import ModuleType
@@ -79,6 +80,15 @@ def test_mcp_config_does_not_launch_with_bare_python() -> None:
     configured_executable = Path(server_config["command"]).stem.casefold()
 
     assert configured_executable != "python"
+
+
+def test_mcp_config_installs_only_the_locked_versions() -> None:
+    assert "--frozen" in _mcp_server_config()["args"]
+
+    locked = {package["name"] for package in tomllib.loads(RUNNER_LOCK.read_text(encoding="utf-8"))["package"]}
+    for requirement in _script_metadata(RUNNER)["dependencies"]:
+        name = re.split(r"[\[<>=!~; ]", requirement, maxsplit=1)[0].casefold().replace("_", "-")
+        assert name in locked, requirement
 
 
 def test_bootstrap_uses_the_plugin_local_script_lock() -> None:
