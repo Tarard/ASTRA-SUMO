@@ -823,3 +823,32 @@ def test_build_tls_aggregation_variant_repeats_a_netconvert_run_that_crashed(tmp
 
     assert report["status"] == "pass"
     assert [(row["returncode"], row["retry"]) for row in report["tls_aggregation_crash_retries"]] == [(-11, 1)]
+
+
+def test_build_tls_aggregation_variant_says_that_tls_join_is_not_reproducible(tmp_path: Path) -> None:
+    net_file = tmp_path / "candidate.net.xml"
+    clusters_file = tmp_path / "tls_clusters.csv"
+    net_file.write_text('<net><tlLogic id="tlA" type="static" programID="0"><phase duration="30" state="G"/></tlLogic>'
+                        '<connection from="src_a" to="src_b" tl="tlA" linkIndex="0"/></net>', encoding="utf-8")
+    clusters_file.write_text("cluster_id,tls_ids,tls_count,google_maps_url\nG001,tlA,1,https://maps.example/g1\n",
+                             encoding="utf-8")
+    commands: list[list[str]] = []
+
+    def runner(command, **kwargs):
+        commands.append(command)
+        _command_path(command, "--output-file", kwargs["cwd"]).write_text(
+            '<net><junction id="n1" type="traffic_light"/><tlLogic id="n1" type="static"/>'
+            '<connection from="a" to="b" tl="n1" linkIndex="0"/></net>', encoding="utf-8")
+        return {"status": "pass", "returncode": 0, "stdout": "Success.", "stderr": "", "error": ""}
+
+    report = build_tls_aggregation_variant(
+        net_file=net_file,
+        tls_audit_report={"status": "pass", "tls_cluster_count": 1, "clusters_file": str(clusters_file)},
+        output_dir=tmp_path / "tls_aggregation",
+        command_runner=runner,
+        controlled_nodes_by_tls_func=lambda _net_file: {"tlA": ["n1"]},
+    )
+
+    assert "--tls.join" in commands[0]
+    assert report["tls_aggregation_reproducible"] is False
+    assert any("not reproducible" in warning for warning in report["warnings"])
