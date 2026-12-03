@@ -643,12 +643,12 @@ def _dispatch(args: argparse.Namespace) -> int:
             output_dir=args.output_dir, expected_net_sha256=args.expected_net_sha256,
             expected_osm_sha256=args.expected_osm_sha256), json_output=json_output)
     if args.command == "network" and args.network_command == "verify-edit":
-        from .core.network_edit_applicability import verify_network_edit
+        from .core.network.network_edit_applicability import verify_network_edit
 
         return _emit(verify_network_edit(ledger_file=args.ledger_file, output_dir=args.output_dir,
             netconvert_binary=args.netconvert_binary, mode=args.mode, facts_file=args.facts_file), json_output=json_output)
     if args.command == "network" and args.network_command == "select-roads":
-        from .core.road_hierarchy import build_road_hierarchy_variant
+        from .core.road.road_hierarchy import build_road_hierarchy_variant
 
         return _emit(build_road_hierarchy_variant(net_file=args.net_file, output_dir=args.output_dir,
             keep_tier=args.keep_tier, protected_edge_ids=args.protect_edge_id, protected_way_ids=args.protect_way_id,
@@ -714,7 +714,7 @@ def _dispatch(args: argparse.Namespace) -> int:
             json_output=json_output,
         )
     if args.command == "review" and args.review_command == "render":
-        from .core.network_aerial_review import render_network_aerial_review
+        from .core.network.network_aerial_review import render_network_aerial_review
 
         return _emit(render_network_aerial_review(request_file=args.request_file, output_dir=args.output_dir),
                      json_output=json_output)

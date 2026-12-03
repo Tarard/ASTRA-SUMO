@@ -49,7 +49,7 @@ The notes below come from `sumo_rl/environment/env.py`, `traffic_signal.py`, `ob
 5. Baselines use the same contract as user controllers.
 6. A run is bound to exact scenario hashes, controller identity, parameters, and seed.
 7. Results report completion, unfinished vehicles, and teleports before averages.
-8. The runtime can use a test TraCI object, as `core/tls_replay.py` already does with `traci_api`.
+8. The runtime can use a test TraCI object, as `core/tls/tls_replay.py` already does with `traci_api`.
 
 ## Architecture
 

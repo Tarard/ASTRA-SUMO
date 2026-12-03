@@ -7,7 +7,7 @@ from xml.etree import ElementTree as ET
 import pytest
 
 from astra_sumo.core.candidate_contracts import file_sha256
-from astra_sumo.core.tls_reference_cleanup import build_tls_reference_cleanup_variant
+from astra_sumo.core.tls.tls_reference_cleanup import build_tls_reference_cleanup_variant
 
 
 def _write_network(path: Path, *, include_stale: bool = True, unsafe_stale: bool = False) -> str:
@@ -150,7 +150,7 @@ def test_cleanup_returns_identity_safe_when_only_explicit_and_implicit_controlle
 def test_variant_read_in_blocks_equals_the_whole_text_patch_of_a_crlf_source(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, size: int
 ) -> None:
-    from astra_sumo.core import tls_reference_cleanup
+    from astra_sumo.core.tls import tls_reference_cleanup
 
     source = tmp_path / "crlf.net.xml"
     text = _write_network(source).replace("\n", "\r\n")

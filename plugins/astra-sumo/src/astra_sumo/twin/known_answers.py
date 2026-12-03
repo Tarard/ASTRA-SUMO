@@ -575,7 +575,7 @@ def _step_record(profile: dict, operation: dict, basis: str) -> dict:
 
 def _k2_case(repository_root: Path, *, case: dict, ledger: bool, clean: Path, clean_root: ET.Element,
              facts: Path, out_dir: Path, verifier: dict, netconvert_binary: str, timing: dict) -> dict:
-    from ..core.network_edit_applicability import verify_network_edit
+    from ..core.network.network_edit_applicability import verify_network_edit
 
     case_dir = out_dir / "cases" / case["id"]
     fault: dict = {"label": LEDGER_LABEL if ledger else RAW_LABEL}

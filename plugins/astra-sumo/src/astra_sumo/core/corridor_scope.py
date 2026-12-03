@@ -17,6 +17,7 @@ from .command_runner import run_command
 from .detector_demand import lane_allows_passenger, read_net
 from .local_network_conversion import with_geometry_precision
 from astra_sumo.core.digests import file_sha256 as _sha256_file
+from astra_sumo.core.command_results import command_result_dict
 
 
 COMPACT_CORRIDOR_SCHEMA_ID = "torii.compact-corridor-scope.v1"
@@ -824,13 +825,7 @@ def _segments_intersect(
 
 
 def _result_to_dict(result: Any) -> dict[str, Any]:
-    if isinstance(result, Mapping):
-        return dict(result)
-    if hasattr(result, "to_dict"):
-        return dict(result.to_dict())
-    if hasattr(result, "model_dump"):
-        return dict(result.model_dump(mode="json"))
-    raise TypeError(f"unsupported command result: {type(result).__name__}")
+    return command_result_dict(result, unknown="raise")
 
 
 def _sha256_json(value: Any) -> str:

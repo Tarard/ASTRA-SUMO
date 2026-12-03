@@ -4,7 +4,7 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from astra_sumo.core.hamburg.hamburg_primary_branch_repair import branch_cost_evidence, replace_primary_tails
-from astra_sumo.core.road_hierarchy import _path, _paths
+from astra_sumo.core.road.road_hierarchy import _path, _paths
 
 
 def test_transition_costs_are_explicit_and_do_not_change_old_callers():

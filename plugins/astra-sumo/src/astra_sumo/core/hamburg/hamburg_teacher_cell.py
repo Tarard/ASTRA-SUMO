@@ -28,7 +28,7 @@ from ..ocit_c import (
     OcitVehicleTopologyMovement,
     topology_control_index_by_node,
 )
-from ..tls_aggregation import build_tls_signal_grouping_variant
+from ..tls.tls_aggregation import build_tls_signal_grouping_variant
 
 
 @dataclass(frozen=True)

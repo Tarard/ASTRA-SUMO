@@ -85,7 +85,7 @@ def test_native_geometry_conversion_retains_subcentimetre_contour_points(tmp_pat
 @pytest.mark.skipif(not shutil.which("netconvert"), reason="SUMO required")
 @pytest.mark.parametrize("step", ["normalize", "export"])
 def test_legacy_native_export_and_normalization_retain_supplied_contours(tmp_path, step):
-    from astra_sumo.core.osm_workflow_tail import _normalize_sumo_net, export_plain_net_for_teacher_guided_repair
+    from astra_sumo.core.osm_workflow.stages import _normalize_sumo_net, export_plain_net_for_teacher_guided_repair
     source = _source(tmp_path)
     tree = ET.parse(source)
     node = tree.getroot().find("junction[@id='A']")

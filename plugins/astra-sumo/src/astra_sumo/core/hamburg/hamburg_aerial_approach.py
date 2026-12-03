@@ -246,7 +246,7 @@ def build_hamburg_aerial_approach_candidate(
         ET.indent(traffic_lights)
         ET.ElementTree(traffic_lights).write(paths["traffic_lights"], encoding="utf-8", xml_declaration=True)
     candidate = destination / "approach-candidate.net.xml"
-    from ..network_geometry_freeze import prepare_geometry_frozen_input
+    from ..network.network_geometry_freeze import prepare_geometry_frozen_input
     automatic_contours = frozenset(j.get("id") for j in root.findall("junction")
         if j.get("type") != "internal" and j.get("customShape", "false") not in {"1", "true"})
     geometry_input = prepare_geometry_frozen_input(source_file=source,
@@ -267,7 +267,7 @@ def build_hamburg_aerial_approach_candidate(
     if compiled.returncode != 0 or not candidate.is_file():
         raise ValueError("netconvert could not compile approach sections: " + compiled.stderr)
     from ..junction_rebuild.restoration import restore_off_scope_netconvert_artifacts
-    from ..network_geometry_freeze import compare_frozen_geometry
+    from ..network.network_geometry_freeze import compare_frozen_geometry
 
     preservation_scope = dict(mutable_junction_ids=mutable_nodes, mutable_edge_ids=mutable_edges,
                               boundary_edge_map=boundary_edge_map)

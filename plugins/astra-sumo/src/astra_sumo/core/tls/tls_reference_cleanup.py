@@ -10,9 +10,9 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree as ET
 
-from .artifact_io import atomic_writer, write_json_atomic, write_text_atomic
-from .candidate_contracts import file_sha256
-from .xml_stream import DirectChildren, binary_blocks, read_blocks
+from ..artifact_io import atomic_writer, write_json_atomic, write_text_atomic
+from ..candidate_contracts import file_sha256
+from ..xml_stream import DirectChildren, binary_blocks, read_blocks
 
 
 _IMPLICIT_TLS_JUNCTION_TYPES = frozenset({"rail_crossing", "rail_signal"})

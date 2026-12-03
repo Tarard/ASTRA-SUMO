@@ -571,7 +571,7 @@ def restore_joined_boundary_connections(
         candidate = Path(signal_report["candidate_network"]["path"])
         final = ET.parse(candidate).getroot()
     outside_after = _outside_delta(expected_outside, final, excluded, ignored_tls_ids=allowed_tls_changes)
-    from ..network_geometry_freeze import compare_frozen_geometry
+    from ..network.network_geometry_freeze import compare_frozen_geometry
 
     geometric_preservation = compare_frozen_geometry(source_file=source, candidate_file=candidate,
         mutable_junction_ids=mutable_nodes, mutable_edge_ids=mutable_edges)

@@ -15,7 +15,7 @@ from .artifact_io import copy_file_atomic, write_json_atomic
 from .candidate_contracts import file_sha256
 from .connection_mode_audit import audit_network_connection_mode
 from .junction_rebuild.restoration import restore_off_scope_netconvert_artifacts
-from .network_geometry_freeze import compare_frozen_geometry
+from .network.network_geometry_freeze import compare_frozen_geometry
 from .sumo_commands import run_sumo_load_audit
 
 
@@ -670,7 +670,7 @@ def scoped_operation_scope(root, operation, *, include_overlap_connectors=False)
             edge for edge in edges.values() if any(lane.get("id") == params["lane_id"] for lane in edge.findall("lane")))
         nodes = {edge.get("from"), edge.get("to")}
     if kind == "set_lane_count" and include_overlap_connectors:
-        from .network_geometry_freeze import _overlap_connector_scope
+        from .network.network_geometry_freeze import _overlap_connector_scope
         nodes, _ = _overlap_connector_scope(root, nodes)
     return nodes, {key for key, edge in edges.items() if edge.get("from") in nodes or edge.get("to") in nodes}
 
@@ -775,7 +775,7 @@ def write_scoped_edit_plan(*, root: ET.Element, operation: dict, source_file: Pa
             "evidence_sources": evidence_sources,
             "source": {"path": str(source_file), "sha256": file_sha256(source_file)}, "patches": {}}
     if kind == "set_lane_count":
-        from .network_geometry_freeze import _overlap_connector_scope
+        from .network.network_geometry_freeze import _overlap_connector_scope
         _, connectors = _overlap_connector_scope(root, mutable)
         plan.update(lane_count_scope_policy="overlap_connector_closure", overlap_connector_edge_ids=sorted(connectors))
         plan["lane_index_mapping"] = {str(old): new for old, new in _lane_count_layout(params, edges[params["edge_id"]], root.get("version", "0.0")).items()}
@@ -808,7 +808,7 @@ def write_scoped_edit_plan(*, root: ET.Element, operation: dict, source_file: Pa
                          operation=operation, preserve_loaded_turn_permissions=True)
             command[command.index("--sumo-net-file") + 1] = str(local_file.resolve())
         if kind == "set_lane_count" or kind in _CONNECTION_EDITS:
-            from .network_geometry_freeze import prepare_geometry_frozen_input
+            from .network.network_geometry_freeze import prepare_geometry_frozen_input
             slot = command.index("--sumo-net-file") + 1
             automatic = frozenset()
             if kind == "set_lane_count":
@@ -920,7 +920,7 @@ def check_scoped_edit(*, plan: dict, candidate_file: Path, output_dir: Path,
     before = ET.parse(source).getroot()
     geometry_edges = {params["edge_id"]} if kind == "set_lane_count" else set() if kind in _CONNECTION_EDITS else mutable_edges
     if kind == "set_lane_count":
-        from .network_geometry_freeze import _lane_count_mutable_geometry_edges
+        from .network.network_geometry_freeze import _lane_count_mutable_geometry_edges
         geometry_edges = (mutable_edges if plan.get("lane_count_scope_policy") == "overlap_connector_closure" else
                           _lane_count_mutable_geometry_edges(before, params["edge_id"], mutable_nodes, mutable_edges))
     before_restore = compare_frozen_geometry(source_file=source, candidate_file=proposal,
@@ -1106,7 +1106,7 @@ def check_scoped_edit(*, plan: dict, candidate_file: Path, output_dir: Path,
     evidence_unchanged = all(file_sha256(Path(row["path"])) == row["sha256"] for row in plan["evidence_sources"])
     load = run_sumo_load_audit(net_file=candidate_file, output_dir=output_dir / "scoped-load",
         sumo_binary=_sumo_binary(netconvert_binary), timeout_seconds=timeout_seconds, command_runner=command_runner)
-    from .network_link_semantics import compare_loaded_link_semantics, load_warning_messages
+    from .network.network_link_semantics import compare_loaded_link_semantics, load_warning_messages
     native_reference = source
     if kind in _JOIN_EDITS:
         native_reference = Path(rebuild.get("local_conversion", {}).get("native_output", rebuild["compiled_network"])["path"])
@@ -1119,7 +1119,7 @@ def check_scoped_edit(*, plan: dict, candidate_file: Path, output_dir: Path,
         sumo_binary=_sumo_binary(netconvert_binary), timeout_seconds=timeout_seconds, command_runner=command_runner)
     affected_tls = set().union(*(_controllers(before, old_edges, node) for node in mutable_nodes))
     signal_preservation = _retained_signal_programs(before, after, operation, affected_tls)
-    from .network_nonmotor_access import compare_nonmotor_access
+    from .network.network_nonmotor_access import compare_nonmotor_access
     nonmotor_access = compare_nonmotor_access(before, after, plan)
     passed = (rebuild["status"] == geometry["status"] == load["status"] == "pass" and effect
               and structure["structural_failure_count"] == 0 and not changed_lane_layout and unchanged_permissions

@@ -11,7 +11,7 @@ from typing import Any, Mapping, Sequence
 from urllib.parse import quote
 
 from .artifact_io import atomic_writer, write_json_atomic
-from .network_visualization import build_network_review_visuals
+from .network.network_visualization import build_network_review_visuals
 from .claim_tiers import evaluate_claim_tiers
 from .xml_stream import DirectChildren, binary_blocks
 

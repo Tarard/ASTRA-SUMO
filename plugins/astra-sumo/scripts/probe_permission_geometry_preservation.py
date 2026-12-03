@@ -6,7 +6,7 @@ import argparse
 import json
 from pathlib import Path
 
-from astra_sumo.core.network_rebuild_probe import run_permission_geometry_probe
+from astra_sumo.core.network.network_rebuild_probe import run_permission_geometry_probe
 
 
 def main() -> int:

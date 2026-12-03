@@ -40,6 +40,7 @@ from ..ocit_c import (
     topology_control_index_by_node,
 )
 from astra_sumo.core.digests import stable_digest as _stable_digest
+from astra_sumo.core.command_results import command_result_dict
 
 
 HAMBURG_OFFICIAL_INTERSECTION_PLAINXML_SCHEMA = (
@@ -1824,13 +1825,12 @@ def _artifact_record(path: Path, base: Path) -> dict[str, Any]:
 
 
 def _result_dict(result: object) -> dict[str, Any]:
-    if hasattr(result, "to_dict"):
-        return dict(result.to_dict())  # type: ignore[union-attr]
-    if isinstance(result, Mapping):
-        return dict(result)
-    raise HamburgOfficialIntersectionPlainXmlError(
-        "command_runner must return a mapping or expose to_dict()"
-    )
+    try:
+        return command_result_dict(result, unknown="raise")
+    except TypeError as error:
+        raise HamburgOfficialIntersectionPlainXmlError(
+            "command_runner must return a mapping or expose to_dict()"
+        ) from error
 
 
 def _write_xml(path: Path, root: ET.Element) -> None:

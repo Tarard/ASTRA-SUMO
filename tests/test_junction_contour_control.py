@@ -11,7 +11,7 @@ from astra_sumo.core.candidate_contracts import file_sha256
 from astra_sumo.core.command_runner import run_command
 from astra_sumo.core.corridor_edit_ledger import build_corridor_edit_ledger, materialize_corridor_edit_variant
 from astra_sumo.core.junction.junction_contour_control import build_identity_control, assess_identity_control, assess_requested_geometry, geometry_delta
-from astra_sumo.core.network_edit_applicability import assess_edit_applicability, verify_network_edit, _pedestrian_facility_inventory
+from astra_sumo.core.network.network_edit_applicability import assess_edit_applicability, verify_network_edit, _pedestrian_facility_inventory
 
 
 FIXTURES = Path(__file__).parent / "fixtures/most-contour-controls"

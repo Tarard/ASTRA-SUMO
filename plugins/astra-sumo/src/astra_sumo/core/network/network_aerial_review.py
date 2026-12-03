@@ -23,9 +23,9 @@ from shapely.affinity import translate
 from shapely.geometry import LineString, Point, Polygon, box, shape as geometry_shape
 from shapely.ops import transform as transform_geometry
 
-from .artifact_io import write_json_atomic, write_text_atomic
-from .candidate_contracts import file_sha256
-from .reference.reference_spatial_registration import read_network_coordinate_frame
+from ..artifact_io import write_json_atomic, write_text_atomic
+from ..candidate_contracts import file_sha256
+from ..reference.reference_spatial_registration import read_network_coordinate_frame
 from .network_structure_review import review_network_structures
 
 
@@ -365,7 +365,7 @@ def render_network_aerial_review(*, request_file: str | Path, output_dir: str | 
     registration = None
     full_bounds = request.aerial.bbox
     if request.aerial.control_points is not None:
-        from .image_registration import register_map_screenshot
+        from ..image_registration import register_map_screenshot
         aerial, full_bounds, registration = register_map_screenshot(aerial, crs,
             [point.model_dump(mode="json") for point in request.aerial.control_points], request.aerial.crop_px)
     selected_views = request.views or [_View(id="junction", bbox=full_bounds)]
@@ -507,7 +507,7 @@ def render_network_aerial_review(*, request_file: str | Path, output_dir: str | 
               "parking_facility_ids": [facility["id"] for facility in facilities],
               "renderer": {"policy": "astra.network-aerial-render/v4", "python": platform.python_version(),
                            "implementation_sha256": file_sha256(Path(__file__)),
-                           "image_registration_sha256": file_sha256(Path(__file__).with_name("image_registration.py")),
+                           "image_registration_sha256": file_sha256(Path(__file__).parents[1] / "image_registration.py"),
                            "structure_review_sha256": file_sha256(Path(__file__).with_name("network_structure_review.py")),
                            "pillow": PIL.__version__, "pyproj": pyproj.__version__,
                            "proj": pyproj.proj_version_str, "shapely": shapely.__version__},

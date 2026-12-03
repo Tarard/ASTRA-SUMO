@@ -26,7 +26,7 @@ from .candidate_contracts import file_sha256
 from .cell_movement_routeability import run_bound_cell_movement_smoke
 from .command_runner import run_command
 from .sumo_commands import run_sumo_load_audit
-from .tls_ownership import (
+from .tls.tls_ownership import (
     audit_topology_variant_tls_ownership,
     tls_scope_inventory,
 )

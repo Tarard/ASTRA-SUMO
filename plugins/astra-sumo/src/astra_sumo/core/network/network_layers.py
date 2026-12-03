@@ -23,11 +23,11 @@ from typing import Any
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import unescape
 
-from .artifact_io import atomic_writer, copy_file_atomic, write_json_atomic
-from .candidate_contracts import file_sha256
-from .osm_access import _permission_set
-from .road_hierarchy import keep_selected_edges_natively, run_native_keep
-from .sumo_commands import run_sumo_load_audit
+from ..artifact_io import atomic_writer, copy_file_atomic, write_json_atomic
+from ..candidate_contracts import file_sha256
+from ..osm_access import _permission_set
+from ..road.road_hierarchy import keep_selected_edges_natively, run_native_keep
+from ..sumo_commands import run_sumo_load_audit
 
 
 # Delivery, emergency and authority alone do not make a vehicle edge: SUMO footways allow delivery.

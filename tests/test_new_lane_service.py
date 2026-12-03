@@ -120,7 +120,7 @@ def test_added_lane_service_is_distinguished_from_geometry(tmp_path, connected):
 def test_release_command_collects_diagnostics_without_approving_unknown_lane(tmp_path, monkeypatch, semantic_failure):
     import json
     from astra_sumo.core import corridor_edit_ledger
-    from astra_sumo.core.network_edit_applicability import verify_network_edit
+    from astra_sumo.core.network.network_edit_applicability import verify_network_edit
 
     if semantic_failure:
         original = corridor_edit_ledger._candidate_semantic_gate

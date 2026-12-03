@@ -446,7 +446,7 @@ def _rebuild_join_boundaries(
     aliases = {str(node): str(group["join_id"]) for group in groups for node in group.get("source_node_ids", [])
                if str(node) != str(group["join_id"]) and protected_root.find(f"junction[@id='{node}']") is not None}
     from ...junction_rebuild.restoration import restore_off_scope_netconvert_artifacts
-    from ...network_geometry_freeze import compare_frozen_geometry
+    from ...network.network_geometry_freeze import compare_frozen_geometry
 
     def admit(path):
         restoration = restore_off_scope_netconvert_artifacts(source_file=protected_source, target_file=path,
