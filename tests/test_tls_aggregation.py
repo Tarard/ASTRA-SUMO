@@ -793,3 +793,33 @@ def test_controlled_junctions_are_blocked_for_a_network_sumolib_cannot_load(sign
     )
     assert report["error"] == "could not derive TLS-controlled junctions: KeyError: 'speed'"
     assert report["tls_aggregation_variant_file"] == ""
+
+
+def test_build_tls_aggregation_variant_repeats_a_netconvert_run_that_crashed(tmp_path: Path) -> None:
+    net_file = tmp_path / "candidate.net.xml"
+    clusters_file = tmp_path / "tls_clusters.csv"
+    net_file.write_text('<net><tlLogic id="tlA" type="static" programID="0"><phase duration="30" state="G"/></tlLogic>'
+                        '<connection from="src_a" to="src_b" tl="tlA" linkIndex="0"/></net>', encoding="utf-8")
+    clusters_file.write_text("cluster_id,tls_ids,tls_count,google_maps_url\nG001,tlA,1,https://maps.example/g1\n",
+                             encoding="utf-8")
+    returncodes = iter([-11, 0])  # the first run ends with SIGSEGV, as netconvert 1.27.1 does now and then
+
+    def crashing_once(command, **kwargs):
+        returncode = next(returncodes)
+        if returncode:
+            return {"status": "fail", "returncode": returncode, "stdout": "", "stderr": "", "error": "crashed"}
+        _command_path(command, "--output-file", kwargs["cwd"]).write_text(
+            '<net><junction id="n1" type="traffic_light"/><tlLogic id="n1" type="static"/>'
+            '<connection from="a" to="b" tl="n1" linkIndex="0"/></net>', encoding="utf-8")
+        return {"status": "pass", "returncode": 0, "stdout": "Success.", "stderr": "", "error": ""}
+
+    report = build_tls_aggregation_variant(
+        net_file=net_file,
+        tls_audit_report={"status": "pass", "tls_cluster_count": 1, "clusters_file": str(clusters_file)},
+        output_dir=tmp_path / "tls_aggregation",
+        command_runner=crashing_once,
+        controlled_nodes_by_tls_func=lambda _net_file: {"tlA": ["n1"]},
+    )
+
+    assert report["status"] == "pass"
+    assert [(row["returncode"], row["retry"]) for row in report["tls_aggregation_crash_retries"]] == [(-11, 1)]
