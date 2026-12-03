@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 from ..command_runner import run_command
 from ..connection_mode_audit import audit_network_connection_mode
 from ..local_network_conversion import with_geometry_precision
-from ..osm_network import SumolibTlsView
+from ..osm_network import SumolibTlsView, _retrying_crashed_commands
 from ..xml_stream import DirectChildren, binary_blocks, rewrite_indented
 from astra_sumo.core.connection_mode_audit import _as_int as _safe_int
 from astra_sumo.core.command_results import command_result_dict
@@ -368,6 +368,8 @@ def build_tls_aggregation_variant(
             str(int(tls_guess_signals_dist_m)),
         ]
     command_record.write_text(" ".join(command) + "\n", encoding="utf-8")
+    crash_retries: list[dict[str, Any]] = []
+    command_runner = _retrying_crashed_commands(command_runner, crash_retries)
     try:
         result = _result_to_dict(command_runner(command, cwd=output_dir, timeout_seconds=timeout_seconds))
     except OSError as exc:
@@ -415,6 +417,7 @@ def build_tls_aggregation_variant(
         "tls_aggregation_variant_file": str(variant_file),
         "tls_aggregation_command_record": str(command_record),
         "tls_aggregation_netconvert": result,
+        "tls_aggregation_crash_retries": crash_retries,
         "tls_program_policy": "discard_loaded_programs_rebuild_tls_set",
         "tls_set_representative_count": len(representative_node_ids),
         "tls_set_spatially_pruned_count": len(spatially_pruned_representatives),
