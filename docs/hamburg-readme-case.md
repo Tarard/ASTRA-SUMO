@@ -406,7 +406,7 @@ They are not prerequisites for producing the core demonstration.
 
 ### Existing implementation and missing composition
 
-The repository already contains road-class presets in `core/road_scope.py`,
+The repository already contains road-class presets in `core/road/road_scope.py`,
 road-arm classification in `intersection/road_detail.py`, and corridor extraction in `core/corridor_scope.py`.
 The Hamburg topology, detector, demand, and NetEdit capture modules provide the later stages.
 Road selection now fixes the original interfaces, preserves main-road movements and local turns, and avoids expanding residential repair obligations.

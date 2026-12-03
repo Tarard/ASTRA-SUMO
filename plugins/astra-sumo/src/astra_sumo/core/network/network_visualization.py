@@ -7,7 +7,7 @@ import math
 
 from PIL import Image, ImageDraw, ImageFont
 
-from .xml_stream import DirectChildren, binary_blocks
+from ..xml_stream import DirectChildren, binary_blocks
 
 
 @dataclass(frozen=True)

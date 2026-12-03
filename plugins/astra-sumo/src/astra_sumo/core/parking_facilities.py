@@ -12,7 +12,7 @@ from shapely.geometry import LineString, Polygon, mapping
 
 from .artifact_io import write_json_atomic
 from .candidate_contracts import file_sha256
-from .network_structure_review import review_network_structures
+from .network.network_structure_review import review_network_structures
 from .reference.reference_spatial_registration import read_network_coordinate_frame
 
 

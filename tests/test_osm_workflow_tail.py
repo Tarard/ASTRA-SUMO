@@ -5,10 +5,10 @@ from __future__ import annotations
 import inspect
 from pathlib import Path
 
-from astra_sumo.core import network_plan
+from astra_sumo.core.network import network_plan
 from astra_sumo.core import osm_workflow as facade
-from astra_sumo.core import osm_workflow_tail as tail_module
-from astra_sumo.core import road_scope
+from astra_sumo.core.osm_workflow import stages as tail_module
+from astra_sumo.core.road import road_scope
 
 
 def _defined_functions(module: object) -> list[str]:
@@ -39,15 +39,16 @@ def test_facade_preserves_pre_extraction_public_constants() -> None:
     assert facade.RECOMMENDED_ROAD_LEVEL_SCOPE is road_scope.RECOMMENDED_ROAD_LEVEL_SCOPE
 
 
-def test_facade_keeps_monkeypatch_pinned_functions_local() -> None:
-    # tests monkeypatch these through the facade namespace, so the definitions
-    # must resolve their callees via facade globals, not tail globals
+def test_replay_and_its_batch_caller_share_the_module_tests_patch() -> None:
+    # tests replace the replay where the batch looks it up, so both must be defined in teacher_replay
+    from astra_sumo.core.osm_workflow import teacher_replay
+
     assert not hasattr(tail_module, "_run_direct_local_teacher_replay")
     assert not hasattr(tail_module, "run_scoped_teacher_tls_cell_batch")
     replay = getattr(facade, "_run_direct_local_teacher_replay")
     batch = getattr(facade, "run_scoped_teacher_tls_cell_batch")
-    assert replay.__module__ == facade.__name__
-    assert batch.__module__ == facade.__name__
+    assert replay.__module__ == teacher_replay.__name__
+    assert batch.__module__ == teacher_replay.__name__
 
 
 def test_representative_tail_helpers_keep_behavior() -> None:

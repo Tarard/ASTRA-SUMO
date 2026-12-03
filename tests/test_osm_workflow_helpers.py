@@ -6,7 +6,7 @@ import inspect
 from pathlib import Path
 
 from astra_sumo.core import osm_workflow as facade
-from astra_sumo.core import osm_workflow_helpers as helpers_module
+from astra_sumo.core.osm_workflow import helpers as helpers_module
 
 SCRATCH = Path(Path.cwd().anchor) / "scratch"  # absolute on every platform
 

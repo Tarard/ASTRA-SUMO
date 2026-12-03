@@ -21,15 +21,15 @@ from .hamburg_aerial_movement import build_hamburg_aerial_corridor_plan
 from .hamburg_aerial_road_edges import build_hamburg_road_edge_evidence
 from .hamburg_corridor_candidate import bind_hamburg_corridor_tls_clusters
 from .hamburg_topology_audit import audit_hamburg_topology_candidate
-from ..network_length_audit import audit_network_lengths
-from ..network_link_semantics import load_warning_messages
+from ..network.network_length_audit import audit_network_lengths
+from ..network.network_link_semantics import load_warning_messages
 from .hamburg_topology_route_checks import run_hamburg_topology_route_checks
 from ..movement_routeability import run_candidate_movement_probes
 from ..osm_network import audit_tls, build_osm_network, parse_bbox
-from ..road_scope import resolve_highway_classes
-from ..network_source_policy import resolve_network_source_policy
+from ..road.road_scope import resolve_highway_classes
+from ..network.network_source_policy import resolve_network_source_policy
 from ..network_calibration import evaluate_network_calibration
-from ..network_geometry_freeze import compare_frozen_geometry
+from ..network.network_geometry_freeze import compare_frozen_geometry
 from ..local_network_conversion import DEFAULT_GEOMETRY_PRECISION
 
 

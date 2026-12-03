@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 
 from .command_runner import run_command
 from .local_network_conversion import with_geometry_precision, loaded_turn_permissions, legacy_edge_edit_scope, run_scoped_native_conversion
+from astra_sumo.core.command_results import command_result_dict
 
 
 PRESERVED_JUNCTION_ATTRS = ("type", "rightOfWay", "fringe")
@@ -240,7 +241,7 @@ def build_corridor_geometry_simplification_variant(
         }
 
     from .junction_rebuild.restoration import restore_off_scope_netconvert_artifacts
-    from .network_geometry_freeze import compare_frozen_geometry
+    from .network.network_geometry_freeze import compare_frozen_geometry
     restoration = restore_off_scope_netconvert_artifacts(source_file=net_file, target_file=variant_file,
         mutable_junction_ids=mutable_nodes, mutable_edge_ids=mutable_edges, expand_mutable_edge_endpoints=False)
     geometry = compare_frozen_geometry(source_file=net_file, candidate_file=variant_file,
@@ -630,17 +631,7 @@ def _write_candidates(path: Path, rows: list[dict[str, Any]]) -> None:
 
 
 def _result_to_dict(result: Any) -> dict[str, Any]:
-    if isinstance(result, dict):
-        report = dict(result)
-        if "status" not in report and "returncode" in report:
-            report["status"] = "pass" if report.get("returncode") == 0 else "fail"
-        return report
-    return {
-        "status": "pass" if getattr(result, "returncode", 1) == 0 else "fail",
-        "returncode": getattr(result, "returncode", 1),
-        "stdout": getattr(result, "stdout", ""),
-        "stderr": getattr(result, "stderr", ""),
-    }
+    return command_result_dict(result, unknown="attributes")
 
 
 def _failure(error: str) -> dict[str, Any]:

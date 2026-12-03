@@ -2749,7 +2749,7 @@ def audit_road_connectivity_parity(
 
     report: dict[str, Any]
     try:
-        from .reference.reference_road_alignment import audit_reference_road_alignment
+        from ..reference.reference_road_alignment import audit_reference_road_alignment
 
         road_template_report = compare_net_road_template_parity(
             teacher_net_file,
@@ -2880,7 +2880,7 @@ def audit_road_connectivity_parity(
             report[key] = str(path)
         alignment = report.get("reference_road_alignment", {})
         if isinstance(alignment, dict):
-            from .reference.reference_road_alignment import _write_additional_overlay
+            from ..reference.reference_road_alignment import _write_additional_overlay
 
             additional_path = output_dir / f"{prefix}_reference_road_alignment.add.xml"
             _write_additional_overlay(

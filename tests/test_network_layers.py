@@ -6,9 +6,9 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core import network_layers
+from astra_sumo.core.network import network_layers
 from astra_sumo.core.candidate_contracts import file_sha256
-from astra_sumo.core.network_layers import (
+from astra_sumo.core.network.network_layers import (
     derive_network_layer,
     master_network_layer,
     measure_mode_components,

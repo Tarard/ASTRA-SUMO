@@ -207,7 +207,7 @@ def _write_movement_candidate(
     geometry_input = None
     native_source = joined_net
     if junction_contours == "preserve":
-        from ...network_geometry_freeze import prepare_geometry_frozen_input
+        from ...network.network_geometry_freeze import prepare_geometry_frozen_input
         geometry_input = prepare_geometry_frozen_input(source_file=joined_net,
             output_file=output_file.with_suffix(".geometry-input.net.xml"))
         native_source = Path(geometry_input["frozen_input"]["path"])
@@ -335,7 +335,7 @@ def _write_movement_candidate(
     ET.indent(tree, space="    ")
     tree.write(output_file, encoding="utf-8", xml_declaration=True)
     from ...junction_rebuild.restoration import restore_off_scope_netconvert_artifacts
-    from ...network_geometry_freeze import compare_frozen_geometry
+    from ...network.network_geometry_freeze import compare_frozen_geometry
 
     # Admit the scoped result after the last native compilation, including contours.
     if file_sha256(protected_source) != protected_hash:

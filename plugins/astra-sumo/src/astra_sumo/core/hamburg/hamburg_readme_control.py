@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 
 from ..artifact_io import write_json_atomic
 from ..candidate_contracts import file_sha256
-from ..network_link_semantics import _capture
+from ..network.network_link_semantics import _capture
 from ..ocit_c import _child, _descendants, _normalize_group_label, _text, _vt_references
 from ..ocit_c_programs import read_ocit_fixed_program
 

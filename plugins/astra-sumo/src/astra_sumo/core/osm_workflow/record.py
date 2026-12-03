@@ -12,8 +12,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from .artifact_io import write_json_atomic
-from .candidate_contracts import file_sha256
+from ..artifact_io import write_json_atomic
+from ..candidate_contracts import file_sha256
 
 MANIFEST_SCHEMA = "astra.osm-workflow-manifest/v1"
 HANDOFF_SCHEMA = "astra.network-handoff/v1"
