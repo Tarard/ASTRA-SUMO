@@ -111,7 +111,7 @@ current same-bbox OSM
 -> review additional.xml + HTML + decision template + manifest
 ```
 
-`core/tls_reference_cleanup.py` treats `rail_signal` and `rail_crossing` as
+`core/tls/tls_reference_cleanup.py` treats `rail_signal` and `rail_crossing` as
 SUMO implicit controller types rather than missing `tlLogic` errors. Automatic
 cleanup is currently limited to a second-stage, pedestrian-only internal
 connection at a `priority` junction whose stored state is already uncontrolled
@@ -267,7 +267,7 @@ policy, and validation gates.
 
 Current anchors:
 
-- `plugins/astra-sumo/src/astra_sumo/core/network_plan.py`
+- `plugins/astra-sumo/src/astra_sumo/core/network/network_plan.py`
 - reference policy and hierarchy helpers under
   `plugins/astra-sumo/src/astra_sumo/core/`
 
@@ -357,7 +357,7 @@ The OSM cleanup workflow ends by writing a project record next to its outputs:
 `workflow.manifest.json` (inputs with hashes, one row per stage with status,
 reason and artifact hash, `first_incomplete_stage`, `next_action`, counts of
 what the build changed) and `network-handoff.json` (the networks to pass on).
-`core/osm_workflow_record.py` derives both from the gates of the finished run
+`core/osm_workflow/record.py` derives both from the gates of the finished run
 and decides nothing.
 
 Current state: `WorkflowState` and most `StageResult` values are reporting

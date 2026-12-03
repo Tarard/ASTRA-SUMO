@@ -614,7 +614,7 @@ def main() -> int:
     from astra_sumo.core.routeability_audit import run_routeability_audit
     from astra_sumo.core.sumo_commands import discover_binaries
     from astra_sumo.core.teacher_corridor import build_teacher_corridor_comparison
-    from astra_sumo.core.tls_reference_cleanup import build_tls_reference_cleanup_variant
+    from astra_sumo.core.tls.tls_reference_cleanup import build_tls_reference_cleanup_variant
 
     default_output_name = (
         "reference_matched_current_osm"

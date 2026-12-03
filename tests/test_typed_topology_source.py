@@ -5,7 +5,7 @@ import shutil
 import pytest
 
 from astra_sumo.core.candidate_contracts import file_sha256
-from astra_sumo.core.network_edit_applicability import verify_network_edit
+from astra_sumo.core.network.network_edit_applicability import verify_network_edit
 from test_network_edit_operations import _source
 
 

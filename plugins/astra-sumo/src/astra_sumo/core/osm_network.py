@@ -22,6 +22,7 @@ from .command_runner import run_command
 from .sumolib_load_check import SumolibLoadCheck
 from .xml_stream import DirectChildren, binary_blocks, read_blocks
 from astra_sumo.core.digests import file_sha256 as _file_sha256
+from astra_sumo.core.command_results import command_result_dict
 
 
 DEFAULT_ALLOWED_HIGHWAYS = {
@@ -419,7 +420,7 @@ def filter_osm_by_highways(
     takes node coordinates and forced construction ways, a second decides ways and relations, a third writes the
     kept elements grouped as bounds, nodes, ways and relations.
     """
-    from .road_scope import HIGHWAY_CLASS_PRESETS
+    from .road.road_scope import HIGHWAY_CLASS_PRESETS
 
     requested_forced_way_ids = set(forced_way_ids or ())
     points_by_id: dict[str, tuple[float, ...] | None] = {}
@@ -580,17 +581,7 @@ def _retrying_crashed_commands(
 
 
 def _result_to_dict(result: Any) -> dict[str, Any]:
-    if hasattr(result, "to_dict"):
-        return result.to_dict()
-    if isinstance(result, Mapping):
-        return dict(result)
-    return {
-        "status": "fail",
-        "returncode": None,
-        "stdout": "",
-        "stderr": "",
-        "error": f"unexpected command result type: {type(result).__name__}",
-    }
+    return command_result_dict(result)
 
 
 def _relative_to_root(path: Path, root: Path) -> str:
@@ -993,7 +984,7 @@ def _polyline_length(points: list[tuple[float, float]]) -> float:
 
 def _plain_road_graph(plain_prefix: Path) -> _PlainRoadGraph | None:
     """The vehicle roads of a plain netconvert output: edges whose lanes allow a vehicle-layer class."""
-    from .network_layers import VEHICLE_LAYER_CLASSES
+    from .network.network_layers import VEHICLE_LAYER_CLASSES
     from .osm_access import _permission_set
 
     node_path, edge_path, tll_path = (Path(f"{plain_prefix}.{suffix}.xml") for suffix in ("nod", "edg", "tll"))
@@ -1329,7 +1320,7 @@ def _series_signal_traps(net_file: Path) -> dict[str, Any]:
     """
     storage_m, walk_lanes = _SERIES_STORAGE_M, _SERIES_WALK_LANES
     min_share, horizon_cap_s = _SERIES_MIN_COMMON_GREEN_SHARE, _SERIES_HORIZON_CAP_S
-    from .network_layers import VEHICLE_LAYER_CLASSES
+    from .network.network_layers import VEHICLE_LAYER_CLASSES
     from .osm_access import _permission_set
 
     vehicle_classes = frozenset(VEHICLE_LAYER_CLASSES)
@@ -1449,7 +1440,7 @@ def _vehicle_signal_groups(
     signal group its own green: in the human-reference exam (Bologna, Viale Gandhi) 12 signals 96 m apart became one
     16-phase, 296 s program that stopped a vehicle of the routeability audit; the real program has 11 phases and 90 s.
     """
-    from .road_scope import HIGHWAY_CLASS_PRESETS
+    from .road.road_scope import HIGHWAY_CLASS_PRESETS
 
     highways = sorted(set(allowed_highways) & HIGHWAY_CLASS_PRESETS["full_vehicle"])
     report: dict[str, Any] = {"source": "vehicle_reference_build", "reference_highways": highways,
@@ -1852,7 +1843,7 @@ def _dead_lane_repairs(net_file: Path, node_file: Path) -> dict[str, Any]:
     position among the vehicle lanes of its edge; an edge or target whose vehicle lane count differs from the
     reference is left alone. ``connections`` holds, per repaired edge, all its connections for the turn patch.
     """
-    from .network_layers import VEHICLE_LAYER_CLASSES
+    from .network.network_layers import VEHICLE_LAYER_CLASSES
     from .osm_access import _permission_set
 
     reference_con, reference_edg = (node_file.with_name(f"vehicle_reference.{kind}.xml") for kind in ("con", "edg"))
@@ -1969,7 +1960,7 @@ def _without_crossing_signals(groups: list[list[str]], osm_file: Path) -> tuple[
     Two members stay linked when an OSM highway way runs between them without passing a crossing signal of the
     cluster; the linked parts with two or more members are the new clusters.
     """
-    from .road_scope import HIGHWAY_CLASS_PRESETS
+    from .road.road_scope import HIGHWAY_CLASS_PRESETS
 
     member_of = {node_id: index for index, nodes in enumerate(groups) for node_id in nodes}
     tags: dict[str, dict[str, str]] = {}
@@ -2753,7 +2744,7 @@ def build_osm_network(
             ),
         )
         from .osm_access import correct_osm_access_permissions
-        from .tls_reference_cleanup import build_tls_reference_cleanup_variant
+        from .tls.tls_reference_cleanup import build_tls_reference_cleanup_variant
 
         tls_cleanup = {"status": "not_run"}
         if result.get("status") == "pass" and net_file.is_file():

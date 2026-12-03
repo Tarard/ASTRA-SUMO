@@ -83,7 +83,7 @@ def test_artifact_hashes_cover_files_directories_and_missing_paths(tmp_path: Pat
 
 def test_network_visualization_writes_nonempty_png(tmp_path: Path) -> None:
     from PIL import Image
-    from astra_sumo.core.network_visualization import build_network_review_visuals
+    from astra_sumo.core.network.network_visualization import build_network_review_visuals
 
     net_file = tmp_path / "candidate.net.xml"
     net_file.write_text(TINY_SUMO_NET, encoding="utf-8")
@@ -116,7 +116,7 @@ def test_network_visualization_writes_nonempty_png(tmp_path: Path) -> None:
 
 
 def test_network_visualization_skips_out_of_bounds_cluster_points(tmp_path: Path) -> None:
-    from astra_sumo.core.network_visualization import build_network_review_visuals
+    from astra_sumo.core.network.network_visualization import build_network_review_visuals
 
     net_file = tmp_path / "candidate.net.xml"
     net_file.write_text(TINY_SUMO_NET, encoding="utf-8")

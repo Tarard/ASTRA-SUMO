@@ -57,7 +57,7 @@ from astra_sumo.core.surface_overlap_audit import (
     audit_sumo_lane_junction_surface_overlaps,
     compare_sumo_surface_overlap_reports,
 )
-from astra_sumo.core.tls_replay import run_tls_detector_replay
+from astra_sumo.core.tls.tls_replay import run_tls_detector_replay
 from astra_sumo.intersection.composable_archetype import build_hamburg_2394_archetype_profile
 
 from .osm_tools import sumo_osm_cleanup_workflow

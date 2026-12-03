@@ -32,6 +32,7 @@ from astra_sumo.core.sumo_commands import run_sumo_load_audit
 from astra_sumo.core.surface_overlap_audit import audit_sumo_lane_junction_surface_overlaps
 from ..core.local_network_conversion import with_geometry_precision
 from astra_sumo.core.digests import stable_digest as _stable_digest
+from astra_sumo.core.command_results import command_result_dict
 
 
 OFFICIAL_SPLICE_MATERIALIZATION_SCHEMA = (
@@ -1009,11 +1010,7 @@ def _file_identity(path: Path) -> dict[str, Any]:
 
 
 def _result_dict(value: object) -> dict[str, Any]:
-    if hasattr(value, "to_dict"):
-        return dict(value.to_dict())
-    if isinstance(value, Mapping):
-        return dict(value)
-    return {"status": "fail", "error": f"unsupported command result {type(value).__name__}"}
+    return command_result_dict(value)
 
 
 def _identifier_key(value: str) -> tuple[int, Any]:

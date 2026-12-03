@@ -22,6 +22,7 @@ from ..osm_workflow import export_plain_net_for_teacher_guided_repair
 from ..site_parameters import load_site_parameters
 from ..local_network_conversion import with_geometry_precision
 from astra_sumo.core.junction_rebuild.geometry import _convex_hull
+from astra_sumo.core.command_results import command_result_dict
 
 _SITE = load_site_parameters('hamburg_2349_channelized_geometry')
 
@@ -898,15 +899,7 @@ def _write_tree(path: Path, tree: ET.ElementTree) -> None:
 
 
 def _result_dict(result: Any) -> dict[str, Any]:
-    if hasattr(result, "to_dict"):
-        value = dict(result.to_dict())
-    elif isinstance(result, Mapping):
-        value = dict(result)
-    else:
-        value = {"status": getattr(result, "status", "fail"), "returncode": getattr(result, "returncode", None)}
-    if "status" not in value:
-        value["status"] = "pass" if value.get("returncode") == 0 else "fail"
-    return value
+    return command_result_dict(result, unknown="attributes")
 
 
 def _netconvert_passed(result: Mapping[str, Any], candidate: Path) -> bool:

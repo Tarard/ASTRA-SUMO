@@ -13,7 +13,7 @@ from astra_sumo.core.corridor_edit_ledger import (
     propose_corridor_edits,
     materialize_corridor_edit_variant,
 )
-from astra_sumo.core.network_edit_applicability import verify_network_edit
+from astra_sumo.core.network.network_edit_applicability import verify_network_edit
 from astra_sumo.core.local_network_conversion import validate_local_conversion
 
 
