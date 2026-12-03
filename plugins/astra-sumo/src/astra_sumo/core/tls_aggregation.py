@@ -225,6 +225,16 @@ def build_tls_non_controller_junction_demotion_variant(
     }
 
 
+# netconvert 1.27.1 joins nearby signals (--tls.join) in an order that depends on memory addresses. On Linux the
+# same command and input gave 12 different networks in 38 Brunswick runs and one network in 10 runs with address
+# randomisation off, or without --tls.join (human-reference exam, 2026-12-02). Counts of the aggregated network
+# therefore differ between two runs of the same inputs by a few signal programs.
+_TLS_JOIN_NOT_REPRODUCIBLE = (
+    "netconvert --tls.join is not reproducible: two runs of the same inputs can differ by a few joined signal "
+    "programs, so do not read such a difference between runs as a change of the network or of ASTRA"
+)
+
+
 def build_tls_aggregation_variant(
     *,
     net_file: Path,
@@ -390,6 +400,8 @@ def build_tls_aggregation_variant(
     counts = _tls_counts(variant_file) if variant_file.exists() else {}
     tls_connection_preservation = _tls_connection_preservation(source_tls_counts, counts) if status == "pass" else {}
     warnings = ["TLS aggregation variant requires Google Maps and Netedit review before adoption"]
+    if status == "pass" and "--tls.join" in command:
+        warnings.append(_TLS_JOIN_NOT_REPRODUCIBLE)
     if source_tls_counts["source_tl_logic_count"] and not tls_program_preservation["tls_program_preserved_count"]:
         warnings.append(
             "TLS aggregation discards loaded tlLogic programs via --tls.discard-loaded; "
@@ -417,6 +429,7 @@ def build_tls_aggregation_variant(
         "tls_aggregation_command_record": str(command_record),
         "tls_aggregation_netconvert": result,
         "tls_aggregation_crash_retries": crash_retries,
+        "tls_aggregation_reproducible": "--tls.join" not in command,
         "tls_program_policy": "discard_loaded_programs_rebuild_tls_set",
         "tls_set_representative_count": len(representative_node_ids),
         "tls_set_spatially_pruned_count": len(spatially_pruned_representatives),
