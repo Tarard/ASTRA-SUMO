@@ -15,6 +15,7 @@ from .artifact_io import write_json_atomic, write_text_atomic
 from .sumo_commands import discover_binaries
 from .xml_stream import DirectChildren, binary_blocks
 from ..evidence.output_inspection import inspect_run_outputs
+from astra_sumo.core.command_results import command_result_dict
 
 
 CommandRunner = Callable[..., Any]
@@ -1119,17 +1120,7 @@ def _write_routeability_outcome(
 
 
 def _result_to_dict(result: Any) -> dict[str, Any]:
-    if hasattr(result, "to_dict"):
-        return result.to_dict()
-    if isinstance(result, Mapping):
-        return dict(result)
-    return {
-        "status": "fail",
-        "returncode": None,
-        "stdout": "",
-        "stderr": "",
-        "error": f"unexpected command result type: {type(result).__name__}",
-    }
+    return command_result_dict(result)
 
 
 def _optional_int(value: Any) -> int | None:

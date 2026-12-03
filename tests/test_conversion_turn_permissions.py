@@ -115,7 +115,7 @@ def test_shared_conversion_keeps_dormant_turn_restrictions(tmp_path, monkeypatch
 
 @pytest.mark.parametrize("step", ["normalize", "plain_export"])
 def test_workflow_conversion_cannot_overwrite_its_source(tmp_path, step):
-    from astra_sumo.core.osm_workflow_tail import _normalize_sumo_net, export_plain_net_for_teacher_guided_repair
+    from astra_sumo.core.osm_workflow.stages import _normalize_sumo_net, export_plain_net_for_teacher_guided_repair
     source = tmp_path / "export.nod.xml"
     original = b"<net/>"
     source.write_bytes(original)
@@ -307,7 +307,7 @@ def test_streamed_preparation_reports_the_first_error_of_the_tree_preparation(tm
 @pytest.mark.skipif(not shutil.which("netconvert"), reason="SUMO required")
 @pytest.mark.parametrize("step", ["normalize", "plain_export"])
 def test_unavailable_permission_trace_is_visible_without_blocking_native_repair(tmp_path, monkeypatch, step):
-    from astra_sumo.core import osm_workflow_tail as tail
+    from astra_sumo.core.osm_workflow import stages as tail
     source = tmp_path / "source.net.xml"
     ET.ElementTree(_native_network(tmp_path)).write(source, encoding="utf-8", xml_declaration=True)
     def unavailable(source_file, prepared_file):
@@ -379,7 +379,7 @@ def test_legacy_repair_entrypoints_keep_untouched_bus_only_turns(tmp_path, monke
 @pytest.mark.skipif(not shutil.which("sumo") or not shutil.which("netconvert"), reason="SUMO required")
 @pytest.mark.parametrize("step", ["normalize", "plain_export"])
 def test_workflow_normalization_and_plain_export_preserve_loaded_turn_access(tmp_path, step):
-    from astra_sumo.core.osm_workflow_tail import _normalize_sumo_net, export_plain_net_for_teacher_guided_repair
+    from astra_sumo.core.osm_workflow.stages import _normalize_sumo_net, export_plain_net_for_teacher_guided_repair
     root = _native_network(tmp_path)
     turn = root.find("connection[@from='in'][@to='out']")
     root.find(f"edge/lane[@id='{turn.get('via')}']").set("allow", "bus")

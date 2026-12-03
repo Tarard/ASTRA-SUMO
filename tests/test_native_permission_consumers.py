@@ -5,7 +5,7 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from astra_sumo.core.network_calibration import evaluate_network_calibration
-from astra_sumo.core.network_edit_applicability import _boundary_access
+from astra_sumo.core.network.network_edit_applicability import _boundary_access
 from test_network_calibration import _case
 from test_traffic_effect_review import _native_network, _native_access
 

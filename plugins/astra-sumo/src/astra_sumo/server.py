@@ -7,6 +7,8 @@ import anyio
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
+from .core.sumo_commands import with_checked_programs
+
 from .mcp_contract_tools import (
     astra_config_inspect,
     astra_demand_audit,
@@ -57,7 +59,7 @@ def _register_tool(
     open_world: bool,
 ) -> None:
     server.add_tool(
-        function,
+        with_checked_programs(function),
         name=name,
         title=title,
         description=description,

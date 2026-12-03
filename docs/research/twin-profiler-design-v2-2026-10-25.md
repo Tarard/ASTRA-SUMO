@@ -239,7 +239,7 @@ The tiers climb in order and stop at the first failure. Only a full-horizon run 
 | Tier | Content |
 |---|---|
 | L0 static, ≤2 s | `validate_scoped_operation` (`core/network_edit_operations.py:463`); op type in `goal.scope.ops`; hashes of facts, lock and frozen set |
-| L1 materialize and static profile | `verify_network_edit(..., mode="explore")` (`core/network_edit_applicability.py:319`; explore takes one typed op, `core/network_edit_operations.py:1227-1228`), then `twin/build_profile.py` on the frozen scored set, plus the direction-consistency check; Hamburg est. 5-20 s |
+| L1 materialize and static profile | `verify_network_edit(..., mode="explore")` (`core/network/network_edit_applicability.py:319`; explore takes one typed op, `core/network_edit_operations.py:1227-1228`), then `twin/build_profile.py` on the frozen scored set, plus the direction-consistency check; Hamburg est. 5-20 s |
 | L2 deterministic probes | `run_candidate_movement_probes` (`core/movement_routeability.py:66`) when a supported manifest exists, otherwise `run_all_turn_movement_smoke` (`:246`) on every touched junction |
 | L3 routeability guard | `run_routeability_audit` (`core/routeability_audit.py:350-366`, defaults 100 vehicles, seed 42) on 10 seeds with per-seed frozen trip files; hard rule only (see Noise and acceptance). Explore today always runs one pair at seed 42 (`core/network_edit_operations.py:1297-1311`), so a `routeability_seeds` kwarg is needed |
 | L4 promotion (M5) | Held-out facts re-scored, Codex veto |
@@ -1007,7 +1007,7 @@ Calibrate:
 
 Build:
 - `core/network_calibration.py`: `_measure` `:233-453`, `_score` `:456`, `compare_calibration_scorecards` `:515`, `evaluate_network_calibration` `:527`.
-- `core/network_edit_applicability.py`: `verify_network_edit` `:319`.
+- `core/network/network_edit_applicability.py`: `verify_network_edit` `:319`.
 - `core/network_edit_operations.py`: `SCOPED_EDIT_TYPES` `:22-27`, `validate_scoped_operation` `:463`, explore status `:1149`, `explore_network_edit` `:1212`, outside facts `:1336-1352`.
 - `core/routeability_audit.py`: `run_routeability_audit` `:350`, completion failures `:315-334`, claim boundary `:423`.
 - `core/movement_routeability.py`: `:66`, `:246`.

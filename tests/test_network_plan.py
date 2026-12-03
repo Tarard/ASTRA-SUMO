@@ -4,8 +4,8 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.network_permissions import apply_service_passenger_permissions
-from astra_sumo.core.network_plan import derive_network_plan, resolve_network_layers
+from astra_sumo.core.network.network_permissions import apply_service_passenger_permissions
+from astra_sumo.core.network.network_plan import derive_network_plan, resolve_network_layers
 from astra_sumo.core.osm_workflow import (
     _junction_semantic_gate,
     _corridor_geometry_simplification_promotion_decision,
@@ -231,7 +231,7 @@ def test_direct_local_teacher_replay_shortens_generated_net_paths_for_windows(tm
         captured["output_file"] = kwargs["output_file"]
         return {"status": "fail"}
 
-    monkeypatch.setattr("astra_sumo.core.osm_workflow.write_teacher_target_internal_replay_net", fake_replay)
+    monkeypatch.setattr("astra_sumo.core.osm_workflow.teacher_replay.write_teacher_target_internal_replay_net", fake_replay)
     report = _run_direct_local_teacher_replay(
         queue_report={
             "teacher_net_file": str(teacher_net),
@@ -279,7 +279,7 @@ def test_scoped_teacher_tls_cell_batch_keeps_cells_as_independent_variants(tmp_p
             ],
         }
 
-    monkeypatch.setattr("astra_sumo.core.osm_workflow._run_direct_local_teacher_replay", fake_direct)
+    monkeypatch.setattr("astra_sumo.core.osm_workflow.teacher_replay._run_direct_local_teacher_replay", fake_direct)
     report = run_scoped_teacher_tls_cell_batch(
         queue_report={
             "repair_candidates": [

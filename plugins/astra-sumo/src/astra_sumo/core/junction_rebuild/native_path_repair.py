@@ -49,7 +49,7 @@ def rebuild_custom_path_endpoints(*, plan, candidate_file, output_dir, command_r
                     if not edge.get("function") for lane in edge.findall("lane")}
     count_edit = plan["operation"]["operation"] == "set_lane_count"
     if count_edit:
-        from ..network_geometry_freeze import _lane_count_mutable_geometry_edges
+        from ..network.network_geometry_freeze import _lane_count_mutable_geometry_edges
         geometry_edges = _lane_count_mutable_geometry_edges(source_root, plan["operation"]["params"]["edge_id"],
                                                           nodes, set(plan["mutable_edge_ids"]))
         if plan.get("lane_count_scope_policy") == "overlap_connector_closure":

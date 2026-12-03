@@ -128,7 +128,7 @@ def test_local_approach_matches_complete_source_conversion(tmp_path, monkeypatch
     assert record["status"] == "local"
     assert record["source_normal_edge_count"] == 15
     assert record["converted_normal_edge_count"] == 3
-    from astra_sumo.core.network_link_semantics import compare_loaded_link_semantics
+    from astra_sumo.core.network.network_link_semantics import compare_loaded_link_semantics
     restoration = local["scoped_geometry_restoration"]
     links = compare_loaded_link_semantics(source_net_file=source, candidate_net_file=local["candidate_network"]["path"],
         native_net_file={node: record["native_output"] for node in restoration["mutable_junction_ids"]},

@@ -309,7 +309,7 @@ def test_materialization_rebuilds_connections_and_preserves_unmapped_branch(tmp_
         output_file=tmp_path / "mode-preservation.net.xml", maximum_anchor_projection_error_m=10)
     assert ("in", 0, "out", 1) in {tuple(row) for row in modes_kept["official_connection_audit"]["actual"]}
     from astra_sumo.core.junction_rebuild.restoration import restore_off_scope_netconvert_artifacts
-    from astra_sumo.core.network_geometry_freeze import compare_frozen_geometry
+    from astra_sumo.core.network.network_geometry_freeze import compare_frozen_geometry
     built = ET.parse(output).getroot()
     if fixed_boundary:
         # A compiled custom boundary stays authoritative even when the group's
@@ -651,7 +651,7 @@ def test_candidate_status_keeps_observation_gaps_separate_from_known_failures(te
 
 
 def test_final_link_measurement_uses_each_junctions_last_adopted_native_output(tmp_path, monkeypatch):
-    from astra_sumo.core import network_link_semantics
+    from astra_sumo.core.network import network_link_semantics
     seen = {}
 
     def capture(**kwargs):

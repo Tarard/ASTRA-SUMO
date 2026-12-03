@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from .network_plan import derive_network_plan
+from .network.network_plan import derive_network_plan
 from .osm_area import osm_map_url_bbox, resolve_osm_place
 from .osm_network import audit_tls_multisource, build_osm_network
 from .osm_workflow import run_osm_cleanup_workflow

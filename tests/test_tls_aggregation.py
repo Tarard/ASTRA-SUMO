@@ -1,7 +1,7 @@
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
-from astra_sumo.core.tls_aggregation import (
+from astra_sumo.core.tls.tls_aggregation import (
     build_tls_aggregation_variant,
     build_tls_low_vehicle_control_variant,
     build_tls_non_controller_junction_demotion_variant,
@@ -706,7 +706,7 @@ def test_build_tls_aggregation_variant_reports_controlled_node_parse_failure(tmp
 
 def test_source_network_controlled_junctions_match_the_sumolib_network_model(signal_network: Path) -> None:
     import sumolib.net
-    from astra_sumo.core.tls_aggregation import _read_source_network
+    from astra_sumo.core.tls.tls_aggregation import _read_source_network
 
     net = sumolib.net.readNet(str(signal_network), withPrograms=True)
     expected = {}
@@ -730,7 +730,7 @@ def test_source_network_controlled_junctions_match_the_sumolib_network_model(sig
 
 
 def test_uncontrolled_tls_cleanup_rewrites_the_variant_as_elementtree_writes_it(tmp_path: Path) -> None:
-    from astra_sumo.core.tls_aggregation import _demote_uncontrolled_tls_artifacts, _tls_counts
+    from astra_sumo.core.tls.tls_aggregation import _demote_uncontrolled_tls_artifacts, _tls_counts
 
     text = (
         '<?xml version="1.0" encoding="UTF-8"?>\n<!-- generated -->\n'
@@ -769,7 +769,7 @@ def test_uncontrolled_tls_cleanup_rewrites_the_variant_as_elementtree_writes_it(
 
 
 def test_controlled_junctions_are_blocked_for_a_network_sumolib_cannot_load(signal_network: Path, tmp_path: Path) -> None:
-    from astra_sumo.core.tls_aggregation import _read_source_network
+    from astra_sumo.core.tls.tls_aggregation import _read_source_network
 
     broken = tmp_path / "no_speed.net.xml"
     text = signal_network.read_text(encoding="utf-8")

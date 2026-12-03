@@ -9,8 +9,8 @@ from ..artifact_io import write_json_atomic
 from ..candidate_contracts import file_sha256
 from .hamburg_corridor_pruning import map_retained_control
 from ..local_network_conversion import loaded_turn_permissions
-from ..network_geometry_freeze import prepare_geometry_frozen_input
-from ..road_hierarchy import _internal_transition_lengths, _network, materialize_road_selection
+from ..network.network_geometry_freeze import prepare_geometry_frozen_input
+from ..road.road_hierarchy import _internal_transition_lengths, _network, materialize_road_selection
 from ..sumo_commands import run_sumo_load_audit
 
 
