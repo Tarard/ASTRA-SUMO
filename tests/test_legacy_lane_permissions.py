@@ -6,7 +6,7 @@ import pytest
 import traci
 
 from astra_sumo.core.osm_access import _permission_set, _permission_attributes_for_version
-from astra_sumo.core.network_permissions import _add_passenger_to_lane
+from astra_sumo.core.network.network_permissions import _add_passenger_to_lane
 
 
 @pytest.mark.skipif(shutil.which("sumo") is None, reason="SUMO required")

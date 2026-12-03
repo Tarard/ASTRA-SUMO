@@ -11,7 +11,7 @@ from ..artifact_io import write_json_atomic
 from ..candidate_contracts import file_sha256
 from ..junction_rebuild.restoration import restore_off_scope_netconvert_artifacts
 from ..local_network_conversion import loaded_turn_permissions, run_scoped_native_conversion
-from ..network_geometry_freeze import prepare_geometry_frozen_input
+from ..network.network_geometry_freeze import prepare_geometry_frozen_input
 from ..source_movement_support import _candidate_modes, _index
 
 

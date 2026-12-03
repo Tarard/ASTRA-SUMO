@@ -8,10 +8,10 @@ import importlib.machinery
 import sys
 from pathlib import Path
 
-# The Hamburg, junction and reference modules moved from this directory into the packages below under their
+# The Hamburg, junction, reference, network, tls and road modules moved from this directory into the packages below under their
 # own file names. Frozen benchmark scripts cannot be edited (their manifests record their hashes) and still
 # import ``astra_sumo.core.<module>``, so that name resolves to the moved module: one module object, two names.
-_MOVED_PACKAGES = ("hamburg", "junction", "reference")
+_MOVED_PACKAGES = ("hamburg", "junction", "reference", "network", "tls", "road")
 _PREFIX = __name__ + "."
 
 

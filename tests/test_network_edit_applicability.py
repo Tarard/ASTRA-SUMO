@@ -13,7 +13,7 @@ from astra_sumo.core.candidate_contracts import file_sha256
 from astra_sumo.core.corridor_edit_ledger import (
     build_corridor_edit_ledger, materialize_corridor_edit_variant, run_corridor_candidate_gates,
 )
-from astra_sumo.core.network_edit_applicability import (
+from astra_sumo.core.network.network_edit_applicability import (
     AUTOMATIC_EDIT_PROFILES, _boundary_access, assess_edit_applicability, verify_network_edit,
 )
 
@@ -243,7 +243,7 @@ def test_a_new_independent_hard_finding_blocks_local_approval(tmp_path, monkeypa
 
 def test_cli_dispatches_edit_verification_without_adding_a_public_mcp_tool(monkeypatch, capsys):
     from astra_sumo.cli import main
-    from astra_sumo.core import network_edit_applicability
+    from astra_sumo.core.network import network_edit_applicability
 
     received = {}
 

@@ -30,7 +30,7 @@ from ..digital_twin_mapping import (
     write_virtual_expected_counts,
 )
 from ..route_sampler import apply_departure_lane_targets, route_source_edges, run_route_sampler
-from ..tls_replay import run_tls_detector_replay
+from ..tls.tls_replay import run_tls_detector_replay
 
 
 NAMED_REPLAY_SCHEMA = "torii.hamburg-named-replay/v2"

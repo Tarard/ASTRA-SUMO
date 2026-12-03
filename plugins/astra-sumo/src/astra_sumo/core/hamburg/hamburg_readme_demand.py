@@ -21,7 +21,7 @@ from ..demand_route_pool import boundary_route_pool, ideal_lane_profiles
 from ..detector_demand import compare_expected_to_e1_strict, read_csv_rows, read_declared_boundaries, read_net, write_csv
 from ..local_network_conversion import loaded_turn_permissions
 from ..osm_access import _permission_set
-from ..road_scope import road_hierarchy_tier
+from ..road.road_scope import road_hierarchy_tier
 from ..route_sensor_matrix import solve_nonnegative_integer_route_flows
 
 

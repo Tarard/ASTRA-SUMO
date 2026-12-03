@@ -10,7 +10,7 @@ import pytest
 from astra_sumo.cli import main
 from astra_sumo.core.candidate_contracts import file_sha256
 from astra_sumo.core.corridor_edit_ledger import validate_edit_ledger, _is_structurally_protected_edge, propose_corridor_edits
-from astra_sumo.core.network_aerial_review import render_network_aerial_review
+from astra_sumo.core.network.network_aerial_review import render_network_aerial_review
 from astra_sumo.core.network_edit_operations import validate_scoped_operation
 from astra_sumo.core.parking_facilities import build_parking_facility_model, identify_parking_facilities
 

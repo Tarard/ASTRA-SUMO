@@ -13,9 +13,9 @@ import numpy as np
 
 from ..artifact_io import write_json_atomic
 from ..candidate_contracts import file_sha256
-from ..road_hierarchy import _boundaries, _internal_transition_lengths, _network, _path, _paths, materialize_road_selection
-from ..road_scope import road_hierarchy_tier
-from ..network_geometry_freeze import prepare_geometry_frozen_input
+from ..road.road_hierarchy import _boundaries, _internal_transition_lengths, _network, _path, _paths, materialize_road_selection
+from ..road.road_scope import road_hierarchy_tier
+from ..network.network_geometry_freeze import prepare_geometry_frozen_input
 from ..route_sensor_matrix import solve_nonnegative_integer_route_flows
 
 

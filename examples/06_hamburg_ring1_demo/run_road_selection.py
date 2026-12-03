@@ -43,8 +43,8 @@ def run(output_dir, *, entry_min_lane_length_m=None):
         "fixture": {"path": str(effective_config), "sha256": file_sha256(effective_config)},
         "source_osm_sha256": file_sha256(source_osm),
         "implementation": {name: file_sha256(root / "plugins/astra-sumo/src/astra_sumo/core" / name)
-                           for name in ["osm_network.py", "road_hierarchy.py", "road_scope.py", "osm_access.py",
-                                        "local_network_conversion.py", "network_geometry_freeze.py",
+                           for name in ["osm_network.py", "road/road_hierarchy.py", "road/road_scope.py", "osm_access.py",
+                                        "local_network_conversion.py", "network/network_geometry_freeze.py",
                                         "junction_rebuild/geometry.py", "junction_rebuild/boundary_restore.py",
                                         "junction_rebuild/restoration.py"]},
         "remaining_stages": ["junction_consolidation", "detector_placement", "count_calibration", "observed_simulated_count_comparison"]}

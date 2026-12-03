@@ -4,7 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from astra_sumo.core.osm_workflow_record import write_osm_workflow_record
+from astra_sumo.core.osm_workflow.record import write_osm_workflow_record
 
 
 def _report(tmp_path: Path, **overrides) -> dict:

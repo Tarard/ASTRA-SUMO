@@ -3,7 +3,7 @@
 from collections import defaultdict
 from itertools import product
 
-from .road_hierarchy import _path, _paths
+from .road.road_hierarchy import _path, _paths
 
 
 def junction_visit_audit(route, edges, connections, junction_groups):

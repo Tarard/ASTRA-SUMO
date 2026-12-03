@@ -35,7 +35,7 @@ from .nema_topology_stage import (
     run_evidence_gated_nema_topology_stage,
 )
 from .sumo_commands import discover_binaries, run_sumo_load_audit
-from .tls_ownership import audit_tls_ownership_rebuild
+from .tls.tls_ownership import audit_tls_ownership_rebuild
 from astra_sumo.core.movement_routeability import _write_xml
 from astra_sumo.core.teacher_free_materialization_workflow import _target_connection_summary
 

@@ -6,8 +6,8 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from astra_sumo.core.command_runner import CommandResult
-from astra_sumo.core import network_link_semantics
-from astra_sumo.core.network_link_semantics import (
+from astra_sumo.core.network import network_link_semantics
+from astra_sumo.core.network.network_link_semantics import (
     _boundary_lane_mapping, _compare, _compare_load_warnings, compare_loaded_link_semantics, load_warning_messages,
 )
 
@@ -131,7 +131,7 @@ def test_incomplete_observation_never_reports_preservation(tmp_path, fault):
 
     def worker(command, *, cwd, timeout_seconds):
         assert timeout_seconds == 3
-        assert command[1:3] == ["-m", "astra_sumo.core.network_link_semantics"]
+        assert command[1:3] == ["-m", "astra_sumo.core.network.network_link_semantics"]
         output = Path(command[-1])
         if fault in {"malformed", "invalid_structure"}:
             output.write_text("{" if fault == "malformed" else "[]", encoding="utf-8")
@@ -205,7 +205,7 @@ def test_changed_declared_native_output_cannot_pass_using_its_new_hash(tmp_path)
 
 
 def test_worker_loads_frozen_bytes_and_retains_original_drift(tmp_path, monkeypatch):
-    from astra_sumo.core import network_link_semantics
+    from astra_sumo.core.network import network_link_semantics
     source, request, output = [tmp_path / name for name in ("source.net.xml", "request.json", "observations.json")]
     raw = b"<net/>"
     source.write_bytes(raw)
@@ -230,7 +230,7 @@ def test_worker_loads_frozen_bytes_and_retains_original_drift(tmp_path, monkeypa
 
 
 def test_worker_retains_a_failed_load_log_without_claiming_no_warnings(tmp_path, monkeypatch):
-    from astra_sumo.core import network_link_semantics
+    from astra_sumo.core.network import network_link_semantics
     source, request, output = [tmp_path / name for name in ("source.net.xml", "request.json", "observations.json")]
     source.write_bytes(b"<net/>")
     request.write_text(json.dumps({"inputs": {"source": {"path": str(source), "sha256": sha256(b"<net/>").hexdigest()}},

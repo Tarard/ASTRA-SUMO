@@ -16,11 +16,12 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from .road_connectivity_teacher_model import (
+from ..road.road_connectivity_teacher_model import (
     canonical_road_connectivity_bundle,
     compare_road_connectivity_bundles,
 )
-from .road_scope import RECOMMENDED_ROAD_LEVEL_SCOPE, ROAD_LEVEL_SCOPE_OPTIONS
+from ..road.road_scope import RECOMMENDED_ROAD_LEVEL_SCOPE, ROAD_LEVEL_SCOPE_OPTIONS
+from astra_sumo.core.command_results import command_result_dict
 
 TLS_SEMANTIC_DELTA_KEYS = {
     "tl_logic_count",
@@ -868,21 +869,7 @@ def _tls_guess_signal_distance_label(distance_m: float | None) -> str:
         return f"guess{int(distance_m)}"
     return "guess" + str(distance_m).replace(".", "p")
 def _command_result_report(result: Any) -> dict[str, Any]:
-    if hasattr(result, "to_dict"):
-        report = result.to_dict()
-    elif isinstance(result, Mapping):
-        report = dict(result)
-    else:
-        report = {
-            "status": getattr(result, "status", "fail"),
-            "returncode": getattr(result, "returncode", None),
-            "stdout": getattr(result, "stdout", ""),
-            "stderr": getattr(result, "stderr", ""),
-            "error": getattr(result, "error", ""),
-        }
-    if "status" not in report:
-        report["status"] = "pass" if report.get("returncode") == 0 else "fail"
-    return report
+    return command_result_dict(result, unknown="attributes")
 def _has_tls_incompatibility_warning(report: Mapping[str, Any] | None) -> bool:
     if report is None:
         return False

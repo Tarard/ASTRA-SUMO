@@ -46,7 +46,7 @@ def build_teacher_guided_owner_semantics_probe(
     teacher_edge_map: dict[str, str] | None = None,
     source_osm_file: Path | None = None,
 ) -> dict[str, Any]:
-    from ..road_connectivity_teacher_model import (
+    from ..road.road_connectivity_teacher_model import (
         build_internal_movement_owner_approach_edge_map,
         build_internal_movement_owner_road_connectivity_parity_audit,
     )

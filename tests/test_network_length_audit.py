@@ -3,7 +3,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.network_length_audit import audit_network_lengths, measure_lane_lengths
+from astra_sumo.core.network.network_length_audit import audit_network_lengths, measure_lane_lengths
 
 
 def test_length_measures_separate_normal_custom_turning_and_unknown_cases():
