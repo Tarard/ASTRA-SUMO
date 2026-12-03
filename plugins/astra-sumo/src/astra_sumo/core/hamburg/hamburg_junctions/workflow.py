@@ -23,7 +23,7 @@ from ..hamburg_official import parse_hamburg_count_streams
 from ...local_network_conversion import loaded_turn_permissions
 from ...movement_routeability import run_candidate_movement_probes
 from ...network_edit_operations import check_scoped_edit, write_scoped_edit_plan
-from ...network_geometry_freeze import compare_frozen_geometry
+from ...network.network_geometry_freeze import compare_frozen_geometry
 from ...osm_network import audit_tls
 from ...source_movement_support import audit_source_movement_support
 from .groups import _compile_official_part_joins, _select_join_groups
@@ -186,7 +186,7 @@ def rebuild_hamburg_official_corridor(
     implementation = [Path(__file__), Path(__file__).with_name("groups.py"), Path(__file__).with_name("movements.py"),
                       Path(__file__).parents[2] / "network_edit_operations.py",
                       Path(__file__).parents[2] / "local_network_conversion.py",
-                      Path(__file__).parents[2] / "network_geometry_freeze.py",
+                      Path(__file__).parents[2] / "network" / "network_geometry_freeze.py",
                       Path(__file__).parents[2] / "junction_rebuild" / "native_path_repair.py",
                       Path(__file__).parents[1] / "hamburg_count_reachability.py"]
     report = {"schema": "astra.hamburg-official-corridor-replay/v1", "status": "running", "mode": "explore",

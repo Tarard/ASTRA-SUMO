@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .osm_network import DEFAULT_ALLOWED_HIGHWAYS
+from ..osm_network import DEFAULT_ALLOWED_HIGHWAYS
 
 
 DRIVE_HIGHWAYS = {

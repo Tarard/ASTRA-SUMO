@@ -12,10 +12,10 @@ import os
 import sys
 import xml.etree.ElementTree as ET
 
-from .artifact_io import write_json_atomic
-from .candidate_contracts import file_sha256
-from .command_runner import run_command, _terminate_process_tree
-from .internal_ownership import resolve_internal_ownership
+from ..artifact_io import write_json_atomic
+from ..candidate_contracts import file_sha256
+from ..command_runner import run_command, _terminate_process_tree
+from ..internal_ownership import resolve_internal_ownership
 
 
 def _capture(network, binary, label):

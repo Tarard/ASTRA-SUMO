@@ -12,6 +12,7 @@ from ..command_runner import run_command
 from .junction_join_definition import build_junction_join_definition
 from ..modal_aggregation_policy import classify_edge_modal_role
 from ..local_network_conversion import with_geometry_precision
+from astra_sumo.core.command_results import command_result_dict
 
 SHORT_MODAL_SUPPORT_EDGE_MAX_LENGTH_M = 10.0
 
@@ -873,11 +874,7 @@ def _write_candidates_csv(path: Path, candidates: list[dict[str, Any]]) -> None:
 
 
 def _result_to_dict(result: Any) -> dict[str, Any]:
-    if hasattr(result, "to_dict"):
-        return dict(result.to_dict())
-    if hasattr(result, "model_dump"):
-        return dict(result.model_dump(mode="json"))
-    return dict(result)
+    return command_result_dict(result, unknown="raise")
 
 
 def _failure(error: str) -> dict[str, Any]:

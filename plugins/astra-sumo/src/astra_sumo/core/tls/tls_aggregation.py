@@ -8,12 +8,13 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 import xml.etree.ElementTree as ET
 
-from .command_runner import run_command
-from .connection_mode_audit import audit_network_connection_mode
-from .local_network_conversion import with_geometry_precision
-from .osm_network import SumolibTlsView, _retrying_crashed_commands
-from .xml_stream import DirectChildren, binary_blocks, rewrite_indented
+from ..command_runner import run_command
+from ..connection_mode_audit import audit_network_connection_mode
+from ..local_network_conversion import with_geometry_precision
+from ..osm_network import SumolibTlsView, _retrying_crashed_commands
+from ..xml_stream import DirectChildren, binary_blocks, rewrite_indented
 from astra_sumo.core.connection_mode_audit import _as_int as _safe_int
+from astra_sumo.core.command_results import command_result_dict
 
 
 TlsPhysicalConnectionKey = tuple[str, str, str, str, str]
@@ -1323,11 +1324,7 @@ def _int_field(report: Mapping[str, Any], key: str) -> int:
 
 
 def _result_to_dict(result: Any) -> dict[str, Any]:
-    if hasattr(result, "to_dict"):
-        return dict(result.to_dict())
-    if hasattr(result, "model_dump"):
-        return dict(result.model_dump(mode="json"))
-    return dict(result)
+    return command_result_dict(result, unknown="raise")
 
 
 def _failure(error: str) -> dict[str, Any]:

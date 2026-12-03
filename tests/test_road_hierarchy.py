@@ -10,8 +10,8 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from astra_sumo.core.candidate_contracts import file_sha256
-from astra_sumo.core.road_hierarchy import build_road_hierarchy_variant, select_road_hierarchy
-from astra_sumo.core.road_scope import road_hierarchy_tier
+from astra_sumo.core.road.road_hierarchy import build_road_hierarchy_variant, select_road_hierarchy
+from astra_sumo.core.road.road_scope import road_hierarchy_tier
 
 
 @pytest.mark.parametrize("kind,tier", [("highway.primary", "major"), ("highway.secondary_link", "major"),
@@ -207,7 +207,7 @@ def test_missing_directed_connection_is_repaired_from_source_only(turnaround):
 
 
 def test_signal_removal_due_to_pruning_is_separate_from_retained_control_changes():
-    from astra_sumo.core.road_hierarchy import _signal_scope_changes
+    from astra_sumo.core.road.road_hierarchy import _signal_scope_changes
     source = ET.fromstring('''<net>
       <edge id="a" to="removed"/><edge id="b" to="dead"/><edge id="c" to="retained"/>
       <edge id="d" to="changed"/>
@@ -270,7 +270,7 @@ def test_protection_reasons_keep_study_ways_separate_from_tentative_approaches()
 
 @pytest.mark.parametrize("empty", [False, True])
 def test_no_effect_does_not_rebuild_or_invent_a_candidate(tmp_path, monkeypatch, empty):
-    from astra_sumo.core import road_hierarchy
+    from astra_sumo.core.road import road_hierarchy
     root = _network()
     if empty:
         for edge in root.findall("edge"):
@@ -287,7 +287,7 @@ def test_no_effect_does_not_rebuild_or_invent_a_candidate(tmp_path, monkeypatch,
 
 @pytest.mark.parametrize("status,returncode", [("fail", 1), ("fail", 0), ("pass", 0)])
 def test_failed_native_attempts_keep_partial_files_without_a_candidate(tmp_path, monkeypatch, status, returncode):
-    from astra_sumo.core import road_hierarchy
+    from astra_sumo.core.road import road_hierarchy
     from astra_sumo.core.command_runner import CommandResult
     source = tmp_path / "source.net.xml"
     ET.ElementTree(_network()).write(source, encoding="utf-8")
@@ -306,7 +306,7 @@ def test_failed_native_attempts_keep_partial_files_without_a_candidate(tmp_path,
 
 @pytest.mark.parametrize("output", [b"", b"<net><edge id='a'/>", b"<net/><net/>", b"<routes><vehicle id='v'/></routes>"])
 def test_native_output_check_reports_what_a_whole_document_parse_reports(tmp_path, monkeypatch, output):
-    from astra_sumo.core import road_hierarchy
+    from astra_sumo.core.road import road_hierarchy
     from astra_sumo.core.command_runner import CommandResult
     source, keep, folder = tmp_path / "source.net.xml", tmp_path / "keep.txt", tmp_path / "out"
     ET.ElementTree(_network()).write(source, encoding="utf-8")

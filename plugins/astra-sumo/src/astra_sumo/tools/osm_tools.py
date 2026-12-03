@@ -20,7 +20,7 @@ from astra_sumo.core.junction.junction_rebuild_candidate import (
     build_teacher_guided_junction_variant,
     run_teacher_guided_repair_queue,
 )
-from astra_sumo.core.tls_aggregation import build_tls_aggregation_variant
+from astra_sumo.core.tls.tls_aggregation import build_tls_aggregation_variant
 from astra_sumo.core.osm_network import (
     audit_tls,
     audit_tls_multisource,
@@ -29,7 +29,7 @@ from astra_sumo.core.osm_network import (
 )
 from astra_sumo.core.osm_area import resolve_osm_place
 from astra_sumo.core.osm_workflow import run_osm_cleanup_workflow
-from astra_sumo.core.road_scope import (
+from astra_sumo.core.road.road_scope import (
     resolve_highway_classes as resolve_highway_classes_from_scope,
 )
 from astra_sumo.core.routeability_audit import run_routeability_audit
@@ -41,7 +41,7 @@ from astra_sumo.core.overlapping_junction_audit import audit_overlapping_junctio
 from astra_sumo.core.sumo_warning_audit import compare_mapped_tls_warnings
 from astra_sumo.core.topology_audit import audit_topology_fragmentation
 from astra_sumo.core.teacher_corridor import build_teacher_corridor_comparison
-from astra_sumo.core.tls_reference_cleanup import build_tls_reference_cleanup_variant
+from astra_sumo.core.tls.tls_reference_cleanup import build_tls_reference_cleanup_variant
 from astra_sumo.core.workflow_review_html import build_workflow_review_html
 from astra_sumo.corridor.audit_pipeline import build_exact_semantic_regression_artifacts
 from astra_sumo.corridor.calibration import build_connection_mode_calibration_artifact

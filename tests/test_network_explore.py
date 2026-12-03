@@ -9,7 +9,7 @@ import pytest
 from shapely.geometry import LineString
 
 from astra_sumo.core.network_calibration import centerline_overlap_metrics, evaluate_network_calibration
-from astra_sumo.core.network_edit_applicability import verify_network_edit
+from astra_sumo.core.network.network_edit_applicability import verify_network_edit
 from astra_sumo.core.network_edit_operations import driving_integrity
 from astra_sumo.core.candidate_contracts import file_sha256
 from test_network_calibration import _case
@@ -202,7 +202,7 @@ def test_an_ineffective_edit_is_not_reported_as_applied(tmp_path, monkeypatch):
 
 @pytest.mark.skipif(not shutil.which("netconvert") or not shutil.which("sumo"), reason="SUMO binaries required")
 def test_daily_edit_retains_measurements_when_link_observation_is_unavailable(tmp_path, monkeypatch):
-    from astra_sumo.core import network_link_semantics
+    from astra_sumo.core.network import network_link_semantics
     source = _source(tmp_path, "set_speed")
     ledger = tmp_path / "ledger.json"
     ledger.write_text(json.dumps({"source_net_file": str(source), "operations": [{"id": "speed", "operation": "set_speed",

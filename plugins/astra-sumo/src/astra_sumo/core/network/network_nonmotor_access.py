@@ -1,7 +1,7 @@
 """Compare explicit junction access of retained dedicated walking and cycling lanes."""
 
-from .internal_ownership import resolve_internal_ownership
-from .osm_access import _permission_set
+from ..internal_ownership import resolve_internal_ownership
+from ..osm_access import _permission_set
 
 
 def _snapshot(root, excluded=()):

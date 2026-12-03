@@ -32,6 +32,7 @@ from ..surface_overlap_audit import (
     compare_sumo_surface_overlap_reports,
 )
 from ..local_network_conversion import with_geometry_precision
+from astra_sumo.core.command_results import command_result_dict
 
 
 CORRIDOR_TLS_MATERIALIZER_SCHEMA = "torii.hamburg-sandtorkai-corridor-tls-materializer/v1"
@@ -287,9 +288,7 @@ def _load_json(path: Path, label: str) -> object:
 
 
 def _result_dict(result: object) -> dict[str, object]:
-    if hasattr(result, "to_dict"):
-        return result.to_dict()  # type: ignore[no-any-return]
-    return dict(result)  # type: ignore[arg-type]
+    return command_result_dict(result, unknown="raise")
 
 
 def _resolve_plain(directory: Path) -> dict[str, Path]:

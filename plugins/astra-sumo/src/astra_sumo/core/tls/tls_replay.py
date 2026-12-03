@@ -10,15 +10,15 @@ from typing import Any, Mapping, Sequence
 
 import traci
 
-from .detector_demand import (
+from ..detector_demand import (
     audit_expected_to_e1_strict,
     lane_allows_passenger,
     read_csv_rows,
     summarize_comparison,
     write_csv,
 )
-from ..evidence.output_inspection import inspect_summary, inspect_tripinfo
-from .hamburg.hamburg_official import sha256_file
+from ...evidence.output_inspection import inspect_summary, inspect_tripinfo
+from ..hamburg.hamburg_official import sha256_file
 
 
 def write_replay_sumocfg(

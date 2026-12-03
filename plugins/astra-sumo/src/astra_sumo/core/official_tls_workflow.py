@@ -43,12 +43,12 @@ from .ocit_c import (
     topology_control_index_by_node,
     validate_primary_signal_groups,
 )
-from .road_connectivity_teacher_model import (
+from .road.road_connectivity_teacher_model import (
     canonical_road_connectivity_bundle,
     compare_road_connectivity_bundles,
 )
 from .sumo_commands import run_sumo_load_audit
-from .tls_aggregation import demote_tls_ids
+from .tls.tls_aggregation import demote_tls_ids
 from .local_network_conversion import with_geometry_precision
 from astra_sumo.core.cached_detector_demand import _write_dataclass_rows as _write_dataclass_csv
 

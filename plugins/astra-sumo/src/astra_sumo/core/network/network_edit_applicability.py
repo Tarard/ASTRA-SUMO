@@ -9,10 +9,10 @@ from xml.etree import ElementTree as ET
 
 from shapely.geometry import Polygon
 
-from .artifact_io import write_json_atomic
-from .candidate_contracts import file_sha256
-from .network_calibration import _permissions
-from .source_movement_support import _index, _internal
+from ..artifact_io import write_json_atomic
+from ..candidate_contracts import file_sha256
+from ..network_calibration import _permissions
+from ..source_movement_support import _index, _internal
 
 
 AUTOMATIC_EDIT_PROFILES = ("suppress_turnaround", "set_junction_shape", "absorb_reciprocal_fragment")
@@ -88,8 +88,8 @@ def _boundary_access(root, members, *, incoming_lane_ids=None, outgoing_lane_ids
 
 def assess_edit_applicability(ledger, *, candidate_net_file=None, identity_control_report=None):
     """Assess a single accepted edit. A pass establishes technical applicability only."""
-    from .corridor_edit_ledger import normalize_edit_operation, validate_edit_ledger, _is_structurally_protected_edge
-    from .network_edit_operations import validate_scoped_operation, _shape
+    from ..corridor_edit_ledger import normalize_edit_operation, validate_edit_ledger, _is_structurally_protected_edge
+    from ..network_edit_operations import validate_scoped_operation, _shape
 
     source = Path(ledger["source_net_file"]).resolve(strict=True)
     digest = file_sha256(source)
@@ -166,10 +166,10 @@ def assess_edit_applicability(ledger, *, candidate_net_file=None, identity_contr
     if candidate_net_file is None:
         return {**result, "status": "pass", "stage": "preconditions_only"}
 
-    from .connection_mode_audit import audit_network_connection_mode
-    from .corridor_edit_ledger import _compare_tls_logic_semantics, _protected_semantic_counts
+    from ..connection_mode_audit import audit_network_connection_mode
+    from ..corridor_edit_ledger import _compare_tls_logic_semantics, _protected_semantic_counts
     from .network_geometry_freeze import compare_frozen_geometry
-    from .junction.junction_boundary_rebuild import _outside_delta, _signature
+    from ..junction.junction_boundary_rebuild import _outside_delta, _signature
 
     candidate = Path(candidate_net_file).resolve(strict=True)
     candidate_digest = file_sha256(candidate)
@@ -229,7 +229,7 @@ def assess_edit_applicability(ledger, *, candidate_net_file=None, identity_contr
         shape = Polygon([tuple(map(float, token.split(",")[:2])) for token in actual.get("shape", "").split()])
         requested = Polygon([tuple(map(float, point.split(","))) for point in _shape(params["shape"]).split()])
         checks["requested_shape"] = "pass" if shape.equals(requested) else "blocked"
-        from .junction.junction_contour_control import assess_identity_control, assess_requested_geometry, geometry_delta, walking_area_quality
+        from ..junction.junction_contour_control import assess_identity_control, assess_requested_geometry, geometry_delta, walking_area_quality
         control = assess_identity_control(source, root, params["node_id"], identity_control_report)
         result["contour_identity_control"] = control
         checks["native_contour_identity_control"] = control["status"]
@@ -284,9 +284,9 @@ def assess_edit_applicability(ledger, *, candidate_net_file=None, identity_contr
         checks["walking_area_validity"] = "blocked" if quality["newly_invalid_area_ids"] else "pass"
         if quality["newly_invalid_area_ids"]:
             result["reason"] = "candidate_newly_invalid_walking_areas"
-    from ..corridor.canonicalizer import canonicalize_net_xml_file
-    from ..corridor.conflict_graph import audit_independent_movement_safety
-    from ..corridor.enums import TrafficSide
+    from ...corridor.canonicalizer import canonicalize_net_xml_file
+    from ...corridor.conflict_graph import audit_independent_movement_safety
+    from ...corridor.enums import TrafficSide
 
     def hard_findings(path, net):
         side = TrafficSide.LEFT if net.get("lefthand", "false").lower() in {"true", "1", "yes"} else TrafficSide.RIGHT
@@ -319,12 +319,12 @@ def assess_edit_applicability(ledger, *, candidate_net_file=None, identity_contr
 def verify_network_edit(*, ledger_file, output_dir, netconvert_binary="netconvert", mode="explore", facts_file=None,
                         routeability_seeds=(42,), lane_artifact_files=None, routeability_trip_files=None):
     """Explore a typed road edit, or apply the existing release checks explicitly."""
-    from .corridor_edit_ledger import materialize_corridor_edit_variant, run_corridor_candidate_gates
-    from .network_edit_operations import _sumo_binary
-    from .routeability_audit import run_routeability_audit
+    from ..corridor_edit_ledger import materialize_corridor_edit_variant, run_corridor_candidate_gates
+    from ..network_edit_operations import _sumo_binary
+    from ..routeability_audit import run_routeability_audit
 
     if mode == "explore":
-        from .network_edit_operations import explore_network_edit
+        from ..network_edit_operations import explore_network_edit
         return explore_network_edit(ledger_file=ledger_file, output_dir=output_dir, netconvert_binary=netconvert_binary,
                                     facts_file=facts_file, routeability_seeds=routeability_seeds,
                                     lane_artifact_files=lane_artifact_files,
