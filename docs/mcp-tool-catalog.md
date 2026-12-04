@@ -182,6 +182,14 @@ native geometry computation as well as coordinate output.
 
 ## Structural, Reference, and Regression Audits
 
+`astra network compare-reference <built.net.xml> <reference.net.xml> <new-dir>`
+is CLI-only. It compares a built network with a reference network of the same
+area after the build: road hierarchy, road scope, junction joins, topology and
+road connectivity. `--bbox=<west,south,east,north>` clips a copy of the
+reference to the built area first. It writes `reference-comparison.json` and
+changes neither network. A difference is `review_required`; `blocked` means an
+audit could not run.
+
 - `sumo_network_connection_mode_audit`
 - `sumo_network_connection_mode_calibration`
 - `sumo_network_connection_mode_regression_audit`
