@@ -19,7 +19,6 @@ CLEANUP_FIELDS = {
     "profile",
     "source_osm_path",
     "traffic_layers",
-    "reference_net_file",
     "timeout_seconds",
 }
 
@@ -285,8 +284,6 @@ def test_auto_workflow_extracts_bbox_from_osm_map_url(tmp_path: Path) -> None:
 
 def test_auto_workflow_prefers_explicit_bbox_over_prompt_osm_url(tmp_path: Path) -> None:
     captured = {}
-    reference_net_file = tmp_path / "reference.net.xml"
-    _write_reference_net(reference_net_file)
 
     def fake_cleanup(**kwargs):
         captured.update(kwargs)
@@ -299,21 +296,19 @@ def test_auto_workflow_prefers_explicit_bbox_over_prompt_osm_url(tmp_path: Path)
         ),
         output_dir=tmp_path,
         bbox="11.413800,48.755391,11.433800,48.775391",
-        reference_net_file=reference_net_file,
+        traffic_layers="passenger",
         cleanup_workflow_func=fake_cleanup,
     )
 
     assert report["status"] == "pass"
     assert set(captured) == CLEANUP_FIELDS
     assert captured["bbox"] == "11.413800,48.755391,11.433800,48.775391"
-    assert captured["profile"] == "reference_matched"
+    assert captured["profile"] == "standard"
 
 
 def test_auto_workflow_passes_local_osm_file_to_cleanup(tmp_path: Path) -> None:
     captured = {}
-    reference_net_file = tmp_path / "reference.net.xml"
     osm_file = tmp_path / "local.osm.xml"
-    _write_reference_net(reference_net_file)
     osm_file.write_text("<osm/>", encoding="utf-8")
 
     def fake_cleanup(**kwargs):
@@ -328,7 +323,7 @@ def test_auto_workflow_passes_local_osm_file_to_cleanup(tmp_path: Path) -> None:
         user_request="Use ASTRA to generate a TUM-like SUMO network from this local OSM extract",
         output_dir=tmp_path,
         bbox="11.413800,48.755391,11.433800,48.775391",
-        reference_net_file=reference_net_file,
+        traffic_layers="passenger",
         osm_file=osm_file,
         cleanup_workflow_func=fake_cleanup,
     )
@@ -337,7 +332,7 @@ def test_auto_workflow_passes_local_osm_file_to_cleanup(tmp_path: Path) -> None:
     assert report["execution_status"] == "executed"
     assert set(captured) == CLEANUP_FIELDS
     assert captured["source_osm_path"] == osm_file
-    assert captured["profile"] == "reference_matched"
+    assert captured["profile"] == "standard"
 
 
 def test_auto_workflow_routes_local_osm_intersection_patch_to_intersection_cleaner(tmp_path: Path) -> None:
@@ -566,93 +561,6 @@ def test_auto_workflow_blocks_osm_generation_until_road_level_scope_selected(tmp
     assert report["missing_blockers"] == ["network_plan"]
     assert "traffic layers" in report["next_question"]
     assert "reference_matched" in report["network_detail_options"]
-
-
-def test_auto_workflow_blocks_reference_match_without_reference_artifact(tmp_path: Path) -> None:
-    def fake_cleanup(**_kwargs):
-        raise AssertionError("cleanup must not run without a reference network or policy report")
-
-    report = run_auto_workflow(
-        user_request="Use ASTRA to build this city-center SUMO network with the same layer policy as a manually cleaned reference network",
-        output_dir=tmp_path,
-        bbox="11.413800,48.755391,11.433800,48.775391",
-        cleanup_workflow_func=fake_cleanup,
-    )
-
-    assert report["status"] == "blocked"
-    assert report["execution_status"] == "needs_network_plan"
-    assert report["network_plan_status"] == "needs_reference_artifact"
-    assert report["missing_blockers"] == ["reference_network_or_policy"]
-
-
-def test_auto_workflow_uses_reference_net_file_for_reference_matched_plan(tmp_path: Path) -> None:
-    reference_net_file = tmp_path / "manual-reference.net.xml"
-    _write_reference_net(reference_net_file)
-    captured = {}
-
-    def fake_cleanup(**kwargs):
-        captured.update(kwargs)
-        return {
-            "status": "pass",
-            "claim_status": "diagnostic-demo",
-            "network_profile": "reference_matched",
-            "service_passenger_policy": "reference_match",
-            "routeability_audit_status": "pass",
-        }
-
-    report = run_auto_workflow(
-        user_request="Use ASTRA to build this city-center SUMO network with the same layer policy as a manually cleaned reference network",
-        output_dir=tmp_path,
-        bbox="11.413800,48.755391,11.433800,48.775391",
-        reference_net_file=reference_net_file,
-        cleanup_workflow_func=fake_cleanup,
-    )
-
-    assert report["status"] == "pass"
-    assert report["execution_status"] == "executed"
-    assert set(captured) == CLEANUP_FIELDS
-    assert captured["profile"] == "reference_matched"
-    assert captured["reference_net_file"] == reference_net_file
-    assert captured["traffic_layers"] is None
-
-
-def test_auto_workflow_resolves_bbox_before_reference_cleanup(tmp_path: Path) -> None:
-    reference_net_file = tmp_path / "manual-reference.net.xml"
-    _write_reference_net(reference_net_file)
-    captured = {}
-
-    def fake_cleanup(**kwargs):
-        captured.update(kwargs)
-        return {
-            "status": "pass",
-            "claim_status": "diagnostic-demo",
-            "network_profile": "reference_matched",
-            "candidate_bbox": "11.4062777,48.7483625,11.4382247,48.7803406",
-            "reference_bbox_status": "derived_from_reference_geometry",
-        }
-
-    def fake_resolver(_place_name: str):
-        return {
-            "status": "pass",
-            "candidate_bbox": "11.4062777,48.7483625,11.4382247,48.7803406",
-            "warnings": [],
-        }
-
-    report = run_auto_workflow(
-        user_request="Clean the Ingolstadt city-center network from OSM, compare it with the TUM cleaned network, and generate a TUM-like SUMO network",
-        output_dir=tmp_path,
-        place_name="Ingolstadt city center",
-        reference_net_file=reference_net_file,
-        place_resolver=fake_resolver,
-        cleanup_workflow_func=fake_cleanup,
-    )
-
-    assert report["status"] == "pass"
-    assert report["network_plan"]["network_profile"] == "reference_matched"
-    assert set(captured) == CLEANUP_FIELDS
-    assert captured["bbox"] == "11.4062777,48.7483625,11.4382247,48.7803406"
-    assert captured["profile"] == "reference_matched"
-    assert captured["reference_net_file"] == reference_net_file
 
 
 def test_torii_auto_workflow_uses_cleanup_tool_wrapper(monkeypatch, tmp_path: Path) -> None:

@@ -274,19 +274,6 @@ def _base_report(
     }
 
 
-def _annotate_reference_matched_semantics(report: dict[str, Any], workflow_report: Mapping[str, Any] | None = None) -> None:
-    for tool_name in REFERENCE_MATCHED_TOOL_CHAIN:
-        if tool_name not in report["tool_chain"]:
-            report["tool_chain"].append(tool_name)
-    semantics = {
-        **REFERENCE_MATCHED_SEMANTICS_WORKFLOW,
-        "tool_chain": list(REFERENCE_MATCHED_TOOL_CHAIN),
-    }
-    if workflow_report is not None:
-        semantics["required_manual_reviews"] = _required_manual_reviews_from_gates(workflow_report.get("gate_status"))
-    report["reference_matched_semantics_workflow"] = semantics
-
-
 def _required_manual_reviews_from_gates(gate_status: Any) -> list[str]:
     if not isinstance(gate_status, Mapping):
         return list(REFERENCE_MATCHED_SEMANTICS_WORKFLOW["required_manual_reviews"])
@@ -663,36 +650,27 @@ def _run_osm_to_sumo(
         bbox = resolved_bbox
         report["execution_status"] = "auto_area_candidate"
 
-    network_plan = derive_network_plan(
-        user_request=user_request,
-        traffic_layers=traffic_layers,
-        network_profile="reference_matched" if reference_net_file is not None else None,
-        reference_net_file=reference_net_file,
-    )
+    network_plan = derive_network_plan(traffic_layers=traffic_layers, network_profile="standard")
+    if reference_net_file is not None:
+        # The build no longer follows a reference network; the comparison with one is a step after the build.
+        report.setdefault("warnings", []).append(
+            "reference_net_file is not used by the build; compare the built network with it afterwards")
     if network_plan.get("status") == "blocked":
         report.update(network_plan)
-        if network_plan.get("network_profile") == "reference_matched":
-            _annotate_reference_matched_semantics(report)
         report["execution_status"] = "needs_network_plan"
         return report
     if network_plan.get("status") != "pass":
         report.update(network_plan)
-        if network_plan.get("network_profile") == "reference_matched":
-            _annotate_reference_matched_semantics(report)
         report["status"] = "fail"
         report["claim_status"] = "construction-invalid"
         report["execution_status"] = "network_plan_failed"
         return report
-    if network_plan.get("network_profile") == "reference_matched":
-        _annotate_reference_matched_semantics(report)
-    reference_matched = reference_net_file is not None
     workflow_report = cleanup_workflow_func(
         output_dir=output_dir,
         bbox=bbox,
-        profile="reference_matched" if reference_matched else "standard",
+        profile="standard",
         source_osm_path=source_osm_path,
-        traffic_layers=None if reference_matched else ",".join(network_plan.get("movement_layers", [])),
-        reference_net_file=reference_net_file,
+        traffic_layers=",".join(network_plan.get("movement_layers", [])),
         timeout_seconds=timeout_seconds,
     )
     report.update(
@@ -717,8 +695,6 @@ def _run_osm_to_sumo(
             source_artifact=str(workflow_report.get("workflow_report_file") or ""),
             stages=stage_results,
         )
-    if network_plan.get("network_profile") == "reference_matched":
-        _annotate_reference_matched_semantics(report, workflow_report)
     return report
 def _run_tls_review(
     *,

@@ -159,17 +159,17 @@ SHA-256. Abort does not require a screenshot hash and closes without saving.
 - `sumo_network_review_html`
 
 `sumo_osm_cleanup_workflow` is CLI-only and is not registered in an MCP
-profile. Resolve a place to a bbox before the call. Its JSON request has nine
+profile. Resolve a place to a bbox before the call. Its JSON request has eight
 fields: `output_dir`, `bbox`, `profile`, `source_osm_path`, `traffic_layers`,
-`network_layers`, `reference_net_file`, `timeout_seconds`, and `traffic_side`
+`network_layers`, `timeout_seconds`, and `traffic_side`
 (`auto` by default: the country at the bbox centre, from its OSM boundary, gives
 left- or right-hand traffic; `right` or `left` sets it; a failed lookup builds
-right-hand and opens the `traffic_side` review gate). The
-`reference_matched` profile is audit-only and does not repair the network. With
-`bicycle` or `pedestrian` in `traffic_layers`, the `standard` profile builds one
+right-hand and opens the `traffic_side` review gate). `standard` is the only
+profile; a comparison with a reference network is a separate step on the built
+network. With `bicycle` or `pedestrian` in `traffic_layers`, the workflow builds one
 `multimodal` master and, when a vehicle mode is requested too, cuts the
 `vehicle` layer from it by removing edges only; `network_layers` (`vehicle`,
-`multimodal`, not allowed for `reference_matched`) narrows the layers written.
+`multimodal`) narrows the layers written.
 The result adds `master_net_file`, `network_layers` (per layer: `net_file`,
 `sha256`, `derived_from_sha256`, `modes`, `edge_count`, `removed_edge_count`,
 `identity`, `gate`), `passenger_gate_net_file`, `master_tls_cycles`,

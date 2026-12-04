@@ -44,33 +44,10 @@ def test_replay_and_its_batch_caller_share_the_module_tests_patch() -> None:
     from astra_sumo.core.osm_workflow import teacher_replay
 
     assert not hasattr(tail_module, "_run_direct_local_teacher_replay")
-    assert not hasattr(tail_module, "run_scoped_teacher_tls_cell_batch")
     replay = getattr(facade, "_run_direct_local_teacher_replay")
-    batch = getattr(facade, "run_scoped_teacher_tls_cell_batch")
+    batch = teacher_replay.run_scoped_teacher_tls_cell_batch
     assert replay.__module__ == teacher_replay.__name__
     assert batch.__module__ == teacher_replay.__name__
-
-
-def test_representative_tail_helpers_keep_behavior() -> None:
-    assert tail_module._reference_scope_gate(None) == "skipped"
-    assert tail_module._reference_scope_gate({"status": "pass"}) == "pass"
-    assert tail_module._reference_scope_gate({"status": "blocked"}) == "blocked"
-    assert tail_module._teacher_guided_queue_has_replay_candidates(None) is False
-    assert tail_module._teacher_guided_queue_has_replay_candidates(
-        {"ready_candidate_count": 2}
-    ) is True
-    assert tail_module._teacher_guided_queue_has_replay_candidates(
-        {"expanded_scope_candidate_count": 1}
-    ) is True
-    assert tail_module._teacher_guided_queue_has_replay_candidates({}) is False
-    assert tail_module._tls_semantic_delta_score(None) == 0
-    assert tail_module._tls_semantic_delta_score(
-        {"network_structural_missing_counts": {"tls_controlled_connection_count": 3}}
-    ) == 3
-    assert tail_module._movement_rebuild_mismatch_score(None) == 0
-    assert tail_module._movement_rebuild_mismatch_score(
-        {"junction_pattern_mismatch_count": 4}
-    ) == 4
 
 
 def test_pending_traffic_light_map_review_needs_review_instead_of_failing() -> None:

@@ -151,49 +151,11 @@ def _int_field(report: Mapping[str, Any], key: str) -> int:
         return int(report.get(key, 0) or 0)
     except (TypeError, ValueError):
         return 0
-def _list_field_count(report: Mapping[str, Any] | None, key: str) -> int:
-    if report is None:
-        return 0
-    value = report.get(key, [])
-    return len(value) if isinstance(value, list) else 0
-def _teacher_guided_exemplar_ready_stats(report: Mapping[str, Any] | None) -> tuple[int, int]:
-    if report is None:
-        return 0, 0
-    ready_count = 0
-    signature_count = 0
-    for candidate in report.get("repair_candidates", []) or []:
-        if not isinstance(candidate, Mapping):
-            continue
-        movement_exemplar = candidate.get("movement_exemplar", {})
-        signatures = movement_exemplar.get("movement_signatures", []) if isinstance(movement_exemplar, Mapping) else []
-        if (
-            candidate.get("candidate_status") != "ready_for_teacher_guided_variant"
-            or not candidate.get("slot_edge_map")
-            or not isinstance(signatures, list)
-            or not signatures
-        ):
-            continue
-        ready_count += 1
-        signature_count += len(signatures)
-    return ready_count, signature_count
 def _intish(value: Any) -> int:
     try:
         return int(value)
     except (TypeError, ValueError):
         return 0
-def _same_path_value(left: Any, right: Path | None) -> bool:
-    if not left or right is None:
-        return False
-    try:
-        return Path(str(left)).resolve() == right.resolve()
-    except OSError:
-        return str(left) == str(right)
-def _class_set(value: Any) -> set[str]:
-    if value is None:
-        return set()
-    if isinstance(value, str):
-        return {item.strip() for item in value.replace(";", ",").split(",") if item.strip()}
-    return {str(item) for item in value if str(item)}
 def _tls_review_summary(
     tls_report: Mapping[str, Any],
     *,
@@ -326,74 +288,6 @@ def _road_connectivity_gate_status(report: Mapping[str, Any] | None) -> str:
     audit = report.get("owner_road_connectivity_audit", {})
     audit = audit if isinstance(audit, Mapping) else {}
     return str(audit.get("status", report.get("status", "fail")))
-def _filter_teacher_guided_queue_to_mismatch_fields(
-    queue_report: Mapping[str, Any],
-    delta_report: Mapping[str, Any],
-    mismatch_fields: set[str],
-    *,
-    output_dir: Path,
-    prefix: str,
-) -> dict[str, Any]:
-    target_id_set = {
-            str(case.get("junction_id", ""))
-            for case in delta_report.get("junction_pattern_comparisons", []) or []
-            if isinstance(case, Mapping)
-            and {
-                str(field)
-                for field in case.get("mismatch_fields", []) or []
-            }
-            & mismatch_fields
-            and str(case.get("junction_id", ""))
-        }
-    for seed in delta_report.get("context_split_cluster_repair_seeds", []) or []:
-        if not isinstance(seed, Mapping):
-            continue
-        reference_id = str(seed.get("reference_id", "")).strip()
-        if reference_id:
-            target_id_set.add(reference_id)
-    target_ids = sorted(target_id_set)
-    if not target_ids:
-        return dict(queue_report)
-
-    candidates = [
-        candidate for candidate in queue_report.get("repair_candidates", []) or [] if isinstance(candidate, Mapping)
-    ]
-    filtered_candidates = [
-        dict(candidate)
-        for candidate in candidates
-        if (
-            {str(candidate.get("junction_id", "")), str(candidate.get("reference_id", ""))} & target_id_set
-            or candidate.get("learned_rule")
-            in {"tum_like_same_id_tls_candidate", "tum_like_topology_fragmented_tls_candidate"}
-        )
-    ]
-    filtered_report = dict(queue_report)
-    filtered_report["repair_candidates"] = filtered_candidates
-    filtered_report["repair_candidate_count"] = len(filtered_candidates)
-    filtered_report["ready_candidate_count"] = sum(
-        1 for candidate in filtered_candidates if candidate.get("candidate_status") == "ready_for_teacher_guided_variant"
-    )
-    filtered_report["expanded_scope_candidate_count"] = sum(
-        1 for candidate in filtered_candidates if candidate.get("candidate_status") == "needs_expanded_rebuild_scope"
-    )
-    filtered_report["blocked_candidate_count"] = (
-        len(filtered_candidates)
-        - int(filtered_report["ready_candidate_count"])
-        - int(filtered_report["expanded_scope_candidate_count"])
-    )
-    filtered_report["queued_case_count"] = len(filtered_candidates)
-    filtered_report["queue_truncated"] = len(filtered_candidates) < len(candidates)
-    filtered_report["queue_filter_policy"] = "mismatch_fields_only"
-    filtered_report["queue_filter_mismatch_fields"] = sorted(mismatch_fields)
-    filtered_report["queue_filter_target_junction_ids"] = target_ids
-    filtered_report["queue_filter_original_repair_candidate_count"] = len(candidates)
-    filtered_report["queue_filter_source_queue_file"] = str(queue_report.get("queue_file", ""))
-    output_dir.mkdir(parents=True, exist_ok=True)
-    queue_file = output_dir / f"{prefix}_filtered_queue.json"
-    filtered_report["queue_file"] = str(queue_file)
-    filtered_report["queue_csv_file"] = ""
-    queue_file.write_text(json.dumps(filtered_report, indent=2, ensure_ascii=False), encoding="utf-8")
-    return filtered_report
 def _reference_join_audit_can_seed_teacher_guided_queue(
     report: Mapping[str, Any],
     *,
@@ -640,30 +534,6 @@ def _hash_scoped_tls_batch_artifacts(
         "unreadable_artifacts": sorted(unreadable),
     }
     return records, gate
-def _teacher_guided_direct_replay_needed(
-    *,
-    repair_promotion_report: Mapping[str, Any],
-    repair_run_report: Mapping[str, Any] | None,
-) -> bool:
-    if repair_promotion_report.get("status") != "pass":
-        return True
-    if repair_run_report is None:
-        return False
-    return repair_run_report.get("status") != "pass" or repair_run_report.get("parity_gate_status") != "pass"
-def _teacher_guided_equivalent_approach_edge_map(report: Mapping[str, Any] | None) -> dict[str, str]:
-    if report is None:
-        return {}
-    edge_map: dict[str, str] = {}
-    for variant in report.get("variant_reports", []) or []:
-        if not isinstance(variant, Mapping):
-            continue
-        if variant.get("status") != "pass" or variant.get("parity_gate_status") != "pass":
-            continue
-        replay = variant.get("target_internal_replay", {})
-        effective = replay.get("effective_edge_map", {}) if isinstance(replay, Mapping) else {}
-        if isinstance(effective, Mapping):
-            edge_map.update({str(key): str(value) for key, value in effective.items() if str(key) and str(value)})
-    return edge_map
 def _restore_false_traffic_light_plain_node_types(*, source_net_file: Path, node_file: Path) -> dict[str, Any]:
     if not node_file.exists():
         return {
@@ -854,20 +724,6 @@ def _controlled_tls_connection_count_from_net_file(value: Any) -> int | None:
         for connection in connections
         if connection.attrib.get("tl") and connection.attrib.get("linkIndex")
     )
-def _reference_visual_tls_guess_signal_distances(
-    *,
-    reference_net_file: Path | None,
-    network_profile: str,
-) -> tuple[float | None, ...]:
-    if reference_net_file is not None and network_profile == "reference_matched":
-        return (35.0, 20.0, None)
-    return (35.0,)
-def _tls_guess_signal_distance_label(distance_m: float | None) -> str:
-    if distance_m is None:
-        return "default"
-    if float(distance_m).is_integer():
-        return f"guess{int(distance_m)}"
-    return "guess" + str(distance_m).replace(".", "p")
 def _command_result_report(result: Any) -> dict[str, Any]:
     return command_result_dict(result, unknown="attributes")
 def _has_tls_incompatibility_warning(report: Mapping[str, Any] | None) -> bool:
@@ -894,81 +750,6 @@ def _delta_failed_fields_by_junction(report: Mapping[str, Any] | None) -> dict[s
         for case in report.get("junction_pattern_comparisons", []) or []
         if str(case.get("junction_id", "")) and case.get("mismatch_fields")
     }
-def _low_vehicle_control_candidate_limits(delta_report: Mapping[str, Any] | None) -> list[dict[str, int | str | None]]:
-    if delta_report is None:
-        return []
-    queue = [
-        item
-        for item in delta_report.get("tls_control_review_queue", []) or []
-        if isinstance(item, Mapping) and item.get("review_type") == "downgrade_low_vehicle_approach_tls"
-    ]
-    if not queue:
-        return []
-    extra_counts = delta_report.get("network_structural_extra_counts", {})
-    if not isinstance(extra_counts, Mapping):
-        extra_counts = {}
-    limits: list[dict[str, int | str | None]] = []
-    seen: set[tuple[int | None, int | None]] = set()
-
-    def add_limit(label: str, *, max_removed: int | None = None, max_selected: int | None = None) -> None:
-        if max_removed is not None and max_removed <= 0:
-            return
-        if max_selected is not None:
-            if max_selected <= 0:
-                return
-            max_selected = min(max_selected, len(queue))
-        key = (max_removed, max_selected)
-        if key in seen:
-            return
-        seen.add(key)
-        limits.append(
-            {
-                "label": label,
-                "max_removed_controlled_connections": max_removed,
-                "max_selected_tllogic_count": max_selected,
-            }
-        )
-
-    extra_controlled = int(extra_counts.get("tls_controlled_connection_count", 0) or 0)
-    add_limit(f"controlled{extra_controlled}", max_removed=extra_controlled)
-
-    extra_tllogic = int(extra_counts.get("tl_logic_count", 0) or 0)
-    extra_junctions = int(extra_counts.get("traffic_light_junction_count", 0) or 0)
-    extra_tls = min(count for count in (extra_tllogic, extra_junctions) if count > 0) if any(
-        count > 0 for count in (extra_tllogic, extra_junctions)
-    ) else 0
-    if extra_tls > 0:
-        add_limit(f"tls{max(1, extra_tls // 4)}", max_selected=max(1, extra_tls // 4))
-        add_limit(f"tls{max(1, extra_tls // 2)}", max_selected=max(1, extra_tls // 2))
-        add_limit(f"tls{extra_tls}", max_selected=extra_tls)
-    return limits[:3]
-def _tls_control_review_category_counts(report: Mapping[str, Any] | None) -> dict[str, int]:
-    if report is None:
-        return {}
-    counts: dict[str, int] = {}
-    for entry in report.get("tls_control_review_queue", []) or []:
-        if not isinstance(entry, Mapping):
-            continue
-        category = str(entry.get("repair_category", ""))
-        if category:
-            counts[category] = counts.get(category, 0) + 1
-    return dict(sorted(counts.items()))
-def _tls_representative_id_map(report: Mapping[str, Any] | None) -> dict[str, str]:
-    if report is None:
-        return {}
-    representatives_file = Path(str(report.get("tls_aggregation_representatives_file", "")))
-    if not representatives_file.exists():
-        return {}
-    tls_id_map: dict[str, str] = {}
-    with representatives_file.open("r", encoding="utf-8", newline="") as handle:
-        for row in csv.DictReader(handle):
-            representative = str(row.get("representative_node_id", ""))
-            if not representative:
-                continue
-            for tls_id in str(row.get("tls_ids", "")).split(";"):
-                if tls_id:
-                    tls_id_map[tls_id] = representative
-    return tls_id_map
 def _delta_count_score(counts: Any) -> int:
     if not isinstance(counts, Mapping):
         return 0
@@ -1006,24 +787,4 @@ def _junction_aggregation_summary(topology_audit_report: Mapping[str, Any] | Non
         "junction_aggregation_blocked_by_corridor_count": decision_counts.get("blocked_by_corridor", 0),
         "junction_aggregation_candidates_file": str(topology_audit_report.get("clusters_file", "")),
         "junction_aggregation_decision_counts": decision_counts,
-    }
-def _reference_bbox_fields(reference_bbox_report: Mapping[str, Any] | None) -> dict[str, Any]:
-    if reference_bbox_report is None:
-        return {
-            "reference_bbox_status": "not_used",
-            "reference_bbox": "",
-            "reference_bbox_source": "",
-            "reference_bbox_padding_m": "",
-            "reference_orig_boundary": "",
-            "reference_conv_boundary": "",
-            "reference_bbox_report": {},
-        }
-    return {
-        "reference_bbox_status": str(reference_bbox_report.get("reference_bbox_status", "not_used")),
-        "reference_bbox": str(reference_bbox_report.get("reference_bbox", "")),
-        "reference_bbox_source": str(reference_bbox_report.get("reference_bbox_source", "")),
-        "reference_bbox_padding_m": reference_bbox_report.get("reference_bbox_padding_m", ""),
-        "reference_orig_boundary": str(reference_bbox_report.get("reference_orig_boundary", "")),
-        "reference_conv_boundary": str(reference_bbox_report.get("reference_conv_boundary", "")),
-        "reference_bbox_report": dict(reference_bbox_report),
     }

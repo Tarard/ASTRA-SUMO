@@ -100,7 +100,7 @@ def test_osm_network_exposes_the_cleanup_request_keys(tmp_path):
     row = get_workflow_catalog('osm_network')['scenarios'][0]
     assert row['required_arguments'] == ['output_dir', 'bbox']
     assert list(row['optional_arguments']) == ['profile', 'source_osm_path', 'traffic_layers', 'network_layers',
-                                               'reference_net_file', 'timeout_seconds', 'traffic_side']
+                                               'timeout_seconds', 'traffic_side']
     assert row['optional_arguments']['network_layers'] == {'type': 'str | None', 'default': None}
     report = run_selected_workflow(decision('osm_network', {'output_dir':str(tmp_path/'out'), 'bbox':'9.9,53.5,10.0,53.6',
         'traffic_layers':'passenger,pedestrian', 'network_layers':'vehicle,multimodal'}))
