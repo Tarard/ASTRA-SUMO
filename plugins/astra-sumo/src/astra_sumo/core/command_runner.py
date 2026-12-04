@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import functools
+import importlib.util
 import math
 import os
 import signal
@@ -25,12 +27,40 @@ class CommandResult(BaseModel):
         return self.model_dump(mode="json")
 
 
+_SUMO_PROGRAMS = frozenset({
+    "sumo", "sumo-gui", "netconvert", "netgenerate", "duarouter", "jtrrouter",
+    "marouter", "dfrouter", "od2trips", "polyconvert", "activitygen",
+    "emissionsmap", "emissionsdrivingcycle",
+})
+
+
 def _is_sumo_command(command: list[str]) -> bool:
-    return Path(command[0]).stem.casefold() in {
-        "sumo", "sumo-gui", "netconvert", "netgenerate", "duarouter", "jtrrouter",
-        "marouter", "dfrouter", "od2trips", "polyconvert", "activitygen",
-        "emissionsmap", "emissionsdrivingcycle",
-    }
+    return Path(command[0]).stem.casefold() in _SUMO_PROGRAMS
+
+
+@functools.lru_cache(maxsize=None)
+def _packaged_program(name: str) -> str | None:
+    """Path of a SUMO program shipped in the installed ``eclipse-sumo`` package, or None."""
+    spec = importlib.util.find_spec("sumo")
+    if spec is None or not spec.origin:
+        return None
+    folder = Path(spec.origin).parent / "bin"
+    for candidate in (folder / name, folder / f"{name}.exe"):
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
+def resolve_sumo_program(program: str) -> str:
+    """The program a command runs for ``program``.
+
+    A bare SUMO program name (``netconvert``, ``sumo``, ...) means the one of the locked ``eclipse-sumo`` package
+    when that is installed, not whichever version comes first on ``PATH``: a machine with another SUMO installed
+    built networks with it otherwise. A path, or a name the package does not ship, is used as given.
+    """
+    if Path(program).name != program or Path(program).stem.casefold() not in _SUMO_PROGRAMS:
+        return program
+    return _packaged_program(Path(program).stem.casefold()) or program
 
 
 def _fatal_output(paths: tuple[Path, Path]) -> bool:
@@ -87,7 +117,7 @@ def run_command(
     if not math.isfinite(timeout_seconds) or timeout_seconds < 0:
         return CommandResult(command=command, cwd=str(cwd) if cwd else None, status="fail", returncode=None,
                              error="timeout_seconds must be finite and nonnegative")
-    command = list(command)
+    command = [resolve_sumo_program(str(command[0])), *command[1:]]
     deadline = time.monotonic() + timeout_seconds
     monitor_fatal = _is_sumo_command(command)
     temp_parent = Path(tempfile.gettempdir()).resolve()
