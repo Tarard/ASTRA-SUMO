@@ -8,10 +8,9 @@
 |---|---|
 | `output_dir` | a new directory |
 | `bbox` | `west,south,east,north` in WGS84 degrees |
-| `profile` | `standard` (default) or `reference_matched` |
-| `traffic_layers` | required for `standard`, not allowed for `reference_matched`: a comma list of `passenger`, `bicycle`, `pedestrian`, `bus` |
-| `network_layers` | optional for `standard`, not allowed for `reference_matched`: `vehicle`, `multimodal` or both; each needs its modes in `traffic_layers`; omitted means `multimodal` when `bicycle` or `pedestrian` is requested, plus `vehicle` when a vehicle mode such as `passenger` or `bus` is |
-| `reference_net_file` | required for `reference_matched`, not allowed for `standard`: the reference `.net.xml` |
+| `profile` | `standard` (the only profile) |
+| `traffic_layers` | required: a comma list of `passenger`, `bicycle`, `pedestrian`, `bus` |
+| `network_layers` | optional: `vehicle`, `multimodal` or both; each needs its modes in `traffic_layers`; omitted means `multimodal` when `bicycle` or `pedestrian` is requested, plus `vehicle` when a vehicle mode such as `passenger` or `bus` is |
 | `source_osm_path` | optional frozen OSM XML; without it the bbox is downloaded from Overpass |
 | `timeout_seconds` | default 240; per call, not for the whole run: each netconvert, sumo and duarouter call and, without `source_osm_path`, each Overpass request (up to 3 attempts per tile) |
 | `traffic_side` | `auto` (default): left- or right-hand traffic from the country at the bbox centre; `right` or `left` sets it. Check `traffic_side` in the result; a failed lookup builds right-hand and opens the `traffic_side` review gate |
@@ -50,7 +49,7 @@
 - `gate_status` holds one value per check, among them `network_build`, `connectivity`, `topology_audit`,
   `routeability_audit`, `connection_mode_audit`, `boundary_completeness`, `tls_reality_audit`, `standard_nema_scan`,
   `netedit` and `sumo_gui`. `tls_aggregation` appears when the aggregation ran, `network_layers` and
-  `master_tls_cycles` when the run has layers, and `reference_matched` adds the `reference_*` and parity gates.
+  `master_tls_cycles` when the run has layers.
 - `boundary_completeness` classifies every passenger entry and exit against the request bbox (`cut_boundary`,
   `dead_end`, `interior_gap`) and loads every cut, gap and trap endpoint in SUMO. Gaps, dead ends without a
   turnaround, unreachable cut endpoints, edges on no boundary path or a vehicle that does not arrive (collided and
@@ -65,10 +64,9 @@
   1); `review_required_gates` lists each such gate with its `reason`.
 - `netedit` and `sumo_gui` read `blocked` when the run reaches its final gates, because the cleanup opens no GUI,
   and `not_started` when it stops before that, including after a failed build. `tls_aggregation` reads `blocked`
-  when it wrote a review variant. None of these values fails the run by itself. Under `standard`,
-  `topology_audit: blocked` means suspicious dense junction clusters and is a review item.
-  Under `reference_matched`, a candidate audit with clusters is compared with the reference's topology audit, and
-  `blocked` (clusters that do not match the reference, or no usable reference audit) fails the structure.
+  when it wrote a review variant. None of these values fails the run by itself.
+  `topology_audit: blocked` means suspicious dense junction clusters and is a review item. To compare the
+  result with a reference network, run the reference audits on the built network afterwards.
 - `network_layers` has one entry per layer with `net_file`, `sha256`, `derived_from_sha256`, `modes`, `edge_count`,
   `removed_edge_count`, `identity` and `gate`. `master_net_file` is the master. The traffic-light audit and
   aggregation run once on the master. The connectivity, topology, routeability, connection-mode and NEMA checks run

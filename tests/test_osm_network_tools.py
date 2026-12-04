@@ -11,15 +11,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core import osm_workflow
-from astra_sumo.core.osm_workflow import (
-    cleanup,
-    network_layers_section,
-    reference_sections,
-    teacher_guided_section,
-    teacher_replay,
-    tls_section,
-)
+from astra_sumo.core.osm_workflow import cleanup, network_layers_section
 import astra_sumo.core.osm_network as osm_network_module
 from astra_sumo.core.connectivity import (
     extract_largest_passenger_component_core,
@@ -42,17 +34,12 @@ from astra_sumo.core.osm_network import (
 )
 from astra_sumo.core.osm_area import osm_map_url_bbox, resolve_osm_place
 from astra_sumo.core.osm_workflow import run_osm_cleanup_workflow
-from astra_sumo.core.osm_workflow import _road_connectivity_best_variant_file
-from astra_sumo.core.osm_workflow import _road_connectivity_owner_ids
-from astra_sumo.core.osm_workflow import _road_connectivity_replay_batch_report
-from astra_sumo.core.osm_workflow import _road_connectivity_seed_probe_improved
-from astra_sumo.core.osm_workflow import _run_road_connectivity_split_root_alias_repair
 from astra_sumo.core.osm_workflow import _sumo_load_net
 from astra_sumo.core.topology_audit import audit_topology_fragmentation
 from astra_sumo.tools.osm_tools import resolve_highway_classes, sumo_osm_build_network
 
 # A stage looks its dependencies up in its own module, so a test replaces a dependency in every stage that uses it.
-_OSM_WORKFLOW_STAGES = (cleanup, network_layers_section, reference_sections, teacher_guided_section, teacher_replay, tls_section)
+_OSM_WORKFLOW_STAGES = (cleanup, network_layers_section)
 
 
 def _patch_cleanup_stages(monkeypatch, work_dir: Path, connectivity_report: dict[str, object]) -> dict[str, Mock]:
@@ -139,50 +126,6 @@ def _patch_cleanup_stages(monkeypatch, work_dir: Path, connectivity_report: dict
                 "warnings": [],
             }
         ),
-        "audit_reference_join_patterns": Mock(
-            return_value={
-                "status": "pass",
-                "claim_status": "reference-audit",
-                "reference_join_status": "pass",
-                "warnings": [],
-            }
-        ),
-        "audit_reference_hierarchy": Mock(
-            return_value={
-                "status": "pass",
-                "claim_status": "reference-audit",
-                "reference_hierarchy_status": "pass",
-                "high_hierarchy_issue_count": 0,
-                "warnings": [],
-            }
-        ),
-        "audit_reference_scope": Mock(
-            return_value={
-                "status": "pass",
-                "claim_status": "reference-audit",
-                "reference_scope_status": "pass",
-                "warnings": [],
-            }
-        ),
-        "audit_road_connectivity_parity": Mock(
-            return_value={
-                "status": "pass",
-                "claim_status": "reference-audit",
-                "road_connectivity_parity_status": "pass",
-                "edge_delta_count": 0,
-                "connection_delta_count": 0,
-                "warnings": [],
-            }
-        ),
-        "build_reference_bbox_variant": Mock(
-            return_value={
-                "status": "pass",
-                "claim_status": "diagnostic-demo",
-                "reference_bbox_scope_status": "variant_created",
-                "variant_file": str(scoped_reference_file),
-                "warnings": [],
-            }
-        ),
         "apply_service_passenger_permissions": Mock(
             return_value={"status": "pass", "changed_lane_count": 0, "warnings": []}
         ),
@@ -252,50 +195,9 @@ def test_osm_cleanup_standard_profile_runs_fixed_audits_and_sets_amap_baseline(t
         assert mocks[name].called, name
     assert mocks["run_boundary_completeness_audit"].call_args.kwargs["boundary"] == "116.3018,39.9548,116.3176,39.9608"
     assert report["gate_status"]["boundary_completeness"] == "pass"
-    assert not mocks["audit_reference_join_patterns"].called
     assert report["network_profile"] == "standard"
     assert report["map_baseline_source"] == "Amap/Gaode"
     assert "uri.amap.com/marker" in report["regional_map_baseline"]["regional_map_url"]
-
-
-def test_osm_cleanup_reference_profile_runs_read_only_reference_audits(tmp_path: Path, monkeypatch) -> None:
-    reference_net_file = tmp_path / "reference.net.xml"
-    reference_net_file.write_text(
-        '<net><edge id="road" type="highway.primary"><lane id="road_0" allow="passenger"/></edge></net>',
-        encoding="utf-8",
-    )
-    mocks = _patch_cleanup_stages(
-        monkeypatch,
-        tmp_path,
-        {
-            "status": "pass",
-            "claim_status": "diagnostic-demo",
-            "connectivity_status": "pass",
-            "passenger_edge_count": 1,
-            "passenger_component_count": 1,
-            "largest_component_edge_count": 1,
-            "warnings": [],
-        },
-    )
-
-    report = run_osm_cleanup_workflow(
-        output_dir=tmp_path / "out",
-        bbox="11.413800,48.755391,11.433800,48.775391",
-        profile="reference_matched",
-        reference_net_file=reference_net_file,
-    )
-
-    assert not mocks["build_tls_aggregation_variant"].called
-    assert mocks["build_reference_bbox_variant"].called
-    for name in (
-        "audit_reference_join_patterns",
-        "audit_reference_hierarchy",
-        "audit_reference_scope",
-        "audit_road_connectivity_parity",
-    ):
-        assert mocks[name].called, name
-    assert mocks["audit_reference_join_patterns"].call_args.kwargs["structural_only"] is False
-    assert report["network_profile"] == "reference_matched"
 
 
 def test_cleanup_uses_permission_candidate_and_keeps_raw_build_identity(tmp_path, monkeypatch):
@@ -535,71 +437,6 @@ def test_cleanup_without_sumo_binaries_keeps_the_boundary_load_blocked_like_rout
     assert (report["gate_status"]["routeability_audit"], report["gate_status"]["boundary_completeness"]) == ("blocked", gate_value)
     assert (report["status"], report["claim_status"]) == outcome
     assert report["review_required_gates"] == review_gates
-
-
-def test_reference_visual_detail_build_that_needs_review_is_kept(tmp_path: Path) -> None:
-    visual_net = tmp_path / "visual.net.xml"
-    visual_net.write_text("<net/>", encoding="utf-8")
-    primary_build = {"status": "review_required", "net_file": str(tmp_path / "network.net.xml"), "warnings": []}
-
-    def section(visual_status: str, service_status: str = "pass") -> dict[str, object]:
-        return osm_workflow._workflow_reference_visual_detail_section(
-            area_status="confirmed_by_input", bbox="13.6,50.9,13.9,51.1",
-            build_func=lambda **kwargs: {"status": visual_status, "net_file": str(visual_net), "warnings": []},
-            build_report=primary_build, cleaned_place_name="", clip_source_ways_to_bbox=False,
-            historical_date=None, max_retries=0, max_tile_area_km2=1.0, netconvert_binary="netconvert",
-            network_plan={"network_profile": "reference_matched"}, output_dir=tmp_path / "out",
-            overpass_url="", place_report=None, prefix="visual", reference_source_way_scope=None,
-            reference_visual_detail_highway_classes={"primary", "footway"},
-            reference_visual_detail_modal_way_tags={}, retry_pause_seconds=0.0,
-            service_permission_func=lambda net_file, **kwargs: {
-                "status": service_status, "net_file": str(net_file), "warnings": []},
-            service_permission_report={"status": "pass"}, should_build_reference_visual_detail=True,
-            source_osm_path=None, timeout_seconds=1.0, vehicle_core_highway_classes={"primary"},
-            reference_visual_detail_build_report={}, reference_visual_detail_net_file=None,
-            reference_visual_detail_service_permission_report={},
-        )
-
-    built = section("review_required")
-    assert built["reference_visual_detail_status"] == "built"
-    assert osm_workflow._build_gate_value(built["reference_visual_detail_build_report"]) == "review_required"
-
-    failed = section("fail")
-    assert failed["status"] == "fail"
-    assert failed["gate_status"]["network_build"] == "review_required"
-    assert failed["gate_status"]["reference_visual_detail"] == "fail"
-
-    service_failed = section("review_required", service_status="fail")
-    assert service_failed["status"] == "fail"
-    assert service_failed["gate_status"]["network_build"] == "review_required"
-
-
-def test_reference_cleanup_caps_status_when_the_visual_detail_build_needs_review(tmp_path: Path, monkeypatch) -> None:
-    reference_net_file = tmp_path / "reference.net.xml"
-    reference_net_file.write_text(
-        '<net><edge id="road" type="highway.primary"><lane id="road_0" allow="passenger"/></edge>'
-        '<edge id="walk" type="highway.footway"><lane id="walk_0" allow="pedestrian"/></edge></net>',
-        encoding="utf-8",
-    )
-    mocks = _patch_cleanup_stages_without_tls(monkeypatch, tmp_path)
-    original_build = mocks["build_osm_network"].side_effect
-
-    def build(**kwargs):
-        built = original_build(**kwargs)
-        if kwargs["prefix"].endswith("_reference_visual_detail"):
-            built["status"] = "review_required"
-        return built
-
-    mocks["build_osm_network"].side_effect = build
-    report = run_osm_cleanup_workflow(output_dir=tmp_path / "out", bbox="11.413800,48.755391,11.433800,48.775391",
-                                      profile="reference_matched", reference_net_file=reference_net_file)
-
-    assert mocks["build_osm_network"].call_count == 2
-    assert report["reference_visual_detail_status"] == "built"
-    assert report["gate_status"]["network_build"] == "pass"
-    assert report["gate_status"]["reference_visual_detail"] == "review_required"
-    assert (report["status"], report["claim_status"]) == ("review_required", "diagnostic-demo")
-    assert report["review_required_gates"] == [{"gate": "reference_visual_detail", "reason": "build_review_required"}]
 
 
 _VEHICLE_LAYER_GATE_STAGES = (
@@ -856,96 +693,6 @@ def test_resolve_highway_classes_supports_osmnet_inspired_presets() -> None:
     assert resolve_highway_classes("primary,residential") == {"primary", "residential"}
 
 
-def test_road_connectivity_owner_ids_include_seed_geometry_mismatch_endpoints(tmp_path: Path) -> None:
-    teacher_net_file = tmp_path / "teacher.net.xml"
-    teacher_net_file.write_text(
-        """<net>
-  <edge id="road#0" from="junction_a" to="junction_b"><lane id="road#0_0" index="0"/></edge>
-  <edge id="road#1" from="junction_b" to="junction_c"><lane id="road#1_0" index="0"/></edge>
-</net>""",
-        encoding="utf-8",
-    )
-    queue_report = {
-        "repair_candidates": [
-            {"reference_id": "queue_owner"},
-        ]
-    }
-    seed_report = {
-        "parity": {
-            "common_edge_geometry_mismatches": [
-                {"edge_id": "road#0"},
-            ]
-        }
-    }
-
-    owner_ids = _road_connectivity_owner_ids(
-        queue_report,
-        seed_report,
-        teacher_net_file=teacher_net_file,
-        max_owner_count=3,
-    )
-
-    assert owner_ids == ["queue_owner", "junction_a", "junction_b"]
-
-
-def test_road_connectivity_seed_probe_improved_accepts_lower_delta_without_passing() -> None:
-    before = {"status": "fail", "edge_delta_count": 4, "connection_delta_count": 5}
-    after = {"status": "fail", "edge_delta_count": 2, "connection_delta_count": 1}
-
-    assert _road_connectivity_seed_probe_improved(before, after) is True
-    assert _road_connectivity_seed_probe_improved(after, before) is False
-    assert _road_connectivity_seed_probe_improved(after, dict(after)) is False
-
-
-def test_road_connectivity_batch_report_exposes_seed_improved_variant_without_passing(tmp_path: Path) -> None:
-    report = _road_connectivity_replay_batch_report(
-        [
-            {
-                "status": "pass",
-                "sumo_load_status": "pass",
-                "output_file": str(tmp_path / "improved.net.xml"),
-                "road_connectivity_seed_probe_improved": True,
-                "owner_road_connectivity_audit": {
-                    "status": "fail",
-                    "gate": {"lane_delta_count": 1},
-                },
-            }
-        ],
-        output_dir=tmp_path,
-        prefix="road_connectivity",
-    )
-
-    assert report["status"] == "fail"
-    assert report["output_file"] == str(tmp_path / "improved.net.xml")
-    assert report["owner_road_connectivity_audit"]["status"] == "fail"
-
-
-def test_road_connectivity_best_variant_uses_batch_selected_owner_output(tmp_path: Path) -> None:
-    owner_net = tmp_path / "owner.net.xml"
-    owner_net.write_text("<net/>", encoding="utf-8")
-    report = {
-        "status": "fail",
-        "sumo_load_status": "fail",
-        "output_file": str(owner_net),
-        "owner_reports": [
-            {
-                "status": "pass",
-                "sumo_load_status": "pass",
-                "output_file": str(owner_net),
-                "owner_road_connectivity_audit": {"status": "pass", "gate": {"lane_delta_count": 0}},
-            },
-            {
-                "status": "pass",
-                "sumo_load_status": "fail",
-                "output_file": str(tmp_path / "failed_owner.net.xml"),
-                "owner_road_connectivity_audit": {"status": "pass", "gate": {"lane_delta_count": 0}},
-            },
-        ],
-    }
-
-    assert _road_connectivity_best_variant_file(report) == owner_net
-
-
 def test_sumo_load_net_falls_back_to_path_netconvert_for_bare_sumo_binary(
     tmp_path: Path,
     monkeypatch,
@@ -981,74 +728,6 @@ def test_sumo_load_net_falls_back_to_path_netconvert_for_bare_sumo_binary(
     assert report["direct_sumo_load"]["status"] == "fail"
     assert report["normalization_netconvert"]["status"] == "pass"
     assert calls[1][0] == "netconvert"
-
-
-def test_run_road_connectivity_split_root_alias_repair_promotes_seed_parity(tmp_path: Path) -> None:
-    teacher_net = tmp_path / "teacher.net.xml"
-    candidate_net = tmp_path / "candidate.net.xml"
-    teacher_net.write_text(
-        """<net>
-  <edge id="in" from="a" to="b"><lane id="in_0" index="0" shape="0,0 1,0"/></edge>
-  <edge id="road#1" from="b" to="c"><lane id="road#1_0" index="0" shape="1,0 2,0"/></edge>
-  <junction id="a" type="dead_end"/>
-  <junction id="b" type="priority" incLanes="in_0" intLanes=""/>
-  <junction id="c" type="dead_end" incLanes="road#1_0" intLanes=""/>
-  <connection from="in" to="road#1" fromLane="0" toLane="0" dir="s"/>
-</net>""",
-        encoding="utf-8",
-    )
-    candidate_net.write_text(
-        """<net>
-  <edge id="in" from="a" to="b"><lane id="in_0" index="0" shape="0,0 1,0"/></edge>
-  <edge id="road" from="b" to="c"><lane id="road_0" index="0" shape="1,0 2,0"/></edge>
-  <junction id="a" type="dead_end"/>
-  <junction id="b" type="priority" incLanes="in_0" intLanes=""/>
-  <junction id="c" type="dead_end" incLanes="road_0" intLanes=""/>
-  <connection from="in" to="road" fromLane="0" toLane="0" dir="s"/>
-</net>""",
-        encoding="utf-8",
-    )
-    seed_report = {
-        "status": "fail",
-        "edge_delta_count": 2,
-        "connection_delta_count": 0,
-        "parity": {
-            "edge_ids": {
-                "split_root_aliases": [{"root": "road", "teacher_edge_id": "road#1", "candidate_edge_id": "road"}]
-            }
-        },
-    }
-
-    def fake_command_runner(command, **_kwargs):
-        output = Path(_kwargs["cwd"]) / "sumo_load_candidate_normalized.net.xml"
-        if "--output-file" in command:
-            output.write_text(candidate_net.read_text(encoding="utf-8"), encoding="utf-8")
-        return CommandResult(
-            command=command,
-            cwd=str(_kwargs["cwd"]),
-            status="pass",
-            returncode=0,
-            stdout="",
-            stderr="",
-            error="",
-        )
-
-    report = _run_road_connectivity_split_root_alias_repair(
-        teacher_net_file=teacher_net,
-        candidate_net_file=candidate_net,
-        seed_probe_report=seed_report,
-        seed_edge_ids=["in"],
-        output_dir=tmp_path / "alias_repair",
-        prefix="road",
-        sumo_binary="sumo",
-        timeout_seconds=1,
-        command_runner=fake_command_runner,
-    )
-
-    assert report["status"] == "pass"
-    assert report["seed_probe"]["status"] == "pass"
-    assert report["seed_probe"]["edge_delta_count"] == 0
-    assert Path(report["output_file"]).exists()
 
 
 def test_osm_map_url_bbox_extracts_small_area_around_center() -> None:
