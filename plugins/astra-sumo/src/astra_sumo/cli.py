@@ -299,6 +299,14 @@ def _build_parser() -> argparse.ArgumentParser:
     reference_check.add_argument("request_file")
     reference_check.add_argument("output_file")
     _add_output_argument(reference_check)
+    compare_reference = network_sub.add_parser(
+        "compare-reference", help="Compare a built network with a reference network of the same area.")
+    compare_reference.add_argument("net_file")
+    compare_reference.add_argument("reference_net_file")
+    compare_reference.add_argument("output_dir")
+    compare_reference.add_argument("--bbox", default=None, help="Clip the reference to west,south,east,north first.")
+    compare_reference.add_argument("--netconvert-binary", default="netconvert")
+    _add_output_argument(compare_reference)
     parking = network_sub.add_parser("parking-facilities", help="Recognize parking buildings and preserve their detailed roads.")
     parking.add_argument("net_file")
     parking.add_argument("osm_file")
@@ -636,6 +644,12 @@ def _dispatch(args: argparse.Namespace) -> int:
 
         return _emit(compare_public_reference(dataset_file=args.dataset_file, request_file=args.request_file,
             output_file=args.output_file), json_output=json_output)
+    if args.command == "network" and args.network_command == "compare-reference":
+        from .core.reference.reference_comparison import compare_with_reference
+
+        return _emit(compare_with_reference(net_file=Path(args.net_file), reference_net_file=Path(args.reference_net_file),
+            output_dir=Path(args.output_dir), bbox=args.bbox, netconvert_binary=args.netconvert_binary),
+            json_output=json_output)
     if args.command == "network" and args.network_command == "parking-facilities":
         from .core.parking_facilities import build_parking_facility_model
 
