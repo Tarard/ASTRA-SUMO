@@ -166,9 +166,8 @@ def run_selected_workflow(selection, *, execute=False):
                    if parameter.default is inspect.Parameter.empty and (name not in arguments or arguments[name] is None or arguments[name] == '')]
         groups = [group for group in entry.get('required_any', []) if not any(arguments.get(key) for key in group)]
         if identifier == 'osm_network':
-            required = 'reference_net_file' if arguments.get('profile') == 'reference_matched' else 'traffic_layers'
-            if not arguments.get(required):
-                groups.append([required])
+            if not arguments.get('traffic_layers'):
+                groups.append(['traffic_layers'])
         if missing or groups:
             return {**report, 'status': 'review_required', 'execution_status': 'needs_input',
                     'missing_arguments': missing, 'missing_input_groups': groups}
