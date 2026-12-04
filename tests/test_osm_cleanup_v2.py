@@ -18,7 +18,6 @@ EXPECTED_PARAMETERS = (
     "source_osm_path",
     "traffic_layers",
     "network_layers",
-    "reference_net_file",
     "timeout_seconds",
     "traffic_side",
 )
@@ -34,27 +33,7 @@ def test_osm_cleanup_v2_has_one_small_public_contract() -> None:
     [
         ({"profile": "unknown", "traffic_layers": "passenger"}, "profile"),
         ({"profile": "standard"}, "traffic_layers"),
-        (
-            {"profile": "standard", "traffic_layers": "passenger", "reference_net_file": Path("reference.net.xml")},
-            "reference_net_file",
-        ),
-        ({"profile": "reference_matched"}, "reference_net_file"),
-        (
-            {
-                "profile": "reference_matched",
-                "reference_net_file": Path("reference.net.xml"),
-                "traffic_layers": "passenger",
-            },
-            "traffic_layers",
-        ),
-        (
-            {
-                "profile": "reference_matched",
-                "reference_net_file": Path("reference.net.xml"),
-                "network_layers": "vehicle",
-            },
-            "network_layers",
-        ),
+        ({"profile": "reference_matched", "traffic_layers": "passenger"}, "profile"),
         ({"profile": "standard", "traffic_layers": "passenger", "network_layers": "multimodal"}, "network_layers"),
         ({"profile": "standard", "traffic_layers": "bicycle", "network_layers": "vehicle"}, "network_layers"),
         ({"profile": "standard", "traffic_layers": "passenger", "network_layers": "vehicle,bicycle"}, "network_layers"),
@@ -93,7 +72,6 @@ def test_osm_cleanup_cli_adapter_only_converts_paths(monkeypatch, tmp_path: Path
         "source_osm_path": source,
         "traffic_layers": "passenger,bicycle",
         "network_layers": "vehicle,multimodal",
-        "reference_net_file": None,
         "timeout_seconds": 90.0,
         "traffic_side": "auto",
     }
