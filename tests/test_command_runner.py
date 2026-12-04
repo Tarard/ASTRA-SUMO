@@ -207,3 +207,18 @@ def test_windows_native_fatal_exit_is_bounded_and_retains_error(windows_native_f
     assert result["status"] == "fail" and result["returncode"] not in (None, 0), outcome
     assert "not allowed to depart" in result["stderr"] and "Quitting (on error)" in result["stderr"]
     assert result["command"] == command
+
+
+def test_a_bare_sumo_program_name_means_the_packaged_program(monkeypatch, tmp_path) -> None:
+    from astra_sumo.core import command_runner
+
+    packaged = tmp_path / "netconvert"
+    packaged.write_text("", encoding="utf-8")
+    monkeypatch.setattr(command_runner, "_packaged_program", lambda name: str(packaged) if name == "netconvert" else None)
+
+    assert command_runner.resolve_sumo_program("netconvert") == str(packaged)
+    assert command_runner.resolve_sumo_program("netconvert.exe") == str(packaged)
+    # A path is the caller's choice, and a program the package does not ship stays a PATH lookup.
+    assert command_runner.resolve_sumo_program("/opt/sumo/bin/netconvert") == "/opt/sumo/bin/netconvert"
+    assert command_runner.resolve_sumo_program("duarouter") == "duarouter"
+    assert command_runner.resolve_sumo_program("python") == "python"
