@@ -2,7 +2,7 @@
 
 ## Cleanup request
 
-`astra workflow sumo_osm_cleanup_workflow <request.json> --json` takes these keys:
+`astra build <request.json> --json` takes these keys:
 
 | Key | Value |
 |---|---|

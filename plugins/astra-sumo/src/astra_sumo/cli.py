@@ -189,6 +189,44 @@ def _add_output_argument(parser: argparse.ArgumentParser) -> None:
     )
 
 
+# The stages of the product that take a JSON request file: the object's keys are the function's keyword arguments.
+# (command, subcommand) -> (module, function, help)
+_REQUEST_COMMANDS: dict[tuple[str, str | None], tuple[str, str, str]] = {
+    ("build", None): ("astra_sumo.tools.osm_tools", "sumo_osm_cleanup_workflow",
+                      "Build a reviewable SUMO network of an area from OpenStreetMap."),
+    ("calibrate", "route-support"): ("astra_sumo.tools.demand_tools", "sumo_detector_route_support",
+                                     "Check that every active detector lies on a candidate route."),
+    ("calibrate", "count-constraints"): ("astra_sumo.tools.demand_tools", "sumo_detector_count_constraints",
+                                         "Turn observed counts of complete cross-sections into edge constraints."),
+    ("calibrate", "fit"): ("astra_sumo.tools.digital_twin_tools", "sumo_detector_route_sampler_calibrate",
+                           "Fit demand to the count constraints with SUMO's routeSampler."),
+    ("twin", "replay"): ("astra_sumo.tools.digital_twin_tools", "sumo_digital_twin_replay_validate",
+                         "Replay demand against observed signal states and compare the detector counts."),
+    ("run", "config"): ("astra_sumo.tools.run_tools", "sumo_run_config", "Run one .sumocfg with captured output."),
+}
+
+
+def _add_request_commands(subparsers: Any, existing: dict[str, Any]) -> None:
+    """Register the request-file commands; ``existing`` holds subcommand groups that are already there."""
+    groups: dict[str, Any] = dict(existing)
+    for (command, subcommand), (_module, _function, description) in _REQUEST_COMMANDS.items():
+        if subcommand is None:
+            parser = subparsers.add_parser(command, help=description)
+        else:
+            if command not in groups:
+                group = subparsers.add_parser(command, help=f"{command.capitalize()} stage of the product.")
+                groups[command] = group.add_subparsers(dest=f"{command}_command", required=True)
+            parser = groups[command].add_parser(subcommand, help=description)
+        parser.add_argument("request_file")
+        _add_output_argument(parser)
+
+
+def _request_command(args: argparse.Namespace) -> tuple[str, str] | None:
+    key = (args.command, getattr(args, f"{args.command}_command", None))
+    entry = _REQUEST_COMMANDS.get(key)
+    return None if entry is None else (entry[0], entry[1])
+
+
 def _load_request(path: str) -> dict[str, Any]:
     payload = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(payload, dict):
@@ -540,6 +578,7 @@ def _build_parser() -> argparse.ArgumentParser:
     netedit_close.add_argument("--reason")
     _add_output_argument(netedit_close)
 
+    _add_request_commands(subparsers, {"run": run_sub})
     workflow = subparsers.add_parser(
         "workflow",
         help="Run an allowlisted long or specialized workflow from a JSON request file.",
@@ -563,6 +602,12 @@ def _build_parser() -> argparse.ArgumentParser:
 def _dispatch(args: argparse.Namespace) -> int:
     json_output = bool(getattr(args, "json", False))
 
+    request_command = _request_command(args)
+    if request_command is not None:
+        import importlib
+
+        function = getattr(importlib.import_module(request_command[0]), request_command[1])
+        return _emit(function(**_load_request(args.request_file)), json_output=json_output)
     if args.command == "preflight":
         return _emit(astra_preflight(), json_output=json_output)
     if args.command == "config" and args.config_command == "inspect":

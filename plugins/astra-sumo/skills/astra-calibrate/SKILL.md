@@ -28,7 +28,7 @@ Fit or check traffic demand on a frozen SUMO network from detector or count obse
 
 ## Fit demand to detector counts (any network)
 
-Run the tools as `astra workflow <tool> <request.json> --json`. File formats and mapping rules are in `references/detector-constrained-demand-reconstruction.md`.
+Run steps 1 to 3 as `astra calibrate route-support`, `astra calibrate count-constraints` and `astra calibrate fit`, each with `<request.json> --json` (the same functions as `astra workflow <tool>`). File formats and mapping rules are in `references/detector-constrained-demand-reconstruction.md`.
 
 1. `sumo_detector_route_support`: `net_file`, `detector_mapping_csv`, `output_dir`; for a pruned network add `boundary_zones_file` (the `boundaries.json` that `astra network select-roads` writes). It passes only when every `active` detector lies on a candidate route. Read `covered_detector_count`, `active_detector_count`, `route_candidate_manifest`, `route_detector_incidence`.
 2. `sumo_detector_count_constraints`: `expected_counts_csv` (rows with `edge_id`, `begin`, `end`, `expected_total`, only for completely observed edge cross-sections), `output_dir`, `begin`, `end`. It keeps each source bin and writes `edge_data_file` with one `<interval>` per bin and `<edge id=... count=...>`. Read `route_sampler_interval`: it is the `interval` for step 3, and `null` (with a warning) when the bins do not cover `begin` to `end` at one width without gaps.
