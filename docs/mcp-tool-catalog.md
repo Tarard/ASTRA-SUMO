@@ -158,6 +158,15 @@ SHA-256. Abort does not require a screenshot hash and closes without saving.
 - `sumo_network_routeability_audit`
 - `sumo_network_review_html`
 
+The stages of the product have their own CLI commands, each taking a JSON
+request file whose keys are the stage's arguments: `astra build` (the OSM
+cleanup workflow below), `astra calibrate route-support`, `astra calibrate
+count-constraints`, `astra calibrate fit`, `astra twin replay` and `astra run
+config`. They call the same functions as `astra workflow
+sumo_osm_cleanup_workflow`, `sumo_detector_route_support`,
+`sumo_detector_count_constraints`, `sumo_detector_route_sampler_calibrate`,
+`sumo_digital_twin_replay_validate` and `sumo_run_config`.
+
 `sumo_osm_cleanup_workflow` is CLI-only and is not registered in an MCP
 profile. Resolve a place to a bbox before the call. Its JSON request has eight
 fields: `output_dir`, `bbox`, `profile`, `source_osm_path`, `traffic_layers`,
