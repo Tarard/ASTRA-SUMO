@@ -28,6 +28,8 @@ Windows-only. The product is the plugin in
 
 - Logic goes in `plugins/astra-sumo/src/astra_sumo/core/` or a domain package (`corridor`, `evidence`,
   `road_network`). Domain packages never import `astra_sumo.tools` or `astra_sumo.server`.
+- Code for one city's data goes in `plugins/astra-sumo/src/astra_sumo/sources/` and only writes the detector and
+  count tables of the twin. `core` never imports `sources`.
 - `plugins/astra-sumo/src/astra_sumo/tools/` holds thin adapters behind the commands.
   `plugins/astra-sumo/src/astra_sumo/server.py` (default and netedit profiles) only registers MCP tools.
   `plugins/astra-sumo/src/astra_sumo/cli.py` is the `astra` command.

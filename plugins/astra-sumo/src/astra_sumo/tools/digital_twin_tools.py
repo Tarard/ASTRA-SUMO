@@ -115,6 +115,7 @@ def sumo_detector_twin(
     max_routes: int = 5000,
     timeout_seconds: float = 3600.0,
     map_only: bool = False,
+    osm_file: str | None = None,
 ) -> dict[str, Any]:
     """Map detectors onto a network, fit demand to their counts, run SUMO with the detectors and compare."""
     try:
@@ -134,6 +135,7 @@ def sumo_detector_twin(
             max_routes=max_routes,
             timeout_seconds=timeout_seconds,
             map_only=map_only,
+            osm_file=_existing_file(osm_file, "osm_file") if osm_file else None,
         )
     except (OSError, ValueError) as exc:
         return {"status": "blocked", "reason": f"invalid_request: {exc}"}
@@ -144,7 +146,8 @@ def sumo_detector_map(
     detectors_csv: str,
     output_dir: str,
     max_snap_distance_m: float = 20.0,
+    osm_file: str | None = None,
 ) -> dict[str, Any]:
     """Bind detectors to edges of a network and write the mapping for review, without fitting or running."""
     return sumo_detector_twin(net_file=net_file, output_dir=output_dir, detectors_csv=detectors_csv,
-                              max_snap_distance_m=max_snap_distance_m, map_only=True)
+                              max_snap_distance_m=max_snap_distance_m, map_only=True, osm_file=osm_file)
