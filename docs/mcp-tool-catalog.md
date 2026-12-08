@@ -56,6 +56,7 @@ whichever version is first on `PATH`.
 
 | Command | What it does |
 |---|---|
+| `astra calibrate map-detectors <request.json>` | Bind detectors (`detectors.csv`: `detector_id` and `edge_id` or `lon`/`lat`, optional `heading_deg`, `lane_index`, `pos`) to edges and write `detector-mapping.csv` for review |
 | `astra calibrate route-support <request.json>` | Check that every active detector lies on a candidate route |
 | `astra calibrate count-constraints <request.json>` | Turn observed counts of complete cross-sections into edge constraints |
 | `astra calibrate fit <request.json>` | Fit demand to the count constraints with SUMO's routeSampler |
@@ -71,6 +72,7 @@ unknown, not zero.
 | `astra run config <request.json>` | Run one `.sumocfg` with captured output |
 | `astra config inspect <baseline.sumocfg> <variant.sumocfg>` | Check a baseline/variant pair for missing inputs and shared outputs |
 | `astra run compare ...` | Compare the summary and tripinfo outputs of two runs |
+| `astra twin build <request.json>` | From `net_file`, `detectors_csv` (or a reviewed `detector_mapping_csv`) and `counts_csv` (`detector_id`, `begin`, `end`, `count`): map detectors, fit demand, run SUMO with a loop on every counted lane and compare; writes `twin.manifest.json` |
 | `astra twin replay <request.json>` | Replay demand against observed signal states and compare the detector counts |
 | `astra network load-replay <trips.xml> <new-dir> --net ...` | Replay one frozen trip file on several networks |
 

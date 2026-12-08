@@ -1,0 +1,136 @@
+"""The detector-count twin on a small projected network: mapping, constraints, fit, run and comparison."""
+from __future__ import annotations
+
+import csv
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from astra_sumo.core.detector_twin import edge_constraints, map_detectors, read_counts, run_detector_twin
+from astra_sumo.core.detector_twin import MappedDetector
+
+needs_sumo = pytest.mark.skipif(not shutil.which("netconvert") or not shutil.which("sumo"), reason="SUMO required")
+
+
+def _write(path: Path, header: list[str], rows: list[list[object]]) -> Path:
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        csv.writer(handle).writerows([header, *rows])
+    return path
+
+
+@pytest.fixture(scope="module")
+def net(tmp_path_factory) -> Path:
+    """A two-way east-west road of two lanes per direction with a one-lane side road at each inner node."""
+    folder = tmp_path_factory.mktemp("twin-net")
+    nodes = {"w": (8.530, 47.370), "m1": (8.534, 47.370), "m2": (8.538, 47.370), "e": (8.542, 47.370),
+             "n": (8.534, 47.373), "s": (8.538, 47.367)}
+    (folder / "n.nod.xml").write_text("<nodes>" + "".join(
+        f'<node id="{name}" x="{lon}" y="{lat}"/>' for name, (lon, lat) in nodes.items()) + "</nodes>", encoding="utf-8")
+    edges = [("w", "m1", 2), ("m1", "m2", 2), ("m2", "e", 2), ("n", "m1", 1), ("m2", "s", 1)]
+    (folder / "e.edg.xml").write_text("<edges>" + "".join(
+        f'<edge id="{a}_{b}" from="{a}" to="{b}" numLanes="{lanes}" speed="13.9"/>'
+        f'<edge id="{b}_{a}" from="{b}" to="{a}" numLanes="{lanes}" speed="13.9"/>' for a, b, lanes in edges) + "</edges>",
+        encoding="utf-8")
+    target = folder / "net.net.xml"
+    subprocess.run(["netconvert", "--node-files", str(folder / "n.nod.xml"), "--edge-files", str(folder / "e.edg.xml"),
+                    "--proj.utm", "--no-turnarounds", "--output-file", str(target)], check=True, capture_output=True)
+    return target
+
+
+@needs_sumo
+def test_detectors_are_bound_by_heading_and_left_for_review_without_one(net: Path) -> None:
+    rows = [
+        {"detector_id": "east", "lon": "8.536", "lat": "47.37001", "heading_deg": "90"},
+        {"detector_id": "west", "lon": "8.536", "lat": "47.37001", "heading_deg": "270"},
+        {"detector_id": "no_heading", "lon": "8.536", "lat": "47.37"},
+        {"detector_id": "given", "edge_id": "n_m1"},
+        {"detector_id": "one_lane", "edge_id": "w_m1", "lane_index": "1", "pos": "50"},
+        {"detector_id": "far", "lon": "8.6", "lat": "47.4", "heading_deg": "90"},
+        {"detector_id": "wrong_edge", "edge_id": "nowhere"},
+    ]
+    mapped = {item.detector_id: item for item in map_detectors(net, rows)}
+    assert (mapped["east"].edge_id, mapped["east"].lane_indices, mapped["east"].full_cross_section) \
+        == ("m1_m2", (0, 1), True)
+    assert mapped["west"].edge_id == "m2_m1" and mapped["west"].heading_error_deg < 5
+    assert 140 < mapped["east"].pos < 165  # the point lies halfway along the 300 m edge
+    assert mapped["no_heading"].mapping_status == "needs_review"
+    assert set(mapped["no_heading"].mapping_reason.split(":")[1].split()) == {"m1_m2", "m2_m1"}
+    assert (mapped["given"].mapping_status, mapped["given"].mapping_reason) == ("active", "edge_given")
+    assert (mapped["one_lane"].lane_indices, mapped["one_lane"].full_cross_section, mapped["one_lane"].pos) \
+        == ((1,), False, 50.0)
+    assert mapped["far"].mapping_status == mapped["wrong_edge"].mapping_status == "unmapped"
+
+
+def test_only_full_cross_sections_constrain_and_unknown_bins_stay_unknown() -> None:
+    def detector(name: str, edge: str, lanes: tuple[int, ...], full: bool) -> MappedDetector:
+        return MappedDetector(name, edge, lanes, 10.0, full, "active", "edge_given")
+
+    mapped = [detector("whole", "a", (0, 1), True), detector("left", "b", (1,), False), detector("right", "b", (0,), False),
+              detector("half", "c", (0,), False)]
+    counts = {("whole", 0, 300): 10, ("whole", 300, 600): 12, ("left", 0, 300): 3, ("right", 0, 300): 4,
+              ("left", 300, 600): 5, ("half", 0, 300): 9}
+    constraints, roles = edge_constraints(mapped, counts, passenger_lanes={"a": {0, 1}, "b": {0, 1}, "c": {0, 1}})
+    # Edge b has both lanes in the first bin only; edge c is never fully counted.
+    assert constraints == {(0, 300, "a"): 10, (300, 600, "a"): 12, (0, 300, "b"): 7}
+    assert roles == {"whole": "fit", "left": "fit", "right": "fit", "half": "compare_only"}
+
+
+def test_counts_need_one_interval_length_inside_the_window(tmp_path: Path) -> None:
+    good = _write(tmp_path / "c.csv", ["detector_id", "begin", "end", "count"],
+                  [["a", 0, 300, 5], ["a", 300, 600, 6], ["a", 600, 1500, 9]])
+    window = read_counts(good, begin=0, end=600)
+    assert (window["interval"], window["rows_outside_window"], len(window["counts"])) == (300, 1, 2)
+    with pytest.raises(ValueError, match="one interval length"):
+        read_counts(good, begin=None, end=None)
+    twice = _write(tmp_path / "d.csv", ["detector_id", "begin", "end", "count"], [["a", 0, 300, 5], ["a", 0, 300, 6]])
+    with pytest.raises(ValueError, match="second row"):
+        read_counts(twice, begin=None, end=None)
+
+
+@needs_sumo
+def test_twin_fits_demand_to_counts_and_measures_every_detector(net: Path, tmp_path: Path) -> None:
+    detectors = _write(tmp_path / "detectors.csv", ["detector_id", "lon", "lat", "heading_deg", "edge_id", "lane_index"], [
+        ["main_east", 8.536, 47.37001, 90, "", ""],
+        ["main_west", 8.536, 47.36999, 270, "", ""],
+        ["from_north", "", "", "", "n_m1", ""],
+        ["entry_lane", "", "", "", "w_m1", 1],
+        ["ambiguous", 8.540, 47.37, "", "", ""],
+    ])
+    counts = _write(tmp_path / "counts.csv", ["detector_id", "begin", "end", "count"], [
+        ["main_east", 0, 300, 40], ["main_east", 300, 600, 50],
+        ["main_west", 0, 300, 30],  # the second bin of main_west is unknown
+        ["from_north", 0, 300, 10], ["from_north", 300, 600, 12],
+        ["entry_lane", 0, 300, 15], ["entry_lane", 300, 600, 20],
+        ["ambiguous", 0, 300, 99],
+    ])
+    before = {path: path.read_bytes() for path in (net, detectors, counts)}
+    report = run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "twin",
+                               completion_seconds=600)
+    assert report["status"] == "measured", report
+    assert all(path.read_bytes() == content for path, content in before.items()) and report["inputs_unchanged"]
+    stages = report["stages"]
+    assert (stages["mapping"]["active"], stages["mapping"]["needs_review"]) == (4, 1)
+    assert (stages["counts"]["fit_detectors"], stages["counts"]["compare_only_detectors"]) == (3, 1)
+    assert stages["counts"]["unknown_detector_bins"] == 1 and stages["counts"]["edge_constraints"] == 5
+    assert stages["run"]["completion"]["arrived"] == stages["fit"]["vehicles"] > 0
+    comparison = stages["comparison"]
+    # Five constrained bins and two bins of the lane detector that constrains nothing.
+    assert (comparison["fit"]["bins"], comparison["compare_only"]["bins"]) == (5, 2)
+    assert comparison["fit"]["expected_total"] == 142 and comparison["fit"]["MAE"] <= 5
+    assert json.loads(Path(report["artifacts"]["manifest"]).read_text(encoding="utf-8"))["status"] == "measured"
+    assert Path(report["artifacts"]["sumo_config"]).is_file()
+
+    # A person resolves the ambiguous detector in the mapping file and runs again from it.
+    rows = list(csv.DictReader(Path(report["artifacts"]["detector_mapping"]).open(encoding="utf-8")))
+    for row in rows:
+        if row["detector_id"] == "ambiguous":
+            row.update(edge_id="m2_e", lane_indices="0 1", pos="100", full_cross_section="true", mapping_status="active")
+    reviewed = _write(tmp_path / "reviewed.csv", list(rows[0]), [list(row.values()) for row in rows])
+    again = run_detector_twin(net_file=net, detectors_csv=None, detector_mapping_csv=reviewed, counts_csv=counts,
+                              output_dir=tmp_path / "twin2", completion_seconds=600, map_only=True)
+    assert (again["status"], again["reason"], again["stages"]["mapping"]["active"]) == ("measured", "mapping_only", 5)
+    with pytest.raises(ValueError, match="new or empty"):
+        run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "twin")
