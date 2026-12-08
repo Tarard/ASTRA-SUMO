@@ -24,8 +24,9 @@ Exit code 0 means `pass`, `measured` or `no_effect`; 1 means review is needed; 3
 
 The request of `astra build` has eight fields: `output_dir`, `bbox`, `profile`, `source_osm_path`, `traffic_layers`,
 `network_layers`, `timeout_seconds` and `traffic_side`. `standard` is the only profile. `traffic_side` is `auto` by
-default: the country at the bbox centre gives left- or right-hand traffic; `right` or `left` sets it; a failed
-lookup builds right-hand and opens the `traffic_side` review gate. With `bicycle` or `pedestrian` in
+default: bundled country boundaries give left- or right-hand traffic without a network request; `right` or `left`
+sets it. Next to a border between a left-hand and a right-hand country the build asks Overpass for the country, and
+a failed lookup builds right-hand and opens the `traffic_side` review gate. With `bicycle` or `pedestrian` in
 `traffic_layers` the build makes one `multimodal` master and, when a vehicle mode is requested too, cuts the
 `vehicle` layer from it by removing edges only; `network_layers` narrows the layers written. The result names the
 returned `net_file`, the `master_net_file`, the `network_layers`, every gate in `gate_status`, the open gates with

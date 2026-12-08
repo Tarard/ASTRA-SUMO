@@ -71,8 +71,10 @@ Domain packages never import `tools` or `server`. Commands that take a JSON requ
 - The signal join of the build uses netconvert's `--tls.join`, whose result depends on memory addresses in
   netconvert 1.27.1: two runs of the same inputs can differ by a few joined signal programs.
 - netconvert crashes now and then on inputs that build at other times; the build repeats a crashed run and records it.
-- `traffic_side: auto` asks Overpass for the country of the area. When that lookup fails the build is right-hand and
-  the `traffic_side` gate asks for review.
+- `traffic_side: auto` reads left- or right-hand traffic from country boundaries shipped with the package (Natural
+  Earth 1:10m, public domain), without a network request. Only an area within about 5 km of a border between a
+  left-hand and a right-hand country asks Overpass for its country; when that lookup fails the build is right-hand
+  and the `traffic_side` gate asks for review.
 - A network with traffic lights cannot reach `pass`: the signal reality gate stays `review_required` until a
   person has looked at the signals.
 - Calibrate and Twin are stage commands today; one command that carries a city from counts to a validated twin is
