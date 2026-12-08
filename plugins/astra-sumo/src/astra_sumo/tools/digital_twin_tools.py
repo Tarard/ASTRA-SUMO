@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from astra_sumo.core.detector_twin import run_detector_twin
 from astra_sumo.core.route_sampler import run_route_sampler
 from astra_sumo.core.tls.tls_replay import run_tls_detector_replay
 
@@ -97,3 +98,53 @@ def _output_dir(value: str) -> Path:
     path = Path(value)
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def sumo_detector_twin(
+    net_file: str,
+    output_dir: str,
+    counts_csv: str | None = None,
+    detectors_csv: str | None = None,
+    detector_mapping_csv: str | None = None,
+    begin: int | None = None,
+    end: int | None = None,
+    max_snap_distance_m: float = 20.0,
+    completion_seconds: int = 1800,
+    seed: int = 42,
+    step_length: float = 1.0,
+    max_routes: int = 5000,
+    timeout_seconds: float = 3600.0,
+    map_only: bool = False,
+) -> dict[str, Any]:
+    """Map detectors onto a network, fit demand to their counts, run SUMO with the detectors and compare."""
+    try:
+        return run_detector_twin(
+            net_file=_existing_file(net_file, "net_file"),
+            detectors_csv=_existing_file(detectors_csv, "detectors_csv") if detectors_csv else None,
+            detector_mapping_csv=(_existing_file(detector_mapping_csv, "detector_mapping_csv")
+                                  if detector_mapping_csv else None),
+            counts_csv=_existing_file(counts_csv, "counts_csv") if counts_csv else None,
+            output_dir=Path(output_dir),
+            begin=begin,
+            end=end,
+            max_snap_distance_m=max_snap_distance_m,
+            completion_seconds=completion_seconds,
+            seed=seed,
+            step_length=step_length,
+            max_routes=max_routes,
+            timeout_seconds=timeout_seconds,
+            map_only=map_only,
+        )
+    except (OSError, ValueError) as exc:
+        return {"status": "blocked", "reason": f"invalid_request: {exc}"}
+
+
+def sumo_detector_map(
+    net_file: str,
+    detectors_csv: str,
+    output_dir: str,
+    max_snap_distance_m: float = 20.0,
+) -> dict[str, Any]:
+    """Bind detectors to edges of a network and write the mapping for review, without fitting or running."""
+    return sumo_detector_twin(net_file=net_file, output_dir=output_dir, detectors_csv=detectors_csv,
+                              max_snap_distance_m=max_snap_distance_m, map_only=True)

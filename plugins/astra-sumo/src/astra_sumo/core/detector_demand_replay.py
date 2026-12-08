@@ -9,7 +9,15 @@ import xml.etree.ElementTree as ET
 from .artifact_io import copy_file_atomic, write_json_atomic
 from .candidate_contracts import file_sha256
 from .command_runner import run_command
-from .detector_demand import audit_expected_to_e1_strict, compare_expected_to_e1_strict, read_csv_rows, summarize_comparison, write_csv
+from .detector_demand import (
+    audit_expected_to_e1_strict,
+    compare_expected_to_e1_strict,
+    e1_counts_by_detector_interval_strict,
+    read_csv_rows,
+    sum_e1_counts_by_group,
+    summarize_comparison,
+    write_csv,
+)
 
 
 def recover_point_detector_measurements(*, detector_xml: Path, expected_counts_csv: Path, output_dir: Path) -> dict:
@@ -72,8 +80,12 @@ def run_point_detector_demand(*, net_file: Path, route_file: Path, e1_additional
                               lane_intentions_file: Path | None = None,
                               junction_body_hold: bool = False,
                               junction_body_hold_nodes: tuple[str, ...] | None = None,
-                              backend: str = "traci") -> dict:
+                              backend: str = "traci",
+                              loop_groups: dict[str, list[str]] | None = None) -> dict:
     """Measure every declared field bin without requiring historical signal events.
+
+    ``loop_groups`` names expected detectors that count several lanes: the loops of a group are summed under the
+    group id, and a bin is missing when any of its loops has no record.
 
     The network supplies control. Instantaneous identities are simulator
     instrumentation for offline proposals, not information from field sensors.
@@ -212,7 +224,11 @@ def run_point_detector_demand(*, net_file: Path, route_file: Path, e1_additional
             and not any(completion[key] for key in ("running", "waiting", "teleports", "collisions", "discarded"))
             and len(trips) == len(vehicles) and {row.get("id") for row in trips} == identities
             and all(row.get("vaporized", "") == "" for row in trips))
-        comparisons = audit_expected_to_e1_strict(expected, output_dir / "field-counts.xml", count_attribute="nVehContrib")
+        if loop_groups is None:
+            comparisons = audit_expected_to_e1_strict(expected, output_dir / "field-counts.xml", count_attribute="nVehContrib")
+        else:
+            comparisons = compare_expected_to_e1_strict(expected, sum_e1_counts_by_group(
+                e1_counts_by_detector_interval_strict(output_dir / "field-counts.xml"), loop_groups))
         write_csv(output_dir / "field-comparison.csv", comparisons, list(comparisons[0]))
         complete = all(row["measured_nVehContrib"] is not None for row in comparisons)
         # The legacy summary's column label is adapted explicitly. Counts still come from nVehContrib.
@@ -229,6 +245,8 @@ def run_point_detector_demand(*, net_file: Path, route_file: Path, e1_additional
     except (OSError, ValueError, KeyError, IndexError, ET.ParseError) as error:
         report["errors"].append(str(error))
         try:
+            if loop_groups is not None:
+                raise ValueError("partial records of grouped loops are not recovered")
             partial = recover_point_detector_measurements(detector_xml=output_dir / "field-counts.xml",
                 expected_counts_csv=output_dir / "expected-counts.csv", output_dir=output_dir / "partial-measurements")
             report["partial_measurements"] = partial

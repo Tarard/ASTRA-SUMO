@@ -24,10 +24,22 @@ Fit or check traffic demand on a frozen SUMO network from detector or count obse
 | Request | Run, in order | Read |
 |---|---|---|
 | Compare a finished run's E1 output with observed counts | `astra demand audit <expected_counts.csv> <e1-output.xml> <new-dir> --json` | under `payload`: `matched_rows`, `missing_measurement_rows`, `metric_scope`, `MAE`, `RMSE`, `GEH_lt5_percent`, `signed_bias` |
-| Fit demand to detector counts on any network | the five steps below | each step's fields |
+| A detector-count twin of any network, from a detector table and a count table | `astra twin build <request.json> --json` (below) | `status`, `reason`, each entry of `stages`, `artifacts` |
+| Fit demand to detector counts step by step, with your own mapping and edge counts | the five steps below | each step's fields |
 | Replay demand against observed signal states | `astra twin replay <request.json> --json` (below) | `count_metrics`, `missing_measurement_rows`, `summary`, `tripinfo` |
 
-## Fit demand to detector counts (any network)
+## Detector-count twin (any network)
+
+`astra twin build <request.json>`: `net_file`, `output_dir` (new or empty), `counts_csv`, and `detectors_csv` or a reviewed `detector_mapping_csv`. Optional `begin`, `end` (seconds; default: the span of the counts), `max_snap_distance_m` (20), `completion_seconds` (1800, time after `end` for vehicles to arrive), `seed`, `step_length`.
+
+- `detectors.csv`: `detector_id` and `edge_id`, or `lon` and `lat`; optional `heading_deg` (compass direction of travel, 0 north, 90 east), `lane_index` (blank: every passenger lane of the edge), `pos`.
+- `counts.csv`: `detector_id`, `begin`, `end` (seconds from the start of the simulation), `count`. One interval length. Leave out an interval that was not measured; never write zero for it.
+- Run `astra calibrate map-detectors <request.json>` (`net_file`, `detectors_csv`, `output_dir`) first when the detectors come as coordinates. Read `stages.mapping` and open `detector-mapping.csv`: a `needs_review` row with `direction_unknown_candidates:<edges>` needs `heading_deg` in the detector table, or an `edge_id`, `lane_indices`, `pos`, `full_cross_section` and `mapping_status: active` in a copy of the mapping passed as `detector_mapping_csv`. Do not pick a direction for the user.
+- Stages in the result: `mapping`, `counts`, `route_support`, `fit`, `run`, `comparison`. `status` is `measured` when the run completed and every detector bin was measured; `blocked` names the stage in `reason`. Report `stages.run.completion` before `stages.comparison`.
+- `stages.comparison.fit` covers detectors that count a whole edge and so constrained the demand; `compare_only` covers detectors on part of an edge, which did not. `stages.fit.identifiability.nullity` above zero means the counts leave the routes open: say so.
+- The run uses the network's own signal programs. `artifacts.sumo_config` opens the run in `sumo-gui`.
+
+## Fit demand to detector counts step by step
 
 Steps 1 to 3 are `astra calibrate route-support`, `astra calibrate count-constraints` and `astra calibrate fit`, each with `<request.json> --json`. File formats and mapping rules are in `references/detector-constrained-demand-reconstruction.md`.
 

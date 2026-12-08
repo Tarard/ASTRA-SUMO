@@ -10,9 +10,11 @@ from astra_sumo import cli
 
 @pytest.mark.parametrize("argv", [
     ["build"],
+    ["calibrate", "map-detectors"],
     ["calibrate", "route-support"],
     ["calibrate", "count-constraints"],
     ["calibrate", "fit"],
+    ["twin", "build"],
     ["twin", "replay"],
     ["run", "config"],
 ])

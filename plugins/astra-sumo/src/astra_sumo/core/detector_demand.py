@@ -816,6 +816,22 @@ def e1_counts_by_detector_interval_strict(
     return counts
 
 
+def sum_e1_counts_by_group(
+    detector_counts: dict[tuple[str, str, str], int],
+    groups: dict[str, list[str]],
+) -> dict[tuple[str, str, str], int]:
+    """Sum the loops of each group per interval; an interval that one of its loops lacks stays missing."""
+
+    intervals = {(begin, end) for _detector, begin, end in detector_counts}
+    summed: dict[tuple[str, str, str], int] = {}
+    for group_id, loop_ids in groups.items():
+        for begin, end in intervals:
+            values = [detector_counts.get((loop_id, begin, end)) for loop_id in loop_ids]
+            if loop_ids and all(value is not None for value in values):
+                summed[(group_id, begin, end)] = sum(values)
+    return summed
+
+
 def compare_expected_to_e1_strict(
     expected_rows: list[dict[str, str]],
     detector_counts: dict[tuple[str, str, str], int],
