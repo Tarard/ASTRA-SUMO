@@ -103,10 +103,6 @@ class _Request(_Model):
     candidate_label: str = Field(default="After: candidate network", min_length=1, max_length=100)
 
 
-def build_network_aerial_review_request_schema() -> dict:
-    return _Request.model_json_schema()
-
-
 def _metric_crs(value: str) -> CRS:
     crs = CRS.from_user_input(value)
     if not crs.is_projected or any(axis.unit_conversion_factor != 1 for axis in crs.axis_info[:2]):

@@ -1,16 +1,11 @@
-# Torii Schemas
+# ASTRA Schemas
 
-This directory contains JSON Schemas used by Torii.
+`product/` holds the JSON Schemas of the request and data files that ASTRA commands read:
 
-## Product schemas
+- `astra.network-facts.v1.schema.json`: dated road facts for `astra network calibrate`
+- `astra.network-edit-ledger.v1.schema.json`: the ledger of `astra network verify-edit`
+- `astra.network-aerial-review-request.v1.schema.json`: the request of `astra review render`
+- `astra.motion-review-request.v1.schema.json`: the request of `astra review motion`
+- `astra.site-parameters.v1.schema.json`: packaged site parameters
 
-`product/` contains schemas for current product-facing data structures.
-
-- `torii.signal-device-profile.v1.schema.json`
-- `torii.signal-device-profile-inventory.v1.schema.json`
-
-## Research schemas
-
-`research/corridor/` contains frozen corridor-research and benchmark schemas. These support reproducibility for the research and held-out evaluation material under `benchmarks/` and `docs/research/`.
-
-The research schemas are versioned artifacts. Do not silently rewrite an existing version. Create a new version when the contract changes.
+A schema version is not rewritten. A changed contract gets a new version.

@@ -128,34 +128,9 @@ def _float_value(value: str | float | int | None, default: float = 0.0) -> float
         return default
 
 
-def _int_value(value: str | float | int | None, default: int = 0) -> int:
-    if value in (None, ""):
-        return default
-    try:
-        return int(float(value))
-    except (TypeError, ValueError):
-        return default
-
-
-def _time_key(value: str | float | int | None) -> str:
-    if value in (None, ""):
-        return ""
-    numeric = _float_value(value)
-    return f"{numeric:g}"
-
-
 def lane_allows_passenger(lane: ET.Element) -> bool:
     allow = lane.attrib.get("allow")
     disallow = lane.attrib.get("disallow", "")
-    if allow:
-        classes = set(allow.split())
-        return bool(classes & {"passenger", "private"})
-    return "passenger" not in disallow.split()
-
-
-def connection_allows_passenger(connection: ET.Element) -> bool:
-    allow = connection.attrib.get("allow")
-    disallow = connection.attrib.get("disallow", "")
     if allow:
         classes = set(allow.split())
         return bool(classes & {"passenger", "private"})
@@ -644,42 +619,6 @@ def route_detector_incidence(routes: list[CandidateRoute], detectors: list[Detec
     return rows
 
 
-def aggregate_edge_counts(rows: list[dict[str, str]], begin: float, end: float) -> list[EdgeCount]:
-    totals: dict[str, int] = {}
-    detector_ids: dict[str, set[str]] = {}
-    lane_ids: dict[str, set[str]] = {}
-
-    for row in rows:
-        row_begin = _float_value(_row_value(row, "begin", default=str(begin)))
-        row_end = _float_value(_row_value(row, "end", default=str(end)))
-        if row_begin < begin or row_end > end:
-            continue
-        edge_id = _row_value(row, "edge_id", "sumo_edge", "edge", default="")
-        if not edge_id:
-            continue
-        total = _int_value(_row_value(row, "expected_total", "entered", "count", "total", default="0"))
-        totals[edge_id] = totals.get(edge_id, 0) + total
-        detector_id = _row_value(row, "detector_id", "s_idx", "id", default="")
-        if detector_id:
-            detector_ids.setdefault(edge_id, set()).add(safe_id(detector_id))
-        lane_id = _row_value(row, "lane_id", "sumo_lane", "lane", default="")
-        if lane_id:
-            lane_ids.setdefault(edge_id, set()).add(lane_id)
-
-    edge_counts = [
-        EdgeCount(
-            edge_id=edge_id,
-            entered=totals[edge_id],
-            detector_ids=tuple(sorted(detector_ids.get(edge_id, set()))),
-            lane_ids=tuple(sorted(lane_ids.get(edge_id, set()))),
-            begin=begin,
-            end=end,
-        )
-        for edge_id in sorted(totals)
-    ]
-    return edge_counts
-
-
 def aggregate_edge_counts_by_interval(
     rows: list[dict[str, str]],
     *,
@@ -771,29 +710,6 @@ def constraint_rows(edge_counts: list[EdgeCount]) -> list[dict[str, object]]:
     ]
 
 
-def write_edge_data(path: Path, edge_counts: list[EdgeCount]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    root = ET.Element("data")
-    if edge_counts:
-        begin = min(edge_count.begin for edge_count in edge_counts)
-        end = max(edge_count.end for edge_count in edge_counts)
-    else:
-        begin = 0.0
-        end = 0.0
-    interval = ET.SubElement(root, "interval", id="detector_demand_counts", begin=f"{begin:g}", end=f"{end:g}")
-    for edge_count in edge_counts:
-        attrs = {
-            "id": edge_count.edge_id,
-            "entered": str(int(edge_count.entered)),
-        }
-        if edge_count.detector_ids:
-            attrs["detector_ids"] = " ".join(edge_count.detector_ids)
-        ET.SubElement(interval, "edge", attrs)
-    tree = ET.ElementTree(root)
-    ET.indent(tree, space="    ")
-    tree.write(path, encoding="utf-8", xml_declaration=True)
-
-
 def write_interval_edge_data(path: Path, edge_counts: Iterable[EdgeCount]) -> None:
     """Write routeSampler-compatible multi-interval edge counts.
 
@@ -854,48 +770,6 @@ def write_interval_edge_data(path: Path, edge_counts: Iterable[EdgeCount]) -> No
     tree = ET.ElementTree(root)
     ET.indent(tree, space="    ")
     tree.write(path, encoding="utf-8", xml_declaration=True)
-
-
-def e1_counts_by_detector_interval(detector_xml: Path) -> dict[tuple[str, str, str], int]:
-    root = ET.parse(detector_xml).getroot()
-    counts: dict[tuple[str, str, str], int] = {}
-    for interval in root.findall(".//interval"):
-        detector_id = safe_id(interval.attrib.get("id", ""))
-        if not detector_id:
-            continue
-        key = (detector_id, _time_key(interval.attrib.get("begin")), _time_key(interval.attrib.get("end")))
-        counts[key] = counts.get(key, 0) + _int_value(interval.attrib.get("nVehEntered"))
-    return counts
-
-
-def compare_expected_to_e1(
-    expected_rows: list[dict[str, str]],
-    detector_counts: dict[tuple[str, str, str], int],
-) -> list[dict[str, object]]:
-    comparisons: list[dict[str, object]] = []
-    for row in expected_rows:
-        detector_id = safe_id(_row_value(row, "detector_id", "s_idx", "id", default=""))
-        if not detector_id:
-            continue
-        begin = _time_key(_row_value(row, "begin", default=""))
-        end = _time_key(_row_value(row, "end", default=""))
-        expected = _int_value(_row_value(row, "expected_total", "entered", "count", "total", default="0"))
-        if begin or end:
-            measured = detector_counts.get((detector_id, begin, end), 0)
-        else:
-            measured = sum(value for (current_id, _begin, _end), value in detector_counts.items() if current_id == detector_id)
-        comparisons.append(
-            {
-                "detector_id": detector_id,
-                "edge_id": _row_value(row, "edge_id", "sumo_edge", "edge", default=""),
-                "begin": begin,
-                "end": end,
-                "expected_total": expected,
-                "measured_nVehEntered": measured,
-                "diff_entered_minus_expected": measured - expected,
-            }
-        )
-    return comparisons
 
 
 def e1_counts_by_detector_interval_strict(

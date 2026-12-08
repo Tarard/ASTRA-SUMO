@@ -242,8 +242,8 @@ Hidden or overlapping curves, elevation, bridge separation, lane permissions, co
 Images cannot replace source interpretation, connection checks, protected-state comparisons, or route evidence.
 The existing candidate gates and frozen research protocols retain their requirements.
 
-The [Speicherstadt garage example](../examples/05_hamburg_topology/speicherstadt-parking-scope.md)
+The Speicherstadt garage example
 retains the history of the superseded interior deletion and its unresolved traffic batch.
-The current [parking facility representation](parking-facilities.md) keeps every driving path
+The current parking facility representation keeps every driving path
 and draws a building outline, P marker, and entry/exit arrows in the overview.
 An OSM tag alone does not establish a road's current existence. A roof can also hide a real access road.

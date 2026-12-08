@@ -72,12 +72,11 @@ Check connectivity, traffic signals, and routeability.
 
 ASTRA requires Python 3.11+ and Eclipse SUMO.
 
-ASTRA continues Torii in this new repository. See the
-[migration guide](docs/astra-migration.md) for installation changes and compatibility.
+ASTRA continues the Torii project in this repository.
 
 ## Hamburg Digital Twin
 
-ASTRA is being used to reconstruct and validate a real traffic corridor in central Hamburg.
+ASTRA V1 reconstructed a real traffic corridor in central Hamburg from official traffic data and aerial imagery.
 
 <p align="center">
   <img src="docs/assets/hamburg-digital-twin/torii-v1-corridor-aerial-sensors.png" alt="ASTRA V1 reconstructed Hamburg corridor over aerial imagery, with lane connections and virtual sensors" width="100%">
@@ -93,7 +92,7 @@ ASTRA combines official traffic data, aerial imagery, and SUMO network reconstru
 
 <p align="center"><sub>LSA118 reconstruction: official MAP endpoints and headings, reconstructed curves, and lane connections before and after cleaning.</sub></p>
 
-These figures show the Binnenalster / Ring1 case around LSA118. Its count-calibration results are being revalidated. No verified error value is published here. See the [case identity and evidence](docs/hamburg-readme-case.md).
+These figures show the Binnenalster / Ring1 case around LSA118. They come from the V1 reconstruction workflow, which is kept in the git tag `research-archive-2026-12` and is not part of the current product path. Its count-calibration results were being revalidated when it was archived; no verified error value is published here. See [where the figures come from](docs/hamburg-readme-case.md) and [what the research found](docs/research-archive.md).
 
 ## Documentation
 

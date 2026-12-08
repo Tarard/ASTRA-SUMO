@@ -12,7 +12,9 @@ from pyproj import Transformer
 from astra_sumo.cli import main
 from astra_sumo.core.candidate_contracts import file_sha256
 from astra_sumo.core.network.network_aerial_review import (
-    _draw, _network, build_network_aerial_review_request_schema, render_network_aerial_review,
+    _draw,
+    _network,
+    render_network_aerial_review,
 )
 from shapely.geometry import LineString
 from pyproj import CRS
@@ -163,11 +165,6 @@ def test_cli_render_runs_the_real_domain_function(tmp_path: Path, capsys) -> Non
     assert code == 1  # The image is ready. Field review remains required.
     assert payload["render_status"] == "pass"
     assert Path(payload["report_file"]).exists()
-
-
-def test_request_schema_is_current() -> None:
-    schema = Path(__file__).resolve().parents[1] / "schemas/product/astra.network-aerial-review-request.v1.schema.json"
-    assert json.loads(schema.read_text(encoding="utf-8")) == build_network_aerial_review_request_schema()
 
 
 def test_input_change_during_render_has_no_final_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -177,15 +177,6 @@ def _layer_selection(inventory: Mapping[str, Any], layer: str) -> dict[str, Any]
             "removed_by_permission_signature": dict(sorted(signatures.items()))}
 
 
-def select_layer_edges(net: Path | str, layer: str) -> dict[str, Any]:
-    """Partition the master's ordinary edges into the ones ``layer`` keeps and the ones it removes.
-
-    The vehicle layer keeps an edge when one of its lanes allows a class in ``VEHICLE_LAYER_CLASSES``; removed
-    edges are counted by the classes their lanes allow. The multimodal layer keeps every edge.
-    """
-    return _layer_selection(_net_inventory(Path(net)), layer)
-
-
 def _timeline(program: Mapping[str, Any], index: str) -> list[tuple[str, float]] | None:
     """Signal of one link over the cycle, with consecutive equal signals merged."""
     try:

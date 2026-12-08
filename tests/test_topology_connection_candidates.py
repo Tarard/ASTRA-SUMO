@@ -1,6 +1,8 @@
 from pathlib import Path
 
-from astra_sumo.core.topology_audit import audit_topology_fragmentation, compare_topology_canonical_cells
+from astra_sumo.core.topology_audit import (
+    audit_topology_fragmentation,
+)
 
 
 def _canonical_report(cells: list[dict[str, object]]) -> dict[str, object]:
@@ -29,43 +31,6 @@ def _canonical_cell(
         "modal_primary_role": role,
         "traffic_light_node_count": 0,
     }
-
-
-def test_canonical_topology_allows_extra_sumocut_subdivision_inside_one_cell() -> None:
-    candidate = _canonical_report([_canonical_cell("C001", nodes=["1", "2", "3"])])
-    reference = _canonical_report([_canonical_cell("R001", nodes=["1", "2"])])
-
-    result = compare_topology_canonical_cells(candidate, reference)
-
-    assert result["status"] == "pass"
-    assert result["matched_cell_count"] == 1
-
-
-def test_canonical_topology_blocks_unmatched_physical_cell() -> None:
-    candidate = _canonical_report(
-        [
-            _canonical_cell("C001", nodes=["1", "2"]),
-            _canonical_cell("C002", nodes=["9", "10"], lat=48.001),
-        ]
-    )
-    reference = _canonical_report([_canonical_cell("R001", nodes=["1", "2"])])
-
-    result = compare_topology_canonical_cells(candidate, reference)
-
-    assert result["status"] == "blocked"
-    assert result["unmatched_candidate_cells"] == ["C002"]
-
-
-def test_canonical_topology_blocks_modal_role_mismatch() -> None:
-    candidate = _canonical_report([_canonical_cell("C001", nodes=["1", "2"])])
-    reference = _canonical_report(
-        [_canonical_cell("R001", nodes=["1", "2"], role="rail_or_modal")]
-    )
-
-    result = compare_topology_canonical_cells(candidate, reference)
-
-    assert result["status"] == "blocked"
-    assert result["modal_mismatches"]
 
 
 def test_topology_audit_flags_compact_connection_cell(tmp_path: Path) -> None:

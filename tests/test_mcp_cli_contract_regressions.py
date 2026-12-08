@@ -15,8 +15,6 @@ DEFAULT_TOOL_NAMES = [
     "astra.config.inspect",
     "astra.run.compare",
     "astra.place.resolve",
-    "astra.intersection.classify",
-    "astra.signal.classify",
     "astra.network.audit",
     "astra.network.compare",
     "astra.network.import_matsim",
@@ -60,16 +58,6 @@ def test_network_audit_schema_explains_its_bounded_profiles() -> None:
     assert profile["enum"] == ["quick", "standard"]
     assert "topology" in profile["description"]
     assert "routeability" in profile["description"]
-
-
-def test_intersection_traffic_side_schema_is_bounded() -> None:
-    tools = anyio.run(create_server("default").list_tools)
-    classify = next(tool for tool in tools if tool.name == "astra.intersection.classify")
-
-    assert classify.inputSchema["properties"]["traffic_side"]["enum"] == [
-        "left",
-        "right",
-    ]
 
 
 def test_netedit_close_schema_requires_mode_and_describes_conditional_hash() -> None:

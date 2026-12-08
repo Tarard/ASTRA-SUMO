@@ -24,7 +24,6 @@ from .mcp_contract_tools import (
     AstraToolResult,
     astra_config_inspect,
     astra_demand_audit,
-    astra_intersection_classify,
     astra_netedit_close,
     astra_netedit_observe,
     astra_netedit_open,
@@ -35,92 +34,10 @@ from .mcp_contract_tools import (
     astra_preflight,
     astra_review_create,
     astra_run_compare,
-    astra_signal_classify,
 )
 from .tools.osm_tools import sumo_network_routeability_audit
-from .core.movement_routeability import run_candidate_movement_probes
-from .core.hamburg.hamburg_aerial_movement import build_hamburg_aerial_corridor_plan
-from .core.hamburg.hamburg_aerial_corridor_candidate import (
-    build_hamburg_aerial_combined_candidate,
-)
-from .core.hamburg.hamburg_aerial_signal import (
-    build_hamburg_aerial_signal_binding,
-    build_protected_signal_candidate_from_request,
-)
-from .core.hamburg.hamburg_aerial_count import build_hamburg_aerial_count_binding
-from .core.hamburg.hamburg_aerial_demand import generate_hamburg_aerial_demand
-from .core.hamburg.hamburg_lane_connection_repair import (
-    build_hamburg_lane_connection_repair,
-)
 
 
-_WORKFLOW_TOOL_NAMES = (
-    "hamburg_corridor_bind_tls_clusters",
-    "hamburg_corridor_select",
-    "sumo_run_config",
-    "sumo_run_minimal_smoke",
-    "sumo_collect_evidence",
-    "sumo_osm_build_network",
-    "sumo_osm_cleanup_workflow",
-    "sumo_tls_audit",
-    "sumo_tls_multisource_review",
-    "sumo_network_connected_core",
-    "sumo_network_routeability_probe",
-    "sumo_network_routeability_audit",
-    "sumo_network_connection_mode_audit",
-    "sumo_network_connection_mode_calibration",
-    "sumo_network_exact_semantic_regression_audit",
-    "sumo_network_overlapping_junction_audit",
-    "sumo_network_reference_join_audit",
-    "sumo_network_reference_hierarchy_audit",
-    "sumo_network_reference_scope_audit",
-    "sumo_network_tls_warning_parity",
-    "sumo_network_surface_overlap_audit",
-    "sumo_network_surface_overlap_comparison",
-    "sumo_network_junction_aggregation_variant",
-    "sumo_network_scope_pruning_variant",
-    "sumo_network_corridor_geometry_simplification_variant",
-    "sumo_network_corridor_edit_ledger",
-    "sumo_network_corridor_materialize_variant",
-    "sumo_network_corridor_candidate_gates",
-    "sumo_network_teacher_corridor_comparison",
-    "sumo_network_tls_reference_cleanup_variant",
-    "sumo_network_standard_nema_phase_binding",
-    "sumo_network_teacher_guided_junction_variant",
-    "sumo_network_teacher_guided_repair_queue",
-    "sumo_network_tls_aggregation_variant",
-    "sumo_intersection_model",
-    "sumo_intersection_clean",
-    "sumo_intersection_validate",
-    "sumo_nema_four_way_reference_workflow",
-    "sumo_intersection_scene_workflow",
-    "sumo_road_semantic_bridge",
-    "sumo_intersection_road_sumo_bind",
-    "sumo_detector_route_support",
-    "sumo_detector_count_constraints",
-    "sumo_detector_route_sampler_calibrate",
-    "sumo_hamburg_sandtorkai_digital_twin",
-    "sumo_hamburg_named_count_scope",
-    "sumo_hamburg_count_station_inventory",
-    "sumo_hamburg_named_detector_bindings",
-    "sumo_hamburg_sandtorkai_signal_observations",
-    "sumo_hamburg_sandtorkai_named_replay",
-    "sumo_hamburg_sandtorkai_execution_plan",
-    "sumo_hamburg_2394_archetype_classify",
-    "sumo_hamburg_2394_compound_geometry_first_pass",
-    "sumo_hamburg_2394_tls_topology_materialize",
-    "sumo_hamburg_sandtorkai_corridor_geometry_materialize",
-    "sumo_hamburg_sandtorkai_mainline_scope_materialize",
-    "sumo_hamburg_sandtorkai_corridor_tls_materialize",
-    "sumo_hamburg_cached_detector_demand",
-    "sumo_hamburg_corridor_candidate_detector_demand",
-    "sumo_hamburg_corridor_candidate_map_bindings",
-    "sumo_hamburg_corridor_candidate_signal_bindings",
-    "sumo_hamburg_sandtorkai_corridor_candidate_package",
-    "sumo_hamburg_sandtorkai_geometry_safe_digital_twin",
-    "sumo_hamburg_official_tls_rebuild",
-    "sumo_digital_twin_replay_validate",
-)
 
 def _exit_code(result: AstraToolResult | dict[str, Any]) -> int:
     status = result.get("status") if isinstance(result, dict) else result.status
@@ -265,21 +182,7 @@ def _build_parser() -> argparse.ArgumentParser:
     resolve.add_argument("--limit", type=int, default=1)
     _add_output_argument(resolve)
 
-    intersection = subparsers.add_parser("intersection", help="Intersection classification.")
-    intersection_sub = intersection.add_subparsers(dest="intersection_command", required=True)
-    classify = intersection_sub.add_parser("classify", help="Classify one local OSM intersection.")
-    classify.add_argument("osm_file")
-    classify.add_argument("seed_osm_node_id")
-    classify.add_argument("--traffic-side", default="right", choices=("left", "right"))
-    classify.add_argument("--road-network-evidence-file")
-    _add_output_argument(classify)
 
-    signal = subparsers.add_parser("signal", help="Signal inventory classification.")
-    signal_sub = signal.add_subparsers(dest="signal_command", required=True)
-    signal_classify = signal_sub.add_parser("classify", help="Classify one OCIT-C signal inventory.")
-    signal_classify.add_argument("ocit_file")
-    signal_classify.add_argument("--expected-node-id")
-    _add_output_argument(signal_classify)
 
     network = subparsers.add_parser("network", help="Network audits and comparisons.")
     network_sub = network.add_subparsers(dest="network_command", required=True)
@@ -313,12 +216,6 @@ def _build_parser() -> argparse.ArgumentParser:
     calibration.add_argument("--parent-net-file")
     calibration.add_argument("--mode", choices=("explore", "release"), default="explore")
     _add_output_argument(calibration)
-    effect_review = network_sub.add_parser("review-effects", help="Order traffic findings by model effect and evidence.")
-    effect_review.add_argument("net_file")
-    effect_review.add_argument("output_dir")
-    effect_review.add_argument("--parent-net-file")
-    effect_review.add_argument("--vehicle-class", default="passenger")
-    _add_output_argument(effect_review)
     verify_edit = network_sub.add_parser("verify-edit", help="Build and check one typed road edit in explore or release mode.")
     verify_edit.add_argument("ledger_file")
     verify_edit.add_argument("output_dir")
@@ -326,17 +223,6 @@ def _build_parser() -> argparse.ArgumentParser:
     verify_edit.add_argument("--mode", choices=("explore", "release"), default="explore")
     verify_edit.add_argument("--facts-file", help="Measure the source and candidate against the same road facts.")
     _add_output_argument(verify_edit)
-    references = network_sub.add_parser("reference-corpus", help="Prepare public network targets for daily development.")
-    references.add_argument("catalog_file")
-    references.add_argument("cache_dir")
-    references.add_argument("output_dir")
-    references.add_argument("--netconvert-binary", default="netconvert")
-    _add_output_argument(references)
-    reference_check = network_sub.add_parser("reference-check", help="Compare node grouping with a published model.")
-    reference_check.add_argument("dataset_file")
-    reference_check.add_argument("request_file")
-    reference_check.add_argument("output_file")
-    _add_output_argument(reference_check)
     compare_reference = network_sub.add_parser(
         "compare-reference", help="Compare a built network with a reference network of the same area.")
     compare_reference.add_argument("net_file")
@@ -345,13 +231,6 @@ def _build_parser() -> argparse.ArgumentParser:
     compare_reference.add_argument("--bbox", default=None, help="Clip the reference to west,south,east,north first.")
     compare_reference.add_argument("--netconvert-binary", default="netconvert")
     _add_output_argument(compare_reference)
-    parking = network_sub.add_parser("parking-facilities", help="Recognize parking buildings and preserve their detailed roads.")
-    parking.add_argument("net_file")
-    parking.add_argument("osm_file")
-    parking.add_argument("output_dir")
-    parking.add_argument("--expected-net-sha256", required=True)
-    parking.add_argument("--expected-osm-sha256", required=True)
-    _add_output_argument(parking)
     routeability = network_sub.add_parser(
         "routeability",
         help="Run the long completion-aware SUMO routeability audit outside MCP.",
@@ -411,14 +290,6 @@ def _build_parser() -> argparse.ArgumentParser:
     replay.add_argument("--max-end", type=int, default=3600)
     replay.add_argument("--timeout-seconds", type=float, default=2400.0)
     _add_output_argument(replay)
-    movements = network_sub.add_parser("movement-probes", help="Test every declared official movement through its full internal lane chain.")
-    movements.add_argument("candidate_manifest")
-    movements.add_argument("output_dir")
-    movements.add_argument("--sumo-binary", default="sumo")
-    movements.add_argument("--seed", type=int, default=104)
-    movements.add_argument("--end", type=int, default=600)
-    movements.add_argument("--timeout-seconds", type=float, default=120.0)
-    _add_output_argument(movements)
 
     demand = subparsers.add_parser("demand", help="Demand and detector audits.")
     demand_sub = demand.add_subparsers(dest="demand_command", required=True)
@@ -466,75 +337,6 @@ def _build_parser() -> argparse.ArgumentParser:
     create.add_argument("--routeability-audit-report-file")
     _add_output_argument(create)
 
-    hamburg = subparsers.add_parser("hamburg", help="Hamburg official-data workflows.")
-    hamburg_sub = hamburg.add_subparsers(dest="hamburg_command", required=True)
-    topology = hamburg_sub.add_parser(
-        "build-network",
-        help="Rebuild and check a road network from OSM, MAP/KML, and aerial images without count calibration.",
-    )
-    topology.add_argument("request_file")
-    topology.add_argument("output_dir")
-    _add_output_argument(topology)
-    road_uses = hamburg_sub.add_parser(
-        "inspect-road-uses", help="Review local road-use evidence without changing the network.",
-    )
-    road_uses.add_argument("request_file")
-    road_uses.add_argument("output_dir")
-    _add_output_argument(road_uses)
-    aerial_movements = hamburg_sub.add_parser(
-        "aerial-movements",
-        help="Select official or aerial-traced movement geometry from a hash-bound request.",
-    )
-    aerial_movements.add_argument("request_file")
-    aerial_movements.add_argument("output_dir")
-    _add_output_argument(aerial_movements)
-    combined_aerial = hamburg_sub.add_parser(
-        "combine-aerial-movements",
-        help="Build and test a separate SUMO corridor candidate from selected movements.",
-    )
-    combined_aerial.add_argument("request_file")
-    combined_aerial.add_argument("output_dir")
-    _add_output_argument(combined_aerial)
-    aerial_signals = hamburg_sub.add_parser(
-        "bind-aerial-signals",
-        help="Bind exact official primary-signal identities to an aerial candidate.",
-    )
-    aerial_signals.add_argument("request_file")
-    aerial_signals.add_argument("output_dir")
-    _add_output_argument(aerial_signals)
-    protected_signals = hamburg_sub.add_parser(
-        "build-protected-signals",
-        help="Build a hash-bound protected-only signal candidate.",
-    )
-    protected_signals.add_argument("request_file")
-    protected_signals.add_argument("output_dir")
-    _add_output_argument(protected_signals)
-    lane_repair = hamburg_sub.add_parser(
-        "repair-lane-connections",
-        help="Rebuild the reviewed Hamburg fanouts and diverge as a separate candidate.",
-    )
-    lane_repair.add_argument("source_net")
-    lane_repair.add_argument("output_dir")
-    lane_repair.add_argument("--connection-patch", help="Apply this explicit lane patch instead of the legacy LSA119 case repair.")
-    lane_repair.add_argument("--patch-sha256", help="Expected SHA-256 of --connection-patch.")
-    lane_repair.add_argument("--netconvert-binary", default="netconvert")
-    lane_repair.add_argument("--sumo-binary", default="sumo")
-    lane_repair.add_argument("--timeout-seconds", type=float, default=240.0)
-    _add_output_argument(lane_repair)
-    aerial_counts = hamburg_sub.add_parser(
-        "bind-aerial-counts",
-        help="Bind frozen official count fields to an aerial candidate.",
-    )
-    aerial_counts.add_argument("request_file")
-    aerial_counts.add_argument("output_dir")
-    _add_output_argument(aerial_counts)
-    aerial_demand = hamburg_sub.add_parser(
-        "generate-aerial-demand",
-        help="Generate detector-constrained plausible demand for an aerial candidate.",
-    )
-    aerial_demand.add_argument("request_file")
-    aerial_demand.add_argument("output_dir")
-    _add_output_argument(aerial_demand)
 
     netedit = subparsers.add_parser("netedit", help="One-shot NetEdit review; multi-step editing uses persistent MCP.")
     netedit_sub = netedit.add_subparsers(dest="netedit_command", required=True)
@@ -579,22 +381,11 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_output_argument(netedit_close)
 
     _add_request_commands(subparsers, {"run": run_sub})
-    workflow = subparsers.add_parser(
-        "workflow",
-        help="Run an allowlisted long or specialized workflow from a JSON request file.",
-    )
-    workflow.add_argument("tool", choices=(*_WORKFLOW_TOOL_NAMES, 'selected'), metavar="TOOL")
-    workflow.add_argument("request_file")
-    workflow.add_argument('--execute', action='store_true', help='Execute a validated model selection; selected mode otherwise only checks readiness.')
-    _add_output_argument(workflow)
-    catalog = subparsers.add_parser('workflows', help='List scenarios and real workflow/function inputs for host-LLM selection.')
-    catalog.add_argument('--scenario', help='Show one scenario by its registered ID.')
-    _add_output_argument(catalog)
 
     mcp = subparsers.add_parser("mcp", help="Run the ASTRA MCP server.")
     mcp_sub = mcp.add_subparsers(dest="mcp_command", required=True)
     serve = mcp_sub.add_parser("serve", help="Start the stdio MCP server.")
-    serve.add_argument("--profile", choices=("legacy", "default", "netedit"), default="default")
+    serve.add_argument("--profile", choices=("default", "netedit"), default="default")
 
     return parser
 
@@ -627,21 +418,6 @@ def _dispatch(args: argparse.Namespace) -> int:
         )
     if args.command == "place" and args.place_command == "resolve":
         return _emit(astra_place_resolve(args.place_name, limit=args.limit), json_output=json_output)
-    if args.command == "intersection" and args.intersection_command == "classify":
-        return _emit(
-            astra_intersection_classify(
-                args.osm_file,
-                args.seed_osm_node_id,
-                traffic_side=args.traffic_side,
-                road_network_evidence_file=args.road_network_evidence_file,
-            ),
-            json_output=json_output,
-        )
-    if args.command == "signal" and args.signal_command == "classify":
-        return _emit(
-            astra_signal_classify(args.ocit_file, expected_node_id=args.expected_node_id),
-            json_output=json_output,
-        )
     if args.command == "network" and args.network_command == "audit":
         return _emit(
             astra_network_audit(
@@ -679,28 +455,12 @@ def _dispatch(args: argparse.Namespace) -> int:
             ),
             json_output=json_output,
         )
-    if args.command == "network" and args.network_command == "reference-corpus":
-        from .core.public_reference_corpus import build_public_reference_corpus
-
-        return _emit(build_public_reference_corpus(catalog_file=args.catalog_file, cache_dir=args.cache_dir,
-            output_dir=args.output_dir, netconvert_binary=args.netconvert_binary), json_output=json_output)
-    if args.command == "network" and args.network_command == "reference-check":
-        from .core.public_reference_corpus import compare_public_reference
-
-        return _emit(compare_public_reference(dataset_file=args.dataset_file, request_file=args.request_file,
-            output_file=args.output_file), json_output=json_output)
     if args.command == "network" and args.network_command == "compare-reference":
         from .core.reference.reference_comparison import compare_with_reference
 
         return _emit(compare_with_reference(net_file=Path(args.net_file), reference_net_file=Path(args.reference_net_file),
             output_dir=Path(args.output_dir), bbox=args.bbox, netconvert_binary=args.netconvert_binary),
             json_output=json_output)
-    if args.command == "network" and args.network_command == "parking-facilities":
-        from .core.parking_facilities import build_parking_facility_model
-
-        return _emit(build_parking_facility_model(net_file=args.net_file, osm_file=args.osm_file,
-            output_dir=args.output_dir, expected_net_sha256=args.expected_net_sha256,
-            expected_osm_sha256=args.expected_osm_sha256), json_output=json_output)
     if args.command == "network" and args.network_command == "verify-edit":
         from .core.network.network_edit_applicability import verify_network_edit
 
@@ -714,23 +474,12 @@ def _dispatch(args: argparse.Namespace) -> int:
             vehicle_class=args.vehicle_class, netconvert_binary=args.netconvert_binary, sumo_binary=args.sumo_binary,
             entry_min_lane_length_m=args.entry_min_lane_length),
             json_output=json_output)
-    if args.command == "network" and args.network_command == "review-effects":
-        from .core.traffic_effect_review import build_network_traffic_effect_review
-
-        return _emit(build_network_traffic_effect_review(net_file=args.net_file, output_dir=args.output_dir,
-            parent_net_file=args.parent_net_file, vehicle_class=args.vehicle_class), json_output=json_output)
     if args.command == "network" and args.network_command == "calibrate":
         from .core.network_calibration import evaluate_network_calibration
 
         return _emit(
             evaluate_network_calibration(net_file=args.net_file, facts_file=args.facts_file,
                                          output_file=args.output_file, parent_net_file=args.parent_net_file, mode=args.mode),
-            json_output=json_output,
-        )
-    if args.command == "network" and args.network_command == "movement-probes":
-        return _emit(
-            run_candidate_movement_probes(candidate_manifest=args.candidate_manifest, output_dir=args.output_dir,
-                sumo_binary=args.sumo_binary, seed=args.seed, end_time_s=args.end, timeout_seconds=args.timeout_seconds),
             json_output=json_output,
         )
     if args.command == "network" and args.network_command == "routeability":
@@ -828,99 +577,6 @@ def _dispatch(args: argparse.Namespace) -> int:
                       "summary": "Captured and closed the NetEdit review copy without saving edits.",
                       "observation": observed.model_dump(mode="json"), "close": closed.model_dump(mode="json")},
                      json_output=json_output)
-    if args.command == 'workflows':
-        from .core.workflow_catalog import get_workflow_catalog
-        return _emit(get_workflow_catalog(args.scenario), json_output=json_output)
-    if args.command == "workflow":
-        if args.tool == 'selected':
-            from .core.workflow_catalog import run_selected_workflow
-            return _emit(run_selected_workflow(_load_request(args.request_file), execute=args.execute), json_output=json_output)
-        if args.execute:
-            raise ValueError('--execute is only used with workflow selected.')
-        from .legacy_tools import WORKFLOW_TOOLS
-
-        return _emit(
-            WORKFLOW_TOOLS[args.tool](**_load_request(args.request_file)),
-            json_output=json_output,
-        )
-    if args.command == "hamburg" and args.hamburg_command == "build-network":
-        from .core.hamburg.hamburg_topology_workflow import build_hamburg_topology_workflow
-
-        return _emit(
-            build_hamburg_topology_workflow(request_file=args.request_file, output_dir=args.output_dir),
-            json_output=json_output,
-        )
-    if args.command == "hamburg" and args.hamburg_command == "inspect-road-uses":
-        from .core.hamburg.hamburg_road_use_review import build_hamburg_road_use_review
-
-        return _emit(
-            build_hamburg_road_use_review(request_file=args.request_file, output_dir=args.output_dir),
-            json_output=json_output,
-        )
-    if args.command == "hamburg" and args.hamburg_command == "aerial-movements":
-        return _emit(
-            build_hamburg_aerial_corridor_plan(
-                request_file=args.request_file,
-                output_dir=args.output_dir,
-            ),
-            json_output=json_output,
-        )
-    if (
-        args.command == "hamburg"
-        and args.hamburg_command == "combine-aerial-movements"
-    ):
-        return _emit(
-            build_hamburg_aerial_combined_candidate(
-                request_file=args.request_file,
-                output_dir=args.output_dir,
-            ),
-            json_output=json_output,
-        )
-    if args.command == "hamburg" and args.hamburg_command == "bind-aerial-signals":
-        return _emit(
-            build_hamburg_aerial_signal_binding(
-                request_file=args.request_file,
-                output_dir=args.output_dir,
-            ),
-            json_output=json_output,
-        )
-    if args.command == "hamburg" and args.hamburg_command == "build-protected-signals":
-        return _emit(
-            build_protected_signal_candidate_from_request(
-                request_file=args.request_file,
-                output_dir=args.output_dir,
-            ),
-            json_output=json_output,
-        )
-    if args.command == "hamburg" and args.hamburg_command == "repair-lane-connections":
-        return _emit(
-            build_hamburg_lane_connection_repair(
-                source_net=args.source_net,
-                output_dir=args.output_dir,
-                connection_patch_file=args.connection_patch,
-                expected_connection_patch_sha256=args.patch_sha256,
-                netconvert_binary=args.netconvert_binary,
-                sumo_binary=args.sumo_binary,
-                timeout_seconds=args.timeout_seconds,
-            ),
-            json_output=json_output,
-        )
-    if args.command == "hamburg" and args.hamburg_command == "bind-aerial-counts":
-        return _emit(
-            build_hamburg_aerial_count_binding(
-                request_file=args.request_file,
-                output_dir=args.output_dir,
-            ),
-            json_output=json_output,
-        )
-    if args.command == "hamburg" and args.hamburg_command == "generate-aerial-demand":
-        return _emit(
-            generate_hamburg_aerial_demand(
-                request_file=args.request_file,
-                output_dir=args.output_dir,
-            ),
-            json_output=json_output,
-        )
     if args.command == "mcp" and args.mcp_command == "serve":
         server = create_server(args.profile)
 

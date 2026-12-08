@@ -14,10 +14,8 @@ from astra_sumo.core.command_runner import CommandResult
 from astra_sumo.core.detector_demand import EdgeInfo, source_sink_rows
 from astra_sumo.core.route_sampler import (
     apply_departure_lane_targets,
-    apply_vehicle_speed_factors,
     audit_route_constraint_structure,
     run_route_sampler,
-    run_route_sampler_ensemble,
     validate_route_sampler_edge_counts,
 )
 
@@ -223,78 +221,6 @@ def test_route_sampler_reports_nonzero_mismatch_as_partial(tmp_path: Path) -> No
     assert report["constraint_match_fraction"] == 0.8
 
 
-def test_route_sampler_ensemble_reports_distinct_feasible_allocations(tmp_path: Path) -> None:
-    manifest = tmp_path / "routes.csv"
-    manifest.write_text("route_id,edges\nr0,a b\nr1,a c\nr2,x y\n", encoding="utf-8")
-    edge_data = tmp_path / "counts.xml"
-    edge_data.write_text(
-        "<data><interval begin='0' end='900'><edge id='a' count='2'/></interval></data>",
-        encoding="utf-8",
-    )
-    script = tmp_path / "routeSampler.py"
-    script.write_text("# synthetic routeSampler\n", encoding="utf-8")
-
-    def fake_runner(command: list[str], **_kwargs: object) -> CommandResult:
-        seed = int(command[command.index("--seed") + 1])
-        edges = ("a b", "a c") if seed != 2 else ("a b", "a b")
-        output = Path(command[command.index("-o") + 1])
-        mismatch = Path(command[command.index("--mismatch-output") + 1])
-        output.write_text(
-            "<routes>"
-            f"<vehicle id='v0' depart='{seed}'><route edges='{edges[0]}'/></vehicle>"
-            f"<vehicle id='v1' depart='{seed + 1}'><route edges='{edges[1]}'/></vehicle>"
-            "</routes>",
-            encoding="utf-8",
-        )
-        mismatch.write_text("<data><edge id='a' deficit='0'/></data>", encoding="utf-8")
-        return CommandResult(command=command, cwd=str(output.parent), status="pass", returncode=0)
-
-    report = run_route_sampler_ensemble(
-        candidate_manifest_csv=manifest,
-        edge_data_file=edge_data,
-        output_dir=tmp_path / "ensemble",
-        prefix="sample",
-        seeds=[1, 2, 3],
-        begin=0,
-        end=900,
-        interval=900,
-        route_sampler_script=script,
-        command_runner=fake_runner,
-    )
-
-    assert report["status"] == "pass"
-    assert report["feasible_solution_count"] == 3
-    assert report["distinct_feasible_solution_count"] == 2
-    assert report["selection"] is None
-    assert report["promotion_decision"] == "review_required"
-    assert report["identifiability"]["nullity"] == 2
-    assert report["diversity"]["vehicle_count_min"] == 2
-    assert report["diversity"]["vehicle_count_max"] == 2
-    assert report["diversity"]["pair_count"] == 3
-    assert any(row["interval_route_l1_distance"] == 2 for row in report["diversity"]["pairwise"])
-    assert all("identifiability" not in run["route_sampler"] for run in report["runs"])
-    assert Path(str(report["manifest"])).is_file()
-
-
-def test_route_sampler_ensemble_requires_empty_versioned_output(tmp_path: Path) -> None:
-    output = tmp_path / "ensemble"
-    output.mkdir()
-    (output / "stale.txt").write_text("stale", encoding="utf-8")
-
-    try:
-        run_route_sampler_ensemble(
-            candidate_manifest_csv=tmp_path / "missing-routes.csv",
-            edge_data_file=tmp_path / "missing-counts.xml",
-            output_dir=output,
-            prefix="sample",
-            seeds=[1],
-        )
-    except ValueError as exc:
-        assert "must be empty" in str(exc)
-    else:
-        raise AssertionError("non-empty ensemble output was accepted")
-
-
 def test_route_constraint_structure_reports_identical_path_incidence_conflict(tmp_path: Path) -> None:
     manifest = tmp_path / "routes.csv"
     manifest.write_text(
@@ -401,42 +327,6 @@ def test_departure_lane_targets_are_written_per_edge_and_bin(tmp_path: Path) -> 
     root = ET.parse(demand).getroot()
     assert [vehicle.attrib["departLane"] for vehicle in root.findall("vehicle")] == ["0", "1", "1"]
     assert [vehicle.attrib["departPos"] for vehicle in root.findall("vehicle")] == ["19", "20", "20"]
-
-
-def test_vehicle_speed_factors_require_complete_legal_assignment(tmp_path: Path) -> None:
-    demand = tmp_path / "demand.rou.xml"
-    demand.write_text(
-        "<routes>"
-        "<vehicle id='v0' depart='0'><route edges='edge'/></vehicle>"
-        "<vehicle id='v1' depart='1'><route edges='edge'/></vehicle>"
-        "</routes>",
-        encoding="utf-8",
-    )
-
-    partial = apply_vehicle_speed_factors(demand, {"v0": 0.95})
-    assert partial["status"] == "review_required"
-    assert partial["implicit_speed_factor_count"] == 1
-
-    complete = apply_vehicle_speed_factors(demand, {"v1": 1.0})
-    assert complete["status"] == "pass"
-    assert complete["explicit_speed_factor_count"] == 2
-    assert [vehicle.attrib["speedFactor"] for vehicle in ET.parse(demand).getroot().findall("vehicle")] == [
-        "0.95",
-        "1",
-    ]
-
-
-def test_vehicle_speed_factors_reject_speeding_and_unknown_ids(tmp_path: Path) -> None:
-    demand = tmp_path / "demand.rou.xml"
-    demand.write_text(
-        "<routes><vehicle id='v0' depart='0'><route edges='edge'/></vehicle></routes>",
-        encoding="utf-8",
-    )
-
-    with pytest.raises(ValueError, match="must be finite"):
-        apply_vehicle_speed_factors(demand, {"v0": 1.01})
-    with pytest.raises(ValueError, match="unknown vehicle"):
-        apply_vehicle_speed_factors(demand, {"missing": 0.9})
 
 
 def test_departure_lane_targets_skip_internal_detector_edges(tmp_path: Path) -> None:

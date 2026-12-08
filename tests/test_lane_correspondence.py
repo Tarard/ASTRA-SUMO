@@ -6,7 +6,6 @@ import pytest
 from shapely.geometry import LineString
 
 from astra_sumo.core import network_calibration as calibration
-from astra_sumo.core.lane_correspondence import assign_nonmotor_lanes, diagnose_lane_match
 from test_network_calibration import _case
 
 
@@ -56,51 +55,6 @@ def test_programming_errors_do_not_become_unknown_reference_facts(tmp_path, monk
     with pytest.raises(TypeError, match="programming defect"):
         calibration.evaluate_network_calibration(net_file=net, facts_file=facts, output_file=output)
     assert not output.exists()
-
-
-def test_nonmotor_assignment_uses_distinct_crossings_and_excludes_sidewalks_and_shared_motor_lanes():
-    official = {"p1": {"mode": "pedestrian", "points": [[0, 0], [1, 0]]},
-                "p2": {"mode": "pedestrian", "points": [[0, 0], [1, 0]]},
-                "b": {"mode": "bicycle", "points": [[0, 0], [10, 0]], "direction": 1}}
-    lanes = {"walk_0": _lane("walk_0", [[0, 0], [1, 0]], allow="pedestrian"),
-             "cross_0": _lane("cross_0", [[0, 0.2], [1, 0.2]], allow="pedestrian", function="crossing"),
-             "mixed_0": _lane("mixed_0", [[0, 0], [10, 0]], allow="passenger bicycle"),
-             "bike_0": _lane("bike_0", [[0, 1], [10, 1]], allow="bicycle")}
-    assigned, diagnostics = assign_nonmotor_lanes(official, lanes, {})
-    assert len(assigned) == 2
-    assert set(assigned.values()) == {"cross_0", "bike_0"}
-    assert diagnostics["p1"]["candidate_class"] == "crossing"
-
-
-def test_partial_cycle_segment_does_not_turn_missing_length_into_lateral_error():
-    official = {"bike": {"mode": "bicycle", "points": [[0, 0], [100, 0]], "direction": 1}}
-    lanes = {"part_0": _lane("part_0", [[0, 1], [10, 1]], allow="bicycle")}
-    assigned, diagnostics = assign_nonmotor_lanes(official, lanes, {})
-    assert assigned == {"bike": "part_0"}
-    assert diagnostics["bike"]["nearest_candidate_distance_m"] == 1
-    assert diagnostics["bike"]["candidate_reference_coverages"]["part_0"] == pytest.approx(.1)
-
-
-def test_nonmotor_fit_prefers_coverage_and_excludes_opposite_or_crossing_directions():
-    official = {"bike": {"mode": "bicycle", "points": [[0, 0], [100, 0]], "direction": 1}}
-    lanes = {"short_0": _lane("short_0", [[0, 1], [2, 1]], allow="bicycle"),
-             "full_0": _lane("full_0", [[0, 1], [100, 1]], allow="bicycle"),
-             "reverse_0": _lane("reverse_0", [[100, 0], [0, 0]], allow="bicycle"),
-             "cross_0": _lane("cross_0", [[50, -50], [50, 50]], allow="bicycle")}
-    assigned, _ = assign_nonmotor_lanes(official, lanes, {})
-    assert assigned == {"bike": "full_0"}
-    assigned, _ = assign_nonmotor_lanes(official, {key: value for key, value in lanes.items() if key in {"reverse_0", "cross_0"}}, {})
-    assert assigned == {}
-
-
-def test_better_neighbor_is_a_conflict_without_silent_rebinding():
-    network = {"road_1": _lane("road_1", [[0, 0.3], [10, 0.3]]),
-               "road_2": _lane("road_2", [[0, 3], [10, 3]])}
-    confidence, alternatives, diagnostics = diagnose_lane_match(parts=["road_2"], reference=LineString([[0, 0], [10, 0]]),
-        network_lanes=network, spacing=0.25, direction=1)
-    assert confidence == "conflict" and diagnostics["conflicting_alternative"]
-    assert alternatives[0]["lane_ids"] == ["road_1"]
-    assert alternatives[0]["metrics"]["mean_lateral_offset_m"] == pytest.approx(0.3)
 
 
 @pytest.mark.parametrize("inside", [True, False])

@@ -7,8 +7,9 @@ from pathlib import Path
 from PIL import Image
 import pytest
 
-from astra_sumo.cli import main
-from astra_sumo.core.motion_review import build_motion_review_request_schema, render_motion_review
+from astra_sumo.core.motion_review import (
+    render_motion_review,
+)
 
 NET = """<net>
   <location netOffset="{offset}" convBoundary="0,0,200,100" origBoundary="0,0,1,1" projParameter="!"/>
@@ -84,11 +85,3 @@ def test_motion_review_refuses_changed_inputs_missing_seconds_and_other_frames(t
     with pytest.raises(ValueError, match="different network offsets"):
         render_motion_review(request_file=_fixture(shifted, second_offset="25.00,0.00"), output_dir=shifted / "review")
     assert not (gap / "review").exists() and not (shifted / "review").exists()
-
-
-def test_motion_review_cli_and_schema(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    code = main(["review", "motion", str(_fixture(tmp_path)), str(tmp_path / "result"), "--json"])
-    payload = json.loads(capsys.readouterr().out)
-    assert code == 0 and payload["status"] == "measured"
-    schema = Path(__file__).resolve().parents[1] / "schemas/product/astra.motion-review-request.v1.schema.json"
-    assert json.loads(schema.read_text(encoding="utf-8")) == build_motion_review_request_schema()

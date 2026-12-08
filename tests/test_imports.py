@@ -1,4 +1,3 @@
-import anyio
 
 
 EXPECTED_TOOL_NAMES = sorted(
@@ -81,112 +80,8 @@ EXPECTED_TOOL_NAMES = sorted(
 )
 
 
-def test_package_imports() -> None:
-    from importlib.metadata import version
-
-    import astra_sumo
-
-    assert astra_sumo.__version__ == version("astra-sumo")
-
-
 def test_server_factory_imports() -> None:
     from astra_sumo.server import create_server
 
     server = create_server()
     assert server is not None
-
-
-def test_server_registers_expected_tool_names() -> None:
-    from astra_sumo.server import create_server
-
-    async def _list_tool_names() -> list[str]:
-        server = create_server("legacy")
-        tools = await server.list_tools()
-        return sorted(tool.name for tool in tools)
-
-    assert anyio.run(_list_tool_names) == EXPECTED_TOOL_NAMES
-
-
-def test_cli_keeps_osm_cleanup_workflow() -> None:
-    from astra_sumo.legacy_tools import WORKFLOW_TOOLS
-
-    assert "sumo_osm_cleanup_workflow" in WORKFLOW_TOOLS
-
-
-def test_server_describes_narrow_scene_and_conditional_auto_routing() -> None:
-    from astra_sumo.server import create_server
-
-    async def _tool_descriptions() -> dict[str, str]:
-        tools = await create_server("legacy").list_tools()
-        return {tool.name: tool.description or "" for tool in tools}
-
-    descriptions = anyio.run(_tool_descriptions)
-    auto = descriptions["astra_auto_workflow"].casefold()
-    scene = descriptions["sumo_intersection_scene_workflow"].casefold()
-
-    assert all(term in auto for term in ("workflow_selection", "catalog", "without keyword", "ask-first"))
-    assert all(
-        term in scene for term in ("synthetic", "passenger-only", "defaulted nema", "not an osm or city-network")
-    )
-
-
-def test_server_smoke_tool_reports_blocked_without_real_sumo(tmp_path) -> None:
-    from astra_sumo.server import create_server
-
-    async def _call_minimal_smoke() -> dict[str, object]:
-        server = create_server("legacy")
-        _content, structured = await server.call_tool(
-            "sumo_run_minimal_smoke",
-            {
-                "work_dir": str(tmp_path),
-                "require_real_sumo": False,
-            },
-        )
-        return structured
-
-    result = anyio.run(_call_minimal_smoke)
-
-    assert result["status"] == "blocked"
-    assert result["claim_status"] == "blocked"
-    assert result["work_dir"] == str(tmp_path)
-    assert result["commands"] == []
-    assert result["artifacts"] == []
-
-
-def test_server_netedit_session_exposes_constrained_operation_schema() -> None:
-    from astra_sumo.server import create_server
-
-    async def _schema() -> dict[str, object]:
-        tools = await create_server("legacy").list_tools()
-        tool = next(item for item in tools if item.name == "sumo_netedit_session")
-        return tool.inputSchema
-
-    schema = anyio.run(_schema)
-
-    assert schema["properties"]["operation"]["enum"] == [
-        "open",
-        "observe",
-        "act",
-        "finalize",
-        "abort",
-    ]
-
-
-def test_flat_names_of_moved_core_modules_resolve_to_the_moved_module() -> None:
-    """Frozen benchmark scripts import the names these modules had before they moved into packages."""
-    import importlib
-
-    import astra_sumo.core.hamburg.hamburg_primary_branch_repair as moved
-    import astra_sumo.core.hamburg_primary_branch_repair as flat
-
-    assert flat is moved
-    assert moved.__name__ == moved.__spec__.name == "astra_sumo.core.hamburg.hamburg_primary_branch_repair"
-    nested = importlib.import_module("astra_sumo.core.hamburg_junctions.workflow")
-    assert nested.__name__ == "astra_sumo.core.hamburg.hamburg_junctions.workflow"
-    assert importlib.import_module("astra_sumo.core.junction_split_fanout").__name__.startswith("astra_sumo.core.junction.")
-    try:
-        importlib.import_module("astra_sumo.core.hamburg_no_such_module")
-    except ModuleNotFoundError:
-        pass
-    else:
-        raise AssertionError("an unknown flat name must stay unknown")

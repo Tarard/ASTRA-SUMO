@@ -1,6 +1,4 @@
 from copy import deepcopy
-import gzip
-import json
 from pathlib import Path
 import shutil
 import xml.etree.ElementTree as ET
@@ -85,62 +83,6 @@ def test_saved_merge_commands_cannot_disable_geometry_removal(tmp_path, flags):
         legacy_edge_edit_scope(
             _source(), "merge_edges", ["netconvert", *flags, "--geometry.remove.keep-edges.input-file", str(keep)]
         )
-
-
-@pytest.mark.skipif(not shutil.which("netconvert"), reason="SUMO programs required")
-@pytest.mark.parametrize("full_input", [False, True])
-def test_hamburg_branching_pair_does_not_report_a_successful_merge(tmp_path, monkeypatch, full_input):
-    from astra_sumo.core.candidate_contracts import file_sha256
-    from astra_sumo.core.corridor_edit_ledger import materialize_corridor_edit_variant
-
-    fixture = Path(__file__).parents[1] / "benchmarks/hamburg_loaded_links_20261018_v1/candidate.net.xml.gz"
-    source = tmp_path / "hamburg.net.xml"
-    source.write_bytes(gzip.decompress(fixture.read_bytes()))
-    original = source.read_bytes()
-    if full_input:
-        monkeypatch.setattr(
-            "astra_sumo.core.local_network_conversion.local_conversion_input",
-            lambda *args, **kwargs: (None, {"status": "full_network", "reason": "test_full_input"}),
-        )
-    operation = {
-        "id": "branching-merge",
-        "operation": "merge_edges",
-        "status": "accepted",
-        "target_ids": ["83075269#1", "83075269#2"],
-        "rationale": "Controlled no-merge regression.",
-        "evidence": [{"path": str(source), "sha256": file_sha256(source)}],
-        "rollback": {"action": "discard_candidate"},
-    }
-    report = materialize_corridor_edit_variant(
-        output_dir=tmp_path / "edit",
-        ledger={"source_net_file": str(source), "source_sha256": file_sha256(source), "operations": [operation]},
-        netconvert_binary=shutil.which("netconvert"),
-    )
-    assert report["command_result"]["returncode"] == 0, report
-    assert report["status"] == "blocked"
-    assert "not fully realized" in report["semantic_validation"]["error"]
-    if not full_input:
-        assert report["candidate_variant_status"] == "failed_local_subset"
-        assert report["candidate_net_file"] == report["candidate_sha256"] == ""
-        failed = Path(report["failed_local_subset_file"])
-        assert failed.is_file() and file_sha256(failed) == report["failed_local_subset_sha256"]
-        manifest = json.loads(Path(report["manifest_file"]).read_text(encoding="utf-8"))
-        assert manifest["candidate_net_file"] == ""
-        assert not any(row["kind"] == "candidate_net" for row in manifest["artifacts"])
-        assert any(row["kind"] == "failed_local_subset" and Path(row["path"]) == failed for row in manifest["artifacts"])
-        assert report["semantic_validation"]["local_conversion"]["merge_status"] == "failed"
-        assert not (tmp_path / "edit/corridor_materialized_variant.native-proposal.net.xml").exists()
-        from astra_sumo.core.corridor_edit_ledger import run_corridor_candidate_gates
-        def should_not_run(*args, **kwargs):
-            raise AssertionError("A failed local subset must not enter native candidate checks.")
-        checked = run_corridor_candidate_gates(source_net_file=source, candidate_net_file=failed,
-            output_dir=tmp_path / "gates", materialization_report=report, command_runner=should_not_run,
-            routeability_audit_func=should_not_run, topology_audit_func=should_not_run)
-        assert checked["status"] == "blocked" and checked["candidate_net_file"] == ""
-        gate_manifest = json.loads(Path(checked["manifest_file"]).read_text(encoding="utf-8"))
-        assert gate_manifest["candidate_net_file"] == ""
-        assert not any(row["kind"] == "candidate_net" for row in gate_manifest["artifacts"])
-    assert source.read_bytes() == original
 
 
 def test_destructive_scope_keeps_a_prohibition_fallback_explicit():

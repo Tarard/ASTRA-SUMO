@@ -235,46 +235,6 @@ def test_scorecard_comparison_reports_judged_facts_that_stop_being_judged():
     assert result["regressed_facts"] == ["f0", "f4"]
 
 
-def test_one_scoring_pass_indexes_the_root_once_and_repeats_its_errors(tmp_path, monkeypatch):
-    from astra_sumo.core import network_calibration
-    from astra_sumo.corridor.enums import TrafficSide
-    from astra_sumo.corridor.synthetic_networks import build_synthetic_fixture
-
-    root = build_synthetic_fixture("standard-x4", traffic_side=TrafficSide.RIGHT)
-    lanes = {lane.get("id"): lane for edge in root.findall("edge") for lane in edge.findall("lane")}
-
-    def shape(*lane_ids):
-        return [[float(v) for v in point.split(",")]
-                for lane_id in lane_ids for point in lanes[lane_id].get("shape").split()]
-
-    facts = [{"id": f"path-{a}", "kind": "lane_centerline",
-              "selector": {"lane_ids": [a, b], "include_internal_paths": True},
-              "expected": shape(a, via, b), "sample_spacing_m": 0.5, "tolerance_m": 0.01, "minimum_coverage": 0.5}
-             for a, via, b in (("W_in_1", ":J0_1_0", "E_out_1"), ("E_in_1", ":J0_4_0", "W_out_1"),
-                               ("S_in_1", ":J0_7_0", "N_out_1"))]
-    table = NetworkFactTable.model_validate({"schema": "astra.network-facts/v1", "site_id": "x4",
-        "target_date": "2026-10-25",
-        "coordinate_system": {"type": "network_xy_m", "location": {}}, "sources": [], "facts": facts})
-    calls = []
-    original = network_calibration._saved_lane_paths
-    monkeypatch.setattr(network_calibration, "_saved_lane_paths", lambda value: calls.append(1) or original(value))
-    scored = network_calibration._score(root, table, "explore")
-    assert len(calls) == 1
-    assert [row["status"] for row in scored["facts"]] == ["matched"] * 3
-    transform = network_calibration._coordinate_transform(root, table.coordinate_system)
-    assert [network_calibration._measure(fact, root, transform, "explore") for fact in table.facts] == scored["facts"]
-    assert len(calls) == 4
-
-    net, facts_file, output = _case(tmp_path, [
-        {"kind": "movement_inventory", "selector": {"incoming_lane_ids": ["in_0"]}, "expected": [["in_0", "out_9"]]},
-        {"kind": "signal_group", "selector": {"lane_pair": ["in_0", "out_9"]},
-         "expected": {"tls_id": "controller", "link_index": 2}}])
-    net.write_text(net.read_text(encoding="utf-8").replace('toLane="0"', 'toLane="9"'), encoding="utf-8")
-    report = evaluate_network_calibration(net_file=net, facts_file=facts_file, output_file=output, mode="explore")
-    assert [(row["status"], row["reason"]) for row in report["facts"]] == [
-        ("unknown", "A network connection references a missing lane.")] * 2
-
-
 def _per_sample_overlap(reference, parts, spacing, *, direction=None, coverage_bands_m=(1.0, 2.0)):
     """The per-sample interpolate() implementation centerline_overlap_metrics had before vectorization (6ccaac5)."""
     import math

@@ -3,9 +3,6 @@ from pathlib import Path
 import yaml
 from markdown_links import routed_references
 
-from astra_sumo.core.workflow_catalog import get_workflow_catalog
-
-
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ROOT / "plugins" / "astra-sumo" / "skills"
 SKILL_NAMES = {"astra-build", "astra-calibrate", "astra-simulate", "astra-report"}
@@ -75,17 +72,6 @@ def test_routes_are_read_from_code_spans_and_links() -> None:
         "\n```\n`references/fenced.md`\n```\n"
     )
     assert routed_references(body) == {"a.md", "b.md", "sub/c.md", "e.md"}
-
-
-def test_every_reference_is_routed_or_cataloged() -> None:
-    catalog = [row["reference"] for row in get_workflow_catalog()["scenarios"]]
-    orphans = []
-    for name in SKILL_NAMES:
-        prefix = f"skills/{name}/references/"
-        cataloged = {ref.removeprefix(prefix) for ref in catalog if ref.startswith(prefix)}
-        unrouted = unrouted_references(skill_dir(name) / "references", read_skill(name), cataloged)
-        orphans += [f"{name}/references/{ref}" for ref in unrouted]
-    assert orphans == []
 
 
 def test_report_bundles_upstream_writing_skill_bodies_and_licenses() -> None:

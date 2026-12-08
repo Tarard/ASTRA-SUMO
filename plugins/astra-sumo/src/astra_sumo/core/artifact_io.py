@@ -40,17 +40,6 @@ def _open_atomic_temporary_file(
     return tempfile.NamedTemporaryFile(**options)
 
 
-def relative_or_absolute_path(path: Path, start: Path) -> str:
-    """Return a portable relative path, falling back across Windows drives."""
-
-    target = path.resolve()
-    base = start.resolve()
-    try:
-        return Path(os.path.relpath(target, start=base)).as_posix()
-    except ValueError:
-        return target.as_posix()
-
-
 def write_json_atomic(
     path: Path,
     payload: Any,
