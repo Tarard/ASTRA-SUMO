@@ -1,15 +1,8 @@
-import gzip
 from copy import deepcopy
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
 
-
-
-def _road():
-    path = Path(__file__).parents[1] / "benchmarks/hamburg_loaded_links_20261018_v1/candidate.net.xml.gz"
-    root = ET.fromstring(gzip.decompress(path.read_bytes()))
-    return root, root.find("edge[@id='554713076#0']")
 
 
 def _access_case():
