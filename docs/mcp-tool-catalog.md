@@ -56,7 +56,8 @@ whichever version is first on `PATH`.
 
 | Command | What it does |
 |---|---|
-| `astra calibrate map-detectors <request.json>` | Bind detectors (`detectors.csv`: `detector_id` and `edge_id` or `lon`/`lat`, optional `heading_deg`, `lane_index`, `pos`) to edges and write `detector-mapping.csv` for review |
+| `astra source zurich <request.json>` | Write `detectors.csv` and `counts.csv` from a Stadt Zürich hourly count file (CC0) for a time window and bbox |
+| `astra calibrate map-detectors <request.json>` | Bind detectors (`detectors.csv`: `detector_id` and `edge_id` or `lon`/`lat`, optional `heading_deg`, `toward_name`, `lane_index`, `pos`) to edges and write `detector-mapping.csv` for review |
 | `astra calibrate route-support <request.json>` | Check that every active detector lies on a candidate route |
 | `astra calibrate count-constraints <request.json>` | Turn observed counts of complete cross-sections into edge constraints |
 | `astra calibrate fit <request.json>` | Fit demand to the count constraints with SUMO's routeSampler |

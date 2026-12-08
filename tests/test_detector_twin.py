@@ -64,6 +64,18 @@ def test_detectors_are_bound_by_heading_and_left_for_review_without_one(net: Pat
     assert mapped["far"].mapping_status == mapped["wrong_edge"].mapping_status == "unmapped"
 
 
+@needs_sumo
+def test_a_named_street_downstream_decides_between_the_two_directions(net: Path) -> None:
+    rows = [{"detector_id": "to_north", "lon": "8.536", "lat": "47.37", "toward_name": "North Road"},
+            {"detector_id": "to_nowhere", "lon": "8.536", "lat": "47.37", "toward_name": "Unknown Square"},
+            {"detector_id": "on_it", "lon": "8.536", "lat": "47.37", "toward_name": "Main Street"}]
+    names = {"m1_n": "North Road", "n_m1": "North Road", "m1_m2": "Main Street", "m2_m1": "Main Street"}
+    mapped = {item.detector_id: item for item in map_detectors(net, rows, street_names=names)}
+    # Only westbound traffic reaches the side road at m1; eastbound traffic ends at the eastern edge of the net.
+    assert (mapped["to_north"].edge_id, mapped["to_north"].mapping_reason) == ("m2_m1", "edge_leading_to_named_street")
+    assert mapped["to_nowhere"].mapping_status == mapped["on_it"].mapping_status == "needs_review"
+
+
 def test_only_full_cross_sections_constrain_and_unknown_bins_stay_unknown() -> None:
     def detector(name: str, edge: str, lanes: tuple[int, ...], full: bool) -> MappedDetector:
         return MappedDetector(name, edge, lanes, 10.0, full, "active", "edge_given")

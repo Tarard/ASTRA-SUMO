@@ -4,14 +4,15 @@ Inputs are two tables that any city can supply and a SUMO network:
 
 ``detectors.csv``  ``detector_id`` and either ``edge_id`` or ``lon``/``lat``. Optional ``heading_deg`` (compass
                    direction of travel, 0 = north, 90 = east), ``lane_index`` (blank: the detector counts every
-                   passenger lane of the edge) and ``pos`` (metres from the start of the edge).
+                   passenger lane of the edge), ``pos`` (metres from the start of the edge) and ``toward_name``
+                   (a street the counted traffic drives toward).
 ``counts.csv``     ``detector_id``, ``begin``, ``end`` (seconds), ``count``. An interval without a row is unknown,
                    not zero.
 
 A detector given by coordinates is bound to the nearest passenger edge within ``max_snap_distance_m`` whose
 direction agrees with ``heading_deg``. Without a heading a second edge about as near makes the direction
-undecidable: the row is written as ``needs_review`` and takes no part until a person adds ``edge_id`` or
-``heading_deg``. Only counts that cover all passenger lanes of an edge constrain the demand; a detector on part of
+undecidable unless ``toward_name`` is clearly nearer downstream of one of them: otherwise the row is written as
+``needs_review`` and takes no part until a person adds ``edge_id`` or ``heading_deg``. Only counts that cover all passenger lanes of an edge constrain the demand; a detector on part of
 an edge is still measured and compared.
 
 The result says how well simulated detector counts match the observed ones under the fitted routes. It does not
@@ -19,7 +20,10 @@ establish origins and destinations, signal timing or the correctness of the netw
 """
 from __future__ import annotations
 
+import gzip
+import heapq
 import math
+import re
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from dataclasses import dataclass
@@ -47,9 +51,16 @@ from .route_sampler import run_route_sampler
 SCHEMA = "astra.detector-twin/v1"
 MAPPING_FIELDS = ["detector_id", "edge_id", "lane_indices", "pos", "full_cross_section", "mapping_status",
                   "mapping_reason", "distance_m", "heading_error_deg", "lon", "lat", "heading_deg"]
-MAX_HEADING_ERROR_DEG = 45.0
+# Wide enough for a heading that only names the direction of travel roughly; the opposite direction is 180 away.
+MAX_HEADING_ERROR_DEG = 60.0
 # Two carriageways of one road lie a few metres apart: a second edge this much further away is still a candidate.
 AMBIGUOUS_DISTANCE_M = 8.0
+# A street named as the direction of travel is looked for this far downstream, and must be this much nearer from
+# one candidate than from any other.
+TOWARD_SEARCH_M = 2000.0
+TOWARD_MARGIN_M = 150.0
+# About the saturation flow of one lane: more departures than this on an edge cannot enter the network in time.
+INSERTION_VEHICLES_PER_LANE_HOUR = 1800.0
 
 
 @dataclass(frozen=True)
@@ -136,12 +147,93 @@ class _LaneIndex:
         return sorted(best.values(), key=lambda item: (item[0], item[2].getID()))
 
 
-def map_detectors(net_file: Path, detector_rows: list[dict[str, str]], *,
-                  max_snap_distance_m: float = 20.0) -> list[MappedDetector]:
+def _name_key(name: str) -> str:
+    return re.sub(r"[^a-z0-9äöüéèàß]", "", name.lower().replace("str.", "strasse").replace("straße", "strasse"))
+
+
+def street_names_from_osm(osm_file: Path) -> dict[str, str]:
+    """OSM way id to street name, for networks whose edges carry the way id but no name."""
+    names: dict[str, str] = {}
+    opener = gzip.open if osm_file.suffix == ".gz" else open
+    with opener(osm_file, "rb") as handle:
+        for _event, element in ET.iterparse(handle, events=("end",)):
+            if element.tag == "way":
+                name = next((tag.get("v", "") for tag in element.findall("tag") if tag.get("k") == "name"), "")
+                if name:
+                    names[element.get("id", "")] = name
+                element.clear()
+    return names
+
+
+def _edge_name(edge: Any, names: dict[str, str]) -> str:
+    way = re.match(r"-?(\d+)", edge.getID())
+    return _name_key(edge.getName() or names.get(edge.getID()) or (names.get(way.group(1), "") if way else ""))
+
+
+def _reach_of_name(net: Any, start: Any, toward: str, names: dict[str, str]) -> float:
+    """Metres driven from the end of an edge to the nearest street of that name, or infinity."""
+    seen, queue = {start.getID()}, [(0.0, start.getID())]
+    while queue:
+        travelled, edge_id = heapq.heappop(queue)
+        edge = net.getEdge(edge_id)
+        if edge_id != start.getID() and _edge_name(edge, names) == toward:
+            return travelled
+        if travelled > TOWARD_SEARCH_M:
+            continue
+        for following in edge.getOutgoing():
+            if following.getID() not in seen and following.allows("passenger"):
+                seen.add(following.getID())
+                heapq.heappush(queue, (travelled + following.getLength(), following.getID()))
+    return math.inf
+
+
+def _follows(first: Any, second: Any) -> bool:
+    """Two edges of one road in one direction: one continues into the other or both are pieces of one way."""
+    way = [re.match(r"-?\d+", edge.getID()) for edge in (first, second)]
+    return (second in first.getOutgoing() or first in second.getOutgoing()
+            or (way[0] is not None and way[1] is not None and way[0].group(0) == way[1].group(0)))
+
+
+def _choose_edge(net: Any, candidates: list[tuple[float, float, Any, float]], toward: str,
+                 names: dict[str, str]) -> tuple[tuple[float, float, Any, float] | None, str]:
+    """The candidate a detector without a heading belongs to and why, or None and why a person must decide.
+
+    Candidates are sorted by distance. Edges heading the other way are decided by the named street; several
+    pieces of one road in one direction are not an ambiguity; two different roads in one direction are.
+    """
+    def nearer(groups: list[list[tuple[float, float, Any, float]]]) -> list[tuple[float, float, Any, float]] | None:
+        if not toward or any(_edge_name(item[2], names) == toward for group in groups for item in group):
+            return None  # no name, or the detector stands on the named street itself
+        reach = [min(_reach_of_name(net, item[2], toward, names) for item in group) for group in groups]
+        order = sorted(range(len(groups)), key=reach.__getitem__)
+        if math.isinf(reach[order[0]]) or reach[order[1]] - reach[order[0]] < TOWARD_MARGIN_M:
+            return None
+        return groups[order[0]]
+
+    reason = "nearest_edge"
+    same = [item for item in candidates if _heading_error(item[1], candidates[0][1]) <= MAX_HEADING_ERROR_DEG]
+    other = [item for item in candidates if item not in same]
+    if other:
+        same = nearer([same, other])
+        if same is None:
+            return None, "direction_unknown_candidates"
+        reason = "edge_leading_to_named_street"
+    parallel = [item for item in same[1:] if not _follows(same[0][2], item[2])]
+    if parallel:
+        chosen = nearer([[same[0]], *[[item] for item in parallel]])
+        if chosen is None:
+            return None, "parallel_roads_candidates"
+        return chosen[0], "edge_leading_to_named_street"
+    return same[0], reason if len(same) == 1 else reason + "_of_consecutive_edges"
+
+
+def map_detectors(net_file: Path, detector_rows: list[dict[str, str]], *, max_snap_distance_m: float = 20.0,
+                  street_names: dict[str, str] | None = None) -> list[MappedDetector]:
     """Bind every detector row to an edge of the network, or say why it is not bound."""
     import sumolib
 
     net = sumolib.net.readNet(str(net_file), withInternal=False)
+    names = street_names or {}
     index: _LaneIndex | None = None
     seen: set[str] = set()
     mapped: list[MappedDetector] = []
@@ -185,12 +277,13 @@ def map_detectors(net_file: Path, detector_rows: list[dict[str, str]], *,
                 continue
             distance, lane_heading, edge, snapped = near[0]
             if heading is None:
-                rivals = [item[2].getID() for item in near[1:] if item[0] <= distance + AMBIGUOUS_DISTANCE_M]
-                if rivals:
-                    mapped.append(unmapped("needs_review", "direction_unknown_candidates:" + " ".join(
-                        [edge.getID(), *rivals[:4]]), distance_m=distance))
+                rivals = [item for item in near[1:] if item[0] <= distance + AMBIGUOUS_DISTANCE_M]
+                chosen, reason = _choose_edge(net, [near[0], *rivals], _name_key(row.get("toward_name") or ""), names)
+                if chosen is None:
+                    mapped.append(unmapped("needs_review", reason + ":" + " ".join(
+                        item[2].getID() for item in [near[0], *rivals[:4]]), distance_m=distance))
                     continue
-                reason = "nearest_edge"
+                distance, _lane_heading, edge, snapped = chosen
             else:
                 heading_error = _heading_error(lane_heading, heading)
                 reason = "nearest_edge_with_heading"
@@ -358,6 +451,24 @@ def _write_loops(path: Path, mapped: list[MappedDetector], *, interval: int) -> 
     return groups
 
 
+def _departures_over_capacity(demand_file: Path, net: Any, *, begin: int, interval: int) -> list[dict[str, object]]:
+    """Edges and intervals where more vehicles depart than the passenger lanes of the edge can let in."""
+    root = ET.parse(demand_file).getroot()
+    routes = {route.get("id"): (route.get("edges") or "").split() for route in root.findall("route")}
+    departing: dict[tuple[str, int], int] = defaultdict(int)
+    for vehicle in root.findall("vehicle"):
+        inline = vehicle.find("route")
+        edges = routes.get(vehicle.get("route")) or (inline.get("edges", "").split() if inline is not None else [])
+        if edges:
+            departing[(edges[0], begin + int((float(vehicle.get("depart", "0")) - begin) // interval) * interval)] += 1
+    over = []
+    for (edge_id, interval_begin), vehicles in departing.items():
+        lanes = len(_passenger_lanes(net.getEdge(edge_id)))
+        if vehicles > lanes * INSERTION_VEHICLES_PER_LANE_HOUR * interval / 3600.0:
+            over.append({"edge_id": edge_id, "begin": interval_begin, "vehicles": vehicles, "passenger_lanes": lanes})
+    return sorted(over, key=lambda row: -int(row["vehicles"]))
+
+
 def _fit_metrics(comparison_csv: Path, roles: dict[str, str]) -> dict[str, Any]:
     by_role: dict[str, list[dict[str, object]]] = {"fit": [], "compare_only": []}
     safe_roles = {safe_id(detector_id): role for detector_id, role in roles.items()}
@@ -379,7 +490,8 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
                       max_snap_distance_m: float = 20.0, completion_seconds: int = 1800, seed: int = 42,
                       step_length: float = 1.0, max_routes: int = 5000, max_hops: int = 200,
                       route_sampler_optimize: str | None = "full", sumo_binary: str = "sumo",
-                      timeout_seconds: float = 3600.0, map_only: bool = False) -> dict[str, Any]:
+                      timeout_seconds: float = 3600.0, map_only: bool = False,
+                      osm_file: Path | None = None) -> dict[str, Any]:
     """Run the stages in order into a new directory and return the report written to ``twin.manifest.json``."""
     net_file = Path(net_file).resolve(strict=True)
     if counts_csv is None and not map_only:
@@ -412,7 +524,9 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
 
     # Stage 1: detectors onto the network.
     if detector_mapping_csv is None:
-        mapped = map_detectors(net_file, read_csv_rows(table), max_snap_distance_m=max_snap_distance_m)
+        names = street_names_from_osm(Path(osm_file).resolve(strict=True)) if osm_file is not None else None
+        mapped = map_detectors(net_file, read_csv_rows(table), max_snap_distance_m=max_snap_distance_m,
+                               street_names=names)
     else:
         mapped = read_detector_mapping_file(table)
         _check_mapping(net_file, mapped)
@@ -420,14 +534,15 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     write_detector_mapping_file(mapping_file, mapped)
     active = [item for item in mapped if item.mapping_status == "active"]
     reasons: dict[str, int] = defaultdict(int)
+    bound_by: dict[str, int] = defaultdict(int)
     for item in mapped:
-        if item.mapping_status != "active":
-            reasons[item.mapping_reason.split(":")[0]] += 1
+        (bound_by if item.mapping_status == "active" else reasons)[item.mapping_reason.split(":")[0]] += 1
     report["artifacts"]["detector_mapping"] = str(mapping_file)
     report["stages"]["mapping"] = {
         "status": "measured" if active else "blocked", "detectors": len(mapped), "active": len(active),
         "needs_review": sum(item.mapping_status == "needs_review" for item in mapped),
         "unmapped": sum(item.mapping_status == "unmapped" for item in mapped), "not_active_reasons": dict(reasons),
+        "active_bound_by": dict(bound_by),
         "source": "reviewed_mapping" if detector_mapping_csv is not None else "detectors_csv"}
     if not active:
         return finish("blocked", "no_active_detector")
@@ -516,6 +631,11 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     if not fit.get("demand_vehicle_count"):
         return finish("no_effect", "fitted_demand_has_no_vehicle")
     report["artifacts"]["demand"] = str(fit["demand_route_file"])
+    crowded = _departures_over_capacity(Path(fit["demand_route_file"]), net, begin=window["begin"], interval=interval)
+    report["stages"]["fit"]["departures_over_lane_capacity"] = {"edge_intervals": len(crowded), "largest": crowded[:10]}
+    if crowded:
+        report["warnings"].append(
+            f"{len(crowded)} edge intervals start more vehicles than their lanes can let in; the run may not complete")
 
     # Stage 5: run with a loop on every counted lane and compare.
     loops = output_dir / "detectors.add.xml"
@@ -531,8 +651,18 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
         "healthy": run.get("healthy"), "missing_detector_bins": run.get("missing_field_bins"),
         "errors": run.get("errors"), "report": str(output_dir / "run" / "run.json")}
     report["artifacts"]["comparison"] = run.get("field_comparison")
+    stop = (run.get("stall_monitor") or {}).get("stop")
+    if isinstance(stop, dict):  # every running vehicle stood still: where and since when
+        report["stages"]["run"]["standstill"] = {
+            "since_s": stop.get("stopped_since_s"), "vehicles": len(stop.get("vehicles") or {}),
+            "blocked_lanes": (stop.get("blocked_lanes") or [])[:20], "state": (stop.get("state") or {}).get("path")}
     if run["status"] != "measured":
-        return finish("blocked", "simulation_incomplete_or_detector_bins_missing")
+        if run.get("missing_field_bins") == 0:
+            # The bins exist but come from a run that did not complete: numbers for diagnosis, not a result.
+            report["stages"]["comparison"] = {"status": "blocked", "reason": "run_did_not_complete",
+                                              **_fit_metrics(Path(run["field_comparison"]), roles)}
+        return finish("blocked", "simulation_incomplete" if run.get("missing_field_bins") == 0
+                      else "detector_bins_missing")
     config = output_dir / "run" / "twin.sumocfg"
     config.write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n<configuration>\n    <input>\n'
