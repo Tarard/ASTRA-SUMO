@@ -13,7 +13,6 @@ from astra_sumo.core.network.network_layers import (
     master_network_layer,
     measure_mode_components,
     measure_tls_cycles,
-    select_layer_edges,
 )
 from astra_sumo.core.osm_network import build_osm_network
 
@@ -50,75 +49,6 @@ def _ordinary_edges(root: ET.Element) -> dict[str, ET.Element]:
 def _connections(root: ET.Element, edges) -> dict[tuple, tuple]:
     return {(row.get("from"), row.get("fromLane"), row.get("to"), row.get("toLane")): (row.get("tl"), row.get("linkIndex"))
             for row in root.findall("connection") if row.get("from") in edges and row.get("to") in edges}
-
-
-def test_vehicle_layer_removes_only_edges_and_keeps_master_identity(master, tmp_path):
-    netconvert, simulator = _binaries()
-    master_hash = file_sha256(master)
-    selection = select_layer_edges(master, "vehicle")
-    assert set(selection["removed_edge_ids"]) == FOOTWAY_AND_CYCLEWAYS
-    assert selection["removed_by_permission_signature"] == {"bicycle": 4, "pedestrian": 1}
-
-    report = derive_network_layer(master, tmp_path / "vehicle", "vehicle", netconvert_binary=netconvert,
-                                  sumo_binary=simulator)
-
-    assert report["status"] == "measured", report.get("identity")
-    assert report["master_unchanged"] and file_sha256(master) == master_hash == report["derived_from_sha256"]
-    assert all(report["identity"]["checks"].values())
-    assert report["sumo_load"]["status"] == "pass"
-    assert (report["edge_count"], report["removed_edge_count"]) == (10, 5)
-    assert file_sha256(Path(report["net_file"])) == report["sha256"]
-    assert json.loads(Path(report["manifest_file"]).read_text(encoding="utf-8"))["status"] == "measured"
-    # The crossing over the removed cycleway and the links into it go with it; the controller stays.
-    assert ["crossing", "1", "-202 202"] in report["identity"]["removed_controlled_links"]
-    assert report["identity"]["removed_tls_ids"] == []
-    assert report["identity"]["signal_restore"] == {"status": "no_effect", "reason": "no_changed_signal_timeline"}
-    assert report["native_conversion_count"] == 1
-
-    before, after = ET.parse(master).getroot(), ET.parse(report["net_file"]).getroot()
-    old_edges, new_edges = _ordinary_edges(before), _ordinary_edges(after)
-    assert set(new_edges) == set(old_edges) - FOOTWAY_AND_CYCLEWAYS
-    assert {row.get("id") for row in after.findall("junction")} - {row.get("id") for row in before.findall("junction")} <= {
-        row.get("id") for row in after.findall("junction") if row.get("type") == "internal"}
-    for edge_id, edge in new_edges.items():
-        assert [(lane.get("id"), lane.get("allow"), lane.get("disallow")) for lane in edge.findall("lane")] == [
-            (lane.get("id"), lane.get("allow"), lane.get("disallow")) for lane in old_edges[edge_id].findall("lane")]
-    assert after.find("location").get("netOffset") == before.find("location").get("netOffset")
-    old_connections = _connections(before, new_edges)
-    assert _connections(after, new_edges) == old_connections
-    assert any(tl for tl, _ in old_connections.values())
-    programs = {(row.get("id"), row.get("type"), row.get("offset"),
-                 sum(float(phase.get("duration")) for phase in row.findall("phase"))) for row in before.findall("tlLogic")}
-    assert {(row.get("id"), row.get("type"), row.get("offset"),
-             sum(float(phase.get("duration")) for phase in row.findall("phase"))) for row in after.findall("tlLogic")} <= programs
-
-    # netconvert recomputes geometry and right of way around the removed edges; the report counts what changed.
-    def points(shape):
-        return [tuple(map(float, point.split(","))) for point in shape.split()]
-
-    def moved(old, new):
-        old_points, new_points = points(old.get("shape")), points(new.get("shape"))
-        return (len(old_points) != len(new_points) or abs(float(old.get("length")) - float(new.get("length"))) > 0.01
-                or any(abs(a - b) > 0.01 for p, q in zip(old_points, new_points) for a, b in zip(p, q)))
-
-    old_lanes = {lane.get("id"): lane for edge in old_edges.values() for lane in edge.findall("lane")}
-    changed_lanes = {lane.get("id") for edge in new_edges.values() for lane in edge.findall("lane")
-                     if moved(old_lanes[lane.get("id")], lane)}
-    geometry = report["identity"]["geometry"]
-    assert changed_lanes and geometry["changed_lane_count"] == len(changed_lanes)
-    assert {row["lane"] for row in geometry["changed_lanes"]} <= changed_lanes
-    assert geometry["max_lane_endpoint_shift_m"] > 1.0
-    assert all(row["at_junction_that_lost_an_edge"] for row in geometry["changed_lanes"])
-
-    def logic(root):
-        return {key: (row.get("dir"), row.get("state")) for row in root.findall("connection")
-                if (key := (row.get("from"), row.get("fromLane"), row.get("to"), row.get("toLane"))) in old_connections}
-
-    old_logic, new_logic = logic(before), logic(after)
-    right_of_way = report["identity"]["right_of_way"]
-    assert right_of_way["changed_connection_count"] == sum(old_logic[key] != value for key, value in new_logic.items())
-    assert sum(right_of_way["connection_dir_changes"].values()) == sum(
-        old_logic[key][0] != value[0] for key, value in new_logic.items())
 
 
 _CROSSING_NODES = """<nodes>

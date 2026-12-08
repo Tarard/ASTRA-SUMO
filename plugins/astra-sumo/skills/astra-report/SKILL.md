@@ -10,7 +10,7 @@ Work from completed outputs: check them with the commands below, then write the 
 ## Calling ASTRA
 
 - In a repository checkout: `.venv/Scripts/astra.exe <command> ... --json` (or `.venv/Scripts/python.exe -m astra_sumo.cli ...`). In an installed plugin: `uv run --isolated --frozen --script <plugin-dir>/scripts/run_astra_sumo.py --cli <command> ... --json`.
-- `run compare`, `config inspect` and `demand audit` print `status`, `claim_status`, `next_actions` and the tool's own fields under `payload`; `astra workflow <tool>` prints the tool's fields at the top level. Exit code 0 means `pass`; 1 means `warn` or `review_required`; 3 means `fail`, `blocked` or `error`.
+- `run compare`, `config inspect` and `demand audit` print `status`, `claim_status`, `next_actions` and the tool's own fields under `payload`. Exit code 0 means `pass`; 1 means `warn` or `review_required`; 3 means `fail`, `blocked` or `error`.
 - The default MCP profile has the same tools with the same argument names: `astra.run.compare`, `astra.config.inspect`, `astra.demand.audit`.
 
 ## Choose the path
@@ -21,7 +21,6 @@ Work from completed outputs: check them with the commands below, then write the 
 | Several seeds or scenarios | Run the compare step once per paired seed (same seed, routes and horizon on both sides) | The same fields per pair; report `n`, the mean difference and its spread |
 | Full report on a traffic-control experiment | Run the comparison steps, then follow `references/traffic-control-reporting.md`; check metrics and claim wording in `references/evaluate-and-report-results.md` | The method document, configs, raw outputs and figures the user names |
 | Calibration or digital-twin fit | Read the existing audit or calibration JSON. Only if none exists: `astra demand audit <expected_counts.csv> <e1_output.xml> <new-output-dir> --json` | In the audit's `payload`: `measurement_attribute`, `expected_rows`, `matched_rows`, `missing_measurement_rows`, `metric_scope`, `GEH_lt5_percent`, `RMSE`, `signed_bias`, `comparison_file` |
-| Keep a dated record of a result | `astra workflow sumo_collect_evidence request.json --json` with `{"output_dir": "<new-dir>", "label": "<name>", "payload": <the result's payload>}` | `json_path`, `markdown_path` |
 | Edit the text | Controlled technical English: `references/asd-ste100-skill.md`. Remove AI-writing patterns and keep the author's voice: `references/humanizer-skill.md` | - |
 
 Notes on the commands:

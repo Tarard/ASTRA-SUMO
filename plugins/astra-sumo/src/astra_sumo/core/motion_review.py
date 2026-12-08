@@ -75,10 +75,6 @@ class _Request(_Model):
         return self
 
 
-def build_motion_review_request_schema() -> dict:
-    return _Request.model_json_schema()
-
-
 def _open(path: Path):
     return gzip.open(path, "rb") if path.suffix == ".gz" else path.open("rb")
 

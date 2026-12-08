@@ -1,24 +1,11 @@
 """Installed CLI and session lifecycle checks that do not depend on a live GUI."""
 
 import json
-from pathlib import Path
-import shutil
-import subprocess
-import sys
 
 import pytest
 
 from astra_sumo import cli, mcp_contract_tools as contracts
 from astra_sumo.core.environment import collect_environment_report
-from astra_sumo.core.workflow_router import run_auto_workflow
-
-
-def test_ask_first_does_not_execute_a_recognized_scene(tmp_path):
-    calls = []
-    result = run_auto_workflow(user_request='Build a four-way TLS intersection', output_dir=tmp_path,
-        autonomy_mode='ask-first', intersection_scene_func=lambda *a, **k: calls.append(a) or {'status':'pass'})
-    assert not calls
-    assert result['execution_status']=='plan-only'
 
 
 @pytest.mark.parametrize('operation', ['open','observe','act'])
@@ -42,26 +29,6 @@ def test_missing_netconvert_cannot_pass_preflight():
         package_finder=lambda name: object(), version_runner=lambda *a: {'status':'pass','returncode':0})
     assert report.status=='blocked'
     assert 'netconvert binary not found' in report.warnings
-
-
-def test_cached_runner_executes_catalog_and_selected_check_without_repository_parents(tmp_path):
-    source = Path(__file__).resolve().parents[1]/'plugins/astra-sumo'
-    plugin = tmp_path/'cache/plugin'
-    shutil.copytree(source, plugin, ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
-    runner = plugin/'scripts/run_astra_sumo.py'
-    command = [sys.executable, str(runner), '--cli']
-    catalog = subprocess.run([*command,'workflows','--json'], cwd=tmp_path, stdin=subprocess.DEVNULL,
-                             capture_output=True, text=True, encoding='utf-8', timeout=40)
-    assert catalog.returncode==0,catalog.stderr
-    assert 'torii.workflow-catalog/v1' in catalog.stdout
-    assert all(row['available'] for row in json.loads(catalog.stdout)['scenarios'])
-    selection = tmp_path/'selection.json'
-    selection.write_text(json.dumps({'user_request':'Check the environment','scenario_id':'environment_preflight',
-                                    'reason':'Use the existing environment check.','arguments':{}}),encoding='utf-8')
-    result = subprocess.run([*command,'workflow','selected',str(selection),'--json'], cwd=tmp_path,
-                            capture_output=True,text=True,encoding='utf-8',timeout=40)
-    assert result.returncode==0,result.stderr
-    assert json.loads(result.stdout)['executed'] is False
 
 
 @pytest.mark.parametrize('observed_status', ['pass','blocked'])

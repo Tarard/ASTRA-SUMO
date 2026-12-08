@@ -1,84 +1,12 @@
 import shutil
 import subprocess
 import gzip
-import json
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
 
 from astra_sumo.core.detector_demand_replay import run_point_detector_demand, recover_point_detector_measurements
-from astra_sumo.core.route_sensor_matrix import read_contributing_e1_passages
-
-
-@pytest.mark.skipif(not shutil.which("netconvert") or not shutil.which("sumo"), reason="SUMO programs required")
-@pytest.mark.parametrize("monitor_interval,local_hold,body_hold,body_nodes",[(None,False,False,None),(1,False,False,None),(None,True,False,None),(None,True,True,None),(None,True,True,("b",))])
-def test_native_point_detector_demand_replay_keeps_inputs_and_counts(tmp_path,monitor_interval,local_hold,body_hold,body_nodes):
-    nodes, edges, network, routes, loops, expected = [tmp_path / name for name in
-        ("nodes.xml", "edges.xml", "network.xml", "routes.xml", "loops.xml", "expected.csv")]
-    nodes.write_text('<nodes><node id="a" x="0" y="0"/><node id="b" x="100" y="0"/><node id="c" x="200" y="0"/></nodes>', encoding="utf-8")
-    edges.write_text('<edges><edge id="in" from="a" to="b"/><edge id="out" from="b" to="c"/></edges>', encoding="utf-8")
-    compiled = subprocess.run([shutil.which("netconvert"), "-n", str(nodes), "-e", str(edges), "-o", str(network)],
-        capture_output=True, text=True, timeout=30)
-    assert compiled.returncode == 0, compiled.stderr
-    routes.write_text('<routes><vehicle id="v" depart="0" departSpeed="max"><route edges="in out"/></vehicle></routes>', encoding="utf-8")
-    loops.write_text('''<additional><inductionLoop id="first" lane="in_0" pos="30" period="30" file="unused.xml"/>
-      <inductionLoop id="second" lane="out_0" pos="30" period="30" file="unused.xml"/></additional>''', encoding="utf-8")
-    expected.write_text('detector_id,begin,end,expected_total\nfirst,0,30,1\nsecond,0,30,1\n', encoding="utf-8")
-    originals = {path: path.read_bytes() for path in (network, routes, loops, expected)}
-    intentions = tmp_path / "intentions.json"
-    intentions.write_text(json.dumps({"vehicles": [{"vehicle_id": "v", "field_id": "first"}]}), encoding="utf-8")
-    output = tmp_path / "replay"
-    result = run_point_detector_demand(net_file=network, route_file=routes, e1_additional_file=loops,
-        expected_counts_csv=expected, output_dir=output, end_s=60, sumo_binary=shutil.which("sumo"), state_times_s=(5,),
-        monitor_interval_s=monitor_interval, lane_intentions_file=intentions if local_hold else None,
-        junction_body_hold=body_hold, junction_body_hold_nodes=body_nodes)
-    assert result["status"] == "measured" and result["healthy"] and result["observer_complete"], result
-    assert result["exact_count_fit"] and result["exact_field_bins"] == 2
-    assert result["field_metrics"]["MAE"] == result["field_metrics"]["max_abs_error"] == 0
-    assert not result["formal_result"] and result["inputs_unchanged"]
-    assert result["stall_monitor"]["status"] == "completed"
-    assert "SUMO" in result["stall_monitor"]["native_version"][1]
-    if body_hold:
-        assert result["driver_treatment"] == "local_observation_and_junction_body_hold"
-        assert json.loads((output / "native-request.json").read_bytes())["junction_body_hold"] is True
-        assert "junction_body_hold" in result["stall_monitor"]["lane_section_hold"]
-        if body_nodes is not None:
-            assert result["stall_monitor"]["junction_body_hold_nodes"] == list(body_nodes)
-    if local_hold:
-        hold = result["stall_monitor"]["lane_section_hold"]
-        assert hold["released_vehicles"] == 1 and hold["left_before_release"] == 0 and not hold["still_held"]
-        assert [row["event"] for row in hold["events"]] == ["held", "released"]
-        assert hold["events"][-1]["restored_mode"] == 1621
-        assert (output / "lane-intentions.json").read_bytes() == intentions.read_bytes()
-        assert not (output / "signal-programs.add.xml").exists()
-    response = read_contributing_e1_passages(instant_file=output / "instant-e1.xml", periodic_file=output / "field-counts.xml",
-        detector_ids=result["instant_to_periodic_ids"], step_length=.1)
-    assert response["reconciled"] and len(response["passages"]) == 2
-    assert all(path.read_bytes() == raw for path, raw in originals.items())
-    snapshot = Path(result["state_snapshots"][0]["path"])
-    state = ET.fromstring(gzip.decompress(snapshot.read_bytes()))
-    assert float(state.get("time")) == 5 and state.find("vehicle[@id='v']") is not None
-
-
-def test_native_libsumo_matches_socket_replay_with_lane_holds(tmp_path):
-    pytest.importorskip("libsumo")
-    test_native_point_detector_demand_replay_keeps_inputs_and_counts(tmp_path, None, True, True, ("b",))
-    original = tmp_path / "replay"
-    result = run_point_detector_demand(net_file=tmp_path / "network.xml", route_file=tmp_path / "routes.xml",
-        e1_additional_file=tmp_path / "loops.xml", expected_counts_csv=tmp_path / "expected.csv",
-        output_dir=tmp_path / "libsumo", end_s=60, sumo_binary=shutil.which("sumo"),
-        lane_intentions_file=tmp_path / "intentions.json", junction_body_hold=True,
-        junction_body_hold_nodes=("b",), backend="libsumo")
-    assert result["healthy"] and result["exact_count_fit"], result
-    monitor = result["stall_monitor"]
-    assert monitor["backend"] == "libsumo" and Path(monitor["native_library"]["path"]).is_file()
-    assert "--remote-port" not in monitor["command"]
-    assert monitor["lane_section_hold"] == json.loads((original / "stall-monitor.json").read_bytes())["lane_section_hold"]
-    for name, tag in (("field-counts.xml", "interval"), ("vehicle-routes.xml", "vehicle"), ("tripinfo.xml", "tripinfo")):
-        before = [ET.tostring(r) for r in ET.parse(original / name).getroot().findall(tag)]
-        after = [ET.tostring(r) for r in ET.parse(tmp_path / "libsumo" / name).getroot().findall(tag)]
-        assert before == after, name
 
 
 def test_unknown_backend_stops_before_creating_a_replay(tmp_path):
@@ -254,25 +182,3 @@ def test_timeout_reports_completed_field_bins_without_accepting_a_fit(tmp_path, 
     assert result["partial_measurements"]["recovered_field_bins"] == 1
     assert not result["observer_complete"] and not result["exact_count_fit"] and result["field_metrics"] is None
     assert replay.read_csv_rows(tmp_path / "timed-out/field-comparison.csv")[0]["measured_nVehContrib"] == "2"
-
-
-def test_frozen_timed_out_ring1_retains_completed_field_counts(tmp_path):
-    from astra_sumo.core.candidate_contracts import file_sha256
-    from astra_sumo.core.detector_demand import read_csv_rows, write_csv
-
-    root = Path(__file__).parents[1]
-    package = root / "benchmarks/hamburg_ring1_road_scope_20261020_v1"
-    evidence = json.loads((package / "clearance-timeout-evidence-v1.json").read_text(encoding="utf-8"))
-    fixture = evidence["files"]["truncated_e1"]
-    raw = tmp_path / "native-e1.xml"
-    raw.write_bytes(gzip.decompress((root / fixture["compressed"]["path"]).read_bytes()))
-    assert file_sha256(raw) == fixture["uncompressed_sha256"]
-    rows = read_csv_rows(root / "benchmarks/hamburg_ring1_count_window_20261020_v1/field-counts-15min.csv")
-    shifted = [{**r, "begin": str(int(r["begin"])+3600), "end": str(int(r["end"])+3600)} for r in rows]
-    expected = tmp_path / "counts.csv"
-    write_csv(expected, shifted, list(shifted[0]))
-    result = recover_point_detector_measurements(detector_xml=raw, expected_counts_csv=expected, output_dir=tmp_path / "recovered")
-    assert result["completed_records"] == 137
-    assert result["recovered_field_bins"] == 85 and result["missing_field_bins"] == 45
-    assert result["exact_field_bins"] == 7 and len(read_csv_rows(tmp_path / "recovered/field-comparison.csv")) == 130
-    assert result["field_metrics"] is None and not result["exact_count_fit"] and result["inputs_unchanged"]

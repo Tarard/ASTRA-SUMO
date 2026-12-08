@@ -6,8 +6,7 @@ Name the fault class in the answer: environment, input construction, demand real
 
 ## Environment and toolchain
 
-- Preflight and `sumo_run_config` look only on `PATH`; preflight only reports `SUMO_HOME`, and its `payload.python_module_origins` shows where `traci` and `sumolib` were imported from. The smoke test looks in `SUMO_HOME/bin` before `PATH` and needs `SUMO_HOME/tools/randomTrips.py`. If `SUMO_HOME` and `PATH` point to different installations, make them agree first. With the `eclipse-sumo` pip package, `SUMO_HOME` is the `sumo` folder in that environment's `site-packages`.
-- `sumo_run_minimal_smoke` runs netgenerate (2x2 grid), `randomTrips.py` (seed 1, 60 s), duarouter and `sumo -c smoke.sumocfg` in `work_dir`. Each entry of `commands` has its `returncode` and `stderr`. A pass proves only the toolchain.
+- `astra run config` runs the `sumo` of the installed `eclipse-sumo` package when that is installed, and otherwise the one on `PATH`; preflight only reports `SUMO_HOME`, and its `payload.python_module_origins` shows where `traci` and `sumolib` were imported from. The smoke test looks in `SUMO_HOME/bin` before `PATH` and needs `SUMO_HOME/tools/randomTrips.py`. If `SUMO_HOME` and `PATH` point to different installations, make them agree first. With the `eclipse-sumo` pip package, `SUMO_HOME` is the `sumo` folder in that environment's `site-packages`.
 
 | Symptom | Fault class | First probe |
 |---|---|---|

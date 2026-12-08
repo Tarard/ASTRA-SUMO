@@ -4,9 +4,6 @@ Use to audit, apply or build a traffic-signal controller: fixed-time, SUMO actua
 
 ## ASTRA test beds
 
-- `astra workflow sumo_nema_four_way_reference_workflow <req.json> --json` with `{"output_dir": "<new-dir>", "require_real_sumo": true}` writes a four-arm NEMA reference intersection (PlainXML, `tlLogic`, NEMA additional file), builds it with netconvert and runs a short SUMO check. Read `sumo_smoke_status`: without `require_real_sumo`, a missing `sumo` gives `skipped` and still `status: pass`.
-- `astra workflow sumo_network_standard_nema_phase_binding <req.json> --json` with `{"net_file": "<net.xml>", "output_dir": "<new-dir>"}` writes a review queue of the network's signal junctions. Add `"junction_id"` to build a separate NEMA candidate for that junction. It accepts only an isolated, vehicle-only, geometrically standard three- or four-arm junction, never changes the source, and stays `review_required` because generic NEMA timings are not a field signal plan.
-- A synthetic intersection from a text description: `sumo_intersection_scene_workflow` (`prompt`, `output_dir`); see `$astra-build`.
 
 ASTRA has no runtime max-pressure, Webster, SOTL, MPC or RL controller. Write such a controller in the user's project as a TraCI loop, and do not report it as applied until it has run.
 

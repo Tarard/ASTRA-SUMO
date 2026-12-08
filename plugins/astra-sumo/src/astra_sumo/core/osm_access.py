@@ -8,7 +8,6 @@ source-identified lanes with an explicit broad ``no`` restriction.
 from __future__ import annotations
 
 import gzip
-import copy
 import hashlib
 import re
 import xml.etree.ElementTree as ET
@@ -379,15 +378,6 @@ def _patch_lane_attributes_file(source: Path, candidate: Path, expected: Mapping
             raise first_error
         if changed != set(expected):
             raise ValueError("Permission patch references a missing lane.")
-
-
-def _non_permission_state(root: ET.Element, changed_lanes: set[str]) -> bytes:
-    masked = copy.deepcopy(root)
-    for lane in masked.findall("edge/lane"):
-        if lane.get("id") in changed_lanes:
-            lane.attrib.pop("allow", None)
-            lane.attrib.pop("disallow", None)
-    return ET.tostring(masked, encoding="utf-8")
 
 
 def _streamed_non_permission_state(net_file: Path, changed_lanes: set[str], external_lanes: dict | None = None,

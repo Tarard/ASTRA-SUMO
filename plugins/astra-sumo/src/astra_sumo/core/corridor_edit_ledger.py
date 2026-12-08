@@ -3048,10 +3048,6 @@ def _controlled_edges(root: ET.Element) -> set[str]:
     }
 
 
-def _is_protected_edge(edge: ET.Element, root: ET.Element) -> bool:
-    return _is_structurally_protected_edge(edge) or edge.attrib.get("id", "") in _controlled_edges(root)
-
-
 def _is_structurally_protected_edge(edge: ET.Element) -> bool:
     metadata = {param.get("key"): param.get("value", "") for param in edge.findall("param")}
     tags = {**metadata, **edge.attrib}

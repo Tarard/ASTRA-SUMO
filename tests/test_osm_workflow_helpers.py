@@ -31,4 +31,3 @@ def test_facade_reexports_every_helper_function() -> None:
         if getattr(facade, name) is not getattr(helpers_module, name)
     ]
     assert mismatched == [], mismatched
-

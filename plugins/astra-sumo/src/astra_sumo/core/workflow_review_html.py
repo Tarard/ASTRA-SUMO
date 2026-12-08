@@ -16,20 +16,6 @@ from .claim_tiers import evaluate_claim_tiers
 from .xml_stream import DirectChildren, binary_blocks
 
 
-def _jsonable(value: Any) -> Any:
-    if isinstance(value, Path):
-        return str(value)
-    if isinstance(value, Mapping):
-        return {str(key): _jsonable(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple, set)):
-        return [_jsonable(item) for item in value]
-    try:
-        json.dumps(value)
-    except TypeError:
-        return str(value)
-    return value
-
-
 class _JsonableDict(dict):
     """A mapping as the JSON encoder sees ``_jsonable(mapping)``, converting each value only when it is encoded.
 
@@ -82,14 +68,6 @@ def _lazy_jsonable(value: Any) -> Any:
     except TypeError:
         return str(value)
     return value
-
-
-def _json_block(value: Any) -> str:
-    return escape(json.dumps(_jsonable(value), indent=2, ensure_ascii=False, sort_keys=True))
-
-
-def _json_script(value: Any) -> str:
-    return json.dumps(_jsonable(value), ensure_ascii=False, sort_keys=True).replace("</", "<\\/")
 
 
 _REVIEW_DATA_SCRIPT = '<script type="application/json" id="torii-review-data">'

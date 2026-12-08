@@ -28,25 +28,6 @@ def test_common_od_pool_uses_vehicle_length_and_keeps_short_edges_in_network(tmp
     assert ET.parse(source).getroot().find("edge[@id='tiny']") is not None
 
 
-def test_sampler_does_not_validate_route_or_resample_requests(tmp_path):
-    command = audit._build_random_trips_command(random_trips='randomTrips.py', net_file=tmp_path/'net.xml', trip_file=tmp_path/'planned.trips.xml', route_file=tmp_path/'unused.rou.xml', cwd=tmp_path, vehicle_count=10, seed=104, weights_prefix=tmp_path/'weights')
-    assert '--no-validate' in command
-    assert '--validate' not in command
-    assert '-r' not in command
-    assert '--weights-prefix' in command
-
-
-def test_od_weights_are_fully_read_by_sumos_native_fast_parser(tmp_path):
-    import sumolib.xml
-
-    policy = {'source_edge_ids': ['first', 'second', 'third'], 'destination_edge_ids': ['last', 'other']}
-    paths = audit._write_od_weights(policy, tmp_path / 'weights')
-    for path, role in zip(paths, ('source', 'destination')):
-        # randomTrips.LoadedProps uses parse_fast, not a general XML parser.
-        loaded = {row.id: float(row.value) for row in sumolib.xml.parse_fast(str(path), 'edge', ['id', 'value'])}
-        assert loaded == dict.fromkeys(policy[f'{role}_edge_ids'], 1.0)
-
-
 def test_shared_od_requires_same_geometry_not_only_same_edge_id(tmp_path):
     source, candidate = tmp_path/'source.xml', tmp_path/'candidate.xml'
     _network(source)

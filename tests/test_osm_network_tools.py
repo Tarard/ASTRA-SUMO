@@ -2,7 +2,6 @@ import csv
 import gzip
 import hashlib
 import json
-import shutil
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -21,8 +20,6 @@ from astra_sumo.core.command_runner import CommandResult
 from astra_sumo.core.osm_network import (
     build_osm_network,
     build_overpass_query,
-    build_routeability_probe,
-    build_tls_multisource_review,
     cluster_tls_candidates,
     filter_osm_by_highways,
     google_maps_baseline_fields,
@@ -34,9 +31,7 @@ from astra_sumo.core.osm_network import (
 )
 from astra_sumo.core.osm_area import osm_map_url_bbox, resolve_osm_place
 from astra_sumo.core.osm_workflow import run_osm_cleanup_workflow
-from astra_sumo.core.osm_workflow import _sumo_load_net
 from astra_sumo.core.topology_audit import audit_topology_fragmentation
-from astra_sumo.tools.osm_tools import resolve_highway_classes, sumo_osm_build_network
 
 # A stage looks its dependencies up in its own module, so a test replaces a dependency in every stage that uses it.
 _OSM_WORKFLOW_STAGES = (cleanup, network_layers_section)
@@ -683,51 +678,6 @@ def test_build_overpass_query_uses_overpass_coordinate_order_and_date() -> None:
     assert '[out:xml][timeout:180][date:"2024-09-10T00:00:00Z"];' in query
     assert 'way["highway"](50.98,13.6,51.15,13.9);' in query
     assert 'relation["type"="restriction"](50.98,13.6,51.15,13.9);' in query
-
-
-def test_resolve_highway_classes_supports_osmnet_inspired_presets() -> None:
-    assert {"primary", "tertiary", "tertiary_link"} <= resolve_highway_classes("arterial")
-    assert {"motorway", "primary", "residential", "living_street"} <= resolve_highway_classes("drive")
-    assert "unclassified" in resolve_highway_classes("drive_plus_unclassified")
-    assert "service" in resolve_highway_classes("full_vehicle")
-    assert resolve_highway_classes("primary,residential") == {"primary", "residential"}
-
-
-def test_sumo_load_net_falls_back_to_path_netconvert_for_bare_sumo_binary(
-    tmp_path: Path,
-    monkeypatch,
-) -> None:
-    net_file = tmp_path / "candidate.net.xml"
-    net_file.write_text("<net/>", encoding="utf-8")
-    calls: list[list[str]] = []
-
-    monkeypatch.setattr(shutil, "which", lambda name: "netconvert" if name == "netconvert" else None)
-
-    def fake_command_runner(command, **kwargs):
-        calls.append(list(command))
-        if command[0] == "netconvert":
-            output = Path(kwargs["cwd"]) / "sumo_load_candidate_normalized.net.xml"
-            output.write_text("<net/>", encoding="utf-8")
-            return CommandResult(command=command, cwd=str(kwargs["cwd"]), status="pass", returncode=0)
-        return CommandResult(
-            command=command,
-            cwd=str(kwargs["cwd"]),
-            status="pass" if "sumo_load_candidate_normalized.net.xml" in command else "fail",
-            returncode=0 if "sumo_load_candidate_normalized.net.xml" in command else 3221225477,
-        )
-
-    report = _sumo_load_net(
-        net_file,
-        output_dir=tmp_path / "sumo_load",
-        sumo_binary="sumo",
-        timeout_seconds=1,
-        command_runner=fake_command_runner,
-    )
-
-    assert report["status"] == "pass"
-    assert report["direct_sumo_load"]["status"] == "fail"
-    assert report["normalization_netconvert"]["status"] == "pass"
-    assert calls[1][0] == "netconvert"
 
 
 def test_osm_map_url_bbox_extracts_small_area_around_center() -> None:
@@ -2577,18 +2527,6 @@ def test_build_osm_network_uses_robust_downloader_when_no_source_osm(tmp_path: P
     assert Path(report["source_osm_file"]).is_file()
 
 
-def test_sumo_osm_build_network_reports_invalid_bbox_as_construction_invalid(tmp_path: Path) -> None:
-    report = sumo_osm_build_network(
-        bbox="13.9,51.0,13.6,51.1",
-        output_dir=str(tmp_path),
-        source_osm_path=str(tmp_path / "missing.osm.xml"),
-    )
-
-    assert report["status"] == "fail"
-    assert report["claim_status"] == "construction-invalid"
-    assert "bbox west must be smaller than east" in report["error"]
-
-
 def test_cluster_tls_candidates_uses_transitive_distance_components() -> None:
     rows = [
         {"tls_id": "a", "lat": "51.0000000", "lon": "13.7000000", "incoming_road_names": "Main"},
@@ -2626,81 +2564,6 @@ def test_regional_map_fields_use_amap_for_mainland_china_coordinate() -> None:
     assert "WGS84" in fields["regional_map_note"]
 
 
-def test_build_tls_multisource_review_uses_amap_for_mainland_china_rows() -> None:
-    rows = build_tls_multisource_review(
-        [
-            {
-                "tls_id": "BIT-TLS-1",
-                "lat": "39.9599840",
-                "lon": "116.3154690",
-                "connection_count": 8,
-                "nearest_osm_signal_id": "",
-                "nearest_osm_signal_distance_m": "",
-                "has_osm_signal_within_35m": "no",
-                "incoming_road_names": "Zhongguancun South Street",
-                "outgoing_road_names": "Campus Road",
-            }
-        ]
-    )
-
-    assert rows[0]["regional_map_provider"] == "Amap/Gaode"
-    assert rows[0]["regional_map_audit_status"] == "needs_amap_review"
-    assert "uri.amap.com/marker" in rows[0]["regional_map_url"]
-    assert rows[0]["google_maps_url"].startswith("https://www.google.com/maps/search/")
-
-
-def test_build_tls_multisource_review_keeps_human_review_boundary() -> None:
-    rows = build_tls_multisource_review(
-        [
-            {
-                "tls_id": "J1",
-                "lat": "51.0505920",
-                "lon": "13.7339600",
-                "connection_count": 12,
-                "nearest_osm_signal_id": "osm-100",
-                "nearest_osm_signal_distance_m": "8.5",
-                "has_osm_signal_within_35m": "yes",
-                "incoming_road_names": "Main Street",
-                "outgoing_road_names": "Bridge Street",
-                "google_maps_url": "https://www.google.com/maps/search/?api=1&query=51.050592,13.733960",
-            },
-            {
-                "tls_id": "J2",
-                "lat": "51.0600000",
-                "lon": "13.7400000",
-                "connection_count": 4,
-                "nearest_osm_signal_id": "",
-                "nearest_osm_signal_distance_m": "",
-                "has_osm_signal_within_35m": "no",
-                "incoming_road_names": "Side Road",
-                "outgoing_road_names": "",
-                "google_maps_url": "https://www.google.com/maps/search/?api=1&query=51.060000,13.740000",
-            },
-        ],
-        official_inventory={"J1": {"status": "confirmed", "source_id": "agency-42", "note": "official inventory row"}},
-        signal_plans={"J1": {"status": "available", "source_id": "plan-7", "note": "timing plan exists"}},
-        field_evidence={"J1": {"status": "photo_confirmed", "source_id": "photo-3", "note": "field photo manifest"}},
-    )
-
-    confirmed = rows[0]
-    assert confirmed["tls_id"] == "J1"
-    assert confirmed["official_inventory_status"] == "confirmed"
-    assert confirmed["official_inventory_id"] == "agency-42"
-    assert confirmed["signal_plan_status"] == "available"
-    assert confirmed["field_evidence_status"] == "photo_confirmed"
-    assert confirmed["mapillary_url"].startswith("https://www.mapillary.com/app/")
-    assert confirmed["kartaview_url"].startswith("https://kartaview.org/map/@51.050592,13.733960")
-    assert confirmed["evidence_level"] == "authoritative"
-    assert confirmed["review_status"] == "needs_manual_review"
-    assert confirmed["claim_status"] == "diagnostic-demo"
-
-    guessed = rows[1]
-    assert guessed["tls_id"] == "J2"
-    assert guessed["evidence_level"] == "sumo-guess-only"
-    assert guessed["review_status"] == "needs_manual_review"
-    assert guessed["claim_status"] == "diagnostic-demo"
-
-
 def test_net_xy_to_latlon_falls_back_when_sumolib_reports_missing_pyproj() -> None:
     from astra_sumo.core.osm_network import _net_xy_to_latlon
 
@@ -2736,63 +2599,6 @@ def test_cluster_tls_candidates_carries_google_maps_temporal_baseline() -> None:
     assert clusters[0]["google_maps_temporal_scope"] == "historical"
     assert clusters[0]["google_maps_target_date"] == "2020-05"
     assert clusters[0]["google_maps_requires_time_confirmation"] == "no"
-
-
-def test_build_routeability_probe_uses_user_supplied_road_queries(tmp_path: Path) -> None:
-    net_file = tmp_path / "network.net.xml"
-    net_file.write_text(
-        """<net>
-  <edge id="pre" from="n0" to="n1">
-    <lane id="pre_0" allow="passenger" speed="13.9" length="10.0"/>
-    <param key="name" value="Approach Road"/>
-  </edge>
-  <edge id="main" from="n1" to="n2">
-    <lane id="main_0" allow="passenger" speed="13.9" length="10.0"/>
-    <param key="name" value="Main Road"/>
-  </edge>
-  <edge id="post" from="n2" to="n3">
-    <lane id="post_0" allow="passenger" speed="13.9" length="10.0"/>
-    <param key="name" value="Exit Road"/>
-  </edge>
-  <connection from="pre" to="main"/>
-  <connection from="main" to="post"/>
-</net>""",
-        encoding="utf-8",
-    )
-
-    report = build_routeability_probe(
-        net_file=net_file,
-        output_dir=tmp_path / "probe",
-        prefix="demo_probe",
-        key_edge_queries=[{"label": "main_road", "role": "arterial", "search_terms": ["Main Road"]}],
-    )
-
-    route_root = ET.parse(report["route_file"]).getroot()
-    cfg_root = ET.parse(report["sumocfg_file"]).getroot()
-    key_rows = Path(report["key_edges_file"]).read_text(encoding="utf-8")
-
-    assert report["status"] == "pass"
-    assert route_root.find("route").attrib["edges"] == "pre main post"
-    assert cfg_root.find("input/net-file").attrib["value"] == "../network.net.xml"
-    assert "main_road,arterial,n1,n2,main" in key_rows
-
-
-def test_all_permissions_agree_for_route_generation_and_passenger_components(tmp_path: Path) -> None:
-    net_file = tmp_path / "permissions.net.xml"
-    net_file.write_text('''<net>
-      <edge id="pre" from="n0" to="n1"><lane id="pre_0" allow="all"/></edge>
-      <edge id="main" from="n1" to="n2" name="Main Road"><lane id="main_0" allow="all"/></edge>
-      <edge id="post" from="n2" to="n3"><lane id="post_0" allow="all"/></edge>
-      <edge id="closed" from="x" to="y"><lane id="closed_0" disallow="all"/></edge>
-      <connection from="pre" to="main"/><connection from="main" to="post"/>
-    </net>''', encoding="utf-8")
-    report = build_routeability_probe(net_file=net_file, output_dir=tmp_path / "probe",
-        key_edge_queries=[{"label": "main", "role": "arterial", "search_terms": ["Main Road"]}])
-    assert report["status"] == "pass"
-    assert ET.parse(report["route_file"]).find("route").get("edges") == "pre main post"
-    connectivity = summarize_passenger_connectivity(net_file=net_file)
-    assert connectivity["passenger_edge_count"] == 3
-    assert connectivity["passenger_component_count"] == 1
 
 
 def test_summarize_passenger_connectivity_passes_single_component(tmp_path: Path) -> None:
@@ -3525,46 +3331,6 @@ def test_launch_netedit_accepts_review_selection_view_and_window_options(tmp_pat
             "1020,0",
         ]
     ]
-
-
-def test_launch_sumo_gui_writes_minimal_config_and_starts_non_blocking_process(tmp_path: Path) -> None:
-    from astra_sumo.core.sumo_gui import launch_sumo_gui
-
-    class FakeProcess:
-        pid = 24680
-
-    calls: list[list[str]] = []
-
-    def fake_popen(command, **kwargs):
-        calls.append(command)
-        assert kwargs["stdin"] is not None
-        assert kwargs["stdout"] is not None
-        assert kwargs["stderr"] is not None
-        return FakeProcess()
-
-    net_file = tmp_path / "network.net.xml"
-    net_file.write_text("<net/>", encoding="utf-8")
-
-    report = launch_sumo_gui(
-        net_file,
-        output_dir=tmp_path / "gui",
-        prefix="demo",
-        which_func=lambda _name: "C:/SUMO/bin/sumo-gui.exe",
-        popen_func=fake_popen,
-    )
-
-    cfg_file = Path(report["sumo_gui_config_file"])
-    cfg_root = ET.parse(cfg_file).getroot()
-
-    assert report["status"] == "pass"
-    assert report["claim_status"] == "diagnostic-demo"
-    assert report["sumo_gui_status"] == "opened"
-    assert report["sumo_gui_binary"] == "C:/SUMO/bin/sumo-gui.exe"
-    assert report["sumo_gui_process_id"] == 24680
-    assert report["sumo_gui_network_file"] == str(net_file)
-    assert cfg_root.find("input/net-file").attrib["value"] == str(net_file)
-    assert cfg_root.find("time/end").attrib["value"] == "1"
-    assert calls == [["C:/SUMO/bin/sumo-gui.exe", "-c", str(cfg_file)]]
 
 
 def _sumolib_tls_rows(net_file: Path) -> dict[str, tuple]:

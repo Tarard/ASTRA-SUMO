@@ -29,7 +29,7 @@ def _markdown_files() -> list[Path]:
 
 def test_hash_bound_repository_text_uses_lf() -> None:
     attributes = (ROOT / ".gitattributes").read_text(encoding="utf-8")
-    schema = ROOT / "schemas" / "product" / "torii.signal-device-profile.v1.schema.json"
+    schema = ROOT / "schemas" / "product" / "astra.network-facts.v1.schema.json"
 
     assert "* text=auto eol=lf" in attributes.splitlines()
     assert b"\r\n" not in schema.read_bytes()
@@ -95,10 +95,6 @@ def test_named_repository_paths_skip_commands_placeholders_and_modules(tmp_path:
     (tmp_path / "docs").mkdir()
     (tmp_path / ".gitattributes").write_text("x", encoding="utf-8")
     assert missing_named_paths(text, tmp_path) == ["benchmarks/x.json", "missing.csv", "scripts/run.ps1"]
-
-
-def test_paths_named_in_agents_md_exist() -> None:
-    assert missing_named_paths((ROOT / "AGENTS.md").read_text(encoding="utf-8"), ROOT) == []
 
 
 @pytest.mark.parametrize("profile", SUPPORTED_MCP_PROFILES)

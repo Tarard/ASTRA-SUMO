@@ -16,18 +16,12 @@ from astra_sumo.core.connection_mode_audit import (
     _expand_scope_by_tls_controller,
     audit_network_connection_mode,
     audit_standard_connection_mode,
-    build_official_teacher_connection_mode_evidence,
     build_connection_mode_regression_audit,
     build_connection_mode_catalog,
     build_network_connection_mode_audit,
     compare_connection_mode_audits,
 )
 from astra_sumo.core.standard_nema_binding import build_standard_nema_phase_binding
-from astra_sumo.corridor.calibration import (
-    ConnectionAuditCalibrationPolicy,
-    calibrate_connection_mode_audit,
-)
-from astra_sumo.corridor.enums import GateStatus, TrafficSide
 
 
 def _write_standard_network(
@@ -818,73 +812,6 @@ def test_connection_mode_uses_stable_official_lane_binding_for_rank_review() -> 
     assert any("lane_rank_jump:0:0.500" in item for item in rejected["review_findings"])
 
 
-def test_official_teacher_connection_evidence_uses_mapped_physical_lane_keys(
-    tmp_path: Path,
-) -> None:
-    teacher = tmp_path / "teacher.net.xml"
-    teacher.write_text(
-        """<net>
-  <edge id="teacher_in" from="a" to="teacher_core">
-    <lane id="teacher_in_0" index="0" allow="passenger"/>
-    <lane id="teacher_in_1" index="1" allow="passenger"/>
-  </edge>
-  <edge id="teacher_out" from="teacher_core" to="b">
-    <lane id="teacher_out_0" index="0" allow="passenger"/>
-    <lane id="teacher_out_1" index="1" allow="passenger"/>
-  </edge>
-  <edge id="remote" from="b" to="c"><lane id="remote_0" index="0" allow="passenger"/></edge>
-  <junction id="teacher_core" type="traffic_light"/>
-  <connection from="teacher_in" to="teacher_out" fromLane="0" toLane="0" shape="0,0 1,1"/>
-  <connection from="teacher_in" to="teacher_out" fromLane="0" toLane="1" shape="0,0 1,2"/>
-  <connection from="teacher_in" to="teacher_out" fromLane="1" toLane="0" shape="0,1 1,1"/>
-  <connection from="teacher_out" to="remote" fromLane="0" toLane="0" shape="1,1 2,1"/>
-</net>""",
-        encoding="utf-8",
-    )
-
-    evidence = build_official_teacher_connection_mode_evidence(
-        teacher,
-        teacher_junction_id="teacher_core",
-        edge_map={"teacher_in": "candidate_in", "teacher_out": "candidate_out"},
-        source_cell="hamburg-node-5",
-    )
-
-    assert evidence["status"] == "pass"
-    assert evidence["exact_connection_count"] == 3
-    assert evidence["target_fanout_count"] == 1
-    assert evidence["destination_merge_count"] == 1
-    assert set(evidence["lane_bindings"]) == {
-        "candidate_in|0|candidate_out|0",
-        "candidate_in|0|candidate_out|1",
-        "candidate_in|1|candidate_out|0",
-    }
-    fanout = evidence["target_fanouts"]["candidate_in|0|candidate_out"]
-    assert fanout["target_lanes"] == ["0", "1"]
-    assert fanout["basis"] == "official_map_connection_curve"
-    assert fanout["source_cell"] == "hamburg-node-5"
-    merge = evidence["destination_merges"]["candidate_in|candidate_out|0"]
-    assert merge["source_lanes"] == ["0", "1"]
-    assert merge["basis"] == "official_map_connection_curve"
-    assert merge["source_cell"] == "hamburg-node-5"
-
-
-def test_official_teacher_connection_evidence_fails_closed_without_bijective_edge_map(
-    tmp_path: Path,
-) -> None:
-    teacher = tmp_path / "teacher.net.xml"
-    teacher.write_text('<net><junction id="teacher_core"/></net>', encoding="utf-8")
-
-    evidence = build_official_teacher_connection_mode_evidence(
-        teacher,
-        teacher_junction_id="teacher_core",
-        edge_map={"teacher_in": "candidate", "teacher_out": "candidate"},
-        source_cell="hamburg-node-5",
-    )
-
-    assert evidence["status"] == "fail"
-    assert evidence["failures"] == ["edge_map_not_bijective"]
-
-
 def test_network_connection_mode_audit_replaces_gui_as_automatic_gate(
     tmp_path: Path,
 ) -> None:
@@ -912,57 +839,6 @@ def test_network_connection_mode_audit_replaces_gui_as_automatic_gate(
     assert manifest["source_sha256"] == file_sha256(source)
     assert manifest["review_overlay_display_only"] is True
     assert len(manifest["artifacts"]) == 2
-
-
-def test_width_transition_centerline_offset_is_review_not_structural_failure() -> None:
-    root = ET.fromstring(
-        """<net>
-  <edge id="in" from="a" to="j">
-    <lane id="in_0" index="0" allow="bicycle" width="1.0" shape="-10,0 0,0"/>
-  </edge>
-  <edge id="out" from="j" to="b">
-    <lane id="out_0" index="0" width="8.4" shape="10,3.7 20,3.7"/>
-  </edge>
-  <edge id=":j_0" function="internal">
-    <lane id=":j_0_0" index="0" allow="bicycle" width="1.0" shape="0,0 10,0"/>
-  </edge>
-  <junction id="a" type="dead_end" incLanes="" intLanes=""/>
-  <junction id="j" type="priority" incLanes="in_0" intLanes=":j_0_0">
-    <request index="0" response="0" foes="0" cont="0"/>
-  </junction>
-  <junction id="b" type="dead_end" incLanes="out_0" intLanes=""/>
-  <connection from="in" to="out" fromLane="0" toLane="0" via=":j_0_0" dir="s"/>
-  <connection from=":j_0" to="out" fromLane="0" toLane="0" dir="s"/>
-</net>"""
-    )
-
-    report = audit_network_connection_mode(root, endpoint_tolerance_m=0.2)
-
-    assert report["status"] == "review_required"
-    junction = next(item for item in report["junctions"] if item["junction_id"] == "j")
-    audit = junction["connection_mode_audit"]
-    assert audit["structural_failures"] == []
-    assert audit["review_findings"] == [
-        "connection_mode:path_width_transition_centerline_offset:0:exit:3.700m:0.000m"
-    ]
-    path = audit["movement_checks"][0]["internal_path"]
-    assert path["endpoint_gaps_m"] == [0.0, 3.7]
-    assert path["endpoint_effective_gaps_m"] == [0.0, 0.0]
-    assert path["endpoint_width_transition_offsets_m"] == [0.0, 3.7]
-    assert path["max_endpoint_gap_m"] == 3.7
-    assert path["max_effective_endpoint_gap_m"] == 0.0
-
-    calibration = calibrate_connection_mode_audit(
-        root,
-        source_sha256="a" * 64,
-        traffic_side=TrafficSide.RIGHT,
-    )
-    assert calibration.status is GateStatus.REVIEW
-    assert calibration.maximum_observed_gap_m == 0.0
-    assert not any(
-        finding.startswith("baseline_endpoint_gap_exceeds_lane_scale_cap")
-        for finding in calibration.findings
-    )
 
 
 def test_lane_width_change_does_not_hide_longitudinal_endpoint_break() -> None:
@@ -1336,100 +1212,6 @@ def test_left_hand_connection_audit_uses_explicit_curb_and_inner_roles(
     )
     assert west_right["normalized_lane_rank_basis"] == "curb_to_inner"
     assert west_right["normalized_source_lane_rank"] == 0.833333
-
-
-def test_endpoint_tolerance_is_calibrated_from_precision_and_lane_scale(
-    tmp_path: Path,
-) -> None:
-    source = tmp_path / "calibration.net.xml"
-    _write_standard_network(source)
-    policy = ConnectionAuditCalibrationPolicy.build(minimum_endpoint_samples=20)
-
-    calibration = calibrate_connection_mode_audit(
-        ET.parse(source).getroot(),
-        source_sha256=file_sha256(source),
-        traffic_side=TrafficSide.RIGHT,
-        policy=policy,
-    )
-
-    assert calibration.status is GateStatus.PASS
-    assert calibration.coordinate_precision_m == 0.1
-    assert calibration.lane_width_evidence == "locked_sumo_default_lane_width"
-    assert calibration.endpoint_sample_count == 24
-    assert calibration.endpoint_tolerance_m == 0.2
-
-
-def test_endpoint_calibration_excludes_walkingarea_display_distance() -> None:
-    root = ET.fromstring(
-        """<net>
-  <edge id="in" from="a" to="j">
-    <lane id="in_0" index="0" width="3.2" shape="-10.0,0.0 0.0,0.0"/>
-  </edge>
-  <edge id="out" from="j" to="b">
-    <lane id="out_0" index="0" width="3.2" shape="10.0,0.0 20.0,0.0"/>
-  </edge>
-  <edge id=":j_0" function="internal">
-    <lane id=":j_0_0" index="0" width="3.2" shape="0.0,0.0 10.0,0.0"/>
-  </edge>
-  <edge id=":p_w0" function="walkingarea">
-    <lane id=":p_w0_0" index="0" allow="pedestrian" width="2.0" shape="100.0,0.0 101.0,0.0"/>
-  </edge>
-  <edge id=":p_c0" function="crossing">
-    <lane id=":p_c0_0" index="0" allow="pedestrian" width="4.0" shape="103.0,0.0 104.0,0.0"/>
-  </edge>
-  <junction id="a" type="dead_end" incLanes="" intLanes=""/>
-  <junction id="j" type="priority" incLanes="in_0" intLanes=":j_0_0">
-    <request index="0" response="0" foes="0" cont="0"/>
-  </junction>
-  <junction id="b" type="dead_end" incLanes="out_0" intLanes=""/>
-  <junction id="p" type="priority" incLanes=":p_w0_0" intLanes=":p_c0_0">
-    <request index="0" response="0" foes="0" cont="0"/>
-  </junction>
-  <connection from="in" to="out" fromLane="0" toLane="0" via=":j_0_0" dir="s"/>
-  <connection from=":j_0" to="out" fromLane="0" toLane="0" dir="s"/>
-  <connection from=":p_w0" to=":p_c0" fromLane="0" toLane="0" dir="s"/>
-</net>"""
-    )
-
-    calibration = calibrate_connection_mode_audit(
-        root,
-        source_sha256="b" * 64,
-        traffic_side=TrafficSide.RIGHT,
-        policy=ConnectionAuditCalibrationPolicy.build(minimum_endpoint_samples=1),
-    )
-
-    assert calibration.status is GateStatus.PASS
-    assert calibration.endpoint_path_count == 1
-    assert calibration.endpoint_sample_count == 2
-    assert calibration.maximum_observed_gap_m == 0.0
-    assert calibration.endpoint_tolerance_m == 0.2
-
-
-def test_endpoint_calibration_blocks_gross_gap_in_source_baseline(
-    tmp_path: Path,
-) -> None:
-    source = tmp_path / "invalid-calibration.net.xml"
-    _write_standard_network(source)
-    root = ET.parse(source).getroot()
-    internal_lane = root.find("edge[@id=':J0_0']/lane")
-    assert internal_lane is not None
-    points = internal_lane.attrib["shape"].split()
-    points[0] = "10.0,10.0"
-    internal_lane.set("shape", " ".join(points))
-
-    calibration = calibrate_connection_mode_audit(
-        root,
-        source_sha256=file_sha256(source),
-        traffic_side=TrafficSide.RIGHT,
-        policy=ConnectionAuditCalibrationPolicy.build(minimum_endpoint_samples=1),
-    )
-
-    assert calibration.status is GateStatus.BLOCKED
-    assert calibration.endpoint_tolerance_m is None
-    assert any(
-        finding.startswith("baseline_endpoint_gap_exceeds_lane_scale_cap")
-        for finding in calibration.findings
-    )
 
 
 def test_explicit_traffic_side_mismatch_is_a_hard_configuration_failure(

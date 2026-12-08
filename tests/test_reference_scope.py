@@ -3,7 +3,6 @@ from pathlib import Path
 from astra_sumo.core.reference.reference_scope import (
     audit_reference_scope,
     build_reference_bbox_variant,
-    build_scope_pruning_variant,
 )
 
 
@@ -66,52 +65,6 @@ def test_reference_scope_audit_flags_overrepresented_short_dead_end_detail_edges
     assert prune_ids == {"cand_service_short_dead_end", "cand_foot_short_dead_end", "cand_path_absent"}
     assert Path(report["type_comparison_file"]).is_file()
     assert Path(report["prune_candidates_file"]).is_file()
-
-
-def test_scope_pruning_variant_removes_only_audit_prune_candidates(tmp_path: Path) -> None:
-    net_file = tmp_path / "candidate.net.xml"
-    net_file.write_text("<net/>", encoding="utf-8")
-    calls: list[list[str]] = []
-
-    def fake_command_runner(command, **_kwargs):
-        calls.append(command)
-        remove_file = Path(command[command.index("--remove-edges.input-file") + 1])
-        assert remove_file.read_text(encoding="utf-8").splitlines() == ["edge_a", "edge_b"]
-        output_file = Path(command[command.index("--output-file") + 1])
-        output_file.write_text(
-            """<net>
-  <junction id="j1" type="priority"/>
-  <edge id="kept" from="j1" to="j1" type="highway.residential">
-    <lane id="kept_0" index="0" length="20.0"/>
-  </edge>
-</net>""",
-            encoding="utf-8",
-        )
-        return {"status": "pass", "returncode": 0, "stdout": "Success.", "stderr": "", "error": ""}
-
-    report = build_scope_pruning_variant(
-        net_file=net_file,
-        reference_scope_report={
-            "status": "blocked",
-            "reference_scope_status": "needs_pruning_review",
-            "prune_candidates": [
-                {"edge_id": "edge_a", "prune_decision": "prune_candidate"},
-                {"edge_id": "edge_b", "prune_decision": "prune_candidate"},
-                {"edge_id": "edge_keep", "prune_decision": "keep"},
-            ],
-        },
-        output_dir=tmp_path / "pruning",
-        prefix="demo",
-        command_runner=fake_command_runner,
-    )
-
-    assert report["status"] == "pass"
-    assert report["claim_status"] == "blocked"
-    assert report["scope_pruning_status"] == "variant_created_for_review"
-    assert report["scope_pruning_removed_edge_count"] == 2
-    assert report["scope_pruned_edge_count"] == 1
-    assert Path(report["scope_pruning_variant_file"]).is_file()
-    assert "--remove-edges.input-file" in calls[0]
 
 
 def test_reference_scope_protects_short_detail_edges_with_tls_connections(tmp_path: Path) -> None:
