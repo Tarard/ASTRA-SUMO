@@ -545,6 +545,36 @@ def long_signal_cycles(net_file: Path, *, longer_than_s: float = LONG_CYCLE_S) -
     return sorted(found, key=lambda row: -int(row["cycle_s"]))
 
 
+class _Demand:
+    """The fitted vehicles with departures that can be moved, each meant to cross its first counted edge at the
+    time routeSampler gave it."""
+
+    def __init__(self, route_file: Path, *, warmup: int) -> None:
+        self.root = ET.parse(route_file).getroot()
+        self.vehicles = self.root.findall("vehicle")
+        self.meant = {vehicle.get("id"): float(vehicle.get("depart", "0")) + warmup for vehicle in self.vehicles}
+        self.depart = dict(self.meant)
+
+    def write(self, path: Path) -> None:
+        for vehicle in self.vehicles:
+            vehicle.set("depart", f"{max(0.0, self.depart[vehicle.get('id')]):.2f}")
+            self.root.remove(vehicle)
+        for vehicle in sorted(self.vehicles, key=lambda item: (float(item.get("depart")), item.get("id"))):
+            self.root.append(vehicle)
+        ET.ElementTree(self.root).write(path, encoding="utf-8", xml_declaration=True)
+
+    def shift_by_lag(self, instant_file: Path, loop_of_trace: dict[str, str], fit_loops: set[str]) -> None:
+        first: dict[str, float] = {}
+        for _event, element in ET.iterparse(instant_file, events=("end",)):
+            if element.tag == "instantOut":
+                if element.get("state") == "leave" and loop_of_trace.get(element.get("id", "")) in fit_loops:
+                    first.setdefault(element.get("vehID", ""), float(element.get("time", "0")))
+                element.clear()
+        for vehicle_id, crossed in first.items():
+            if vehicle_id in self.depart:
+                self.depart[vehicle_id] = max(0.0, self.depart[vehicle_id] - (crossed - self.meant[vehicle_id]))
+
+
 def _fit_metrics(comparison_csv: Path, roles: dict[str, str]) -> dict[str, Any]:
     by_role: dict[str, list[dict[str, object]]] = {"fit": [], "compare_only": []}
     safe_roles = {safe_id(detector_id): role for detector_id, role in roles.items()}
@@ -567,11 +597,13 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
                       step_length: float = 1.0, max_routes: int = 5000, max_hops: int = 200,
                       route_sampler_optimize: str | None = None, sumo_binary: str = "sumo",
                       timeout_seconds: float = 3600.0, map_only: bool = False,
-                      osm_file: Path | None = None) -> dict[str, Any]:
+                      osm_file: Path | None = None, timing_rounds: int = 2) -> dict[str, Any]:
     """Run the stages in order into a new directory and return the report written to ``twin.manifest.json``.
 
     ``route_sampler_optimize`` is None for routeSampler's random sampling, which spreads the demand over many
     routes, or ``full`` for its linear program, which meets the counts with few routes and many vehicles on each.
+    After the first run each vehicle's departure is moved by the time it missed its first counted edge, and the
+    run is repeated ``timing_rounds`` times; the round with the smallest error is reported.
     """
     net_file = Path(net_file).resolve(strict=True)
     if counts_csv is None and not map_only:
@@ -729,24 +761,62 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     loops = output_dir / "detectors.add.xml"
     groups = _write_loops(loops, active, interval=interval)
     report["artifacts"]["detector_loops"] = str(loops)
-    run = run_point_detector_demand(
-        net_file=net_file, route_file=Path(fit["demand_route_file"]), e1_additional_file=loops,
-        expected_counts_csv=expected_file, output_dir=output_dir / "run", end_s=float(window["end"] + completion_seconds),
-        sumo_binary=sumo_binary, step_length=step_length, seed=seed, timeout_seconds=timeout_seconds,
-        loop_groups=groups)
+    # The simulation starts one count interval before the counts, so a vehicle can be sent early enough to cross
+    # its detector inside the interval it was fitted for.
+    warmup = interval
+    report["window"].update(warmup_s=warmup, simulation_end=window["end"] + warmup + completion_seconds)
+    run_expected = output_dir / "expected-counts-run.csv"
+    write_csv(run_expected, [{"detector_id": key[0], "edge_id": edge_of[key[0]], "begin": key[1] + warmup,
+                              "end": key[2] + warmup, "expected_total": value}
+                             for key, value in sorted(known.items())],
+              ["detector_id", "edge_id", "begin", "end", "expected_total"])
+    demand = _Demand(Path(fit["demand_route_file"]), warmup=warmup)
+    fit_loops = {loop for detector_id, loop_ids in groups.items() for loop in loop_ids
+                 if {safe_id(key): role for key, role in roles.items()}.get(detector_id) == "fit"}
+    rounds: list[dict[str, Any]] = []
+    best: dict[str, Any] | None = None
+    for number in range(timing_rounds + 1):
+        run_dir = output_dir / ("run" if number == 0 else f"run-timed-{number}")
+        demand_file = output_dir / "fit" / f"twin_demand_timed_{number}.rou.xml"
+        demand.write(demand_file)
+        run = run_point_detector_demand(
+            net_file=net_file, route_file=demand_file, e1_additional_file=loops, expected_counts_csv=run_expected,
+            output_dir=run_dir, end_s=float(window["end"] + warmup + completion_seconds), sumo_binary=sumo_binary,
+            step_length=step_length, seed=seed, timeout_seconds=timeout_seconds, loop_groups=groups)
+        completion = run.get("completion") or {}
+        ran_to_end = (run.get("native_status") == "pass" and bool(completion)
+                      and (run.get("stall_monitor") or {}).get("status") == "completed")
+        measured = ran_to_end and run.get("missing_field_bins") == 0
+        metrics = _fit_metrics(Path(run["field_comparison"]), roles) if run.get("missing_field_bins") == 0 else None
+        loaded = int(completion.get("loaded", 0))
+        row = {"round": number, "measured": measured, "run": run, "run_dir": run_dir, "demand": demand_file,
+               "metrics": metrics, "completion": completion,
+               "arrived_share": round(int(completion.get("arrived", 0)) / loaded, 4) if loaded else None}
+        rounds.append(row)
+        if measured and (best is None or metrics["fit"]["MAE"] < best["metrics"]["fit"]["MAE"]):
+            best = row
+        if not measured or number == timing_rounds:
+            break
+        # Each vehicle leaves earlier or later by the time it missed its first counted edge in this run.
+        demand.shift_by_lag(run_dir / "instant-e1.xml", run["instant_to_periodic_ids"], fit_loops)
+    chosen = best or rounds[0]
+    run, completion, measured = chosen["run"], chosen["completion"], chosen["measured"]
+    run_dir = chosen["run_dir"]
+    report["stages"]["timing"] = {
+        "status": "measured" if len(rounds) > 1 else "no_effect", "chosen_round": chosen["round"],
+        "rounds": [{"round": row["round"], "measured": row["measured"], "arrived_share": row["arrived_share"],
+                    "MAE": None if row["metrics"] is None else row["metrics"]["fit"]["MAE"],
+                    "run": str(row["run_dir"])} for row in rounds]}
+    report["artifacts"]["demand"] = str(chosen["demand"])
     # The twin measures and warns: the run counts as measured when SUMO reached the end and every detector bin
     # has a record. Vehicles that did not arrive, teleports and collisions are reported, not hidden in the status.
-    completion = run.get("completion") or {}
-    ran_to_end = (run.get("native_status") == "pass" and (run.get("stall_monitor") or {}).get("status") == "completed"
-                  and bool(completion))
-    measured = ran_to_end and run.get("missing_field_bins") == 0
     loaded = int(completion.get("loaded", 0))
     unfinished = loaded - int(completion.get("arrived", 0))
     report["stages"]["run"] = {
         "status": "measured" if measured else "blocked", "completion": completion,
-        "arrived_share": round(int(completion.get("arrived", 0)) / loaded, 4) if loaded else None,
+        "arrived_share": chosen["arrived_share"],
         "clean": bool(run.get("healthy")), "missing_detector_bins": run.get("missing_field_bins"),
-        "errors": run.get("errors"), "report": str(output_dir / "run" / "run.json"),
+        "errors": run.get("errors"), "report": str(run_dir / "run.json"),
         "long_signal_cycles": slow_signals[:10]}
     report["artifacts"]["comparison"] = run.get("field_comparison")
     stop = (run.get("stall_monitor") or {}).get("stop")
@@ -755,25 +825,25 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
             "since_s": stop.get("stopped_since_s"), "vehicles": len(stop.get("vehicles") or {}),
             "blocked_lanes": (stop.get("blocked_lanes") or [])[:20], "state": (stop.get("state") or {}).get("path")}
     if not measured:
-        if run.get("missing_field_bins") == 0:
+        if chosen["metrics"] is not None:
             # The bins exist but come from a run that stopped early: numbers for diagnosis, not a result.
             report["stages"]["comparison"] = {"status": "blocked", "reason": "run_did_not_reach_its_end",
-                                              **_fit_metrics(Path(run["field_comparison"]), roles)}
-        return finish("blocked", "simulation_stopped_early" if run.get("missing_field_bins") == 0
+                                              **chosen["metrics"]}
+        return finish("blocked", "simulation_stopped_early" if chosen["metrics"] is not None
                       else "detector_bins_missing")
     if unfinished:
         report["warnings"].append(f"{unfinished} of {loaded} vehicles had not arrived when the run ended; "
                                   "detectors downstream of where they wait count too few")
     if completion.get("collisions") or completion.get("teleports"):
         report["warnings"].append(f"{completion.get('collisions', 0)} collisions and {completion.get('teleports', 0)} "
-                                  "teleports: inspect run/collisions.xml for the junctions")
-    config = output_dir / "run" / "twin.sumocfg"
+                                  "teleports: inspect collisions.xml of the run for the junctions")
+    config = run_dir / "twin.sumocfg"
     config.write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n<configuration>\n    <input>\n'
         '        <net-file value="network.net.xml"/>\n        <route-files value="demand.rou.xml"/>\n'
         '        <additional-files value="e1.add.xml"/>\n    </input>\n    <time>\n'
-        f'        <begin value="0"/>\n        <end value="{window["end"] + completion_seconds}"/>\n'
+        f'        <begin value="0"/>\n        <end value="{window["end"] + warmup + completion_seconds}"/>\n'
         f'        <step-length value="{step_length:g}"/>\n    </time>\n</configuration>\n', encoding="utf-8")
     report["artifacts"]["sumo_config"] = str(config)
-    report["stages"]["comparison"] = {"status": "measured", **_fit_metrics(Path(run["field_comparison"]), roles)}
+    report["stages"]["comparison"] = {"status": "measured", **chosen["metrics"]}
     return finish("measured")
