@@ -24,10 +24,24 @@ Fit or check traffic demand on a frozen SUMO network from detector or count obse
 | Request | Run, in order | Read |
 |---|---|---|
 | Compare a finished run's E1 output with observed counts | `astra demand audit <expected_counts.csv> <e1-output.xml> <new-dir> --json` | under `payload`: `matched_rows`, `missing_measurement_rows`, `metric_scope`, `MAE`, `RMSE`, `GEH_lt5_percent`, `signed_bias` |
-| Fit demand to detector counts on any network | the five steps below | each step's fields |
+| A detector-count twin of any network, from a detector table and a count table | `astra twin build <request.json> --json` (below) | `status`, `reason`, each entry of `stages`, `artifacts` |
+| Fit demand to detector counts step by step, with your own mapping and edge counts | the five steps below | each step's fields |
 | Replay demand against observed signal states | `astra twin replay <request.json> --json` (below) | `count_metrics`, `missing_measurement_rows`, `summary`, `tripinfo` |
 
-## Fit demand to detector counts (any network)
+## Detector-count twin (any network)
+
+`astra twin build <request.json>`: `net_file`, `output_dir` (new or empty), `counts_csv`, and `detectors_csv` or a reviewed `detector_mapping_csv`. Optional `begin`, `end` (seconds; default: the span of the counts), `max_snap_distance_m` (20), `completion_seconds` (1800, time after `end` for vehicles to arrive), `seed`, `step_length`.
+
+- `detectors.csv`: `detector_id` and `edge_id`, or `lon` and `lat`; optional `heading_deg` (compass direction of travel, 0 north, 90 east), `toward_name` (a street the counted traffic drives toward), `lane_index` (blank: every passenger lane of the edge), `pos`. With `toward_name`, pass `osm_file` (the `osm/*_bbox.osm.xml.gz` of the build) so the edges have street names.
+- `counts.csv`: `detector_id`, `begin`, `end` (seconds from the start of the simulation), `count`. One interval length. Leave out an interval that was not measured; never write zero for it.
+- Hamburg 15-minute counting stations (dl-de/by-2-0, fetched online): `astra source hamburg <request.json>` with `output_dir`, `bbox`, `window_begin`, `window_end` (local time on a quarter hour). Stations without a direction are sums of both directions and are left out. Keep the attribution "Freie und Hansestadt Hamburg" with any result.
+- Stadt Zürich hourly counts (CC0): `astra source zurich <request.json>` with `counts_file` (a yearly CSV of the city's "Verkehrszählung MIV Stundenwerte"), `output_dir`, `window_begin`, `window_end` (local time, e.g. `2026-10-20T06:00`), optional `bbox` writes both tables. Only measured hours become counts.
+- Run `astra calibrate map-detectors <request.json>` (`net_file`, `detectors_csv`, `output_dir`) first when the detectors come as coordinates. Read `stages.mapping` and open `detector-mapping.csv`: a `needs_review` row with `direction_unknown_candidates:<edges>` or `parallel_roads_candidates:<edges>` needs `heading_deg` in the detector table, or an `edge_id`, `lane_indices`, `pos`, `full_cross_section` and `mapping_status: active` in a copy of the mapping passed as `detector_mapping_csv`. Do not pick a direction for the user.
+- Stages in the result: `mapping`, `counts`, `route_support`, `fit`, `timing`, `run`, `comparison`. The simulation starts one count interval before the counts (`window.warmup_s`). `timing` repeats the run `timing_rounds` times (default 2), each time moving every vehicle's departure by the time it missed its first counted edge, and reports the round with the smallest error. `status` is `measured` when SUMO reached the end of the run and every detector bin has a record; `blocked` names the reason (`simulation_stopped_early`: every vehicle stood still, see `stages.run.standstill`). `measured` is not "good": always report `stages.run.arrived_share`, `completion` (collisions, teleports) and the `warnings` before `stages.comparison`.
+- `stages.comparison.fit` covers detectors that count a whole edge and so constrained the demand; `compare_only` covers detectors on part of an edge, which did not. `stages.fit.identifiability.nullity` above zero means the counts leave the routes open: say so.
+- The run uses the network's own signal programs. `artifacts.sumo_config` opens the run in `sumo-gui`.
+
+## Fit demand to detector counts step by step
 
 Steps 1 to 3 are `astra calibrate route-support`, `astra calibrate count-constraints` and `astra calibrate fit`, each with `<request.json> --json`. File formats and mapping rules are in `references/detector-constrained-demand-reconstruction.md`.
 
