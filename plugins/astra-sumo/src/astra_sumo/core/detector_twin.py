@@ -734,9 +734,18 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
         expected_counts_csv=expected_file, output_dir=output_dir / "run", end_s=float(window["end"] + completion_seconds),
         sumo_binary=sumo_binary, step_length=step_length, seed=seed, timeout_seconds=timeout_seconds,
         loop_groups=groups)
+    # The twin measures and warns: the run counts as measured when SUMO reached the end and every detector bin
+    # has a record. Vehicles that did not arrive, teleports and collisions are reported, not hidden in the status.
+    completion = run.get("completion") or {}
+    ran_to_end = (run.get("native_status") == "pass" and (run.get("stall_monitor") or {}).get("status") == "completed"
+                  and bool(completion))
+    measured = ran_to_end and run.get("missing_field_bins") == 0
+    loaded = int(completion.get("loaded", 0))
+    unfinished = loaded - int(completion.get("arrived", 0))
     report["stages"]["run"] = {
-        "status": "measured" if run["status"] == "measured" else "blocked", "completion": run.get("completion"),
-        "healthy": run.get("healthy"), "missing_detector_bins": run.get("missing_field_bins"),
+        "status": "measured" if measured else "blocked", "completion": completion,
+        "arrived_share": round(int(completion.get("arrived", 0)) / loaded, 4) if loaded else None,
+        "clean": bool(run.get("healthy")), "missing_detector_bins": run.get("missing_field_bins"),
         "errors": run.get("errors"), "report": str(output_dir / "run" / "run.json"),
         "long_signal_cycles": slow_signals[:10]}
     report["artifacts"]["comparison"] = run.get("field_comparison")
@@ -745,13 +754,19 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
         report["stages"]["run"]["standstill"] = {
             "since_s": stop.get("stopped_since_s"), "vehicles": len(stop.get("vehicles") or {}),
             "blocked_lanes": (stop.get("blocked_lanes") or [])[:20], "state": (stop.get("state") or {}).get("path")}
-    if run["status"] != "measured":
+    if not measured:
         if run.get("missing_field_bins") == 0:
-            # The bins exist but come from a run that did not complete: numbers for diagnosis, not a result.
-            report["stages"]["comparison"] = {"status": "blocked", "reason": "run_did_not_complete",
+            # The bins exist but come from a run that stopped early: numbers for diagnosis, not a result.
+            report["stages"]["comparison"] = {"status": "blocked", "reason": "run_did_not_reach_its_end",
                                               **_fit_metrics(Path(run["field_comparison"]), roles)}
-        return finish("blocked", "simulation_incomplete" if run.get("missing_field_bins") == 0
+        return finish("blocked", "simulation_stopped_early" if run.get("missing_field_bins") == 0
                       else "detector_bins_missing")
+    if unfinished:
+        report["warnings"].append(f"{unfinished} of {loaded} vehicles had not arrived when the run ended; "
+                                  "detectors downstream of where they wait count too few")
+    if completion.get("collisions") or completion.get("teleports"):
+        report["warnings"].append(f"{completion.get('collisions', 0)} collisions and {completion.get('teleports', 0)} "
+                                  "teleports: inspect run/collisions.xml for the junctions")
     config = output_dir / "run" / "twin.sumocfg"
     config.write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n<configuration>\n    <input>\n'
