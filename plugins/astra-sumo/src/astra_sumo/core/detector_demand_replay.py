@@ -81,8 +81,14 @@ def run_point_detector_demand(*, net_file: Path, route_file: Path, e1_additional
                               junction_body_hold: bool = False,
                               junction_body_hold_nodes: tuple[str, ...] | None = None,
                               backend: str = "traci",
-                              loop_groups: dict[str, list[str]] | None = None) -> dict:
+                              loop_groups: dict[str, list[str]] | None = None,
+                              time_to_teleport_s: float = -1, sumo_options: tuple[str, ...] = ()) -> dict:
     """Measure every declared field bin without requiring historical signal events.
+
+    ``time_to_teleport_s`` is SUMO's ``--time-to-teleport``: -1 (default) never removes a vehicle that waits; a
+    positive value moves a vehicle that waited that long to the next free edge, so a deadlock does not stop the run.
+
+    ``sumo_options`` are appended to the SUMO command, for example ``("--mesosim", "true")``.
 
     ``loop_groups`` names expected detectors that count several lanes: the loops of a group are summed under the
     group id, and a bin is missing when any of its loops has no record.
@@ -90,6 +96,8 @@ def run_point_detector_demand(*, net_file: Path, route_file: Path, e1_additional
     The network supplies control. Instantaneous identities are simulator
     instrumentation for offline proposals, not information from field sensors.
     """
+    if not math.isfinite(time_to_teleport_s) or (time_to_teleport_s <= 0 and time_to_teleport_s != -1):
+        raise ValueError("time_to_teleport_s must be -1 or positive")
     if backend not in {"traci", "libsumo"}:
         raise ValueError("Use the traci or libsumo backend.")
     if (not all(math.isfinite(value) and value > 0 for value in (end_s, step_length, timeout_seconds, all_stopped_timeout_s))
@@ -165,13 +173,14 @@ def run_point_detector_demand(*, net_file: Path, route_file: Path, e1_additional
         additional.insert(0, output_dir / 'signal-programs.add.xml')
     command = [str(sumo_binary), "--net-file", str(output_dir / "network.net.xml"), "--route-files", str(output_dir / "demand.rou.xml"),
         "--additional-files", ",".join(str(path) for path in additional), "--end", f"{end_s:g}",
-        "--step-length", f"{step_length:g}", "--seed", str(seed), "--precision", "12", "--time-to-teleport", "-1",
+        "--step-length", f"{step_length:g}", "--seed", str(seed), "--precision", "12", "--time-to-teleport", f"{time_to_teleport_s:g}",
         "--collision.check-junctions", "true", "--summary-output", str(output_dir / "summary.xml"),
         "--tripinfo-output", str(output_dir / "tripinfo.xml"), "--tripinfo-output.write-unfinished", "true",
         "--vehroute-output", str(output_dir / "vehicle-routes.xml"), "--vehroute-output.exit-times", "true",
         "--collision-output", str(output_dir / "collisions.xml"), "--log", str(output_dir / "sumo.log"),
         "--queue-output", str(output_dir / "queues.xml"), "--queue-output.period", "1",
         "--error-log", str(output_dir / "sumo-errors.log"), "--duration-log.statistics", "true", "--no-step-log", "true"]
+    command.extend(str(option) for option in sumo_options)
     if state_times_s:
         (output_dir / "states").mkdir()
         command.extend(["--save-state.times", ",".join(f"{t:g}" for t in sorted(state_times_s)),
@@ -179,7 +188,7 @@ def run_point_detector_demand(*, net_file: Path, route_file: Path, e1_additional
             "--save-state.rng", "true", "--save-state.precision", "12"])
     report = {"schema": "astra.point-detector-demand-replay/v1", "status": "running", "inputs": inputs,
         "snapshots": snapshots, "seed": seed, "step_length_s": step_length, "end_s": end_s, "backend": backend,
-        "vehicle_count": len(vehicles), "measurement_attribute": "nVehContrib", "instant_to_periodic_ids": mapping,
+        "vehicle_count": len(vehicles), "measurement_attribute": "nVehContrib", "time_to_teleport_s": time_to_teleport_s, "sumo_options": list(sumo_options), "instant_to_periodic_ids": mapping,
         "signal_treatment": "declared_additional_programs" if signal_program_file is not None else "network_programs_unchanged", "formal_result": False, "errors": [],
         "driver_treatment": "local_observation_lane_hold" if lane_intentions_file is not None else "route_file_only",
         "expected_field_bins": len(expected), "observer_complete": False, "missing_field_bins": len(expected),
@@ -224,6 +233,8 @@ def run_point_detector_demand(*, net_file: Path, route_file: Path, e1_additional
             and not any(completion[key] for key in ("running", "waiting", "teleports", "collisions", "discarded"))
             and len(trips) == len(vehicles) and {row.get("id") for row in trips} == identities
             and all(row.get("vaporized", "") == "" for row in trips))
+        # Completion stands on its own: a detector file that cannot be compared does not hide it.
+        report.update(completion=completion, healthy=healthy)
         if loop_groups is None:
             comparisons = audit_expected_to_e1_strict(expected, output_dir / "field-counts.xml", count_attribute="nVehContrib")
         else:

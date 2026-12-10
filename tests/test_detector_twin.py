@@ -160,3 +160,56 @@ def test_twin_fits_demand_to_counts_and_measures_every_detector(net: Path, tmp_p
     assert (again["status"], again["reason"], again["stages"]["mapping"]["active"]) == ("measured", "mapping_only", 5)
     with pytest.raises(ValueError, match="new or empty"):
         run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "twin")
+
+
+@needs_sumo
+def test_held_out_detectors_and_another_day_are_scored_apart_from_the_fit(net: Path, tmp_path: Path) -> None:
+    detectors = _write(tmp_path / "detectors.csv", ["detector_id", "edge_id"],
+                       [["first", "w_m1"], ["middle", "m1_m2"], ["last", "m2_e"], ["side", "n_m1"]])
+    day = [[name, begin, begin + 300, count] for name, counts in
+           (("first", (30, 36)), ("middle", (40, 44)), ("last", (32, 35)), ("side", (10, 8)))
+           for begin, count in zip((0, 300), counts)]
+    counts = _write(tmp_path / "counts.csv", ["detector_id", "begin", "end", "count"], day)
+    other = _write(tmp_path / "other.csv", ["detector_id", "begin", "end", "count"],
+                   [[name, begin, end, count + 2] for name, begin, end, count in day])
+    before = {path: path.read_bytes() for path in (net, detectors, counts, other)}
+    report = run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=[counts, other],
+                               output_dir=tmp_path / "twin", completion_seconds=600, holdout_detectors=["middle"],
+                               validation_counts_csv=other, supply={"time_to_teleport_s": 300})
+    assert report["status"] == "measured", report
+    assert all(path.read_bytes() == content for path, content in before.items()) and report["inputs_unchanged"]
+    stages = report["stages"]
+    assert stages["typical_day"]["days"] == 2 and stages["counts"]["holdout_detectors"] == 1
+    assert stages["fit"]["method"] == "dynamic" and stages["supply"]["time_to_teleport_s"] == 300
+    cards = stages["comparison"]["scorecards"]
+    assert set(cards) >= {"fit", "holdout", "holdout_time"}
+    assert cards["holdout"]["per_detector"].keys() == {"middle"}
+    assert "in-sample" in cards["fit"]["scope"] and "out-of-sample" in cards["holdout"]["scope"]
+    # The fit-day counts (one more than the typical day) predict the other day; the twin is compared with them.
+    assert cards["holdout_time"]["baseline_fit_counts_as_prediction_MAE"] == pytest.approx(1.0)
+    assert cards["holdout_time"]["per_interval"]["bins"] == 8
+    left_open = stages["comparison"]["identifiability"]
+    assert left_open["holdout_detectors"]["middle"]["candidate_routes"] > 0
+    assert cards["holdout"]["per_interval"]["bins"] == 2 and "skill_vs_baseline" in cards["holdout"]
+    assert stages["run"]["health"]["trips"] == stages["run"]["completion"]["arrived"]
+    with pytest.raises(ValueError, match="fit_method"):
+        run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "t2",
+                          fit_method="guess")
+    blocked = run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "t3",
+                                holdout_detectors=["nowhere"])
+    assert (blocked["status"], blocked["reason"]) == ("blocked", "holdout_detectors_not_active: nowhere")
+
+
+@needs_sumo
+def test_a_mesoscopic_run_is_counted_from_the_vehicles_crossing_times(net: Path, tmp_path: Path) -> None:
+    detectors = _write(tmp_path / "detectors.csv", ["detector_id", "edge_id"], [["first", "w_m1"], ["last", "m2_e"]])
+    counts = _write(tmp_path / "counts.csv", ["detector_id", "begin", "end", "count"],
+                    [["first", 0, 300, 20], ["first", 300, 600, 25], ["last", 0, 300, 15], ["last", 300, 600, 22]])
+    report = run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "meso",
+                               completion_seconds=600, supply={"mesoscopic": True, "signal_timing": "actuated"})
+    assert report["status"] == "measured", report
+    assert report["stages"]["supply"]["model"] == "mesoscopic"
+    assert report["artifacts"]["comparison"].endswith("trajectory-comparison.csv")
+    fit = report["stages"]["comparison"]["scorecards"]["fit"]["per_interval"]
+    assert fit["bins"] == 4 and fit["MAE"] <= 5
+    assert "mesosim" in Path(report["artifacts"]["sumo_config"]).read_text(encoding="utf-8")
