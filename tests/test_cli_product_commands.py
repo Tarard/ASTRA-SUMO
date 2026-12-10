@@ -10,6 +10,7 @@ from astra_sumo import cli
 
 @pytest.mark.parametrize("argv", [
     ["build"],
+    ["source", "hamburg"],
     ["source", "zurich"],
     ["calibrate", "map-detectors"],
     ["calibrate", "route-support"],
