@@ -686,8 +686,10 @@ def run_health(run_dir: Path) -> dict[str, Any]:
     try:
         for _event, element in ET.iterparse(path, events=("end",)):
             if element.tag == "tripinfo":
-                if element.get("arrival") in {None, "", "-1", "-1.00"}:
+                if float(element.get("arrival") or -1) < 0:  # written unfinished at the end of the run
                     unfinished += 1
+                    element.clear()
+                    continue
                 for key in ("duration", "timeLoss", "waitingTime", "departDelay", "routeLength"):
                     if element.get(key) not in {None, ""}:
                         values[key].append(float(element.get(key)))
