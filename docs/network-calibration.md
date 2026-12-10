@@ -47,7 +47,7 @@ decision. Demand calibration remains a separate result. For drawing-led
 construction, run the comparison command on the resulting network.
 
 The reproducible acquisition and diagnostic runner is
-[`rebuild_hamburg_calibration_baseline.py`](../plugins/astra-sumo/scripts/rebuild_hamburg_calibration_baseline.py).
+`rebuild_hamburg_calibration_baseline.py`.
 It resolves the current 2349/2394 official file revisions and saves their exact
 bytes before constructing the OSM baseline. Set the bounds, target snapshot
 date and numerical sampling interval explicitly. Supply `--source-osm` to reuse
@@ -87,7 +87,7 @@ Candidates within the existing 2 m lateral limit use cost `lateral_m + 2 * (1 - 
 This favors greater coverage at equal offset and preserves the one-to-one assignment.
 The report records this rule and each eligible candidate's coverage.
 These associations remain low-confidence guesses. A short overlap does not establish whole-lane correspondence.
-The [dated Hamburg follow-up](../benchmarks/network_construction_20261016_v1/length-and-correspondence-20261016-v1.md) records three recovered bicycle measurements and the remaining unknowns.
+The dated Hamburg follow-up records three recovered bicycle measurements and the remaining unknowns.
 
 | Kind | Selector | Expected value | Measurement |
 |---|---|---|---|
@@ -272,7 +272,7 @@ The field validity date remains unknown. Generated model geometry does not
 establish field lane geometry. A revised source road can also contain many
 unchanged lane fragments. Keep those fragments in the measurement table.
 
-The [prepared source pair](../benchmarks/public_network_development_v2/source-curation-pair-20261020-v1.md)
+The prepared source pair
 records the historical input and its source registration limits.
 
 ## Preserve geometry during a scoped edit
@@ -338,10 +338,10 @@ Other geometry operations retain native conversion and exterior restoration.
 
 The reproducible comparison entry points are:
 
-- [`probe_permission_geometry_preservation.py`](../plugins/astra-sumo/scripts/probe_permission_geometry_preservation.py)
+- `probe_permission_geometry_preservation.py`
   compares the direct edit, native conversion without an edit, native conversion
   with the same edit, and conversion with custom-shape hints.
-- [`probe_scoped_lane_width.py`](../plugins/astra-sumo/scripts/probe_scoped_lane_width.py)
+- `probe_scoped_lane_width.py`
   tests a declared lane width with fixed remote endpoints.
 
 Each command requires new output directories and preserves its source files.

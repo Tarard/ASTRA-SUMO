@@ -4,7 +4,7 @@ Load this when you prepare the input files for the generic fit in `SKILL.md`, ma
 
 ## Input files
 
-Detector mapping CSV (`detector_mapping_csv` of `sumo_detector_route_support`), one row per detector:
+Detector mapping CSV (`detector_mapping_csv` of `astra calibrate route-support`), one row per detector:
 
 - `detector_id` (or `s_idx`, `id`), `edge_id` (or `sumo_edge`, `edge`), `lane_id` (or `sumo_lane`, `lane`), `lane_position` (or `lane_pos`, `pos`), `mapping_status` (or `status`); optional `real_direction`, `mapping_confidence`, `source_system`, `period`.
 - Only `active` rows are routed, and a file without a status column counts every row as `active`. Write `needs_review`, `inactive`, `out_of_scope` or `ignored` to exclude a row.
@@ -12,7 +12,7 @@ Detector mapping CSV (`detector_mapping_csv` of `sumo_detector_route_support`), 
 
 Expected counts CSV (`astra demand audit`, and `expected_counts_csv` of the replay tool): `detector_id`, `begin`, `end` in simulation seconds, and `expected_total` (or `entered`, `count`, `total`) as a non-negative integer; one row per detector and bin. The `detector_id` values must equal the E1 detector ids in the SUMO output.
 
-routeSampler edgeData (`edge_data_file` of `sumo_detector_route_sampler_calibrate`):
+routeSampler edgeData (`edge_data_file` of `astra calibrate fit`):
 
 ```xml
 <data>
@@ -27,7 +27,7 @@ routeSampler edgeData (`edge_data_file` of `sumo_detector_route_sampler_calibrat
 
 - Intervals must be exactly `interval` seconds wide and cover `begin` to `end` without gaps. The tool runs routeSampler with `--edgedata-attribute count`.
 - Add an `<edge>` only when every passenger lane of that edge is observed at one cross-section; its count is the sum of those lanes in the bin. Keep partly observed edges as validation detectors only.
-- `sumo_detector_count_constraints` writes this file from an expected counts CSV that has an `edge_id` column. It sums the rows of each edge and bin, so give it only complete cross-sections. Its `route_sampler_interval` is the `interval` to pass; `null` means a bin is missing or the widths differ, and calibration will reject the file.
+- `astra calibrate count-constraints` writes this file from an expected counts CSV that has an `edge_id` column. It sums the rows of each edge and bin, so give it only complete cross-sections. Its `route_sampler_interval` is the `interval` to pass; `null` means a bin is missing or the widths differ, and calibration will reject the file.
 
 ## Detector-to-lane mapping
 

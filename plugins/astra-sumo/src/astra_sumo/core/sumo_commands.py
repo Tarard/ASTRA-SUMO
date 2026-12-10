@@ -4,7 +4,6 @@ import functools
 import inspect
 import os
 import shutil
-import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
@@ -154,18 +153,6 @@ def discover_binaries() -> dict[str, str | None]:
     }
 
 
-def executable_name(name: str) -> str:
-    """File name of a SUMO program on this platform: ``sumo.exe`` on Windows, ``sumo`` elsewhere."""
-    return f"{name}.exe" if os.name == "nt" else name
-
-
-def package_binary(name: str) -> Path:
-    """Path of a program shipped in the installed ``eclipse-sumo`` package (it may not exist)."""
-    import sumo
-
-    return Path(sumo.__file__).parent / "bin" / executable_name(name)
-
-
 def _sumo_home_binary(sumo_home: Path | None, name: str) -> str | None:
     if sumo_home is None:
         return None
@@ -173,131 +160,6 @@ def _sumo_home_binary(sumo_home: Path | None, name: str) -> str | None:
         if candidate.is_file():
             return str(candidate)
     return None
-
-
-def run_minimal_smoke(
-    *,
-    work_dir: Path,
-    binaries: dict[str, str | None] | None = None,
-    timeout_seconds: float = 120.0,
-    command_runner: CommandRunner = run_command,
-) -> dict[str, Any]:
-    selected = binaries or discover_binaries()
-    warnings: list[str] = []
-    for name in ("netgenerate", "randomTrips", "duarouter", "sumo"):
-        if not selected.get(name):
-            if name == "randomTrips":
-                warnings.append("randomTrips.py script not found under SUMO_HOME/tools")
-            else:
-                warnings.append(f"{name} binary not found")
-    if warnings:
-        return {
-            "status": "blocked",
-            "claim_status": "blocked",
-            "work_dir": str(work_dir),
-            "warnings": warnings,
-            "commands": [],
-            "artifacts": [],
-        }
-
-    work_dir.mkdir(parents=True, exist_ok=True)
-    net_path = work_dir / "smoke.net.xml"
-    trips_path = work_dir / "smoke.trips.xml"
-    route_path = work_dir / "smoke.rou.xml"
-    config_path = work_dir / "smoke.sumocfg"
-    summary_path = work_dir / "summary.xml"
-    tripinfo_path = work_dir / "tripinfo.xml"
-
-    config_path.write_text(
-        f"""<configuration>
-  <input>
-    <net-file value="{net_path.name}"/>
-    <route-files value="{route_path.name}"/>
-  </input>
-  <time>
-    <begin value="0"/>
-    <end value="60"/>
-  </time>
-  <output>
-    <summary-output value="{summary_path.name}"/>
-    <tripinfo-output value="{tripinfo_path.name}"/>
-  </output>
-</configuration>
-""",
-        encoding="utf-8",
-    )
-
-    commands = [
-        [
-            selected["netgenerate"],
-            "--grid",
-            "--grid.number",
-            "2",
-            "--output-file",
-            net_path.name,
-        ],
-        [
-            sys.executable,
-            selected["randomTrips"],
-            "-n",
-            net_path.name,
-            "-o",
-            trips_path.name,
-            "-e",
-            "60",
-            "--seed",
-            "1",
-        ],
-        [
-            selected["duarouter"],
-            "-n",
-            net_path.name,
-            "--route-files",
-            trips_path.name,
-            "-o",
-            route_path.name,
-        ],
-        [selected["sumo"], "-c", config_path.name],
-    ]
-    results = [
-        command_runner(command, cwd=work_dir, timeout_seconds=timeout_seconds).to_dict()
-        for command in commands
-    ]
-    missing_outputs = [
-        path.name for path in (summary_path, tripinfo_path) if not path.exists()
-    ]
-    warnings = []
-    if missing_outputs:
-        warnings.append(
-            f"minimal smoke missing output artifacts: {', '.join(missing_outputs)}"
-        )
-    status = (
-        "pass"
-        if all(result["status"] == "pass" for result in results) and not missing_outputs
-        else "fail"
-    )
-    artifacts = [
-        str(path)
-        for path in (
-            net_path,
-            trips_path,
-            route_path,
-            config_path,
-            summary_path,
-            tripinfo_path,
-        )
-        if path.exists()
-    ]
-    return {
-        "status": status,
-        "claim_status": "diagnostic-demo" if status == "pass" else "construction-invalid",
-        "work_dir": str(work_dir),
-        "warnings": warnings,
-        "commands": results,
-        "artifacts": artifacts,
-        "summary_path": str(summary_path) if summary_path.exists() else None,
-        "tripinfo_path": str(tripinfo_path) if tripinfo_path.exists() else None,
-    }
 
 
 # The SUMO program each executable argument of an MCP tool may name.

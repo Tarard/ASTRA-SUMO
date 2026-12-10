@@ -95,5 +95,5 @@ Road-level reachability does not establish lane-level execution, queue storage, 
 
 ## Hamburg example
 
-The [Ring1 demonstration](../examples/06_hamburg_ring1_demo/README.md) rebuilds a frozen OSM snapshot offline.
+The Ring1 demonstration rebuilds a frozen OSM snapshot offline.
 Its first two stages are implemented. Junction consolidation, final detectors, count fitting, and comparison remain later stages.

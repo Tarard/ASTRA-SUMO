@@ -230,21 +230,6 @@ def make_movement_id(
     )
 
 
-def make_internal_path_signature(
-    *,
-    movement_id: str,
-    ordered_segment_semantics: Sequence[Mapping[str, Any]],
-) -> str:
-    require_stable_id(movement_id, kind="movement")
-    return stable_id(
-        "path",
-        {
-            "movement_id": movement_id,
-            "ordered_segment_semantics": list(ordered_segment_semantics),
-        },
-    )
-
-
 def make_signal_group_id(*, controller_scope_id: str, movement_ids: Sequence[str]) -> str:
     for movement_id in movement_ids:
         require_stable_id(movement_id, kind="movement")
@@ -253,21 +238,5 @@ def make_signal_group_id(*, controller_scope_id: str, movement_ids: Sequence[str
         {
             "controller_scope_id": controller_scope_id,
             "movement_ids": sorted(set(movement_ids)),
-        },
-    )
-
-
-def make_controller_program_signature(
-    *,
-    signal_group_ids: Sequence[str],
-    ordered_phases: Sequence[Mapping[str, Any]],
-) -> str:
-    for signal_group_id in signal_group_ids:
-        require_stable_id(signal_group_id, kind="signal_group")
-    return stable_id(
-        "program",
-        {
-            "signal_group_ids": sorted(set(signal_group_ids)),
-            "ordered_phases": list(ordered_phases),
         },
     )

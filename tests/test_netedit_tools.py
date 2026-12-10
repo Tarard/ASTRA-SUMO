@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-import anyio
 import pytest
 
 import astra_sumo.tools.netedit_tools as tools
@@ -134,27 +133,6 @@ def test_persisted_tllogic_identity_includes_program_id(tmp_path: Path) -> None:
     assert report["object"]["attributes"]["programID"] == "weekend"
     with pytest.raises(ValueError, match="must match exactly once"):
         tools._persisted_scene(candidate, object_type="tlLogic", object_id="tls")
-
-
-def test_fastmcp_schema_constrains_netedit_operation_action_and_object_type() -> None:
-    from astra_sumo.server import create_server
-
-    async def schema() -> dict[str, object]:
-        registered = await create_server("legacy").list_tools()
-        return next(tool.inputSchema for tool in registered if tool.name == "sumo_netedit_session")
-
-    properties = anyio.run(schema)["properties"]
-
-    assert set(properties["operation"]["enum"]) == {"open", "observe", "act", "finalize", "abort"}
-    assert "netedit_binary" not in properties
-    assert set(properties["action"]["anyOf"][0]["enum"]) == {"click", "drag", *tools._SHORTCUTS}
-    assert set(properties["object_type"]["anyOf"][0]["enum"]) == {
-        "junction",
-        "edge",
-        "lane",
-        "connection",
-        "tlLogic",
-    }
 
 
 def test_act_maps_only_one_named_atomic_action_and_finalize_releases_session(tmp_path: Path) -> None:

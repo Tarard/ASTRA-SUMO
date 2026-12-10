@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import inspect
-from pathlib import Path
 
 from astra_sumo.core.network import network_plan
 from astra_sumo.core import osm_workflow as facade
@@ -37,17 +36,6 @@ def test_facade_preserves_pre_extraction_public_constants() -> None:
     assert facade.NETWORK_PLAN_QUESTION is network_plan.NETWORK_PLAN_QUESTION
     assert facade.ROAD_LEVEL_SCOPE_OPTIONS is road_scope.ROAD_LEVEL_SCOPE_OPTIONS
     assert facade.RECOMMENDED_ROAD_LEVEL_SCOPE is road_scope.RECOMMENDED_ROAD_LEVEL_SCOPE
-
-
-def test_replay_and_its_batch_caller_share_the_module_tests_patch() -> None:
-    # tests replace the replay where the batch looks it up, so both must be defined in teacher_replay
-    from astra_sumo.core.osm_workflow import teacher_replay
-
-    assert not hasattr(tail_module, "_run_direct_local_teacher_replay")
-    replay = getattr(facade, "_run_direct_local_teacher_replay")
-    batch = teacher_replay.run_scoped_teacher_tls_cell_batch
-    assert replay.__module__ == teacher_replay.__name__
-    assert batch.__module__ == teacher_replay.__name__
 
 
 def test_pending_traffic_light_map_review_needs_review_instead_of_failing() -> None:
@@ -100,39 +88,3 @@ def test_review_gates_cap_a_sound_cleanup_run_at_review_required() -> None:
     entries = tail_module._cleanup_review_required_gates(gate_status, reports)
     assert "topology_audit" not in {entry["gate"] for entry in entries}
     assert tail_module._cleanup_review_required_gates({"network_build": "pass"}, {"network_build": {}}) == []
-
-
-def test_tls_movement_smoke_ignores_stale_output_files(tmp_path: Path) -> None:
-    net_file = tmp_path / "candidate.net.xml"
-    net_file.write_text(
-        """<net>
-    <edge id="a"><lane id="a_0" index="0" allow="passenger"/></edge>
-    <edge id="b"><lane id="b_0" index="0" allow="passenger"/></edge>
-    <connection from="a" to="b" fromLane="0" toLane="0" tl="J" linkIndex="0"/>
-</net>""",
-        encoding="utf-8",
-    )
-    output_dir = tmp_path / "smoke"
-    output_dir.mkdir()
-    summary_file = output_dir / "m.sum.xml"
-    tripinfo_file = output_dir / "m.ti.xml"
-    summary_file.write_text(
-        '<summary><step loaded="1" inserted="1" arrived="1" teleports="0" collisions="0"/></summary>',
-        encoding="utf-8",
-    )
-    tripinfo_file.write_text("<tripinfos/>", encoding="utf-8")
-
-    report = tail_module._run_tls_movement_routeability_smoke(
-        net_file=net_file,
-        controller_id="J",
-        output_dir=output_dir,
-        prefix="candidate",
-        sumo_binary="sumo",
-        timeout_seconds=1.0,
-        command_runner=lambda *_args, **_kwargs: {"status": "pass", "returncode": 0},
-    )
-
-    assert report["status"] == "blocked"
-    assert report["arrived"] == -1
-    assert not summary_file.exists()
-    assert not tripinfo_file.exists()

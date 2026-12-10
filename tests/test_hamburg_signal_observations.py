@@ -9,7 +9,6 @@ from threading import Lock
 from typing import Any, Callable, Mapping
 
 from astra_sumo.core.digital_twin import SignalStream
-from astra_sumo.core.digital_twin_workflow import _primary_metadata_circuit_breaker_reason
 from astra_sumo.core.hamburg.hamburg_official import (
     HAMBURG_SIGNAL_SERVICE,
     OFFICIAL_SIGNAL_CATALOG_URL,
@@ -666,23 +665,6 @@ def test_signal_metadata_cache_does_not_cross_api_versions(tmp_path: Path) -> No
     assert second_v10_raw["node_results"]["228"]["cache_captured_at_utc"] == (
         v10_payload["captured_at_utc"]
     )
-
-
-def test_primary_metadata_circuit_breaker_is_not_timeout_specific() -> None:
-    raw = {
-        "node_results": {
-            "228": {"status": "error", "errors": [{"message": "HTTP 503"}]},
-            "2421": {"status": "empty"},
-            "2394": {"status": "error", "errors": [{"message": "connection reset"}]},
-        }
-    }
-
-    reason = _primary_metadata_circuit_breaker_reason(raw, ("228", "2421", "2394"))
-
-    assert reason == "all live primary metadata node queries failed or were unavailable"
-    assert "timed out" not in reason
-    raw["node_results"]["228"] = {"status": "ok"}
-    assert _primary_metadata_circuit_breaker_reason(raw, ("228", "2421", "2394")) is None
 
 
 class _AssetClient:

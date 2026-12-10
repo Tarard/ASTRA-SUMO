@@ -3,7 +3,6 @@ from __future__ import annotations
 import inspect
 from pathlib import Path
 
-import anyio
 import pytest
 
 from astra_sumo.core.osm_workflow import run_osm_cleanup_workflow
@@ -79,7 +78,3 @@ def test_osm_cleanup_cli_adapter_only_converts_paths(monkeypatch, tmp_path: Path
 
 async def _legacy_tool_names() -> list[str]:
     return [tool.name for tool in await create_server("legacy").list_tools()]
-
-
-def test_osm_cleanup_is_cli_only() -> None:
-    assert "sumo_osm_cleanup_workflow" not in anyio.run(_legacy_tool_names)

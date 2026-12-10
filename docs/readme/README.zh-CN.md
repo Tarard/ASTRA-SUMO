@@ -73,7 +73,7 @@ Check connectivity, traffic signals, and routeability.
 
 ASTRA 需要 Python 3.11+ 和 Eclipse SUMO。
 
-ASTRA 在此新仓库中延续 Torii 项目。安装变化和旧命令兼容说明见[迁移指南](../astra-migration.md)。
+ASTRA 在此仓库中延续 Torii 项目。
 
 ## 汉堡数字孪生
 
@@ -93,7 +93,7 @@ ASTRA 在同一工作流中结合官方交通数据、航拍影像和 SUMO 路�
 
 <p align="center"><sub>LSA118 重建：官方 MAP 端点与朝向、重建曲线，以及清洗前后的车道连接。</sub></p>
 
-以上图片对应 LSA118 周边的 Binnenalster / Ring1 案例。计数标定结果正在重新验证，这里暂不公布已验证的误差数值。详见[案例范围与证据](../hamburg-readme-case.md)。
+以上图片对应 LSA118 周边的 Binnenalster / Ring1 案例，来自 V1 的重建流程。该流程保存在 git 标签 `research-archive-2026-12` 中，不属于当前的产品路径。归档时其计数标定结果仍在重新验证，这里不公布已验证的误差数值。详见[图片来源](../hamburg-readme-case.md)和[研究结论](../research-archive.md)。
 
 ## 文档
 

@@ -91,7 +91,7 @@ ASTRA kombiniert offizielle Verkehrsdaten, Luftbilder und die Rekonstruktion von
 
 <p align="center"><sub>LSA118-Rekonstruktion: offizielle MAP-Endpunkte und Fahrtrichtungen, rekonstruierte Kurven sowie Fahrspurverbindungen vor und nach der Bereinigung.</sub></p>
 
-Die Abbildungen zeigen den Fall Binnenalster / Ring1 um LSA118. Die Kalibrierung der Verkehrszählungen wird erneut geprüft. Hier wird noch kein verifizierter Fehlerwert veröffentlicht. Siehe [Fallbeschreibung und Nachweise](../hamburg-readme-case.md).
+Die Abbildungen zeigen den Fall Binnenalster / Ring1 um LSA118. Sie stammen aus dem Rekonstruktionsablauf von V1, der im Git-Tag `research-archive-2026-12` erhalten bleibt und nicht zum aktuellen Produktpfad gehört. Die Kalibrierung der Verkehrszählungen wurde bei der Archivierung noch geprüft; hier wird kein verifizierter Fehlerwert veröffentlicht. Siehe [Herkunft der Abbildungen](../hamburg-readme-case.md) und [Ergebnisse der Forschung](../research-archive.md).
 
 ## Dokumentation
 
