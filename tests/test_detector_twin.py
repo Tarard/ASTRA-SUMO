@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from astra_sumo.core.detector_twin import edge_constraints, map_detectors, read_counts, run_detector_twin
+from astra_sumo.core.detector_twin import build_local_routes, edge_constraints, map_detectors, read_counts, run_detector_twin
 from astra_sumo.core.detector_twin import MappedDetector
 
 needs_sumo = pytest.mark.skipif(not shutil.which("netconvert") or not shutil.which("sumo"), reason="SUMO required")
@@ -74,6 +74,20 @@ def test_a_named_street_downstream_decides_between_the_two_directions(net: Path)
     # Only westbound traffic reaches the side road at m1; eastbound traffic ends at the eastern edge of the net.
     assert (mapped["to_north"].edge_id, mapped["to_north"].mapping_reason) == ("m2_m1", "edge_leading_to_named_street")
     assert mapped["to_nowhere"].mapping_status == mapped["on_it"].mapping_status == "needs_review"
+
+
+def test_local_routes_start_and_end_on_streets_around_the_detector() -> None:
+    # A chain a0 -> a1 -> ... -> a9 of 100 m edges with a side street joining and one leaving at the detector d = a5.
+    lengths = {f"a{number}": 100.0 for number in range(10)} | {"side_in": 200.0, "side_out": 200.0}
+    connections = {f"a{number}": {f"a{number + 1}"} for number in range(9)}
+    connections["side_in"] = {"a5"}
+    connections["a5"] = {"a6", "side_out"}
+    routes = build_local_routes({"d": "a5"}, connections, lengths)
+    assert routes and all("a5" in route.edges and len(set(route.edges)) == len(route.edges) for route in routes)
+    starts, ends = {route.edges[0] for route in routes}, {route.edges[-1] for route in routes}
+    # Starts and ends lie at least 150 m away: not the neighbours a4 and a6, but the side streets and farther edges.
+    assert "side_in" in starts and "side_out" in ends and not {"a4", "a5"} & starts and not {"a5", "a6"} & ends
+    assert all(route.edges[list(route.edges).index("a5") - 1] in {"a4", "side_in"} for route in routes)
 
 
 def test_only_full_cross_sections_constrain_and_unknown_bins_stay_unknown() -> None:

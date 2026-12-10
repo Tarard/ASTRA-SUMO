@@ -32,6 +32,7 @@ from typing import Any
 
 from .artifact_io import write_json_atomic
 from .detector_demand import (
+    CandidateRoute,
     Detector,
     boundary_edges,
     build_boundary_routes,
@@ -61,6 +62,13 @@ TOWARD_SEARCH_M = 2000.0
 TOWARD_MARGIN_M = 150.0
 # About the saturation flow of one lane: more departures than this on an edge cannot enter the network in time.
 INSERTION_VEHICLES_PER_LANE_HOUR = 1800.0
+# Local routes of a detector start and end between these distances from it.
+LOCAL_MIN_M = 150.0
+# Urban signal cycles stay below about two minutes; a longer one usually comes from too many junctions joined
+# into one program.
+LONG_CYCLE_S = 180.0
+LOCAL_REACH_M = 1000.0
+LOCAL_ROUTES_PER_DETECTOR = 40
 
 
 @dataclass(frozen=True)
@@ -451,6 +459,59 @@ def _write_loops(path: Path, mapped: list[MappedDetector], *, interval: int) -> 
     return groups
 
 
+def _tree(start: str, following: dict[str, set[str]], lengths: dict[str, float], reach_m: float) -> dict[str, tuple[float, str | None]]:
+    """Shortest distance in metres and the previous edge for every edge within reach of the start."""
+    found: dict[str, tuple[float, str | None]] = {start: (0.0, None)}
+    queue = [(0.0, start)]
+    while queue:
+        travelled, edge_id = heapq.heappop(queue)
+        if travelled > found[edge_id][0] or travelled > reach_m:
+            continue
+        for neighbour in sorted(following.get(edge_id, ())):
+            distance = travelled + lengths.get(neighbour, 0.0)
+            if neighbour in lengths and (neighbour not in found or distance < found[neighbour][0]):
+                found[neighbour] = (distance, edge_id)
+                heapq.heappush(queue, (distance, neighbour))
+    return found
+
+
+def build_local_routes(detector_edges: dict[str, str], connections: dict[str, set[str]], lengths: dict[str, float], *,
+                       reach_m: float = LOCAL_REACH_M, per_detector: int = LOCAL_ROUTES_PER_DETECTOR) -> list[CandidateRoute]:
+    """Routes through each detector that start and end on streets around it.
+
+    Traffic of a city starts and ends everywhere, not only where the network was cut. Without these routes all
+    demand has to enter at the few dead ends of the network, more than those edges can let in.
+    """
+    reverse: dict[str, set[str]] = defaultdict(set)
+    for edge_id, targets in connections.items():
+        for target in targets:
+            reverse[target].add(edge_id)
+    routes: list[CandidateRoute] = []
+    for detector_id, edge_id in sorted(detector_edges.items()):
+        def ends(tree: dict[str, tuple[float, str | None]]) -> list[list[str]]:
+            far = sorted((distance, other) for other, (distance, _previous) in tree.items()
+                         if distance >= LOCAL_MIN_M and other != edge_id)
+            step = max(1, len(far) // per_detector)
+            paths = []
+            for _distance, other in far[::step][:per_detector]:
+                path = [other]
+                while tree[path[-1]][1] is not None:
+                    path.append(tree[path[-1]][1])
+                paths.append(path)  # from the far edge to the detector edge
+            return paths
+
+        before, after = ends(_tree(edge_id, reverse, lengths, reach_m)), ends(_tree(edge_id, connections, lengths, reach_m))
+        if not before or not after:
+            continue
+        for number in range(max(len(before), len(after))):
+            upstream, downstream = before[number % len(before)], after[(number * 7 + 3) % len(after)]
+            edges_of_route = tuple([*upstream[:-1], edge_id, *reversed(downstream[:-1])])
+            if len(set(edges_of_route)) == len(edges_of_route):
+                routes.append(CandidateRoute(f"local_route_{safe_id(detector_id)}_{number:03d}", edges_of_route[0],
+                                             edges_of_route[-1], edges_of_route))
+    return routes
+
+
 def _departures_over_capacity(demand_file: Path, net: Any, *, begin: int, interval: int) -> list[dict[str, object]]:
     """Edges and intervals where more vehicles depart than the passenger lanes of the edge can let in."""
     root = ET.parse(demand_file).getroot()
@@ -467,6 +528,21 @@ def _departures_over_capacity(demand_file: Path, net: Any, *, begin: int, interv
         if vehicles > lanes * INSERTION_VEHICLES_PER_LANE_HOUR * interval / 3600.0:
             over.append({"edge_id": edge_id, "begin": interval_begin, "vehicles": vehicles, "passenger_lanes": lanes})
     return sorted(over, key=lambda row: -int(row["vehicles"]))
+
+
+def long_signal_cycles(net_file: Path, *, longer_than_s: float = LONG_CYCLE_S) -> list[dict[str, object]]:
+    """Signal programs whose cycle is so long that their approaches queue whatever the demand is."""
+    found = []
+    for _event, element in ET.iterparse(net_file, events=("end",)):
+        if element.tag == "tlLogic":
+            cycle = sum(float(phase.get("duration", "0")) for phase in element.findall("phase"))
+            if cycle > longer_than_s:
+                found.append({"tls_id": element.get("id", ""), "cycle_s": round(cycle),
+                              "phases": len(element.findall("phase"))})
+            element.clear()
+        elif element.tag in {"edge", "junction", "connection"}:
+            element.clear()
+    return sorted(found, key=lambda row: -int(row["cycle_s"]))
 
 
 def _fit_metrics(comparison_csv: Path, roles: dict[str, str]) -> dict[str, Any]:
@@ -489,10 +565,14 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
                       detector_mapping_csv: Path | None = None, begin: int | None = None, end: int | None = None,
                       max_snap_distance_m: float = 20.0, completion_seconds: int = 1800, seed: int = 42,
                       step_length: float = 1.0, max_routes: int = 5000, max_hops: int = 200,
-                      route_sampler_optimize: str | None = "full", sumo_binary: str = "sumo",
+                      route_sampler_optimize: str | None = None, sumo_binary: str = "sumo",
                       timeout_seconds: float = 3600.0, map_only: bool = False,
                       osm_file: Path | None = None) -> dict[str, Any]:
-    """Run the stages in order into a new directory and return the report written to ``twin.manifest.json``."""
+    """Run the stages in order into a new directory and return the report written to ``twin.manifest.json``.
+
+    ``route_sampler_optimize`` is None for routeSampler's random sampling, which spreads the demand over many
+    routes, or ``full`` for its linear program, which meets the counts with few routes and many vehicles on each.
+    """
     net_file = Path(net_file).resolve(strict=True)
     if counts_csv is None and not map_only:
         raise ValueError("counts_csv is required unless map_only is set")
@@ -597,7 +677,9 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
                                               max_hops=max_hops)
     boundary = build_boundary_routes(sources=sources, sinks=sinks, connections=connections, max_routes=max_routes,
                                      max_hops=max_hops, min_edges=2)
-    routes = merge_routes(anchored, boundary, max_routes=max_routes)
+    local = build_local_routes({item.detector_id: item.edge_id for item in active}, connections,
+                               {edge_id: edge.length for edge_id, edge in edges.items()})
+    routes = merge_routes([*anchored, *local], boundary, max_routes=max_routes)
     on_route = {edge_id for route in routes for edge_id in route.edges}
     unsupported = sorted(item.detector_id for item in active if item.edge_id not in on_route)
     candidates = output_dir / "route-candidates.csv"
@@ -606,7 +688,8 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     report["artifacts"]["route_candidates"] = str(candidates)
     report["stages"]["route_support"] = {
         "status": "measured" if routes else "blocked", "sources": len(sources), "sinks": len(sinks),
-        "routes": len(routes), "detectors_without_route": unsupported}
+        "routes": len(routes), "through_routes": len(anchored), "local_routes": len(local),
+        "start_edges": len({route.edges[0] for route in routes}), "detectors_without_route": unsupported}
     if not routes:
         return finish("blocked", "no_candidate_route")
     if unsupported:
@@ -638,6 +721,11 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
             f"{len(crowded)} edge intervals start more vehicles than their lanes can let in; the run may not complete")
 
     # Stage 5: run with a loop on every counted lane and compare.
+    slow_signals = long_signal_cycles(net_file)
+    if slow_signals:
+        report["warnings"].append(
+            f"{len(slow_signals)} signal programs have a cycle above {LONG_CYCLE_S:g} s (longest "
+            f"{slow_signals[0]['cycle_s']} s at {slow_signals[0]['tls_id']}); their approaches may queue without end")
     loops = output_dir / "detectors.add.xml"
     groups = _write_loops(loops, active, interval=interval)
     report["artifacts"]["detector_loops"] = str(loops)
@@ -649,7 +737,8 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     report["stages"]["run"] = {
         "status": "measured" if run["status"] == "measured" else "blocked", "completion": run.get("completion"),
         "healthy": run.get("healthy"), "missing_detector_bins": run.get("missing_field_bins"),
-        "errors": run.get("errors"), "report": str(output_dir / "run" / "run.json")}
+        "errors": run.get("errors"), "report": str(output_dir / "run" / "run.json"),
+        "long_signal_cycles": slow_signals[:10]}
     report["artifacts"]["comparison"] = run.get("field_comparison")
     stop = (run.get("stall_monitor") or {}).get("stop")
     if isinstance(stop, dict):  # every running vehicle stood still: where and since when
