@@ -48,7 +48,7 @@ A comparison with a reference network is a separate step after the build
 - `core/digital_twin*.py`, `core/detector_demand*.py`, `core/route_sampler.py`, `core/cached_detector_demand.py`:
   the observation model, detector mapping, demand fitting and replay of Calibrate and Twin.
 - `core/detector_twin.py`: the detector-count twin of any network, as one list of stages behind `astra twin build`.
-- `sources/`: city data adapters that write the twin's detector and count tables (`zurich.py`). City-specific
+- `sources/`: city data adapters that write the twin's detector and count tables (`hamburg.py`, `zurich.py`). City-specific
   code lives only here; `core` never imports an adapter.
 - `corridor/netxml.py` and its neighbours: network XML reading and exact comparison used by the audits.
 - `road_network/`: the MATSim import.
