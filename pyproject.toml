@@ -51,7 +51,7 @@ astra-netedit = "astra_sumo.core.netedit:main"
 where = ["plugins/astra-sumo/src"]
 
 [tool.setuptools.package-data]
-astra_sumo = ["data/sites/*.json"]
+astra_sumo = ["data/sites/*.json", "data/world/*.gz"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

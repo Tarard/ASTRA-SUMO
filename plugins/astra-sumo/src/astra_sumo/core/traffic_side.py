@@ -1,10 +1,12 @@
 """Driving side of an OSM build area: left-hand or right-hand traffic.
 
 SUMO builds right-hand traffic unless netconvert gets ``--lefthand``; OSM ways do not carry the driving side. The
-side is resolved once per build: an explicit ``right`` or ``left`` is used as given; ``auto`` asks Overpass for the
-country (admin_level 2 boundary) at the bbox centre and takes its ``driving_side`` tag, else looks its ISO 3166-1
-code up in LEFT_HAND_COUNTRIES. When no country is found the build stays right-hand and the result says
-review_required, so a left-hand area is never built right-hand without a reason in the report.
+side is resolved once per build: an explicit ``right`` or ``left`` is used as given; ``auto`` reads it from the
+bundled country boundaries (``traffic_side_regions``), which needs no network. Only an area next to a border
+between left-hand and right-hand countries asks Overpass for the country (admin_level 2 boundary) at the bbox
+centre and takes its ``driving_side`` tag, else looks its ISO 3166-1 code up in LEFT_HAND_COUNTRIES. When that
+finds no country the build stays right-hand and the result says review_required, so a left-hand area is never
+built right-hand without a reason in the report.
 """
 from __future__ import annotations
 
@@ -14,6 +16,7 @@ from collections.abc import Callable
 from typing import Any
 
 from .osm_network import download_osm, parse_bbox
+from .traffic_side_regions import side_of_area
 
 # ISO 3166-1 alpha-2 codes of countries and territories that drive on the left.
 LEFT_HAND_COUNTRIES = frozenset({
@@ -61,8 +64,13 @@ def resolve_traffic_side(
         return {"requested": requested, "traffic_side": requested, "source": "request", "status": "not_applicable",
                 "gate": "pass"}
     box = parse_bbox(bbox)
+    regions = side_of_area(box.west, box.south, box.east, box.north)
+    if regions["traffic_side"] is not None:
+        return {"requested": "auto", "traffic_side": regions["traffic_side"], "source": "country_boundaries",
+                "country_boundaries": regions, "status": "measured", "gate": "pass"}
     lat, lon = (box.south + box.north) / 2.0, (box.west + box.east) / 2.0
-    report: dict[str, Any] = {"requested": "auto", "point": [round(lon, 6), round(lat, 6)], "overpass_url": overpass_url}
+    report: dict[str, Any] = {"requested": "auto", "point": [round(lon, 6), round(lat, 6)], "overpass_url": overpass_url,
+                              "country_boundaries": regions}
     elements, errors = None, []
     # Overpass answers 502/504 under load; one failed request must not build Dublin right-hand.
     for attempt, pause in enumerate((0.0, *retry_pauses_seconds)):

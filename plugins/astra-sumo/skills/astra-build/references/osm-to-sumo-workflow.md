@@ -13,7 +13,7 @@
 | `network_layers` | optional: `vehicle`, `multimodal` or both; each needs its modes in `traffic_layers`; omitted means `multimodal` when `bicycle` or `pedestrian` is requested, plus `vehicle` when a vehicle mode such as `passenger` or `bus` is |
 | `source_osm_path` | optional frozen OSM XML; without it the bbox is downloaded from Overpass |
 | `timeout_seconds` | default 240; per call, not for the whole run: each netconvert, sumo and duarouter call and, without `source_osm_path`, each Overpass request (up to 3 attempts per tile) |
-| `traffic_side` | `auto` (default): left- or right-hand traffic from the country at the bbox centre; `right` or `left` sets it. Check `traffic_side` in the result; a failed lookup builds right-hand and opens the `traffic_side` review gate |
+| `traffic_side` | `auto` (default): left- or right-hand traffic from bundled country boundaries, no network needed; `right` or `left` sets it. Check `traffic_side` in the result; next to a left/right border the country is looked up online, and a failed lookup builds right-hand and opens the `traffic_side` review gate |
 
 ```json
 {"output_dir": "outputs/area-v1", "bbox": "<west>,<south>,<east>,<north>", "profile": "standard", "traffic_layers": "passenger"}
