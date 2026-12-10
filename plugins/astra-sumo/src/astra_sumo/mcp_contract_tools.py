@@ -8,7 +8,6 @@ functions as the legacy MCP tools and the ``astra`` CLI.
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
@@ -16,7 +15,6 @@ from pydantic import BaseModel, Field
 from .tools.demand_tools import sumo_detector_count_audit
 from .tools.environment_tools import sumo_preflight
 from .tools.evidence_tools import sumo_compare_outputs, sumo_config_pair_preflight
-from .tools.intersection_tools import sumo_intersection_archetype_classify
 from .tools.matsim_tools import sumo_network_import_matsim
 from .tools.netedit_tools import (
     NeteditAction,
@@ -31,13 +29,11 @@ from .tools.osm_tools import (
     sumo_network_topology_audit,
     sumo_osm_resolve_place,
 )
-from .tools.signal_tools import sumo_signal_device_profile_classify
 
 NetworkAuditProfile = Literal["quick", "standard"]
 NetworkCompareProfile = Literal["standard"]
 MatsimRegionRule = Literal["touch", "inside"]
 NeteditCloseMode = Literal["finalize", "abort"]
-TrafficSide = Literal["left", "right"]
 Sha256 = Annotated[str, Field(pattern=r"^[0-9a-fA-F]{64}$")]
 
 
@@ -88,10 +84,6 @@ def _result(
         next_actions=next_actions or [],
         payload=raw,
     )
-
-
-def _as_path_list(items: list[str]) -> list[str]:
-    return [str(Path(item).expanduser().resolve()) for item in items]
 
 
 def astra_preflight() -> AstraToolResult:
@@ -180,49 +172,6 @@ def astra_place_resolve(
         raw,
         summary=f"Resolved OSM place {place_name!r}.",
         next_actions=["Confirm the resolved area before starting network construction."],
-    )
-
-
-def astra_intersection_classify(
-    osm_file: Annotated[str, Field(description="Path to the immutable local OSM XML input.")],
-    seed_osm_node_id: Annotated[str, Field(description="OSM node ID at the intersection center.")],
-    traffic_side: Annotated[
-        TrafficSide,
-        Field(description="Traffic side used to interpret lane order."),
-    ] = "right",
-    road_network_evidence_file: Annotated[
-        str | None,
-        Field(description="Optional path to a reviewed road-network evidence JSON file."),
-    ] = None,
-) -> AstraToolResult:
-    raw = sumo_intersection_archetype_classify(
-        osm_file=osm_file,
-        seed_osm_node_id=seed_osm_node_id,
-        traffic_side=traffic_side,
-        road_network_evidence_file=road_network_evidence_file,
-    )
-    return _result(
-        raw,
-        summary=f"Classified OSM intersection at node {seed_osm_node_id!r}.",
-        next_actions=["Use the returned archetype evidence to choose a bounded intersection workflow."],
-    )
-
-
-def astra_signal_classify(
-    ocit_file: Annotated[str, Field(description="Path to the immutable OCIT-C supply file.")],
-    expected_node_id: Annotated[
-        str | None,
-        Field(description="Optional controller node ID that the supply must contain."),
-    ] = None,
-) -> AstraToolResult:
-    raw = sumo_signal_device_profile_classify(
-        ocit_file=ocit_file,
-        expected_node_id=expected_node_id,
-    )
-    return _result(
-        raw,
-        summary="Classified the OCIT-C signal device inventory.",
-        next_actions=["Keep automatic lane, movement, controller, and phase binding blocked until reviewed."],
     )
 
 
@@ -748,24 +697,3 @@ def astra_netedit_close(
         summary=summary,
         next_actions=next_actions,
     )
-
-
-__all__ = [
-    "AstraArtifact",
-    "AstraToolResult",
-    "astra_config_inspect",
-    "astra_demand_audit",
-    "astra_intersection_classify",
-    "astra_netedit_act",
-    "astra_netedit_close",
-    "astra_netedit_observe",
-    "astra_netedit_open",
-    "astra_network_audit",
-    "astra_network_compare",
-    "astra_network_import_matsim",
-    "astra_place_resolve",
-    "astra_preflight",
-    "astra_review_create",
-    "astra_run_compare",
-    "astra_signal_classify",
-]

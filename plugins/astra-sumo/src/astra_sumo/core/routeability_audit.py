@@ -4,7 +4,6 @@ import os
 import math
 import random
 import shutil
-import sys
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 import xml.etree.ElementTree as ET
@@ -222,21 +221,6 @@ def _write_source_reachable_trips(reference_net: Path, policy: Mapping[str, Any]
             "eligible_sources_not_sampled": sorted(set(sources) - sampled_sources), "eligible_destinations_not_sampled": sorted(usable_destinations - sampled_destinations),
             "source": "https://sumo.dlr.de/docs/Simulation/VehiclePermissions.html",
             "claim_boundary": "Synthetic source-reachable diagnostic OD, not historical demand. Candidate reachability never selects requests. Native duarouter still checks every request; no failed request is replaced. Unused endpoints and unsampled roads are not claimed covered."}
-
-
-def _write_od_weights(policy: Mapping[str, Any], prefix: Path) -> list[Path]:
-    paths = []
-    for suffix, role in (("src", "source"), ("dst", "destination")):
-        root = ET.Element("edgedata")
-        interval = ET.SubElement(root, "interval", begin="0", end="86400")
-        for edge in policy[f"{role}_edge_ids"]:
-            ET.SubElement(interval, "edge", id=edge, value="1")
-        # randomTrips uses parse_fast: it reads at most one edge per line.
-        ET.indent(root)
-        path = Path(str(prefix) + f".{suffix}.xml")
-        write_text_atomic(path, ET.tostring(root, encoding="unicode", xml_declaration=True))
-        paths.append(path)
-    return paths
 
 
 def _request_records(path: Path, *, routed: bool = False) -> dict[str, tuple[str, str, float]]:
@@ -946,33 +930,6 @@ def _run_attempt(
         "command": command_result,
         "inspection": inspection,
     }
-
-
-def _build_random_trips_command(
-    *,
-    random_trips: str,
-    net_file: Path,
-    trip_file: Path,
-    route_file: Path,
-    cwd: Path,
-    vehicle_count: int,
-    seed: int,
-    weights_prefix: Path | None = None,
-) -> list[str]:
-    return [
-        sys.executable,
-        random_trips,
-        "-n",
-        str(net_file.resolve()),
-        "-o",
-        trip_file.name,
-        "-e",
-        str(vehicle_count),
-        "--seed",
-        str(seed),
-        "--no-validate",
-        *(["--weights-prefix", str(weights_prefix.resolve())] if weights_prefix is not None else []),
-    ]
 
 
 def _write_sumocfg(

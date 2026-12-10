@@ -6,7 +6,7 @@ import json
 import math
 from collections import Counter
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 import xml.etree.ElementTree as ET
 
 from ..osm_network import _parse_utm_zone, _utm_to_latlon, haversine_m
@@ -127,95 +127,6 @@ def audit_reference_hierarchy(
     }
     summary_file.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
     return report
-
-
-def build_reference_hierarchy_type_repair_variant(
-    *,
-    candidate_net_file: Path,
-    reference_hierarchy_report: Mapping[str, Any],
-    output_dir: Path,
-    prefix: str = "reference_hierarchy_type_repair",
-    max_same_name_distance_m: float | None = None,
-) -> dict[str, Any]:
-    if not candidate_net_file.exists():
-        return _failure(f"candidate net file does not exist: {candidate_net_file}")
-    if max_same_name_distance_m is not None and max_same_name_distance_m <= 0:
-        return _failure("max_same_name_distance_m must be positive")
-
-    match_distance = (
-        float(max_same_name_distance_m)
-        if max_same_name_distance_m is not None
-        else float(reference_hierarchy_report.get("match_distance_m", 35.0) or 35.0)
-    )
-    repair_rows = _type_repair_rows(reference_hierarchy_report, max_same_name_distance_m=match_distance)
-
-    output_dir.mkdir(parents=True, exist_ok=True)
-    plan_file = _short_output_path(output_dir, prefix, "_plan.json")
-    repairs_file = _short_output_path(output_dir, prefix, "_repairs.csv")
-    variant_file = _short_output_path(output_dir, prefix, "_type_repaired.net.xml")
-    _write_type_repair_csv(repairs_file, repair_rows)
-    plan_file.write_text(
-        json.dumps(
-            {
-                "reference_hierarchy_type_repair_status": "planned_for_review_variant"
-                if repair_rows
-                else "not_needed",
-                "candidate_net_file": str(candidate_net_file),
-                "variant_file": str(variant_file) if repair_rows else "",
-                "repair_count": len(repair_rows),
-                "max_same_name_distance_m": match_distance,
-                "review_policy": (
-                    "copy high-road edge type from same-name reference geometry into a separate review variant; "
-                    "do not overwrite the source network"
-                ),
-                "repairs": repair_rows,
-            },
-            indent=2,
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-    if not repair_rows:
-        return {
-            "status": "pass",
-            "claim_status": "diagnostic-demo",
-            "reference_hierarchy_type_repair_status": "not_needed",
-            "reference_hierarchy_type_repair_count": 0,
-            "reference_hierarchy_type_repair_plan_file": str(plan_file),
-            "reference_hierarchy_type_repair_repairs_file": str(repairs_file),
-            "reference_hierarchy_type_repair_variant_file": "",
-            "warnings": [],
-        }
-
-    try:
-        tree = ET.parse(candidate_net_file)
-    except (OSError, ET.ParseError) as exc:
-        return _failure(f"{type(exc).__name__}: {exc}")
-    repairs_by_edge = {row["candidate_edge_id"]: row for row in repair_rows}
-    applied_count = 0
-    for edge in tree.getroot().findall("edge"):
-        edge_id = edge.attrib.get("id", "")
-        repair = repairs_by_edge.get(edge_id)
-        if repair is None:
-            continue
-        edge.set("type", repair["applied_edge_type"])
-        applied_count += 1
-    tree.write(variant_file, encoding="utf-8", xml_declaration=True)
-
-    status = "pass" if applied_count == len(repair_rows) else "fail"
-    warnings = ["reference hierarchy type repair variant requires SUMO load and Netedit review before adoption"]
-    if status != "pass":
-        warnings.append("some planned edge type repairs were not applied")
-    return {
-        "status": status,
-        "claim_status": "blocked" if status == "pass" else "construction-invalid",
-        "reference_hierarchy_type_repair_status": "variant_created_for_review" if status == "pass" else "failed",
-        "reference_hierarchy_type_repair_count": applied_count,
-        "reference_hierarchy_type_repair_plan_file": str(plan_file),
-        "reference_hierarchy_type_repair_repairs_file": str(repairs_file),
-        "reference_hierarchy_type_repair_variant_file": str(variant_file),
-        "warnings": warnings,
-    }
 
 
 def _read_edges(net_file: Path) -> list[dict[str, Any]]:
@@ -629,106 +540,9 @@ def _reference_type_missing(edge: dict[str, Any] | None) -> bool:
     return str(edge.get("type", "") or "").strip() in {"", "<missing>"}
 
 
-def _type_repair_rows(
-    reference_hierarchy_report: Mapping[str, Any],
-    *,
-    max_same_name_distance_m: float,
-) -> list[dict[str, Any]]:
-    rows = []
-    for case in reference_hierarchy_report.get("candidate_cases", []) or []:
-        if not isinstance(case, Mapping):
-            continue
-        if str(case.get("hierarchy_decision", "")) != "type_hierarchy_mismatch":
-            continue
-        candidate_type = str(case.get("candidate_edge_type", ""))
-        same_id_reference_type = str(case.get("same_id_reference_edge_type", ""))
-        same_id_edge_id = str(case.get("same_id_reference_edge_id", ""))
-        if str(case.get("corridor_match_basis", "")) == "same_edge_id" and same_id_edge_id:
-            reference_type = same_id_reference_type
-            repair_reason = "same_osm_edge_id_reference_hierarchy"
-            distance = 0.0
-            applied_type = _repaired_reference_hierarchy_type(candidate_type, reference_type)
-        else:
-            if str(case.get("same_name_match_status", "")) != "matched_by_name":
-                continue
-            reference_type = str(case.get("same_name_reference_edge_type", ""))
-            repair_reason = "same_name_reference_high_hierarchy_type"
-            distance = _float_field(case.get("same_name_reference_distance_m"))
-            applied_type = _repaired_high_hierarchy_type(candidate_type, reference_type)
-            if distance is None or distance > max_same_name_distance_m:
-                continue
-        if not reference_type or reference_type == "<missing>" or reference_type == candidate_type:
-            continue
-        if not applied_type or applied_type == candidate_type:
-            continue
-        rows.append(
-            {
-                "candidate_edge_id": str(case.get("candidate_edge_id", "")),
-                "candidate_edge_name": str(case.get("candidate_edge_name", "")),
-                "candidate_edge_type": candidate_type,
-                "reference_edge_id": (
-                    same_id_edge_id
-                    if str(case.get("corridor_match_basis", "")) == "same_edge_id"
-                    else str(case.get("same_name_reference_edge_id", ""))
-                ),
-                "reference_edge_type": reference_type,
-                "applied_edge_type": applied_type,
-                "same_name_reference_distance_m": round(distance, 3),
-                "repair_reason": repair_reason,
-            }
-        )
-    return [row for row in rows if row["candidate_edge_id"]]
-
-
-def _repaired_high_hierarchy_type(candidate_type: str, reference_type: str) -> str:
-    """Copy only the reference road hierarchy, preserving candidate modal decoration.
-
-    A manual reference may fuse pedestrian/cycleway support lanes into a compound
-    type. Copying that complete type onto a vehicle-only candidate edge claims
-    support lanes that do not exist. Keep the candidate's non-hierarchy tokens
-    and replace only its single high-road token with the reference token.
-    """
-    reference_high_tokens = [
-        token for token in str(reference_type).split("|") if token.strip() in HIGH_HIERARCHY_TYPES
-    ]
-    if len(reference_high_tokens) != 1:
-        return ""
-    candidate_support_tokens = [
-        token.strip()
-        for token in str(candidate_type).split("|")
-        if token.strip() and token.strip() not in HIGH_HIERARCHY_TYPES
-    ]
-    return "|".join([*candidate_support_tokens, reference_high_tokens[0].strip()])
-
-
 def _explicit_road_hierarchy_token(edge_type: str) -> str | None:
     road_tokens = [token.strip() for token in str(edge_type).split("|") if token.strip().startswith("highway.")]
     return road_tokens[0] if len(road_tokens) == 1 else None
-
-
-def _repaired_reference_hierarchy_type(candidate_type: str, reference_type: str) -> str:
-    """Apply the reference highway token for an exact OSM edge-id match.
-
-    This also handles deliberate downgrades such as ``tertiary`` to
-    ``unclassified`` while preserving candidate-side modal decoration.
-    """
-
-    reference_road_token = _explicit_road_hierarchy_token(reference_type)
-    if reference_road_token is None:
-        return ""
-    candidate_support_tokens = [
-        token.strip()
-        for token in str(candidate_type).split("|")
-        if token.strip() and not token.strip().startswith("highway.")
-    ]
-    return "|".join([*candidate_support_tokens, reference_road_token])
-
-
-def _float_field(value: Any) -> float | None:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def _same_name_match_status(edge: dict[str, Any], same_name_edge: dict[str, Any] | None) -> str:
@@ -887,23 +701,6 @@ def _write_type_comparison_csv(path: Path, rows: list[dict[str, Any]]) -> None:
         "extra_edge_count",
         "candidate_to_reference_ratio",
         "hierarchy_scope_decision",
-    ]
-    with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fieldnames)
-        writer.writeheader()
-        writer.writerows(rows)
-
-
-def _write_type_repair_csv(path: Path, rows: list[dict[str, Any]]) -> None:
-    fieldnames = [
-        "candidate_edge_id",
-        "candidate_edge_name",
-        "candidate_edge_type",
-        "reference_edge_id",
-        "reference_edge_type",
-        "applied_edge_type",
-        "same_name_reference_distance_m",
-        "repair_reason",
     ]
     with path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fieldnames)

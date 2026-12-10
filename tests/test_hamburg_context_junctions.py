@@ -1,9 +1,5 @@
-import json
 from types import SimpleNamespace
 import xml.etree.ElementTree as ET
-
-from astra_sumo.core.hamburg.hamburg_context_junctions import construction_coverage
-
 
 def test_contour_compilation_retains_existing_node_inputs_and_local_scope(tmp_path, monkeypatch):
     from astra_sumo.core.hamburg import hamburg_junction_contour
@@ -35,23 +31,3 @@ def test_contour_compilation_retains_existing_node_inputs_and_local_scope(tmp_pa
     assert commands[0].count('--node-files') == 1
     assert commands[0][commands[0].index('--node-files') + 1].startswith(str(files[2]) + ',')
     assert {row['path'] for row in report['sources']} == {str(path) for path in files}
-
-
-def test_coverage_identifies_the_visible_junction_omitted_from_the_request(tmp_path):
-    path = tmp_path / 'lsa.json'
-    path.write_text(json.dumps({'features': [
-        {'properties': {'knoten': number, 'LSA_Name': f'Junction {number}'},
-         'geometry': {'type': 'MultiPoint', 'coordinates': [[lon, 53.542]]}}
-        for number, lon in [(2394, 9.995), (2396, 9.996), (9999, 10.5)]
-    ]}), encoding='utf-8')
-    request = {'lsa_identity': {'path': str(path)}, 'osm_build': {'bbox': '9.99,53.54,10.00,53.55'},
-               'intersections': [{'node_id': '2394'}], 'context_intersections': []}
-    result = construction_coverage(request)
-    assert result['status'] == 'review_required'
-    assert result['source_only_node_ids'] == ['2396']
-    request['context_intersections'] = [{'node_id': '2396'}]
-    result = construction_coverage(request)
-    assert result['status'] == 'pass'
-    assert result['source_only_node_ids'] == []
-    assert {row['node_id']: row['treatment'] for row in result['intersections']} == {
-        '2394': 'official_MAP_reconstruction', '2396': 'reviewed_context_reconstruction'}

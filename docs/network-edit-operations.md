@@ -183,7 +183,7 @@ It lists every lost and added turn, even when the total turn count stays equal.
 An undeclared lost turn blocks construction and explore driving because the original fixed route no longer exists.
 An explicit connection override declares its omitted turns and retains a release review outcome.
 The report still lists these losses. Original traffic requests require separate routing and driving checks.
-The [Hamburg lane-service reproduction](../benchmarks/public_network_development_v2/lane-count-service-20261020-v1.md)
+The Hamburg lane-service reproduction
 retains the successful fixed-turn checks and failed paired corridor runs.
 
 Explore retains measurements and warns about unverified new-lane service.
@@ -408,12 +408,12 @@ Existing roads, junctions, and signal programs retain their source order when th
 Modified-junction connections retain native order because it defines the replacement conflict table's movement indices.
 New elements follow their category's retained elements.
 SUMO can produce different seeded trajectories after road reordering, despite equal road attributes and saved connections.
-The [real-cohort control](../benchmarks/network_construction_20261016_v1/serialization-order-20261016-v1.md) records this difference.
+The real-cohort control records this difference.
 Typed edits also measure loaded link relations after restoration.
 Shared scoped native conversions use coordinate precision 6 unless a caller explicitly supplies a precision.
 Boundary round-trip checks and typed geometry commands use the same default.
 SUMO rounds input geometry before constructing lane and junction geometry, so this choice affects the candidate.
-It does not imply matching physical accuracy. The [precision fixture](../benchmarks/coordinate_precision_20261018_v1/README.md) records the controls and limits.
+It does not imply matching physical accuracy. The precision fixture records the controls and limits.
 Other legacy re-import entry points retain their independent settings until migrated and verified.
 The worker reads successor and via lanes, turn directions, SUMO controller and link-index assignments, yielding incoming lanes, and conflicting internal lanes through TraCI.
 It also reads priority and state for links without signal assignments.
@@ -568,7 +568,7 @@ Hamburg construction now records source and candidate lane-length measures.
 It also writes `construction-stage-lane-lengths.json` for every retained `.net.xml` construction output.
 The measures do not add a release condition.
 
-Use the [same audit](../plugins/astra-sumo/scripts/audit_network_lengths.py) on other explicit network files:
+Use the same audit on other explicit network files:
 
 ```powershell
 .venv/Scripts/python.exe plugins/astra-sumo/scripts/audit_network_lengths.py outputs/new-length-report.json source.net.xml candidate.net.xml
@@ -582,13 +582,13 @@ Native regression cases check this combination at several offsets.
 Bidirectional roads require both partners. Geometry restoration retains native logical lengths for those roads.
 The audit records their measurements without inferring an independent custom-length expectation.
 Measured geometry means are not mandatory logical lengths or evidence of field accuracy.
-The [dated stage-length follow-up](../benchmarks/network_construction_20261016_v1/length-and-correspondence-20261016-v1.md) records the real rebuild and remaining limits.
+The dated stage-length follow-up records the real rebuild and remaining limits.
 
 ## Paired driving diagnosis
 
-Use the repository-owned [comparison runner](../plugins/astra-sumo/scripts/compare_driving_cohort.py)
+Use the repository-owned comparison runner
 to run one fixed route cohort across a source and its candidates.
-The [shared implementation](../plugins/astra-sumo/src/astra_sumo/core/paired_driving.py)
+The shared implementation
 retains every vehicle ID, departure, and route. It does not sample replacement requests.
 
 Save a request with this form. Input paths are relative to the request file.
@@ -632,7 +632,7 @@ Future requests and failed executions remain separate. Duration deltas apply onl
 Collision participants have a separate arrival status. With this runner's explicit teleport action, the collider also has a teleport marker.
 Affected pairs retain their raw recorded duration difference, but `duration_delta_s` stays null.
 This prevents a teleport-shortened trip from appearing as an ordinary duration comparison.
-The [Hamburg construction comparison](../benchmarks/network_construction_20261016_v1/README.md) retains measured geometry changes and invalid driving pairs.
+The Hamburg construction comparison retains measured geometry changes and invalid driving pairs.
 
 ## Diagnostic sampling cost
 

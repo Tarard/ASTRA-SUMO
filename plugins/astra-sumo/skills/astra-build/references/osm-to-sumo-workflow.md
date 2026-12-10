@@ -1,8 +1,8 @@
-# OSM builds, checks and edits
+# OSM builds
 
-## Cleanup request
+## Build request
 
-`astra workflow sumo_osm_cleanup_workflow <request.json> --json` takes these keys:
+`astra build <request.json> --json` takes these keys:
 
 | Key | Value |
 |---|---|
@@ -29,8 +29,6 @@
   `cycleway=lane` or `cycleway=track` gets none. With a vehicle mode in `traffic_layers`, the `vehicle` layer is cut
   from the master by removing edges, so both layers share edge, lane, junction and signal ids. Crossings at signals
   change the programs netconvert generates.
-- To import only some road classes, build with `sumo_osm_build_network` and `highway_classes` (`arterial`, `drive`,
-  `drive_plus_unclassified`, `full_vehicle` or a comma list of OSM `highway` values).
 - A city-wide bbox from `astra place resolve` is usually far larger than the study area. Narrow it first. When the
   study area really is the whole city, a multimodal master can reach about 1 GB and its SUMO load check can need
   about 7 GiB of memory: leave that much free and run nothing else heavy alongside. Keep `timeout_seconds` at a few
@@ -38,7 +36,7 @@
   `source_osm_path` it is also the Overpass query limit, so keep it above what the download needs. Redirect stdout
   to a file: the printed result runs to hundreds of MB.
 
-## Reading the cleanup result
+## Reading the build result
 
 - Read `<output_dir>/workflow.manifest.json` first. It lists the inputs with their SHA-256, one row per stage
   (`pass`, `review_required`, `blocked` or `not_applicable`, with the reason and the artifact hash),
@@ -66,7 +64,7 @@
   and `not_started` when it stops before that, including after a failed build. `tls_aggregation` reads `blocked`
   when it wrote a review variant. None of these values fails the run by itself.
   `topology_audit: blocked` means suspicious dense junction clusters and is a review item. To compare the
-  result with a reference network, run the reference audits on the built network afterwards.
+  result with a reference network, run `astra network compare-reference` on the built network afterwards.
 - `network_layers` has one entry per layer with `net_file`, `sha256`, `derived_from_sha256`, `modes`, `edge_count`,
   `removed_edge_count`, `identity` and `gate`. `master_net_file` is the master. The traffic-light audit and
   aggregation run once on the master. The connectivity, topology, routeability, connection-mode and NEMA checks run
@@ -130,117 +128,3 @@
 - `claim_tiers.highest_passed_tier` and each tier's `failed_gates` say which checks still block a stronger claim.
 - `workflow_review_html_file` is the review page the run writes itself. `warnings` report that review variants were
   created; the TLS variant path is `tls_aggregation_variant_file`. No variant is adopted until reviewed.
-
-## Traffic lights
-
-1. `astra workflow sumo_tls_audit` with `net_file`, `output_dir`, `osm_file`, `google_maps_temporal_scope`
-   (`current` or `historical`) and, for `historical`, `google_maps_target_date`. Save the printed JSON to a file.
-   Its `clusters_file` CSV has one row per physical cluster with `regional_map_url`: Google Maps, or Amap with
-   GCJ-02 coordinates in mainland China.
-2. Review each cluster on that map. When official inventories, signal plans or field photos exist, run
-   `sumo_tls_multisource_review` with `official_inventory_csv`, `signal_plan_csv` or `field_evidence_csv` (columns
-   `tls_id`, `status`, optional `source_id`, `note`). Its `review_file` gives each light an `evidence_level`
-   (`authoritative`, `field-observed`, `osm-only`, `sumo-guess-only`); every row stays `needs_manual_review`.
-3. Decide each physical cluster: keep, remove or still needs review. Pedestrian-only crossings, ramp meters, tram
-   signals and a separate nearby junction are not a vehicle signal at the intersection.
-4. Several SUMO lights at one physical intersection: `sumo_network_tls_aggregation_variant` with `net_file`,
-   `tls_audit_report_file` (the saved JSON from step 1) and `output_dir` writes `tls_aggregated.net.xml`. Two
-   signal nodes that already share a controller: typed edit `demote_duplicate_tls`. A light that does not exist
-   has no typed edit; rebuild a candidate with `netconvert --sumo-net-file <net.xml> --tls.unset <node-ids>
-   --output-file <candidate.net.xml>` or keep the finding open.
-
-A map review supports existence only. It says nothing about timing, phases, detector actuation or the controller.
-
-## Fragmented junctions
-
-1. `astra network audit <net.xml> <new-dir> --json`. Overlapping groups appear in `findings`; the topology and
-   overlap JSON reports are listed in `artifacts`.
-2. With a reference network: `sumo_network_reference_join_audit` (`reference_net_file`, `candidate_net_file`,
-   `output_dir`). Source-node matches outweigh proximity.
-3. `sumo_network_junction_aggregation_variant` with `net_file`, `output_dir` and `topology_audit_report_file`,
-   `overlapping_junction_audit_report_file` or `reference_join_audit_report_file`.
-4. For one known join, the typed edit `join_junctions` changes less.
-
-Named-road continuity, modal paths and map evidence decide a join.
-
-## Reference-matched builds
-
-Give an explicit bbox and the reference `.net.xml`. The run builds `vehicle_core` (the passenger classes the
-reference uses; for connectivity, routeability and topology) and, when it differs, `reference_visual_detail` (every
-`highway` class seen in the reference; for visual comparison). Never compare a connected-core vehicle network with a
-full-detail reference. The run only audits. To prune over-included detail, run `sumo_network_reference_scope_audit`
-(`reference_net_file`, `candidate_net_file`, `output_dir`), then `sumo_network_scope_pruning_variant` (`net_file`,
-`reference_scope_report_file` = the audit's `report_file`, `output_dir`).
-
-## Typed edit ledger
-
-`astra network verify-edit <ledger.json> <new-dir> --json` takes exactly one operation:
-
-```json
-{
-  "schema": "torii.corridor_edit_ledger.v1",
-  "source_net_file": "source.net.xml",
-  "source_sha256": "<sha256 of source.net.xml>",
-  "operations": [{
-    "id": "edit-1", "operation": "set_lane_count", "status": "candidate",
-    "params": {"edge_id": "<edge>", "num_lanes": 3, "vehicle_class": "passenger"},
-    "rationale": "<why>", "evidence": [{"path": "<evidence file>", "sha256": "<sha256>"}],
-    "rollback": {"action": "discard_candidate"}
-  }]
-}
-```
-
-| `operation` | required `params` |
-|---|---|
-| `join_junctions` | `node_ids`, `join_id` (optional `signal_policy`: `preserve` or `rebuild_diagnostic`) |
-| `absorb_reciprocal_fragment` | `node_ids`, `join_id`, `maximum_length_m` |
-| `set_junction_shape` | `node_id`, `shape` |
-| `add_lane_connection`, `delete_lane_connection`, `suppress_turnaround` | `from`, `fromLane`, `to`, `toLane` |
-| `relocate_tls_control` | `from_node`, `to_node`, `tls_id`, `link_mapping` |
-| `demote_duplicate_tls` | `node_id`, `retained_node_id` |
-| `set_lane_permissions` | `lane_id` with `allow` or `disallow` |
-| `set_lane_width` | `lane_id`, `width_m` |
-| `set_edge_shape` | `edge_id`, `shape` |
-| `set_lane_count` | `edge_id`, `num_lanes` (optional `vehicle_class`, `add_side`, `remove_index`, `connections`) |
-| `move_stop_line` | `lane_id`, `end_offset_m` |
-| `set_speed` | `lane_id`, `speed_m_s` |
-
-The default `--mode explore` builds `candidate_net_file`, reports `measured` or `no_effect`, and warns on a stale
-`source_sha256` or a missing approval. Use `--mode release` only when the task asks for a final check: it needs
-`status: "accepted"`, matching hashes and evidence.
-
-Road deletion and the other corridor operations (`delete_edge`, `add_edge`, `add_sidewalk`, `add_crossing`,
-`add_ramp`, `merge_edges`) go through `sumo_network_corridor_edit_ledger` with `operations` items such as
-`{"operation": "delete_edge", "target_ids": ["<edge>"], "status": "accepted", "rationale": "...", "evidence": [...]}`
-and `include_auto_proposals: false`. Only `accepted` operations are materialized.
-
-## Synthetic intersections and local patches
-
-Through `astra workflow`: `sumo_intersection_scene_workflow` (`prompt`, `output_dir`) builds an intersection from a
-scene description, `sumo_nema_four_way_reference_workflow` (`output_dir`) a NEMA four-way reference, and
-`sumo_intersection_clean` (`osm_file`, `output_dir`, optional `seed_osm_node_id`) cleans and compiles one local OSM
-patch. None of them reconstructs a real road.
-
-## Background layers
-
-A road import contains no water, buildings or land use, and the cleanup's filtered OSM has no buildings. For a visual
-backdrop, download a full OSM extract of the bbox. Write a stub `<net>` file that holds only the network's
-`<location>` element, then run `polyconvert --osm-files <full.osm.xml> --net-file <location-stub.net.xml> --type-file
-$SUMO_HOME/data/typemap/osmPolyconvert.typ.xml --prune.in-net true --output-file <poly.add.xml>`: the stub gives the
-projection and boundary without loading a large network, and `--prune.in-net` drops polygons outside that boundary.
-Load the result beside the network in `sumo-gui`. Polygons are display only; keep heavy layers and GUI view settings
-out of experiment configurations.
-
-## MATSim networks
-
-For a lossless import use `astra network import-matsim` (`matsim-to-sumo-import.md`). `netconvert --matsim-files`
-(SUMO 1.27.1) changes the network:
-
-- it reads `modes` as a space-separated list, so a comma list such as `car,bike` gives the link no vehicle class
-  and no connections, without a warning;
-- it rounds `permlanes` half up to whole lanes and drops a link below 0.5 lanes with only a warning;
-- it splits a self-loop link into two edges through a new junction;
-- it takes lengths from the lane shapes, cut back at the junctions, unless `--matsim.keep-length true` is set, and
-  rounds coordinates, speeds and lengths to `--precision` decimals (2 by default).
-
-Compare link, lane and mode counts with the MATSim source before using the result.

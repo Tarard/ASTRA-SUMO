@@ -1,14 +1,9 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
-import math
-from typing import Any, Literal
+from typing import Any
 
-
-ModeLayer = Literal["vehicle", "support", "fused_support_lane"]
-IntersectionTurn = Literal["right", "straight", "left", "uturn"]
-JunctionTurn = Literal["right", "straight", "left", "u_turn", "unknown"]
 
 VEHICLE_CORE_TYPES = {
     "highway.primary",
@@ -18,45 +13,6 @@ VEHICLE_CORE_TYPES = {
     "highway.residential",
     "highway.living_street",
 }
-
-# Keep OSM source classification explicit.  Access tags answer whether a mode
-# may use a way; they do not turn every ``highway=*`` feature (for example a
-# platform) into a passenger road.
-OSM_PASSENGER_HIGHWAYS = frozenset(
-    {
-        "motorway",
-        "motorway_link",
-        "trunk",
-        "trunk_link",
-        "primary",
-        "primary_link",
-        "secondary",
-        "secondary_link",
-        "tertiary",
-        "tertiary_link",
-        "unclassified",
-        "residential",
-        "living_street",
-        "service",
-        "road",
-    }
-)
-
-_BLOCKING_ACCESS_VALUES = {"no", "private"}
-_POSITIVE_ACCESS_VALUES = {"yes", "designated", "permissive"}
-_MODE_ACCESS_HIERARCHY = {
-    "passenger": ("access", "vehicle", "motor_vehicle"),
-    "bicycle": ("access", "vehicle", "bicycle"),
-    "pedestrian": ("access", "foot"),
-}
-
-
-@dataclass(frozen=True)
-class ModeLayerClassification:
-    mode_layer: ModeLayer
-    is_vehicle_approach: bool
-    is_support_only: bool
-    fused_support_modes: tuple[frozenset[str], ...]
 
 
 @dataclass(frozen=True)
@@ -75,75 +31,6 @@ class ModalRole:
             "modal_reason": self.modal_reason,
             "modal_risk_flags": list(self.modal_risk_flags),
         }
-
-
-def classify_approach_mode_layer(
-    allowed_modes: Iterable[str],
-    incoming_extra_lane_modes: Iterable[Iterable[str]],
-    outgoing_extra_lane_modes: Iterable[Iterable[str]],
-) -> ModeLayerClassification:
-    modes = {str(mode) for mode in allowed_modes}
-    fused_support_modes = _deduped_mode_sets(incoming_extra_lane_modes, outgoing_extra_lane_modes)
-
-    if "passenger" not in modes:
-        return ModeLayerClassification(
-            mode_layer="support",
-            is_vehicle_approach=False,
-            is_support_only=True,
-            fused_support_modes=(),
-        )
-    if fused_support_modes:
-        return ModeLayerClassification(
-            mode_layer="fused_support_lane",
-            is_vehicle_approach=True,
-            is_support_only=False,
-            fused_support_modes=fused_support_modes,
-        )
-    return ModeLayerClassification(
-        mode_layer="vehicle",
-        is_vehicle_approach=True,
-        is_support_only=False,
-        fused_support_modes=(),
-    )
-
-
-def filtered_osm_modes(tags: Mapping[str, str], base_modes: Iterable[str]) -> set[str]:
-    base = {str(mode) for mode in base_modes}
-    filtered = set(base - set(_MODE_ACCESS_HIERARCHY))
-    for mode in base & set(_MODE_ACCESS_HIERARCHY):
-        if _mode_allowed_by_hierarchy(tags, mode):
-            filtered.add(mode)
-    return filtered
-
-
-def is_osm_passenger_way(tags: Mapping[str, str]) -> bool:
-    """Return whether an OSM way belongs in a passenger-road graph."""
-
-    return bool(
-        _tag_value(tags, "highway") in OSM_PASSENGER_HIGHWAYS and "passenger" in filtered_osm_modes(tags, {"passenger"})
-    )
-
-
-def classify_turn_direction(in_axis: tuple[float, float], out_axis: tuple[float, float]) -> JunctionTurn:
-    incoming = _unit(in_axis)
-    outgoing = _unit(out_axis)
-    if incoming == (0.0, 0.0) or outgoing == (0.0, 0.0):
-        return "unknown"
-    angle = math.degrees(math.acos(_clamp(incoming[0] * outgoing[0] + incoming[1] * outgoing[1])))
-    if angle <= 45:
-        return "straight"
-    if angle >= 135:
-        return "u_turn"
-    cross = incoming[0] * outgoing[1] - incoming[1] * outgoing[0]
-    return "left" if cross > 0 else "right"
-
-
-def classify_turn_from_signed_delta(delta: float) -> IntersectionTurn:
-    if abs(delta) > 155:
-        return "uturn"
-    if abs(delta) < 25:
-        return "straight"
-    return "right" if delta > 0 else "left"
 
 
 def classify_modal_role_from_edge(edge: Mapping[str, Any]) -> ModalRole:
@@ -200,47 +87,6 @@ def classify_modal_role_from_edge(edge: Mapping[str, Any]) -> ModalRole:
     return _modal_role(
         "unknown", "review_required", "modal role is unknown from SUMO edge attributes", ("unknown_modal_role",)
     )
-
-
-def _deduped_mode_sets(
-    incoming_extra_lane_modes: Iterable[Iterable[str]],
-    outgoing_extra_lane_modes: Iterable[Iterable[str]],
-) -> tuple[frozenset[str], ...]:
-    deduped: list[frozenset[str]] = []
-    seen: set[frozenset[str]] = set()
-    for raw_modes in (*incoming_extra_lane_modes, *outgoing_extra_lane_modes):
-        modes = frozenset(str(mode) for mode in raw_modes if mode)
-        if not modes or modes in seen:
-            continue
-        seen.add(modes)
-        deduped.append(modes)
-    return tuple(deduped)
-
-
-def _tag_value(tags: Mapping[str, str], key: str) -> str:
-    return str(tags.get(key, "") or "").strip().lower()
-
-
-def _mode_allowed_by_hierarchy(tags: Mapping[str, str], mode: str) -> bool:
-    allowed = True
-    for tag_name in _MODE_ACCESS_HIERARCHY[mode]:
-        value = _tag_value(tags, tag_name)
-        if value in _BLOCKING_ACCESS_VALUES:
-            allowed = False
-        elif value in _POSITIVE_ACCESS_VALUES:
-            allowed = True
-    return allowed
-
-
-def _unit(axis: tuple[float, float]) -> tuple[float, float]:
-    length = math.hypot(axis[0], axis[1])
-    if length == 0:
-        return (0.0, 0.0)
-    return (axis[0] / length, axis[1] / length)
-
-
-def _clamp(value: float) -> float:
-    return max(-1.0, min(1.0, value))
 
 
 def _modal_role(primary: str, decision: str, reason: str, flags: tuple[str, ...]) -> ModalRole:

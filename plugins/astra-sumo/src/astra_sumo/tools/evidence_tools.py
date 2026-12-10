@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
-from astra_sumo.evidence.bundle import write_evidence_bundle
 from astra_sumo.evidence.config_preflight import preflight_pair
 from astra_sumo.evidence.output_inspection import inspect_output_pair
 
@@ -25,25 +23,3 @@ def sumo_compare_outputs(
         variant_summary=Path(variant_summary) if variant_summary else None,
         variant_tripinfo=Path(variant_tripinfo) if variant_tripinfo else None,
     ).to_dict()
-
-
-def sumo_collect_evidence(output_dir: str, label: str, payload: dict[str, Any]) -> dict[str, object]:
-    if not output_dir.strip():
-        return _construction_invalid("output_dir is required")
-
-    try:
-        return write_evidence_bundle(
-            Path(output_dir),
-            label=label,
-            payload=payload,
-        ).to_dict()
-    except (OSError, TypeError, ValueError) as exc:
-        return _construction_invalid(str(exc))
-
-
-def _construction_invalid(error: str) -> dict[str, object]:
-    return {
-        "status": "fail",
-        "claim_status": "construction-invalid",
-        "error": error,
-    }

@@ -114,8 +114,6 @@ def test_supported_platforms_are_windows_and_linux_and_the_full_suite_runs_on_bo
     full = yaml.safe_load((ROOT / ".github/workflows/full-suite.yml").read_text(encoding="utf-8"))
     runners = {job["runs-on"].split("-")[0] for job in full["jobs"].values()}
     assert runners == {"windows", "ubuntu"}
-    contracts = yaml.safe_load((ROOT / ".github/workflows/corridor-contracts.yml").read_text(encoding="utf-8"))
-    assert all(job["runs-on"].startswith("windows-") for job in contracts["jobs"].values())
 
 
 def test_mcp_package_is_not_installed_at_repo_root() -> None:

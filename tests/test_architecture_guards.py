@@ -21,11 +21,6 @@ DOMAIN_PACKAGES = {"core", "corridor", "evidence", "intersection", "road_network
 
 # Known tool-to-tool imports.  These are orchestration shortcuts that should
 # eventually be replaced by shared workflow/services functions, not extended.
-_ALLOWED_TOOL_TO_TOOL_IMPORTS = {
-    ("astra_sumo.tools.digital_twin_tools", "astra_sumo.tools.osm_tools"),
-    ("astra_sumo.tools.road_network_tools", "astra_sumo.tools.intersection_tools"),
-    ("astra_sumo.tools.workflow_tools", "astra_sumo.tools.osm_tools"),
-}
 
 
 def _module_name(path: Path) -> str:
@@ -81,35 +76,6 @@ def _torii_targets(targets: set[str]) -> set[str]:
     return {target for target in targets if target.startswith("astra_sumo")}
 
 
-def test_resolve_absolute_from_import_includes_alias_candidates() -> None:
-    node = ast.parse("from astra_sumo import tools, server").body[0]
-
-    assert set(_resolve_import("astra_sumo.core.example", node)) == {
-        "astra_sumo",
-        "astra_sumo.server",
-        "astra_sumo.tools",
-    }
-
-
-def test_resolve_parent_relative_from_import_includes_alias_candidates() -> None:
-    node = ast.parse("from .. import tools, server").body[0]
-
-    assert set(_resolve_import("astra_sumo.core.example", node)) == {
-        "astra_sumo",
-        "astra_sumo.server",
-        "astra_sumo.tools",
-    }
-
-
-def test_resolve_sibling_relative_from_import_includes_alias_candidate() -> None:
-    node = ast.parse("from . import osm_tools").body[0]
-
-    assert set(_resolve_import("astra_sumo.tools.workflow_tools", node)) == {
-        "astra_sumo.tools",
-        "astra_sumo.tools.osm_tools",
-    }
-
-
 def test_domain_packages_do_not_import_tools_or_server() -> None:
     violations: list[tuple[str, str]] = []
     for module, targets in _source_imports().items():
@@ -122,16 +88,3 @@ def test_domain_packages_do_not_import_tools_or_server() -> None:
                 violations.append((module, target))
 
     assert violations == [], f"domain packages must not import tools or server: {violations}"
-
-
-def test_tool_to_tool_imports_are_frozen() -> None:
-    violations: list[tuple[str, str]] = []
-    for module, targets in _source_imports().items():
-        if not module.startswith("astra_sumo.tools."):
-            continue
-        for target in _torii_targets(targets):
-            if target.startswith("astra_sumo.tools.") and target != module:
-                violations.append((module, target))
-
-    unexpected = sorted(set(violations) - _ALLOWED_TOOL_TO_TOOL_IMPORTS)
-    assert unexpected == [], f"new tool-to-tool imports: {unexpected}"

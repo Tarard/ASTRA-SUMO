@@ -1,5 +1,3 @@
-import gzip
-import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -21,48 +19,6 @@ from astra_sumo.core.road.road_scope import road_hierarchy_tier
     ("highway.service|highway.primary", "major")])
 def test_coarse_road_tier_uses_source_type(kind, tier):
     assert road_hierarchy_tier(kind) == tier
-
-
-def test_frozen_ring1_scope_files_match_manifest():
-    directory = Path(__file__).parents[1] / "benchmarks/hamburg_ring1_road_scope_20261020_v1"
-    fixture = json.loads((directory / "fixture.json").read_text(encoding="utf-8"))
-    for name, identity in fixture["files"].items():
-        path = directory / name
-        assert file_sha256(path) == identity["sha256"]
-        assert path.stat().st_size == identity["bytes"]
-    native_xml = gzip.decompress((directory / "native-import.net.xml.gz").read_bytes()).decode("utf-8")
-    assert hashlib.sha256(ET.canonicalize(native_xml).encode("utf-8")).hexdigest() == fixture["native_network_content_sha256"]
-
-
-def test_frozen_official_approach_anchors_reference_existing_source_lanes():
-    directory = Path(__file__).parents[1] / "benchmarks/hamburg_ring1_road_scope_20261020_v1"
-    fixture = json.loads((directory / "fixture.json").read_text(encoding="utf-8"))
-    anchors = json.loads((directory / fixture["official_approach_anchors_file"]).read_text(encoding="utf-8"))
-    root = ET.fromstring(gzip.decompress((directory / "native-import.net.xml.gz").read_bytes()))
-    lanes = {lane.get("id"): edge.get("id") for edge in root.findall("edge") for lane in edge.findall("lane")}
-    assert all(lanes[row["lane_id"]] == row["edge_id"] for row in anchors["anchors"])
-    assert set(anchors["protected_edge_ids"]) == {row["edge_id"] for row in anchors["anchors"]}
-    assert sum(row["reference_motor_lanes"] for row in anchors["motor_lane_counts"].values()) == 149
-    assert sum(row["unmapped_source_lanes"] for row in anchors["motor_lane_counts"].values()) == 14
-    assert sum(row["source_lateral_offset_unavailable"] for row in anchors["motor_lane_counts"].values()) == 7
-
-
-@pytest.mark.skipif(not shutil.which("netconvert") or not shutil.which("sumo"), reason="SUMO binaries required")
-def test_native_ring1_official_approach_demo(tmp_path):
-    repo = Path(__file__).parents[1]
-    output = tmp_path / "case"
-    run = subprocess.run([sys.executable, str(repo / "examples/06_hamburg_ring1_demo/run_road_selection.py"), str(output)],
-        cwd=repo, capture_output=True, text=True, timeout=180)
-    assert run.returncode == 0, run.stderr + run.stdout
-    case = json.loads((output / "case.json").read_text(encoding="utf-8"))
-    assert case["selected_road_count"] == 467
-    assert all(case["reproduction"]["checks"].values())
-    assert case["official_approach_protection"]["source_content_matches"]
-    assert case["official_approach_protection"]["protected_edge_count"] == 130
-    assert case["review"]["signal_changes_by_scope"]["changed_retained"] == 0
-    report = json.loads(Path(case["road_selection_report"]).read_text(encoding="utf-8"))
-    assert all(report["checks"].values())
-    assert report["retained_local_turn_changes"] == {"lost": [], "added": []}
 
 
 def _network():
@@ -327,27 +283,6 @@ def test_native_output_check_reports_what_a_whole_document_parse_reports(tmp_pat
     assert conversion["attempts"][0]["output"]["error"] == expected
     assert not (tmp_path / "candidate.net.xml").exists()
     (folder / "preload-proposal.net.xml").unlink()  # The streamed check left no open handle.
-
-
-@pytest.mark.skipif(not shutil.which("netconvert") or not shutil.which("sumo"), reason="SUMO binaries required")
-def test_native_ring1_road_selection(tmp_path):
-    fixture_dir = Path(__file__).parents[1] / "benchmarks/hamburg_ring1_road_scope_20261020_v1"
-    fixture = json.loads((fixture_dir / "fixture.json").read_text(encoding="utf-8"))
-    source = tmp_path / "source.net.xml"
-    source.write_bytes(gzip.decompress((fixture_dir / "native-import.net.xml.gz").read_bytes()))
-    digest = file_sha256(source)
-    assert digest == fixture["source_net_uncompressed_sha256"]
-    report = build_road_hierarchy_variant(net_file=source, output_dir=tmp_path / "out",
-        keep_tier=fixture["keep_tier"], vehicle_class=fixture["vehicle_class"], protected_way_ids=fixture["protected_way_ids"],
-        netconvert_binary=shutil.which("netconvert"), sumo_binary=shutil.which("sumo"))
-    assert report["status"] == "measured", report
-    assert all(report["checks"].values())
-    assert report["source_road_count"] == fixture["expected_source_road_count"]
-    assert report["selected_road_count"] == fixture["expected_selected_road_count"]
-    assert report["source_signal_cleanup"]["reference_counts"]["repairable_reference_count"] == 9
-    assert report["native_attempts"][-1]["command"]["status"] == "pass"
-    assert len(report["native_attempts"]) <= 2
-    assert file_sha256(source) == digest
 
 
 @pytest.mark.skipif(not shutil.which("netconvert") or not shutil.which("sumo"), reason="SUMO binaries required")
