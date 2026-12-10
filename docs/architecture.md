@@ -18,7 +18,7 @@ against a reference network when one is supplied, and keeps every open question 
 | Build | a place, a bbox or an OSM file (or a MATSim network) | master network, per-mode layers, audits, review page, project record | `astra build`, `astra network ...` |
 | Review | a built network | review page, rendered views, a NetEdit diagnostic session on a copy | `astra review ...`, `astra netedit ...` |
 | Calibrate | a frozen network and observations (detector counts, optionally signal states) | detector-to-lane mapping, fitted demand, fit report | `astra calibrate ...`, `astra demand audit` |
-| Twin | network, demand, control, detectors | runnable scenario, replay and comparison reports | `astra run ...`, `astra twin replay`, `astra network load-replay` |
+| Twin | network, demand, control, detectors | runnable scenario, replay and comparison reports | `astra twin build`, `astra run ...`, `astra twin replay`, `astra network load-replay` |
 
 The [command and MCP tool catalog](mcp-tool-catalog.md) lists every command.
 
@@ -47,6 +47,9 @@ A comparison with a reference network is a separate step after the build
   OSM import, access correction, signal handling, layers, audits, review rendering, command execution.
 - `core/digital_twin*.py`, `core/detector_demand*.py`, `core/route_sampler.py`, `core/cached_detector_demand.py`:
   the observation model, detector mapping, demand fitting and replay of Calibrate and Twin.
+- `core/detector_twin.py`: the detector-count twin of any network, as one list of stages behind `astra twin build`.
+- `sources/`: city data adapters that write the twin's detector and count tables (`hamburg.py`, `zurich.py`). City-specific
+  code lives only here; `core` never imports an adapter.
 - `corridor/netxml.py` and its neighbours: network XML reading and exact comparison used by the audits.
 - `road_network/`: the MATSim import.
 - `tools/`: thin adapters behind the commands. `server.py` registers the MCP tools; `cli.py` is the `astra` command.
@@ -77,8 +80,10 @@ Domain packages never import `tools` or `server`. Commands that take a JSON requ
   and the `traffic_side` gate asks for review.
 - A network with traffic lights cannot reach `pass`: the signal reality gate stays `review_required` until a
   person has looked at the signals.
-- Calibrate and Twin are stage commands today; one command that carries a city from counts to a validated twin is
-  not built yet.
+- `astra twin build` carries any network from two tables (detectors and counts) to a run compared with the counts.
+  It uses the network's own signal programs; observed signal states enter only through `astra twin replay`.
+- A detector given by coordinates without a direction of travel is not bound when both directions of a road are
+  near it; it waits in `detector-mapping.csv` as `needs_review`.
 
 ## Where the earlier work is
 
