@@ -78,6 +78,11 @@ Domain packages never import `tools` or `server`. Commands that take a JSON requ
   Earth 1:10m, public domain), without a network request. Only an area within about 5 km of a border between a
   left-hand and a right-hand country asks Overpass for its country; when that lookup fails the build is right-hand
   and the `traffic_side` gate asks for review.
+- Every signal program of a build is actuated (a green ends early when no car comes and lasts longer while cars
+  come), as in ten of the fifteen signalised human reference networks ASTRA is compared with. The times are
+  netconvert's defaults, not observed ones.
+- A junction join that makes a mandatory turn restriction through its nodes impossible to state is kept and the
+  restriction is listed in the build report; without the join the nodes stay unsignalised between the stop lines.
 - A network with traffic lights cannot reach `pass`: the signal reality gate stays `review_required` until a
   person has looked at the signals.
 - `astra twin build` carries any network from two tables (detectors and counts) to a run compared with the counts.
