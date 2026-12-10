@@ -30,6 +30,7 @@ ROW_FIELDS = (
     "passenger_edges", "passenger_lane_km", "junctions", "signalised_junctions", "tls_controllers",
     "largest_scc_length_share", "od_mapped_share", "od_connected_share",
     "routed_share", "completion_share", "teleports", "net_sha256", "fingerprint",
+    "astra_status", "variant_tls_controllers", "variant_routed_od_graph_share",
 )
 
 
@@ -52,6 +53,9 @@ def load_runs(out: Path) -> list[dict]:
             "completion_share": simulation.get("completion_share", ""),
             "teleports": simulation.get("teleports", ""),
             "fingerprint": metrics.get("fingerprint", {}).get("all", ""),
+            "astra_status": result.get("astra_status", ""),
+            "variant_tls_controllers": result.get("tls_variant_metrics", {}).get("tls_controllers", ""),
+            "variant_routed_od_graph_share": result.get("tls_variant_metrics", {}).get("od_connected_share", ""),
             "_net": str(result_file.parent / "network.net.xml"),
         }
         rows.append(row)
@@ -83,6 +87,7 @@ def summarize(rows: list[dict]) -> list[dict]:
                 "method": method,
                 "runs": len(runs),
                 "crashes": sum(1 for r in runs if r["crashed"]),
+                "status": "/".join(sorted({str(r["astra_status"]) for r in runs if r["astra_status"]})) or "--",
                 "distinct_files": len({r["net_sha256"] for r in built}),
                 "distinct_content": len({r["fingerprint"] for r in built}),
                 "max_tls_diff": max(tls_diffs, default=0),
@@ -90,6 +95,7 @@ def summarize(rows: list[dict]) -> list[dict]:
                 "open_gates": _median([r["open_gate_count"] for r in runs]),
                 "lane_km": _median([r["passenger_lane_km"] for r in built]),
                 "tls_controllers": _median([r["tls_controllers"] for r in built]),
+                "variant_tls_controllers": _median([r["variant_tls_controllers"] for r in built]),
                 "scc_length_share": _median([r["largest_scc_length_share"] for r in built]),
                 "routed_share": _median([r["routed_share"] for r in built]),
                 "teleports": _median([r["teleports"] for r in built]),
