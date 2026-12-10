@@ -1,0 +1,22 @@
+{
+  "_note": "PROPOSED study areas for experiments A and B. Confirm areas, bboxes and reference networks before the final runs. bbox = west,south,east,north (WGS84).",
+  "osm_snapshot_date": "2026-12-01T00:00:00Z",
+  "areas": [
+    {"id": "ingolstadt-altstadt", "label": "Ingolstadt old town (DE)", "category": "old town", "traffic_side": "right",
+     "bbox": "11.418,48.760,11.432,48.768", "reference": "TUM-VT sumo_ingolstadt"},
+    {"id": "ingolstadt-city", "label": "Ingolstadt city (DE)", "category": "city and suburb", "traffic_side": "right",
+     "bbox": "11.390,48.740,11.460,48.785", "reference": "TUM-VT sumo_ingolstadt"},
+    {"id": "monaco", "label": "Monaco (MC)", "category": "dense, tunnels", "traffic_side": "right",
+     "bbox": "7.405,43.725,7.440,43.752", "reference": "MoST"},
+    {"id": "hamburg-sandtorkai", "label": "Hamburg HafenCity (DE)", "category": "inner city, detector data", "traffic_side": "right",
+     "bbox": "9.982,53.540,9.998,53.547", "reference": null},
+    {"id": "london-camden", "label": "London Camden Town (UK)", "category": "old town", "traffic_side": "left",
+     "bbox": "-0.150,51.535,-0.135,51.545", "reference": null},
+    {"id": "birmingham-gravelly-hill", "label": "Birmingham Gravelly Hill interchange (UK)", "category": "interchange", "traffic_side": "left",
+     "bbox": "-1.872,52.505,-1.856,52.514", "reference": null},
+    {"id": "tokyo-kichijoji", "label": "Tokyo Kichijoji (JP)", "category": "suburb", "traffic_side": "left",
+     "bbox": "139.570,35.698,139.590,35.710", "reference": null},
+    {"id": "melbourne-carlton", "label": "Melbourne Carlton (AU)", "category": "grid suburb", "traffic_side": "left",
+     "bbox": "144.960,-37.805,144.975,-37.790", "reference": null}
+  ]
+}
