@@ -27,6 +27,10 @@ from typing import Any
 SPLIT_EDGE_M = 1.0
 CONTROLLER_SPLIT_EDGE_M = 7.5
 SPLIT_SPAN_M = 30.0
+# Whether the nodes linked by edges under SPLIT_EDGE_M are joined when the rest of their controller makes the
+# group wider than SPLIT_SPAN_M. Left apart, six nodes of one Hamburg junction (13892002 and its neighbours, 0.2 m
+# edges between them) shared a controller with a signal 40 m away and stayed six junctions.
+JOIN_SHORT_EDGE_CORES = False
 # The widest group joined without a controller closure or a controller or median edge (geometry clusters, road
 # links, short edges). Without a limit such chains made joins of 54-118 m in the human-reference exam. At 30 m the
 # TUM Ingolstadt build lost 27 of its human joins, 10 of them 30-42 m wide; 9 were 30-40 m.
@@ -381,6 +385,16 @@ def split_junction_groups(
 
     kept, skipped = [], []
 
+    def short_edge_parts(nodes: set[str]) -> list[set[str]]:
+        """The parts of a group that the edges under edge_m link, without any controller closure."""
+        parts: list[set[str]] = []
+        for start, end in plain:
+            if start in nodes and end in nodes:
+                touching = [part for part in parts if start in part or end in part]
+                joined = {start, end}.union(*touching)
+                parts = [part for part in parts if part not in touching] + [joined]
+        return sorted(parts, key=lambda rows: sorted(rows))
+
     wider = by_controller + by_median
     wider_linked = {node_id for pair in wider for node_id in pair}
 
@@ -402,6 +416,12 @@ def split_junction_groups(
             reason = ("controller_closure_too_wide" if row["added_controller_nodes"] or frozenset(nodes) in merged
                       else "group_too_wide")
             skipped.append({**row, "reason": reason})
+            if JOIN_SHORT_EDGE_CORES and reason == "controller_closure_too_wide":
+                # The nodes that edges under edge_m link are one junction whatever else their controller signals.
+                for core in short_edge_parts(nodes):
+                    if span(core) <= max(span_m, JOIN_SPAN_M) and not core & excluded:
+                        kept.append({"nodes": sorted(core), "span_m": round(span(core), 2),
+                                     "added_controller_nodes": [], "controller_shared_with": sorted(nodes - core)})
         else:
             kept.append(row)
 
