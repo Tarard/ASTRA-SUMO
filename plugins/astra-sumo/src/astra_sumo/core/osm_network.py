@@ -783,6 +783,13 @@ def _merge_type_file_options(*options: list[str]) -> list[str]:
 
 
 MULTIMODAL_NETCONVERT_PROFILE = "multimodal"
+# The kind of program netconvert writes for every signal: "static" (fixed times) or "actuated" (a green ends
+# early when no car comes and lasts longer while cars come, between minDur and maxDur). Ten of the fifteen
+# signalised human references of the exam are actuated. With the reference's own trips on the 16 cases, actuated
+# programs brought the mean time loss of arrived trips from 492 s to 414 s (412 s on the human networks) and
+# raised arrivals on Brunswick (94.8 to 97.3 %) and Dublin (87.5 to 94.8 %), but lowered them on Bad Hersfeld
+# (98.9 to 83.7 %) and InTAS (80.3 to 76.5 %); the mean of arrivals went from 96.4 to 95.9 %.
+_SIGNAL_PROGRAM_TYPE = "actuated"
 # Lanes only: no signal guessing or rebuild, although crossings and bike links still change the programs netconvert
 # generates. The signal groups come from a vehicle-road build (_vehicle_signal_groups), not from --tls.join on the
 # master. No --sidewalks.guess* (they duplicate separately mapped sidewalks) and no type maps (the Pedestrians map
@@ -808,6 +815,13 @@ def _multimodal_modes(normalized_profile: str, modes: str | Iterable[str] | None
     if not requested:
         raise ValueError("netconvert_profile='multimodal' needs bicycle, pedestrian or both in multimodal_modes")
     return sorted(requested)
+
+
+def _signal_program_options(profile_options: Iterable[str]) -> list[str]:
+    """The netconvert option for the kind of signal program, unless the profile already names one."""
+    if _SIGNAL_PROGRAM_TYPE == "static" or "--tls.default-type" in profile_options:
+        return []
+    return ["--tls.default-type", _SIGNAL_PROGRAM_TYPE]
 
 
 def _netconvert_profile_options(profile: str | None, multimodal_modes: str | Iterable[str] | None = None) -> list[str]:
@@ -2612,6 +2626,7 @@ def build_osm_network(
             *tls_join_options,
             *type_options,
             *profile_options,
+            *_signal_program_options(profile_options),
             *([] if output_precision is None else ["--precision", str(output_precision)]),
             *geo_boundary_options,
             "--verbose",
@@ -2700,7 +2715,8 @@ def build_osm_network(
                     edge_patches=[lane_width_patch] if lane_width_patch is not None else [],
                     options=["--precision", str(effective_precision), "--junctions.internal-link-detail", "25",
                              *traffic_side_options, *turnaround_options, OSM_ORIGINAL_NAME_OUTPUT_OPTION,
-                             *(["--walkingareas"] if "--walkingareas" in profile_options else [])],
+                             *(["--walkingareas"] if "--walkingareas" in profile_options else []),
+                             *_signal_program_options(profile_options)],
                     cwd=root, timeout_seconds=timeout_seconds, command_runner=command_runner)
 
             def geometry_joins() -> dict[str, Any]:

@@ -1611,6 +1611,8 @@ def test_build_osm_network_from_existing_osm_runs_netconvert_and_records_artifac
             "--tls.join",
             "--tls.join-dist",
             "35",
+            "--tls.default-type",
+            "actuated",
             "--verbose",
         ]
     ]
