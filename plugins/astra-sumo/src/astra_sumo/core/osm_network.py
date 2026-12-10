@@ -941,6 +941,13 @@ _SERIES_HORIZON_CAP_S = 3600
 _SERIES_MIN_COMMON_GREEN_SHARE = 0.5
 _SIGNAL_REBUILD_ROUNDS = 10
 _JOIN_ROUNDS = 1
+# Whether a join stays when it makes a turn restriction through its nodes impossible to state. Without the join
+# the nodes of the junction stay apart and unsignalised between the stop-line signals of their approaches. In the
+# human-reference exam (Bad Hersfeld, the junction of nodes 1719477035, 1719477040, 286944637, 286944638) dropping
+# the join left 67 % of the reference's trips arriving against 99 % with it (93 % on the human network); over the
+# 16 cases the mean went from 94.1 % to 96.4 % and no case lost more than half a point. The restrictions a kept
+# join loses stay listed in restriction_changes.
+_JOIN_OVER_LOST_RESTRICTIONS = True
 
 
 class _PlainRoadGraph(NamedTuple):
@@ -2183,10 +2190,16 @@ def _settle_master_signals(
             if pocketed:
                 joining.setdefault("pocket_dropped_joins", {}).update(pocketed)
             for cluster, rows in sorted(by_cluster.items()):
-                if finish is not None and cluster not in dropped and all(row.get("links") for row in rows):
-                    # The join only opens forbidden turns: it stays, and the finished master leaves them out.
-                    deletions[cluster] = [{"restriction": row["id"], "from": start, "to": end}
-                                          for row in rows for start, end in row["links"]]
+                # A forbidden turn the join opens is taken out again by the finished master; a mandatory turn it
+                # loses cannot be stated on the joined junction and is reported.
+                settled = all((row.get("links") and finish is not None)
+                              or (_JOIN_OVER_LOST_RESTRICTIONS and row.get("status") == "mandatory_turn_lost"
+                                  and not row.get("links")) for row in rows)
+                if cluster not in dropped and settled:
+                    turns = [{"restriction": row["id"], "from": start, "to": end}
+                             for row in rows for start, end in row["links"]]
+                    if turns:
+                        deletions[cluster] = turns
                 else:
                     dropped.add(cluster)
             for cluster in dropped:
