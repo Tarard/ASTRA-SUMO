@@ -114,7 +114,8 @@ def run_b1(area: dict, osm_file: Path, run_dir: Path) -> dict:
         "returncode": process.returncode,
         "wall_seconds": round(wall, 2),
         "net_file": net_file if net_file and Path(net_file).is_file() else None,
-        "crashed": process.returncode not in (0, 1),
+        # exit code 3 with a network is a build that ended blocked/fail (see astra_status), not a crash
+        "crashed": not (net_file and Path(net_file).is_file()),
         "astra_status": payload.get("status"),
         "gate_status": gates,
         "review_required_gates": open_gates,
@@ -195,6 +196,13 @@ def main() -> int:
                             env=pinned_env(),
                         )
                     result["metrics"].pop("_snapped_pairs", None)
+                variant = run_dir / "build" / "tls_aggregation" / "tls_aggregated.net.xml"
+                if method == "b1" and variant.is_file():
+                    # the joined-signal network ASTRA writes for review, next to the network it hands off
+                    result["tls_variant_metrics"] = net_metrics.measure(
+                        variant, area["bbox"], od_count=args.od_pairs, od_seed=args.seed
+                    )
+                    result["tls_variant_metrics"].pop("_snapped_pairs", None)
                 if method == "b1" and not args.keep_build:
                     for heavy in (run_dir / "build").glob("**/*.net.xml"):
                         heavy.unlink()
