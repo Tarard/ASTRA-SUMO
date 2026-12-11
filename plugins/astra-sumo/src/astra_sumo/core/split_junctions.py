@@ -40,6 +40,9 @@ SPLIT_SPAN_M = 75.0
 # junction, a crossing behind it, or a stop line and a crossing in a row. A signal next to an unsignalised junction
 # stays apart. See SPLIT_EDGE_M for the measurements.
 JOIN_SIGNAL_SATELLITES = True
+# Link lengths at which a group wider than the span is cut into parts, longest first. On the Hamburg twin network a
+# chain of nine nodes 115 m across was left apart as a whole and kept three edges of 0.2-0.3 m between signals.
+WIDE_GROUP_LINK_STEPS_M = (5.0, 3.0, 1.5, 0.75, 0.3)
 # The widest group joined without a controller closure or a controller or median edge (geometry clusters, road
 # links, short edges). Without a limit such chains made joins of 54-118 m in the human-reference exam. At 30 m the
 # TUM Ingolstadt build lost 27 of its human joins, 10 of them 30-42 m wide; 9 were 30-40 m.
@@ -337,6 +340,7 @@ def split_junction_groups(
             every_neighbour.setdefault(start, set()).add(end)
             every_neighbour.setdefault(end, set()).add(start)
     plain, by_controller, yielding, by_road = [], [], set(), []
+    plain_length: dict[tuple[str, str], float] = {}
     for edge_id, (start, end, lengths, _, vehicle) in sorted(view.edges.items()):
         if start == end or not lengths:
             continue
@@ -348,6 +352,7 @@ def split_junction_groups(
         junctions = len(neighbours.get(start, ())) >= 3 and len(neighbours.get(end, ())) >= 3
         if max(lengths) < edge_m and joinable(start, end) and joinable(end, start):
             plain.append((start, end))
+            plain_length[(start, end)] = max(lengths)
         elif max(lengths) < controller_edge_m and junctions and signalled_by.get(start, set()) & signalled_by.get(end, set()):
             by_controller.append((start, end))
         elif (SPLIT_JOIN_YIELDING_MEDIANS and max(lengths) < controller_edge_m and junctions
@@ -406,6 +411,19 @@ def split_junction_groups(
 
     kept, skipped = [], []
 
+    def tighter_parts(nodes: set[str]) -> list[set[str]]:
+        """The parts of a too-wide group under the largest link length at which every part fits the span."""
+        for limit_m in WIDE_GROUP_LINK_STEPS_M:
+            parts: list[set[str]] = []
+            for (start, end), length in plain_length.items():
+                if length < limit_m and start in nodes and end in nodes:
+                    touching = [part for part in parts if start in part or end in part]
+                    parts = [part for part in parts if part not in touching] + [{start, end}.union(*touching)]
+            parts = [part for part in parts if not part & excluded]
+            if parts and all(span(part) <= max(span_m, JOIN_SPAN_M) for part in parts):
+                return sorted(parts, key=lambda rows: sorted(rows))
+        return []
+
     wider = by_controller + by_median
     wider_linked = {node_id for pair in wider for node_id in pair}
 
@@ -427,6 +445,11 @@ def split_junction_groups(
             reason = ("controller_closure_too_wide" if row["added_controller_nodes"] or frozenset(nodes) in merged
                       else "group_too_wide")
             skipped.append({**row, "reason": reason})
+            # A group that is too wide is cut at its longest links first, so that the nodes its shortest edges
+            # link still become junctions: an edge of 0.2 m stores no car whatever the width of the group.
+            for part in tighter_parts(nodes):
+                kept.append({"nodes": sorted(part), "span_m": round(span(part), 2), "added_controller_nodes": [],
+                             "part_of_wide_group": True})
         else:
             kept.append(row)
 
