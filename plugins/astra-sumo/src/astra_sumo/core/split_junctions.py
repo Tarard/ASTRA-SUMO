@@ -24,17 +24,26 @@ from typing import Any
 # (5 m + 2.5 m): a shorter median edge stores no vehicle, so a car that turns into it stands across the first half
 # until the second half gets green and blocks the lane behind it. A group that had to take in the rest of a
 # multi-node controller and is then wider than SPLIT_SPAN_M is left alone.
-SPLIT_EDGE_M = 1.0
+# One junction per real intersection (2026-12): SUMO stores no vehicle on an edge shorter than a car with its gap,
+# so a car entering it stands in the junction behind, and netconvert only pairs opposing approaches into one phase
+# inside one junction. The human references of the exam have 0-3 edges under 7.5 m between two signalised junctions
+# per case (14 on Brunswick, 46 on Dublin) and signal junctions 17-42 m across at the median, 28-74 m at the 90th
+# percentile; with SPLIT_EDGE_M 1, SPLIT_SPAN_M 30 and JOIN_SPAN_M 40 ASTRA left 5-207 such edges and junctions
+# 9-17 m across. With 7.5, 75 and 75 and JOIN_SIGNAL_SATELLITES, on seven cases the short edges fell (Hanover 41
+# to 11, Brunswick 80 to 45, InTAS 44 to 16, Bad Hersfeld 8 to 1), join recall rose 3-12 points and precision
+# fell 2-5; with the reference's trips over ten seeds, InTAS went from 78.5 to 93.7 % arrived and the median of
+# teleports fell on every case (Hanover 84 to 20, Brunswick 654 to 285).
+SPLIT_EDGE_M = 7.5
 CONTROLLER_SPLIT_EDGE_M = 7.5
-SPLIT_SPAN_M = 30.0
-# Whether the nodes linked by edges under SPLIT_EDGE_M are joined when the rest of their controller makes the
-# group wider than SPLIT_SPAN_M. Left apart, six nodes of one Hamburg junction (13892002 and its neighbours, 0.2 m
-# edges between them) shared a controller with a signal 40 m away and stayed six junctions.
-JOIN_SHORT_EDGE_CORES = False
+SPLIT_SPAN_M = 75.0
+# Whether two signals closer together than SPLIT_EDGE_M are joined whatever stands there: a stop line before its
+# junction, a crossing behind it, or a stop line and a crossing in a row. A signal next to an unsignalised junction
+# stays apart. See SPLIT_EDGE_M for the measurements.
+JOIN_SIGNAL_SATELLITES = True
 # The widest group joined without a controller closure or a controller or median edge (geometry clusters, road
 # links, short edges). Without a limit such chains made joins of 54-118 m in the human-reference exam. At 30 m the
 # TUM Ingolstadt build lost 27 of its human joins, 10 of them 30-42 m wide; 9 were 30-40 m.
-JOIN_SPAN_M = 40.0
+JOIN_SPAN_M = 75.0
 # Whether an unsignalised node with two neighbours inside a junction polygon joins that junction. Off: on central
 # Dresden it joined 759 groups instead of 106 and removed the first or last edge of 105 of 2,265 boundary trips. With
 # it, a 1.5 m edge limit, _WIDEN_BEFORE_JOINS, two join rounds and _STOP_LINE_SUB_CLUSTERS together, 92.9-98.8 % of the
@@ -301,9 +310,21 @@ def split_junction_groups(
 
     def joinable(node_id: str, other: str) -> bool:
         count = len(neighbours.get(node_id, ()))
-        return count >= 3 or (SPLIT_ATTACH_TWO_NEIGHBOUR_NODES and count == 2 and len(neighbours.get(other, ())) >= 3
-                              and node_id not in signalled_by
-                              and not view.junctions.get(node_id, ("",))[0].startswith("traffic_light"))
+
+        def signalised(junction_id: str) -> bool:
+            return (junction_id in signalled_by
+                    or view.junctions.get(junction_id, ("",))[0].startswith("traffic_light"))
+
+        if count >= 3:
+            return True
+        # Two signals closer together than one car is long are one signal, whatever stands there: a stop line
+        # before its junction, a crossing behind it, or a stop line and a crossing in a row. Next to an
+        # unsignalised junction a signal stays apart, so a join never signalises a junction.
+        if JOIN_SIGNAL_SATELLITES and signalised(node_id) and signalised(other):
+            return True
+        if not (count == 2 and len(neighbours.get(other, ())) >= 3):
+            return False
+        return SPLIT_ATTACH_TWO_NEIGHBOUR_NODES and not signalised(node_id)
 
     multi = {tl_id: nodes for tl_id, nodes in view.controller_nodes.items() if len(nodes) > 1}
     node_controllers: dict[str, set[str]] = {}
@@ -385,16 +406,6 @@ def split_junction_groups(
 
     kept, skipped = [], []
 
-    def short_edge_parts(nodes: set[str]) -> list[set[str]]:
-        """The parts of a group that the edges under edge_m link, without any controller closure."""
-        parts: list[set[str]] = []
-        for start, end in plain:
-            if start in nodes and end in nodes:
-                touching = [part for part in parts if start in part or end in part]
-                joined = {start, end}.union(*touching)
-                parts = [part for part in parts if part not in touching] + [joined]
-        return sorted(parts, key=lambda rows: sorted(rows))
-
     wider = by_controller + by_median
     wider_linked = {node_id for pair in wider for node_id in pair}
 
@@ -416,12 +427,6 @@ def split_junction_groups(
             reason = ("controller_closure_too_wide" if row["added_controller_nodes"] or frozenset(nodes) in merged
                       else "group_too_wide")
             skipped.append({**row, "reason": reason})
-            if JOIN_SHORT_EDGE_CORES and reason == "controller_closure_too_wide":
-                # The nodes that edges under edge_m link are one junction whatever else their controller signals.
-                for core in short_edge_parts(nodes):
-                    if span(core) <= max(span_m, JOIN_SPAN_M) and not core & excluded:
-                        kept.append({"nodes": sorted(core), "span_m": round(span(core), 2),
-                                     "added_controller_nodes": [], "controller_shared_with": sorted(nodes - core)})
         else:
             kept.append(row)
 
