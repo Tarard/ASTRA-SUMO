@@ -1,0 +1,116 @@
+# Experiment Log
+
+What went wrong, what was tried, what settled it. Newest first. One short entry per problem: the symptom, the
+cause, the fix or the reason there is none yet, and the number that decided it. Add an entry when an experiment
+changes what the next person should do; leave routine runs out.
+
+How the numbers here were measured:
+
+- **Exam**: 16 published SUMO networks that people cleaned by hand, each rebuilt by ASTRA from the OSM extract of its
+  date and compared with the human network.
+- **Same trips**: the human network's random trips (15 vehicles per passenger lane-km, departing over 30 minutes,
+  90 minutes simulated) moved by position onto the other network. Compare networks only this way: trips scaled to
+  each network's own size are not comparable, because the human networks cover less area.
+- **Seeds**: on congested cases one seed can gridlock and another not. Bad Hersfeld ran 99.9 %, 94.5 % and 76.2 %
+  arrived on three seeds of one network. Use ten seeds before reading a difference of a few points.
+
+## Open
+
+### Morning peak twin does not run (Hamburg, Zurich)
+
+- Symptom: the demand fitted to 06:00-10:00 counts stands still; 6-17 % of vehicles arrive in every variant tried.
+- Not the cause, each tested alone: routes starting on residential streets (major-road-only routes: 34 % arrive,
+  15,700 vehicles cannot enter); retiming signals by Webster's method (it changes fixed-time programs only, and
+  every program is actuated now, so it changed nothing).
+- Cause 1, confirmed: too many vehicles. Candidate routes were built around one detector each, so a vehicle crossed
+  1.3 detectors and 44,931 crossings needed 34,914 vehicles. With detector-to-detector routes and routeSampler's
+  `--minimize-vehicles` the same counts need 14,445. Neither number is the truth: counts do not fix it.
+- Cause 2, confirmed for one junction: a four-lane primary approach (edge 199239119, Hamburg) gets 18 s of green in
+  90 s while its detector counts 1,560 vehicles an hour; that green passes about 720. Several junction pieces there
+  still share one controller across 0.2 m edges, which makes five sequential phases.
+- With 14,445 vehicles the run still stands still (17 % arrive), so cause 2 alone is enough.
+- Next: report measured flow against green capacity before simulating; join the remaining junction pieces; build
+  candidate routes the way SUMO documents it (randomTrips from the fringe, fastest paths, routeSampler in two steps)
+  instead of around detectors. Published count-only city fits have a mixed record: Wildau worked, Munich broke
+  down after about 15 minutes.
+
+### Signal junctions are still about twice as many as in the human networks
+
+- After the junction rules below: Hanover 110 against 58, Brunswick 417 against 211.
+- What is left are mostly crossing signals away from junctions. Not addressed.
+
+## Settled
+
+### 2026-12-11 One junction per real intersection
+
+- Symptom: ASTRA built signal junctions 9-17 m across (human networks: 17-42 m at the median, 28-74 m at the 90th
+  percentile) and left 5-207 edges shorter than 7.5 m between two signalised junctions per case (human: 0-3, with 14
+  on Brunswick and 46 on Dublin). One Hamburg junction was six signalised nodes with 0.2 m edges between them and
+  7 s of green in 90 s for a five-lane approach.
+- Cause: the rules fixed the controllers first and made the joins follow them, then dropped joins by three checks
+  that interacted: a controller reached to a junction 30 m away, a join may not split a controller, and the widened
+  group exceeded the 30/40 m span. A kept join was dropped again when its controller stood in series with a
+  neighbouring signal, although the trap existed without the join too.
+- Fix: nodes linked by an edge that holds no car (under 7.5 m) are one junction, up to 75 m across; two signals that
+  close are one signal; a signal beside an unsignalised junction stays apart; a controller reaches 25 m.
+- Decided by: short edges between signal junctions Hanover 41 to 11, Brunswick 80 to 45, InTAS 44 to 16; join recall
+  up 3-12 points, precision down 2-5; same trips over ten seeds: InTAS 78.5 to 93.7 % arrived, median teleports down
+  on every case; Dublin 94.8 to 98.2 %, Turin 83.0 to 93.2 % on three seeds. No case got worse.
+- Tried and dropped: allowing one unsignalised approach at a signal centre (Hanover 99.9 to 88.5 % arrived);
+  keeping every join the series check wanted to drop (no gain over ten seeds, Dublin 2-3 points lower).
+
+### 2026-12-10 Actuated signal programs
+
+- Ten of the fifteen signalised human networks use actuated programs; ASTRA wrote fixed-time ones.
+- Every build writes actuated programs now. The last compile step of the build did not carry the option and
+  silently turned them back to fixed-time: check the finished network, not the command line.
+- Same trips: mean time loss of arrived trips 492 s to 414 s (human networks 412 s); arrivals mixed and within seed
+  noise.
+
+### 2026-12-10 A join that loses a mandatory turn was dropped
+
+- Symptom: Bad Hersfeld, the four centre nodes of a large signalised junction stayed four unsignalised junctions;
+  67 % of the same trips arrived (human network 93 %).
+- Cause: joining them makes an `only_straight_on` restriction through the nodes impossible to state, and the build
+  dropped such joins.
+- Fix: keep the join and list the restriction in the report. Bad Hersfeld 99 % arrived; mean over 16 cases 94.1 to
+  96.4 %.
+
+### 2026-12-10 Detector error on the fitted sample
+
+- Plain routeSampler fit, Hamburg night (240 quarter hours, mean count 19): MAE 2.95 vehicles per bin, because
+  vehicles reach their detector later than the interval they were fitted for.
+- Moving each vehicle's departure by its measured lag: 1.70. Choosing route and departure time against simulated
+  travel times (`fit_method: dynamic`): 0.74.
+- This is in-sample. On another night the same detectors score 4.12 against a Poisson noise floor of 3.2; counting
+  stations left out of the fit score 21.1, worse than guessing the mean of the others (15.0), because their traffic
+  crosses no other counted point.
+
+### 2026-12-10 A passenger-only build made a 612 s signal program
+
+- Zurich built with `traffic_layers: passenger` joined 23 signals into one program; a night demand of 1,700
+  vehicles an hour queued from minute 15.
+- The cycle guard runs only in the multimodal build. Build with `passenger,bicycle,pedestrian` and use the vehicle
+  layer. The passenger-only path is not fixed.
+
+### 2026-12-08 Driving side depended on an Overpass request
+
+- A build with a frozen OSM file still asked Overpass for the country; four 502 answers built Dublin M50 right-hand.
+- The side now comes from bundled Natural Earth country boundaries; only areas within about 5 km of a left/right
+  border ask Overpass.
+
+### 2026-12-03 Two builds of the same input differ
+
+- netconvert's `--tls.join` output depends on memory addresses: Brunswick gave 12 different joined signal sets in
+  38 runs. `setarch -R` or dropping `--tls.join` makes it deterministic. Not fixed upstream; expect a few joined
+  programs to differ between builds and do not compare signal sets byte for byte.
+- netconvert also crashes at random on inputs that build at other times (about 4 % on Brunswick); the build retries.
+
+## Measures that proved useful
+
+- Edges under 7.5 m between two signalised junctions, signal junction diameter, phases per program: structural, no
+  seed noise, and the human networks give the target.
+- Share of signalised lanes on 50 km/h roads with less than 20 % green: ASTRA 0-7 %, human networks 0-5 % (Hanover
+  20 %), plain netconvert 11-42 %.
+- Measured peak flow against lanes x 1800 x green share at the next signal: finds the junction a count cannot pass.
+- Arrived share alone separates little: most cases sit at 100 %.
