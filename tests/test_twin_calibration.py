@@ -1,0 +1,177 @@
+"""Time-dependent fitting of vehicles to counts, the twin metrics and the run-time signal programs."""
+from __future__ import annotations
+
+import math
+import shutil
+from pathlib import Path
+
+import pytest
+
+from astra_sumo.core import twin_calibration as tc
+from astra_sumo.core.twin_metrics import aggregate, count_metrics, poisson_mean_absolute_deviation, scorecard, skill
+from astra_sumo.core.twin_supply import actuated_programs
+
+# A chain a -> b -> c of 1000 m edges driven at 10 m/s: 100 s per edge. Detectors halfway along a and c.
+LENGTHS = {"a": 1000.0, "b": 1000.0, "c": 1000.0, "d": 1000.0}
+TRAVEL = {edge_id: 100.0 for edge_id in LENGTHS}
+POSITIONS = {"a": 500.0, "c": 500.0}
+WINDOW = tc.Window(begin=0, interval=300, bins=4, lead_s=300)
+
+
+def test_crossing_offsets_follow_the_route_and_the_detector_position() -> None:
+    assert tc.crossing_offsets(("a", "b", "c"), POSITIONS, TRAVEL, LENGTHS) == (("a", 50.0), ("c", 250.0))
+    model = tc.build_route_model([("through", ("a", "b", "c")), ("none", ("b", "d"))], POSITIONS, TRAVEL, LENGTHS)
+    assert model.route_ids == ("through",)  # a route without a counted edge cannot be fitted to a count
+
+
+def test_vehicles_meet_every_count_at_the_travel_time_of_each_crossing() -> None:
+    # Only one route: every vehicle crosses a, then c 200 s later, so a vehicle counted at a in one interval is
+    # counted at c in the next. A fit that ignores travel times would put them into the same interval.
+    model = tc.build_route_model([("through", ("a", "b", "c"))], POSITIONS, TRAVEL, LENGTHS)
+    targets = {("a", 0): 4, ("c", 1): 4, ("a", 2): 2, ("c", 3): 2}
+    vehicles = tc.sample_demand(model, targets, WINDOW, seed=3, margin_s=0.0)
+    predicted = tc.predicted_counts(vehicles, model, WINDOW, POSITIONS, TRAVEL, LENGTHS)
+    assert predicted == targets and len(vehicles) == 6
+    assert all(-WINDOW.lead_s <= vehicle.depart < WINDOW.end for vehicle in vehicles)
+
+
+def test_sampling_stops_when_no_route_has_room_and_follows_the_weights() -> None:
+    routes = [("long", ("a", "b", "c")), ("short", ("c", "d"))]
+    model = tc.build_route_model(routes, POSITIONS, TRAVEL, LENGTHS)
+    targets = {("c", 1): 20}
+    only_short = tc.sample_demand(model, targets, WINDOW, weights=[0.0, 1.0], seed=1)
+    assert {vehicle.route_id for vehicle in only_short} == {"short"} and len(only_short) == 20
+    # A counted edge without a count in the window constrains nothing and cannot carry a vehicle on its own.
+    assert tc.sample_demand(model, {("a", 0): 0}, WINDOW, seed=1) == []
+    with pytest.raises(ValueError, match="one finite non-negative"):
+        tc.sample_demand(model, targets, WINDOW, weights=[1.0])
+
+
+def test_retiming_moves_vehicles_to_their_measured_crossings_and_refills_the_room() -> None:
+    model = tc.build_route_model([("through", ("a", "b", "c"))], POSITIONS, TRAVEL, LENGTHS)
+    targets = {("a", 1): 2, ("c", 1): 2}
+    # Measured in a run: both vehicles took 400 s instead of 200 s from a to c, so c counted them in interval 2.
+    vehicles = [tc.Vehicle("v0", "through", 260.0, {"a": 50.0, "c": 450.0}),
+                tc.Vehicle("v1", "through", 270.0, {"a": 50.0, "c": 450.0})]
+    retimed, stats = tc.retime_demand(vehicles, model, targets, WINDOW, seed=2, margin_s=0.0)
+    # At that travel time no departure puts both crossings into interval 1: both are dropped and two new
+    # vehicles at the model's travel time fill the room.
+    assert (stats["dropped"], stats["added"], stats["room_left"]) == (2, 2, 0)
+    assert all(vehicle.vehicle_id.startswith("r") for vehicle in retimed)
+    # Vehicles that fit only need a move: the crossings of a 50 s late vehicle are pulled back into interval 1.
+    late = [tc.Vehicle("v0", "through", 360.0, {"a": 50.0, "c": 250.0})]
+    moved, stats = tc.retime_demand(late, model, {("a", 1): 1, ("c", 2): 1}, WINDOW, seed=2, margin_s=0.0)
+    assert (stats["moved"], stats["dropped"]) == (0, 0) and moved[0].depart == 360.0
+    shifted, stats = tc.retime_demand(late, model, {("a", 1): 1, ("c", 1): 1}, WINDOW, seed=2, margin_s=0.0)
+    assert stats["moved"] == 1 and shifted[0].vehicle_id == "v0"
+    assert 300.0 <= shifted[0].depart + 50.0 and shifted[0].depart + 250.0 < 600.0 and shifted[0].depart < 360.0
+
+
+def test_measured_offsets_replace_the_model_only_where_a_crossing_was_seen() -> None:
+    model = tc.build_route_model([("through", ("a", "b", "c"))], POSITIONS, TRAVEL, LENGTHS)
+    vehicles = [tc.Vehicle("v0", "through", 10.0, model.offsets(0)), tc.Vehicle("v1", "through", 20.0, model.offsets(0))]
+    measured = tc.update_offsets(vehicles, {"v0": {"a": 1000.0 + 80.0, "c": 1000.0 + 400.0}}, model, shift_s=1000.0)
+    assert measured == 1
+    assert vehicles[0].offsets == {"a": 70.0, "c": 390.0} and vehicles[1].offsets == {"a": 50.0, "c": 250.0}
+
+
+def test_route_weights_prefer_large_end_edges_and_short_routes() -> None:
+    routes = [("big", ("a", "b")), ("small", ("c", "d")), ("long", ("a", "b", "c", "d"))]
+    model = tc.build_route_model(routes, {"a": 1.0, "c": 1.0}, TRAVEL, LENGTHS)
+    weights = tc.route_weights(model, lengths=LENGTHS, capacity={"a": 4.0, "b": 4.0, "c": 1.0, "d": 1.0},
+                               length_scale_m=1000.0, capacity_power=1.0)
+    assert weights[0] > weights[1] > 0 and weights[2] < weights[0]
+    assert list(tc.route_weights(model, lengths=LENGTHS, capacity={}, length_scale_m=None, capacity_power=0.0)) \
+        == [1.0, 1.0, 1.0]
+
+
+def test_count_metrics_cover_error_bias_geh_theil_and_the_noise_floor() -> None:
+    pairs = [("d1", 0, 10.0, 12.0), ("d1", 900, 20.0, 18.0), ("d2", 0, 30.0, 33.0), ("d2", 900, 40.0, 40.0)]
+    metrics = count_metrics(pairs, interval_s=900)
+    assert (metrics["bins"], metrics["MAE"], metrics["max_abs_error"]) == (4, 1.75, 3)
+    assert metrics["WAPE"] == pytest.approx(7 / 100) and metrics["bias"] == pytest.approx(0.75)
+    assert metrics["bias_percent"] == pytest.approx(3.0)
+    # GEH uses hourly flows: 10 against 12 per quarter hour is 40 against 48 vehicles per hour.
+    assert metrics["GEH_median"] > 0 and metrics["GEH_lt5_percent"] == 100.0
+    assert metrics["U_M"] + metrics["U_S"] + metrics["U_C"] == pytest.approx(1.0)
+    assert poisson_mean_absolute_deviation(1.0) == pytest.approx(2 * math.exp(-1))
+    assert count_metrics(pairs[:1], interval_s=900)["noise_floor_MAE"] == pytest.approx(
+        poisson_mean_absolute_deviation(10.0))
+    assert count_metrics([], interval_s=900) == {"bins": 0}
+    assert skill(1.0, 4.0) == 0.75 and skill(None, 4.0) is None
+
+
+def test_aggregation_never_reads_an_unknown_interval_as_zero() -> None:
+    pairs = [("d1", second, 1.0, 1.0) for second in range(0, 7200, 900)]
+    pairs += [("d2", second, 2.0, 3.0) for second in range(0, 7200, 900) if second != 900]  # one unknown interval
+    hourly = aggregate(pairs, begin=0, width_s=3600)
+    assert ("d1", 0, 4.0, 4.0) in hourly and ("d2", 3600, 8.0, 12.0) in hourly
+    assert not any(row[0] == "d2" and row[1] == 0 for row in hourly)
+    card = scorecard(pairs, begin=0, end=7200, interval_s=900)
+    assert set(card) == {"per_interval", "per_hour", "per_window", "per_detector"}
+    assert card["per_hour"]["bins"] == 3 and card["per_detector"]["d2"]["bins"] == 7
+
+
+def test_actuated_programs_keep_the_phases_and_let_greens_vary(tmp_path: Path) -> None:
+    net = tmp_path / "n.net.xml"
+    net.write_text('<net><edge id="e"/><tlLogic id="j" type="static" programID="0" offset="0">'
+                   '<phase duration="31" state="GGrr"/><phase duration="4" state="yyrr"/>'
+                   '<phase duration="31" state="rrGG"/><phase duration="4" state="rryy"/></tlLogic>'
+                   '<tlLogic id="k" type="actuated" programID="0" offset="0"><phase duration="20" state="G" minDur="5" '
+                   'maxDur="40"/></tlLogic></net>', encoding="utf-8")
+    before = net.read_bytes()
+    result = actuated_programs(net, tmp_path / "programs.add.xml")
+    assert (result["programs"], result["made_actuated"], result["copied"]) == (2, 1, 1)
+    import xml.etree.ElementTree as ET
+
+    root = ET.parse(tmp_path / "programs.add.xml").getroot()
+    first = root.find("tlLogic[@id='j']")
+    assert first.get("type") == "actuated" and [phase.get("state") for phase in first] == ["GGrr", "yyrr", "rrGG", "rryy"]
+    assert [(phase.get("minDur"), phase.get("maxDur")) for phase in first] == [("5", "60"), (None, None), ("5", "60"),
+                                                                                (None, None)]
+    assert root.find("tlLogic[@id='k']/phase").get("maxDur") == "40" and net.read_bytes() == before
+
+
+@pytest.mark.skipif(not shutil.which("netconvert"), reason="SUMO required")
+def test_webster_programs_give_the_busy_approach_the_longer_green(tmp_path: Path) -> None:
+    import subprocess
+    import xml.etree.ElementTree as ET
+
+    from astra_sumo.core.twin_supply import webster_programs
+
+    nodes = {"c": (0, 0), "w": (-300, 0), "e": (300, 0), "n": (0, 300), "s": (0, -300)}
+    (tmp_path / "n.nod.xml").write_text("<nodes>" + "".join(
+        f'<node id="{name}" x="{x}" y="{y}" type="{"traffic_light" if name == "c" else "priority"}"/>'
+        for name, (x, y) in nodes.items()) + "</nodes>", encoding="utf-8")
+    (tmp_path / "e.edg.xml").write_text("<edges>" + "".join(
+        f'<edge id="{a}{b}" from="{a}" to="{b}" numLanes="1" speed="13.9"/>'
+        for a, b in (("w", "c"), ("c", "e"), ("n", "c"), ("c", "s"))) + "</edges>", encoding="utf-8")
+    net = tmp_path / "x.net.xml"
+    subprocess.run(["netconvert", "-n", str(tmp_path / "n.nod.xml"), "-e", str(tmp_path / "e.edg.xml"),
+                    "--no-turnarounds", "-o", str(net)], check=True, capture_output=True)
+    routes = tmp_path / "r.rou.xml"
+    vehicles = [("wc ce", 3600 * index / 600) for index in range(600)] + [("nc cs", 3600 * index / 150)
+                                                                         for index in range(150)]
+    routes.write_text("<routes>" + "".join(
+        f'<vehicle id="v{number}" depart="{depart:.1f}"><route edges="{edges}"/></vehicle>'
+        for number, (edges, depart) in enumerate(sorted(vehicles, key=lambda item: item[1]))) + "</routes>",
+        encoding="utf-8")
+    result = webster_programs(net, routes, tmp_path / "w.add.xml", begin_s=0, end_s=3600)
+    assert result["retimed"] == 1 and result["oversaturated_programs"] == 0
+    phases = ET.parse(tmp_path / "w.add.xml").getroot().find("tlLogic").findall("phase")
+    greens = {phase.get("state"): float(phase.get("duration")) for phase in phases
+              if "G" in phase.get("state") and "y" not in phase.get("state")}
+    link_of = {}
+    import sumolib
+
+    for incoming, _outgoing, index in sumolib.net.readNet(str(net)).getTLS("c").getConnections():
+        link_of[incoming.getEdge().getID()] = index
+    west = max(duration for state, duration in greens.items() if state[link_of["wc"]] == "G")
+    north = max(duration for state, duration in greens.items() if state[link_of["nc"]] == "G")
+    assert west > 2 * north  # 600 against 150 vehicles per hour
+
+
+def test_a_network_without_signals_keeps_its_programs(tmp_path: Path) -> None:
+    net = tmp_path / "plain.net.xml"
+    net.write_text('<net><edge id="e"/></net>', encoding="utf-8")
+    assert actuated_programs(net, tmp_path / "a.add.xml")["file"] is None and not (tmp_path / "a.add.xml").exists()

@@ -47,7 +47,9 @@ A comparison with a reference network is a separate step after the build
   OSM import, access correction, signal handling, layers, audits, review rendering, command execution.
 - `core/digital_twin*.py`, `core/detector_demand*.py`, `core/route_sampler.py`, `core/cached_detector_demand.py`:
   the observation model, detector mapping, demand fitting and replay of Calibrate and Twin.
-- `core/detector_twin.py`: the detector-count twin of any network, as one list of stages behind `astra twin build`.
+- `core/detector_twin.py`: the detector-count twin of any network, as one list of stages behind `astra twin build`;
+  `core/twin_calibration.py` fits vehicles and departures to the counts at simulated travel times,
+  `core/twin_metrics.py` scores simulated against observed counts, `core/twin_supply.py` writes run-time signal programs.
 - `sources/`: city data adapters that write the twin's detector and count tables (`hamburg.py`, `zurich.py`). City-specific
   code lives only here; `core` never imports an adapter.
 - `corridor/netxml.py` and its neighbours: network XML reading and exact comparison used by the audits.
