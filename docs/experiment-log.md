@@ -25,12 +25,13 @@ How the numbers here were measured:
 - Cause 1, confirmed: too many vehicles. Candidate routes were built around one detector each, so a vehicle crossed
   1.3 detectors and 44,931 crossings needed 34,914 vehicles. With detector-to-detector routes and routeSampler's
   `--minimize-vehicles` the same counts need 14,445. Neither number is the truth: counts do not fix it.
-- Cause 2, confirmed for one junction: a four-lane primary approach (edge 199239119, Hamburg) gets 18 s of green in
-  90 s while its detector counts 1,560 vehicles an hour; that green passes about 720. Several junction pieces there
-  still share one controller across 0.2 m edges, which makes five sequential phases.
-- With 14,445 vehicles the run still stands still (17 % arrive), so cause 2 alone is enough.
-- Next: report measured flow against green capacity before simulating; join the remaining junction pieces; build
-  candidate routes the way SUMO documents it (randomTrips from the fringe, fastest paths, routeSampler in two steps)
+- Not the cause either: the signals next to the detectors. As written, one approach cannot pass its count (edge
+  199239119, Hamburg: 18 s of green in 90 s, 1,560 vehicles an hour counted, about 720 passable). But the program
+  is actuated and may stretch that green to 50 s, which passes about 2,100; with the longest greens none of the 14
+  checked detectors is above capacity. `stages.capacity` of the twin reports both ratios before the fit.
+- With 14,445 vehicles the run still stands still (17 % arrive): the jam forms at junctions the routes pass, not at
+  the counted approaches.
+- Next: build candidate routes the way SUMO documents it (randomTrips from the fringe, fastest paths, routeSampler in two steps)
   instead of around detectors. Published count-only city fits have a mixed record: Wildau worked, Munich broke
   down after about 15 minutes.
 
@@ -56,6 +57,8 @@ How the numbers here were measured:
 - Decided by: short edges between signal junctions Hanover 41 to 11, Brunswick 80 to 45, InTAS 44 to 16; join recall
   up 3-12 points, precision down 2-5; same trips over ten seeds: InTAS 78.5 to 93.7 % arrived, median teleports down
   on every case; Dublin 94.8 to 98.2 %, Turin 83.0 to 93.2 % on three seeds. No case got worse.
+- A group wider than 75 m is cut at its longest links instead of being left apart as a whole (Hamburg: 41 to 33
+  short edges between signal junctions; the seven exam cases checked barely move).
 - Tried and dropped: allowing one unsignalised approach at a signal centre (Hanover 99.9 to 88.5 % arrived);
   keeping every join the series check wanted to drop (no gain over ten seeds, Dublin 2-3 points lower).
 
