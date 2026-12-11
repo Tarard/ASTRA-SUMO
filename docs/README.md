@@ -14,6 +14,7 @@ Product behaviour and claims are defined by the top-level [`README.md`](../READM
 | Diagnose signal control | [Common SUMO signal-control failures](common-sumo-signal-control-failures.md) |
 | See where the Hamburg figures come from | [Hamburg README case](hamburg-readme-case.md) |
 | Read what earlier research found | [Research archive](research-archive.md) |
+| See which problems were met and what settled them | [Experiment log](experiment-log.md) |
 
 Runnable examples live under [`examples/`](../examples/), command-line entry points under
 [`plugins/astra-sumo/scripts/`](../plugins/astra-sumo/scripts/), and draft release material under
