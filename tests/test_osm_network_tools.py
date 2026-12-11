@@ -2122,7 +2122,12 @@ def test_series_signal_traps_reach_as_far_as_a_block_that_holds_one_car(tmp_path
     assert _series_signal_traps(net)["pair_count"] == 0
 
 
-def test_master_is_rebuilt_once_with_the_crossing_signal_that_blocks_a_centre_demoted(tmp_path: Path) -> None:
+def test_master_is_rebuilt_once_with_the_crossing_signal_that_blocks_a_centre_demoted(tmp_path: Path, monkeypatch) -> None:
+    from astra_sumo.core import split_junctions
+
+    # The series check on its own: without the join of signals closer than a car, which would take the crossing
+    # signal into the centre's junction before the check sees the pair.
+    monkeypatch.setattr(split_junctions, "JOIN_SIGNAL_SATELLITES", False)
     calls: list[list[str]] = []
     report = _build_stop_line_junction(tmp_path, calls, masters=[_series_master("rG")])
 
