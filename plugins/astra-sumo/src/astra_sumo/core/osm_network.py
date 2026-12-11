@@ -787,8 +787,9 @@ MULTIMODAL_NETCONVERT_PROFILE = "multimodal"
 # early when no car comes and lasts longer while cars come, between minDur and maxDur). Ten of the fifteen
 # signalised human references of the exam are actuated. With the reference's own trips on the 16 cases, actuated
 # programs brought the mean time loss of arrived trips from 492 s to 414 s (412 s on the human networks) and
-# raised arrivals on Brunswick (94.8 to 97.3 %) and Dublin (87.5 to 94.8 %), but lowered them on Bad Hersfeld
-# (98.9 to 83.7 %) and InTAS (80.3 to 76.5 %); the mean of arrivals went from 96.4 to 95.9 %.
+# raised arrivals on Brunswick (94.8 to 97.3 %) and Dublin (87.5 to 94.8 %) and lowered them on InTAS (80.3 to
+# 76.5 %), over three seeds. Three seeds do not resolve a few points on the congested cases: Bad Hersfeld fell from
+# 98.9 to 83.7 % by one gridlocked seed and arrives at 97.0 % over ten.
 _SIGNAL_PROGRAM_TYPE = "actuated"
 # Lanes only: no signal guessing or rebuild, although crossings and bike links still change the programs netconvert
 # generates. The signal groups come from a vehicle-road build (_vehicle_signal_groups), not from --tls.join on the
@@ -920,7 +921,7 @@ def _carries_crossing(tags: Mapping[str, str]) -> bool:
 # is tried alone. The distances run node to node, which at a wide junction is about 10 m more than along the lanes.
 # The values are module constants: a request cannot set them.
 _STOP_LINE_SIGNAL_DISTANCE_M = 36.0
-_STOP_LINE_CLUSTER_DISTANCE_M = 30.0
+_STOP_LINE_CLUSTER_DISTANCE_M = 25.0
 _STOP_LINE_SUB_CLUSTER_DISTANCE_M = 20.0
 # Whether a cluster that does not qualify as a whole is tried in parts (sub-clusters at the distance above, then
 # without its members whose approaches all lack a signal) before its single nodes. Off, like the other parts of
@@ -955,6 +956,9 @@ _SERIES_HORIZON_CAP_S = 3600
 _SERIES_MIN_COMMON_GREEN_SHARE = 0.5
 _SIGNAL_REBUILD_ROUNDS = 10
 _JOIN_ROUNDS = 1
+# Whether a join stays when its nodes were in a series trap before they were joined: dropping it frees nothing.
+# A join that brought its trap is still dropped.
+_KEEP_SERIES_TRAPPED_JOINS = True
 # Whether a join stays when it makes a turn restriction through its nodes impossible to state. Without the join
 # the nodes of the junction stay apart and unsignalised between the stop-line signals of their approaches. In the
 # human-reference exam (Bad Hersfeld, the junction of nodes 1719477035, 1719477040, 286944637, 286944638) dropping
@@ -2135,6 +2139,7 @@ def _settle_master_signals(
 
     rounds: list[dict[str, Any]] = []
     traps_seen: dict[tuple[str, ...], dict[str, Any]] = {}
+    traps_before_joins: dict[tuple[str, ...], dict[str, Any]] = {}
     long_seen: set[str] = set()
     joins: list[list[str]] = []
     fresh: list[list[str]] = []
@@ -2274,6 +2279,8 @@ def _settle_master_signals(
             if len(joining["rounds"]) == 1:
                 joining.update(measured)
             if fresh:
+                if not joins:
+                    traps_before_joins.update({**traps_seen, **new_traps})
                 joins += fresh
                 restrictions = restrictions or osm_turn_restrictions(osm_file)
                 join_state, changed = "guard", True
@@ -2314,6 +2321,13 @@ def _settle_master_signals(
         # trap, the join goes and its nodes keep the controllers they had.
         trapped = {cluster_id(nodes) for nodes in joins} & set(
             (regrouped.get("stop_line_centres") or {}).get("unresolved_series_trap_controllers", ()))
+        if _KEEP_SERIES_TRAPPED_JOINS:
+            # Dropping a join frees its trap only when the trap came with the join: a join whose nodes were in a
+            # series trap before they were joined stays.
+            earlier = {node_id for row in traps_before_joins.values()
+                       for node_id in (row.get("upstream_node"), row.get("downstream_node"))}
+            trapped = {cluster for cluster in trapped
+                       if not earlier & set(next(nodes for nodes in joins if cluster_id(nodes) == cluster))}
         if trapped and regrouped.get("status") != "blocked":
             drop(trapped)
             dropped_joins |= trapped

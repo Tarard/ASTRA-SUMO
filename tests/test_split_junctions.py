@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from astra_sumo.core.split_junctions import (
     NetView,
     cluster_id,
@@ -35,6 +37,17 @@ def _split_net(path: Path, *, inner_m: float = 0.2) -> Path:
     return path
 
 
+@pytest.fixture
+def narrow_limits(monkeypatch) -> None:
+    """The limits these mechanism tests were written with: a 1 m link edge and 30 m and 40 m spans."""
+    from astra_sumo.core import split_junctions
+
+    monkeypatch.setattr(split_junctions, "SPLIT_EDGE_M", 1.0)
+    monkeypatch.setattr(split_junctions, "SPLIT_SPAN_M", 30.0)
+    monkeypatch.setattr(split_junctions, "JOIN_SPAN_M", 40.0)
+
+
+@pytest.mark.usefixtures("narrow_limits")
 def test_split_junction_groups_join_halves_linked_by_a_swallowed_edge(tmp_path: Path) -> None:
     view = read_net(_split_net(tmp_path / "net.xml"))
     found = split_junction_groups(view)
@@ -47,6 +60,7 @@ def test_split_junction_groups_join_halves_linked_by_a_swallowed_edge(tmp_path: 
     assert split_junction_groups(view, excluded={"B"})["skipped"][0]["reason"] == "excluded_after_check"
 
 
+@pytest.mark.usefixtures("narrow_limits")
 def test_split_junction_groups_take_in_whole_controllers_and_skip_wide_ones() -> None:
     view = NetView(
         edges={"ab": ("A", "B", [0.2], True, True), **{f"{node}{arm}": (node, f"{node}{arm}x", [50.0], True, True)
@@ -61,6 +75,7 @@ def test_split_junction_groups_take_in_whole_controllers_and_skip_wide_ones() ->
     assert [row["nodes"] for row in split_junction_groups(view, span_m=50.0)["groups"]] == [["A", "B", "C"]]
 
 
+@pytest.mark.usefixtures("narrow_limits")
 def test_split_junction_groups_join_a_short_median_edge_inside_one_controller() -> None:
     def view(controllers: dict[str, set[str]], inner_m: float) -> NetView:
         return NetView(
@@ -78,6 +93,7 @@ def test_split_junction_groups_join_a_short_median_edge_inside_one_controller() 
     assert split_junction_groups(view({"SL_A": {"A", "B"}}, 8.0))["groups"] == []
 
 
+@pytest.mark.usefixtures("narrow_limits")
 def test_split_junction_groups_keep_a_wide_controller_centre_apart_and_fall_back_to_its_short_edges() -> None:
     # One controller on A, B, C, D in a row, 20 m apart. A-B is a 0.2 m edge, B-C and C-D are 3 m median edges.
     arms = {f"{node}{arm}": (node, f"{node}{arm}x", [50.0], True, True) for node in "ABCD" for arm in "123"}
@@ -98,6 +114,7 @@ def test_split_junction_groups_keep_a_wide_controller_centre_apart_and_fall_back
     assert [row["nodes"] for row in split_junction_groups(narrow)["groups"]] == [["A", "B"], ["C", "D"]]
 
 
+@pytest.mark.usefixtures("narrow_limits")
 def test_split_junction_groups_join_an_unsignalised_median_whose_two_edges_only_give_way(monkeypatch) -> None:
     from astra_sumo.core import split_junctions
 
@@ -154,6 +171,7 @@ def test_geometry_groups_keep_the_stop_line_signals_of_a_cluster() -> None:
     assert [row["nodes"] for row in found["groups"]] == [["A", "B", "S"]]
 
 
+@pytest.mark.usefixtures("narrow_limits")
 def test_split_junction_groups_keep_every_join_within_the_span_and_fall_back_to_stronger_links() -> None:
     # Two geometry clusters (A-B and C-D, each 8 m) chained by a 0.2 m edge B-C: one group 48 m across. Without the
     # span limit it was joined whole; now it falls back to each cluster on its own.
@@ -181,6 +199,7 @@ def test_split_junction_groups_keep_every_join_within_the_span_and_fall_back_to_
         == [["A", "B", "C", "D"]]
 
 
+@pytest.mark.usefixtures("narrow_limits")
 def test_a_controller_closure_that_merges_two_linked_parts_is_held_to_the_controller_span() -> None:
     # A-B and C-D are each linked by a 0.2 m edge; one controller signals A and C, 35 m apart. The closure merges the
     # two parts without adding a node, so the group is a controller group and SPLIT_SPAN_M (30 m) applies, not 40 m.
@@ -328,6 +347,52 @@ def test_split_junction_groups_attach_unsignalised_two_neighbour_nodes_only(monk
                    controller_nodes={"S": {"S"}})
     # X is a way split inside J's polygon; S is a stop-line signal and keeps its own node.
     assert [row["nodes"] for row in split_junction_groups(view)["groups"]] == [["J", "X"]]
+
+
+def _signal_beside_a_junction(gap_m: float, junction_type: str) -> NetView:
+    """Junction J with arms A, B, C and a signal node S on its fourth arm, ``gap_m`` from J; D lies behind S."""
+    edges = {"js": ("J", "S", [gap_m], True, True), "sj": ("S", "J", [gap_m], True, True),
+             "sd": ("S", "D", [80.0], True, True), "ds": ("D", "S", [80.0], True, True)}
+    for arm in "ABC":
+        edges[f"j{arm}"] = ("J", arm, [80.0], True, True)
+        edges[f"{arm}j"] = (arm, "J", [80.0], True, True)
+    controllers = {"S": {"S"}} | ({"J": {"J"}} if junction_type == "traffic_light" else {})
+    return NetView(edges=edges, junctions={"J": (junction_type, 0, 0), "S": ("traffic_light", 4, 0)},
+                   controller_nodes=controllers)
+
+
+def test_a_signal_closer_to_a_signalised_junction_than_a_car_is_long_joins_it() -> None:
+    # No car can wait on 4 m between the stop-line signal and the junction signal: they are one junction.
+    found = split_junction_groups(_signal_beside_a_junction(4.0, "traffic_light"))
+    assert [row["nodes"] for row in found["groups"]] == [["J", "S"]]
+    # 8 m hold a car: the two stay apart.
+    assert split_junction_groups(_signal_beside_a_junction(8.0, "traffic_light"))["groups"] == []
+    # Beside an unsignalised junction the signal stays apart, so the join does not signalise the junction.
+    assert split_junction_groups(_signal_beside_a_junction(4.0, "priority"))["groups"] == []
+
+
+def test_two_signals_in_a_row_closer_than_a_car_are_one_signal() -> None:
+    # A stop line and a crossing 5 m apart on one road, each with its own controller.
+    edges = {"st": ("S", "T", [5.0], True, True), "ts": ("T", "S", [5.0], True, True),
+             "as": ("A", "S", [80.0], True, True), "sa": ("S", "A", [80.0], True, True),
+             "tb": ("T", "B", [80.0], True, True), "bt": ("B", "T", [80.0], True, True)}
+    view = NetView(edges=edges, junctions={"S": ("traffic_light", 0, 0), "T": ("traffic_light", 5, 0)},
+                   controller_nodes={"S": {"S"}, "T": {"T"}})
+    assert [row["nodes"] for row in split_junction_groups(view)["groups"]] == [["S", "T"]]
+
+
+def test_junction_halves_closer_than_a_car_join_up_to_the_width_of_a_human_built_junction() -> None:
+    def halves(apart_m: float) -> NetView:
+        edges = {"ab": ("A", "B", [5.0], True, True), "ba": ("B", "A", [5.0], True, True)}
+        for node, arms in (("A", "12"), ("B", "34")):
+            for arm in arms:
+                edges[f"{node}{arm}"] = (node, arm, [80.0], True, True)
+                edges[f"{arm}{node}"] = (arm, node, [80.0], True, True)
+        return NetView(edges=edges, junctions={"A": ("priority", 0, 0), "B": ("priority", apart_m, 0)},
+                       controller_nodes={})
+
+    assert [row["nodes"] for row in split_junction_groups(halves(60.0))["groups"]] == [["A", "B"]]
+    assert split_junction_groups(halves(80.0))["groups"] == []
 
 
 def test_split_junction_groups_leave_the_junctions_of_one_roundabout_apart(tmp_path: Path) -> None:
