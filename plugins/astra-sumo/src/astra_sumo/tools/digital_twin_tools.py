@@ -103,7 +103,7 @@ def _output_dir(value: str) -> Path:
 def sumo_detector_twin(
     net_file: str,
     output_dir: str,
-    counts_csv: str | None = None,
+    counts_csv: str | list[str] | None = None,
     detectors_csv: str | None = None,
     detector_mapping_csv: str | None = None,
     begin: int | None = None,
@@ -118,15 +118,24 @@ def sumo_detector_twin(
     osm_file: str | None = None,
     route_sampler_optimize: str | None = None,
     timing_rounds: int = 2,
+    fit_method: str = "dynamic",
+    holdout_detectors: list[str] | None = None,
+    validation_counts_csv: str | None = None,
+    route_prior: dict[str, float] | None = None,
+    supply: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Map detectors onto a network, fit demand to their counts, run SUMO with the detectors and compare."""
+    """Map detectors onto a network, fit demand to their counts, run SUMO with the detectors and compare.
+
+    Hold out detectors (``holdout_detectors``) or score another day's counts (``validation_counts_csv``) to
+    measure out-of-sample error; ``supply`` sets signal timing and teleporting of the run."""
     try:
         return run_detector_twin(
             net_file=_existing_file(net_file, "net_file"),
             detectors_csv=_existing_file(detectors_csv, "detectors_csv") if detectors_csv else None,
             detector_mapping_csv=(_existing_file(detector_mapping_csv, "detector_mapping_csv")
                                   if detector_mapping_csv else None),
-            counts_csv=_existing_file(counts_csv, "counts_csv") if counts_csv else None,
+            counts_csv=([_existing_file(path, "counts_csv") for path in counts_csv] if isinstance(counts_csv, list)
+                        else _existing_file(counts_csv, "counts_csv") if counts_csv else None),
             output_dir=Path(output_dir),
             begin=begin,
             end=end,
@@ -140,6 +149,12 @@ def sumo_detector_twin(
             route_sampler_optimize=route_sampler_optimize,
             timing_rounds=timing_rounds,
             osm_file=_existing_file(osm_file, "osm_file") if osm_file else None,
+            fit_method=fit_method,
+            holdout_detectors=holdout_detectors or (),
+            validation_counts_csv=(_existing_file(validation_counts_csv, "validation_counts_csv")
+                                   if validation_counts_csv else None),
+            route_prior=route_prior,
+            supply=supply,
         )
     except (OSError, ValueError) as exc:
         return {"status": "blocked", "reason": f"invalid_request: {exc}"}

@@ -28,7 +28,7 @@ import xml.etree.ElementTree as ET
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from .artifact_io import write_json_atomic
 from .detector_demand import (
@@ -45,9 +45,27 @@ from .detector_demand import (
     summarize_comparison,
     write_csv,
 )
+from .detector_demand import e1_counts_by_detector_interval_strict, sum_e1_counts_by_group
 from .detector_demand_replay import run_point_detector_demand
 from .digests import file_sha256
 from .route_sampler import run_route_sampler
+from .route_sensor_matrix import audit_route_sensor_incidence
+from .twin_calibration import (
+    Window,
+    build_route_model,
+    crossings_from_routes,
+    free_flow_travel_times,
+    measured_crossings,
+    measured_travel_times,
+    predicted_counts,
+    retime_demand,
+    route_weights,
+    sample_demand,
+    update_offsets,
+    write_vehicles,
+)
+from .twin_metrics import pairs_from, scorecard, skill
+from .twin_supply import MAX_GREEN_S, MIN_GREEN_S, actuated_programs, webster_programs
 
 SCHEMA = "astra.detector-twin/v1"
 MAPPING_FIELDS = ["detector_id", "edge_id", "lane_indices", "pos", "full_cross_section", "mapping_status",
@@ -68,6 +86,9 @@ LOCAL_MIN_M = 150.0
 # into one program.
 LONG_CYCLE_S = 180.0
 LOCAL_REACH_M = 1000.0
+MINOR_STREET_MPS = 30.0 / 3.6 + 0.01
+# Queue-based edges with junction control: no lane-level deadlocks, for demand the microscopic junctions jam on.
+MESOSCOPIC_OPTIONS = ("--mesosim", "true", "--meso-junction-control", "true")
 LOCAL_ROUTES_PER_DETECTOR = 40
 
 
@@ -575,8 +596,261 @@ class _Demand:
                 self.depart[vehicle_id] = max(0.0, self.depart[vehicle_id] - (crossed - self.meant[vehicle_id]))
 
 
+    def count(self) -> int:
+        return len(self.vehicles)
+
+    def retime(self, run_dir: Path, loop_of_trace: dict[str, str], _edge_of_loop: dict[str, str],
+               fit_loops: set[str], *, round_: int) -> dict[str, Any]:
+        self.shift_by_lag(run_dir / "instant-e1.xml", loop_of_trace, fit_loops)
+        return {"method": "lag_at_first_counted_edge"}
+
+
+class _DynamicDemand:
+    """Vehicles fitted with travel times to every counted crossing (``twin_calibration``), retimed after each run."""
+
+    def __init__(self, routes: list[tuple[str, tuple[str, ...]]], positions: dict[str, float],
+                 targets: dict[tuple[str, int], int], window: Window, *, lengths: dict[str, float],
+                 free_flow: dict[str, float], prior: Any, seed: int, warmup: int) -> None:
+        self.routes, self.positions, self.targets, self.window = routes, positions, targets, window
+        self.lengths, self.travel_time, self.seed, self.warmup = lengths, dict(free_flow), seed, warmup
+        self.model = build_route_model(routes, positions, self.travel_time, lengths)
+        self.weights = prior(self.model)
+        self.vehicles = sample_demand(self.model, targets, window, weights=self.weights, seed=seed, id_prefix="v")
+
+    def count(self) -> int:
+        return len(self.vehicles)
+
+    def write(self, path: Path) -> None:
+        write_vehicles(path, self.vehicles, self.model, shift_s=self.warmup)
+
+    def static_match(self) -> dict[str, Any]:
+        predicted = predicted_counts(self.vehicles, self.model, self.window, self.positions, self.travel_time,
+                                     self.lengths)
+        total = sum(self.targets.values())
+        unmet = sum(max(count - predicted.get(key, 0), 0) for key, count in self.targets.items())
+        over = sum(max(predicted.get(key, 0) - count, 0) for key, count in self.targets.items())
+        return {"unmet": unmet, "over": over, "match_fraction": round(1.0 - (unmet + over) / total, 4) if total else None}
+
+    def retime(self, run_dir: Path, loop_of_trace: dict[str, str], edge_of_loop: dict[str, str],
+               _fit_loops: set[str], *, round_: int) -> dict[str, Any]:
+        edge_of_trace = {trace: edge_of_loop[loop] for trace, loop in loop_of_trace.items() if loop in edge_of_loop}
+        crossings = measured_crossings(run_dir / "instant-e1.xml", edge_of_trace)
+        if not crossings:  # a mesoscopic run records no instant loop events: use the edge exit times
+            crossings = crossings_from_routes(run_dir / "vehicle-routes.xml", self.positions, self.lengths)
+        self.travel_time = measured_travel_times(run_dir / "vehicle-routes.xml", lengths=self.lengths,
+                                                 fallback=self.travel_time)
+        self.model = build_route_model(self.routes, self.positions, self.travel_time, self.lengths)
+        measured = update_offsets(self.vehicles, crossings, self.model, shift_s=self.warmup)
+        self.vehicles, stats = retime_demand(self.vehicles, self.model, self.targets, self.window,
+                                             weights=self.weights, seed=self.seed + round_ + 1,
+                                             id_prefix=f"r{round_ + 1}_")
+        return {"method": "measured_crossings", "measured_vehicles": measured, **stats}
+
+
+def _fit_positions(active: list[MappedDetector], roles: dict[str, str]) -> dict[str, float]:
+    """Position of the counting cross-section on each fitted edge."""
+    found: dict[str, list[float]] = defaultdict(list)
+    for item in active:
+        if roles.get(item.detector_id) == "fit":
+            found[item.edge_id].append(item.pos)
+    return {edge_id: sum(values) / len(values) for edge_id, values in found.items()}
+
+
+def _prior(route_prior: dict[str, float] | None, lengths: dict[str, float], net: Any) -> Any:
+    settings = dict(route_prior or {})
+    unknown = set(settings) - {"capacity_power", "length_scale_m", "minor_road_penalty_per_km"}
+    if unknown:
+        raise ValueError("route_prior takes capacity_power, length_scale_m and minor_road_penalty_per_km, not "
+                         + ", ".join(sorted(unknown)))
+    power = float(settings.get("capacity_power") or 0.0)
+    scale = settings.get("length_scale_m")
+    penalty = float(settings.get("minor_road_penalty_per_km") or 0.0)
+    if power < 0 or penalty < 0 or (scale is not None and float(scale) <= 0):
+        raise ValueError("route_prior values must be positive")
+    capacity = {edge_id: len(_passenger_lanes(net.getEdge(edge_id))) * net.getEdge(edge_id).getSpeed()
+                for edge_id in lengths} if power else {}
+    # A minor street: a speed limit of 30 km/h or less, where residential and service streets usually are.
+    minor = {edge_id for edge_id in lengths if net.getEdge(edge_id).getSpeed() <= MINOR_STREET_MPS} if penalty else set()
+    return lambda model: route_weights(model, lengths=lengths, capacity=capacity,
+                                       length_scale_m=None if scale is None else float(scale), capacity_power=power,
+                                       minor_edges=minor, minor_penalty_per_km=penalty)
+
+
+def run_health(run_dir: Path) -> dict[str, Any]:
+    """Trip statistics of a run: what the counts do not show (delay, waiting, insertion backlog)."""
+    path = run_dir / "tripinfo.xml"
+    if not path.is_file():
+        return {}
+    values: dict[str, list[float]] = defaultdict(list)
+    unfinished = 0
+    try:
+        for _event, element in ET.iterparse(path, events=("end",)):
+            if element.tag == "tripinfo":
+                if float(element.get("arrival") or -1) < 0:  # written unfinished at the end of the run
+                    unfinished += 1
+                    element.clear()
+                    continue
+                for key in ("duration", "timeLoss", "waitingTime", "departDelay", "routeLength"):
+                    if element.get(key) not in {None, ""}:
+                        values[key].append(float(element.get(key)))
+                element.clear()
+    except ET.ParseError:
+        return {"status": "blocked", "reason": "tripinfo_incomplete"}
+
+    def stats(key: str) -> dict[str, float] | None:
+        data = sorted(values.get(key, []))
+        if not data:
+            return None
+        return {"mean": sum(data) / len(data), "median": data[len(data) // 2], "p95": data[int(0.95 * (len(data) - 1))]}
+
+    trips = len(values.get("duration", []))
+    loss = values.get("timeLoss", [])
+    return {"trips": trips, "unfinished_trips": unfinished, "duration_s": stats("duration"),
+            "time_loss_s": stats("timeLoss"), "waiting_s": stats("waitingTime"), "depart_delay_s": stats("departDelay"),
+            "time_loss_over_300s_share": round(sum(value > 300 for value in loss) / len(loss), 4) if loss else None,
+            "mean_speed_mps": (sum(values["routeLength"]) / sum(values["duration"])
+                               if values.get("duration") and sum(values["duration"]) > 0 else None)}
+
+
+SCOPES = {
+    "fit": "in-sample: these counts were fitted, so a small error here is not validation",
+    "holdout": "out-of-sample in space: detectors left out of the fit, scored on the same window",
+    "compare_only": "detectors on part of an edge; they constrained nothing",
+    "holdout_time": "out-of-sample in time: the fitted demand scored against counts of another day or window",
+}
+
+
+def _simulated_counts(run_dir: Path, groups: dict[str, list[str]], active: list[MappedDetector], *, warmup: int,
+                      window: dict[str, Any], mesoscopic: bool) -> dict[tuple[str, int], int] | str:
+    """Simulated count per detector and interval (window clock), or why there is none.
+
+    A microscopic run is read from its E1 loops. A mesoscopic run has no lanes and its loops count whole segments,
+    so its counts come from the vehicles' edge exit times at the detector position, for detectors that count a
+    whole edge; a detector on part of an edge has no mesoscopic count.
+    """
+    begin, end, interval = window["begin"], window["end"], window["interval"]
+    if not mesoscopic:
+        raw_of = {safe_id(item.detector_id): item.detector_id for item in active}
+        try:
+            per_group = sum_e1_counts_by_group(
+                e1_counts_by_detector_interval_strict(run_dir / "field-counts.xml"), groups)
+        except (OSError, ValueError, ET.ParseError) as error:
+            return f"detector output unreadable: {error}"
+        return {(raw_of[group], int(float(first)) - warmup): value
+                for (group, first, _last), value in per_group.items()
+                if group in raw_of and begin <= int(float(first)) - warmup < end}
+    whole = [item for item in active if item.full_cross_section]
+    positions = {item.edge_id: item.pos for item in whole}
+    try:
+        crossings = crossings_from_routes(run_dir / "vehicle-routes.xml", positions,
+                                          {item.edge_id: _edge_length(run_dir, item.edge_id) for item in whole})
+    except (OSError, ET.ParseError) as error:
+        return f"vehicle routes unreadable: {error}"
+    counts = {(item.detector_id, first): 0 for item in whole for first in range(begin, end, interval)}
+    for crossed in crossings.values():
+        for edge_id, time in crossed.items():
+            first = begin + int((time - warmup - begin) // interval) * interval
+            if begin <= first < end:
+                for item in whole:
+                    if item.edge_id == edge_id:
+                        counts[(item.detector_id, first)] += 1
+    return counts
+
+
+_LENGTHS: dict[str, dict[str, float]] = {}
+
+
+def _edge_length(run_dir: Path, edge_id: str) -> float:
+    """Length of an edge of the run's network copy (read once per network)."""
+    key = str(run_dir / "network.net.xml")
+    if key not in _LENGTHS:
+        _LENGTHS[key] = {edge.edge_id: edge.length for edge in read_net(Path(key))[0].values()}
+    return _LENGTHS[key].get(edge_id, 0.0)
+
+
+def _write_trajectory_comparison(path: Path, simulated: dict[tuple[str, int], int],
+                                 known: dict[tuple[str, int, int], int], edge_of: dict[str, str], *,
+                                 warmup: int) -> Path:
+    rows = []
+    for (detector_id, first, last), expected in sorted(known.items()):
+        measured = simulated.get((detector_id, first))
+        rows.append({"detector_id": safe_id(detector_id), "edge_id": edge_of[detector_id], "begin": first + warmup,
+                     "end": last + warmup, "expected_total": expected, "measurement_attribute": "trajectory_crossings",
+                     "measurement_status": "matched" if measured is not None else "missing",
+                     "measured_nVehContrib": measured,
+                     "diff_nVehContrib_minus_expected": None if measured is None else measured - expected})
+    write_csv(path, rows, list(rows[0]))
+    return path
+
+
+def _scorecards(simulated: dict[tuple[str, int], int], active: list[MappedDetector],
+                roles: dict[str, str], known: dict[tuple[str, int, int], int], *,
+                window: dict[str, Any], validation_counts_csv: Path | None) -> dict[str, Any]:
+    """Metrics per role at several time scales, and against another day's counts when given."""
+    raw_of = {safe_id(item.detector_id): item.detector_id for item in active}
+    begin, end, interval = window["begin"], window["end"], window["interval"]
+    observed = {(detector_id, first): value for (detector_id, first, _last), value in known.items()}
+    cards: dict[str, Any] = {}
+    for role in ("fit", "holdout", "compare_only"):
+        members = [detector_id for detector_id, value in roles.items() if value == role]
+        pairs = pairs_from(observed, simulated, members)
+        if pairs:
+            cards[role] = {"scope": SCOPES[role], **scorecard(pairs, begin=begin, end=end, interval_s=interval)}
+    if "holdout" in cards:
+        # Baseline without a model: each held-out interval predicted by the mean of the fitted detectors in it.
+        fitted = [detector_id for detector_id, value in roles.items() if value == "fit"]
+        mean_of = {first: [value for (detector_id, at), value in observed.items() if at == first and detector_id in fitted]
+                   for first in {at for _detector, at in observed}}
+        baseline = [(detector_id, first, value, sum(mean_of[first]) / len(mean_of[first]))
+                    for (detector_id, first), value in observed.items()
+                    if roles.get(detector_id) == "holdout" and mean_of.get(first)]
+        if baseline:
+            base = scorecard(baseline, begin=begin, end=end, interval_s=interval)["per_interval"]
+            cards["holdout"]["baseline_mean_of_fitted_detectors_MAE"] = base["MAE"]
+            cards["holdout"]["skill_vs_baseline"] = skill(cards["holdout"]["per_interval"]["MAE"], base["MAE"])
+    if validation_counts_csv is not None:
+        other = read_counts(validation_counts_csv, begin=begin, end=end)
+        if other["interval"] != interval:
+            cards["holdout_time"] = {"status": "blocked", "reason": "validation counts have another interval length"}
+        else:
+            again = {(detector_id, first): value for (detector_id, first, _last), value in other["counts"].items()
+                     if detector_id in raw_of.values()}
+            pairs = pairs_from(again, simulated)
+            card: dict[str, Any] = {"scope": SCOPES["holdout_time"], "counts_csv": str(validation_counts_csv),
+                                    **scorecard(pairs, begin=begin, end=end, interval_s=interval)} if pairs else {}
+            persistence = [(detector_id, first, value, float(observed[(detector_id, first)]))
+                           for (detector_id, first), value in sorted(again.items()) if (detector_id, first) in observed]
+            if card and persistence:
+                base = scorecard(persistence, begin=begin, end=end, interval_s=interval)["per_interval"]
+                card["baseline_fit_counts_as_prediction_MAE"] = base["MAE"]
+                card["skill_vs_baseline"] = skill(card["per_interval"]["MAE"], base["MAE"])
+            cards["holdout_time"] = card or {"status": "blocked", "reason": "no common detector interval"}
+    return {"scorecards": cards}
+
+
+def _what_counts_leave_open(identifiability: dict[str, Any], routes: list[CandidateRoute],
+                            active: list[MappedDetector], roles: dict[str, str]) -> dict[str, Any]:
+    """What the counts cannot decide, said in numbers."""
+    fit_edges = {item.edge_id for item in active if roles.get(item.detector_id) == "fit"}
+    counted = [route for route in routes if fit_edges & set(route.edges)]
+    held = {}
+    for item in active:
+        if roles.get(item.detector_id) == "holdout":
+            through = [route for route in routes if item.edge_id in route.edges]
+            held[item.detector_id] = {"candidate_routes": len(through),
+                                      "of_which_cross_a_fitted_detector": sum(bool(fit_edges & set(route.edges))
+                                                                              for route in through)}
+    return {"rank": identifiability.get("rank"), "nullity": identifiability.get("nullity"),
+            "candidate_routes": len(routes), "routes_crossing_a_fitted_detector": len(counted),
+            "holdout_detectors": held,
+            "statement": ("Counts fix how many vehicles cross each counted edge per interval. They do not fix which "
+                          "routes carry them (nullity free directions), origins and destinations, or any traffic that "
+                          "crosses no counted edge: the twin has no vehicles there, so an uncounted road carries only "
+                          "the traffic that also crosses a counted one.")}
+
+
 def _fit_metrics(comparison_csv: Path, roles: dict[str, str]) -> dict[str, Any]:
-    by_role: dict[str, list[dict[str, object]]] = {"fit": [], "compare_only": []}
+    by_role: dict[str, list[dict[str, object]]] = {"fit": [], "compare_only": [], "holdout": []}
     safe_roles = {safe_id(detector_id): role for detector_id, role in roles.items()}
     for row in read_csv_rows(comparison_csv):
         if row.get("measured_nVehContrib") in {None, "", "None"}:
@@ -591,24 +865,63 @@ def _fit_metrics(comparison_csv: Path, roles: dict[str, str]) -> dict[str, Any]:
     return result
 
 
-def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv: Path | None, output_dir: Path,
+def mean_counts(paths: list[Path], output: Path) -> dict[str, Any]:
+    """One count table of the rounded mean of several days of the same detectors and clock (a typical day).
+
+    An interval enters the mean of the days that measured it; an interval no day measured stays unknown.
+    """
+    tables = [read_counts(path, begin=None, end=None) for path in paths]
+    if len({table["interval"] for table in tables}) != 1:
+        raise ValueError("the count tables of a typical day must share one interval length")
+    values: dict[tuple[str, int, int], list[int]] = defaultdict(list)
+    for table in tables:
+        for key, count in table["counts"].items():
+            values[key].append(count)
+    rows = [{"detector_id": key[0], "begin": key[1], "end": key[2], "count": round(sum(found) / len(found))}
+            for key, found in sorted(values.items())]
+    write_csv(output, rows, ["detector_id", "begin", "end", "count"])
+    return {"days": len(paths), "rows": len(rows), "file": str(output),
+            "rows_measured_on_every_day": sum(len(found) == len(paths) for found in values.values())}
+
+
+def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv: Path | list[Path] | None,
+                      output_dir: Path,
                       detector_mapping_csv: Path | None = None, begin: int | None = None, end: int | None = None,
                       max_snap_distance_m: float = 20.0, completion_seconds: int = 1800, seed: int = 42,
                       step_length: float = 1.0, max_routes: int = 5000, max_hops: int = 200,
                       route_sampler_optimize: str | None = None, sumo_binary: str = "sumo",
                       timeout_seconds: float = 3600.0, map_only: bool = False,
-                      osm_file: Path | None = None, timing_rounds: int = 2) -> dict[str, Any]:
+                      osm_file: Path | None = None, timing_rounds: int = 2, fit_method: str = "dynamic",
+                      holdout_detectors: Iterable[str] = (), validation_counts_csv: Path | None = None,
+                      route_prior: dict[str, float] | None = None, supply: dict[str, Any] | None = None,
+                      ) -> dict[str, Any]:
     """Run the stages in order into a new directory and return the report written to ``twin.manifest.json``.
 
-    ``route_sampler_optimize`` is None for routeSampler's random sampling, which spreads the demand over many
-    routes, or ``full`` for its linear program, which meets the counts with few routes and many vehicles on each.
-    After the first run each vehicle's departure is moved by the time it missed its first counted edge, and the
-    run is repeated ``timing_rounds`` times; the round with the smallest error is reported.
+    ``fit_method`` ``dynamic`` (default) fits vehicles and departure times so that every counted crossing of a
+    route falls into its interval at the simulated travel times, then retimes the vehicles after each run
+    (``twin_calibration``). ``route_sampler`` uses SUMO's routeSampler, which ignores travel times, and moves each
+    vehicle by the time it missed its first counted edge after each run; ``route_sampler_optimize`` is None for its
+    random sampling or ``full`` for its linear program. Either way the run is repeated ``timing_rounds`` times and
+    the round with the smallest error on the fitted detectors is reported.
+
+    Validation that does not reuse the fitted observations: ``holdout_detectors`` are left out of the fit and
+    scored on their counts; ``validation_counts_csv`` holds counts of the same detectors on another day or window,
+    in the same clock as ``counts_csv``, scored against the simulated counts with the fit counts as the baseline.
+    ``supply`` changes the run, not the network file: ``signal_timing`` ``network`` (default), ``actuated``
+    (every fixed-time program run as a gap-actuated one with greens between ``min_green_s`` and ``max_green_s``)
+    or ``webster`` (fixed-time cycle and splits by Webster's method for the fitted demand), see ``twin_supply``; or
+    a ``signal_program_file`` of your own; ``time_to_teleport_s`` (default -1, never);
+    ``ignore_junction_blocker_s`` (a vehicle that waited that long ignores a vehicle blocking the junction);
+    ``mesoscopic`` (queue-based edges, counted from the vehicles' crossing times).
     """
     net_file = Path(net_file).resolve(strict=True)
     if counts_csv is None and not map_only:
         raise ValueError("counts_csv is required unless map_only is set")
-    counts_csv = None if counts_csv is None else Path(counts_csv).resolve(strict=True)
+    count_tables = [] if counts_csv is None else [
+        Path(path).resolve(strict=True) for path in (counts_csv if isinstance(counts_csv, (list, tuple)) else [counts_csv])]
+    if counts_csv is not None and not count_tables:
+        raise ValueError("counts_csv needs at least one table")
+    counts_csv = count_tables[0] if count_tables else None
     if (detectors_csv is None) == (detector_mapping_csv is None):
         raise ValueError("give detectors_csv, or a reviewed detector_mapping_csv, not both")
     table = Path(detectors_csv or detector_mapping_csv).resolve(strict=True)
@@ -617,9 +930,35 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
         raise ValueError("output_dir must be new or empty")
     if completion_seconds <= 0 or max_snap_distance_m <= 0:
         raise ValueError("completion_seconds and max_snap_distance_m must be positive")
+    if fit_method not in {"dynamic", "route_sampler"}:
+        raise ValueError("fit_method must be dynamic or route_sampler")
+    holdout = {str(detector_id).strip() for detector_id in holdout_detectors}
+    validation_counts_csv = None if validation_counts_csv is None else Path(validation_counts_csv).resolve(strict=True)
+    supply = dict(supply or {})
+    signal_program = supply.get("signal_program_file")
+    signal_program = None if signal_program is None else Path(signal_program).resolve(strict=True)
+    if set(supply) - {"signal_timing", "signal_program_file", "time_to_teleport_s", "min_green_s", "max_green_s",
+                      "mesoscopic", "ignore_junction_blocker_s"}:
+        raise ValueError("supply takes signal_timing, signal_program_file, time_to_teleport_s, min_green_s, "
+                         "max_green_s, mesoscopic and ignore_junction_blocker_s")
+    if supply.get("signal_timing", "network") not in {"network", "actuated", "webster"} or (
+            signal_program is not None and supply.get("signal_timing", "network") != "network"):
+        raise ValueError("supply.signal_timing must be network, actuated or webster, and only network takes a "
+                         "signal_program_file")
+    teleport_s = float(supply.get("time_to_teleport_s", -1))
+    mesoscopic = bool(supply.get("mesoscopic", False))
+    blocker_s = supply.get("ignore_junction_blocker_s")
+    if blocker_s is not None and not float(blocker_s) > 0:
+        raise ValueError("supply.ignore_junction_blocker_s must be positive")
+    run_options = (*(MESOSCOPIC_OPTIONS if mesoscopic else ()),
+                   *(("--ignore-junction-blocker", f"{float(blocker_s):g}") if blocker_s is not None else ()))
     output_dir.mkdir(parents=True, exist_ok=True)
     inputs = {name: {"path": str(path), "sha256": file_sha256(path)}
-              for name, path in (("net_file", net_file), ("detectors", table), ("counts_csv", counts_csv))
+              for name, path in (("net_file", net_file), ("detectors", table),
+                                 *((("counts_csv" if number == 0 else f"counts_csv_{number}"), path)
+                                   for number, path in enumerate(count_tables)),
+                                 ("validation_counts_csv", validation_counts_csv),
+                                 ("signal_program_file", signal_program))
               if path is not None}
     report: dict[str, Any] = {"schema": SCHEMA, "status": "blocked", "reason": "", "inputs": inputs, "stages": {},
                               "artifacts": {}, "warnings": []}
@@ -662,9 +1001,16 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
         return finish("measured", "mapping_only")
 
     # Stage 2: counts into edge constraints.
+    if len(count_tables) > 1:
+        # Several days: fit their mean, which carries less day-to-day noise than any one day.
+        typical = mean_counts(count_tables, output_dir / "counts-typical-day.csv")
+        report["stages"]["typical_day"] = {"status": "measured", **typical}
+        counts_csv = Path(typical["file"])
     window = read_counts(counts_csv, begin=begin, end=end)
     counts, interval = window["counts"], window["interval"]
     active_ids = {item.detector_id for item in active}
+    if holdout - active_ids:
+        return finish("blocked", "holdout_detectors_not_active: " + " ".join(sorted(holdout - active_ids)[:10]))
     known = {key: value for key, value in counts.items() if key[0] in active_ids}
     edges, connections = read_net(net_file)
     import sumolib
@@ -672,7 +1018,11 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     net = sumolib.net.readNet(str(net_file), withInternal=False)
     lanes_of_edge = {edge_id: {lane.getIndex() for lane in _passenger_lanes(net.getEdge(edge_id))}
                      for edge_id in {item.edge_id for item in active}}
-    constraints, roles = edge_constraints(active, known, passenger_lanes=lanes_of_edge)
+    # Held-out detectors take no part in the fit, also not in choosing candidate routes; they are only scored.
+    constraints, roles = edge_constraints([item for item in active if item.detector_id not in holdout],
+                                          {key: value for key, value in known.items() if key[0] not in holdout},
+                                          passenger_lanes=lanes_of_edge)
+    roles.update({detector_id: "holdout" for detector_id in holdout})
     bins = (window["end"] - window["begin"]) // interval
     report["window"] = {"begin": window["begin"], "end": window["end"], "interval": interval,
                         "simulation_end": window["end"] + completion_seconds}
@@ -684,6 +1034,7 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
         "unknown_detector_bins": len(active) * bins - len(known),
         "fit_detectors": sum(role == "fit" for role in roles.values()),
         "compare_only_detectors": sum(role == "compare_only" for role in roles.values()),
+        "holdout_detectors": sum(role == "holdout" for role in roles.values()),
         "constrained_edges": len({key[2] for key in constraints}), "edge_constraints": len(constraints)}
     if not known:
         return finish("blocked", "no_count_of_an_active_detector_in_the_window")
@@ -699,8 +1050,9 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     report["artifacts"].update(edge_counts=str(edge_data), expected_counts=str(expected_file))
 
     # Stage 3: candidate routes through the detectors.
+    seen_by_fit = [item for item in active if roles.get(item.detector_id) != "holdout"]
     anchors = [Detector(item.detector_id, "", "", item.edge_id, f"{item.edge_id}_{item.lane_indices[0]}", item.pos,
-                        str(interval), "", "active") for item in active]
+                        str(interval), "", "active") for item in seen_by_fit]
     missing_edges = sorted({item.edge_id for item in active} - set(edges))
     if missing_edges:
         return finish("blocked", "detector_edges_without_passenger_connections: " + " ".join(missing_edges[:10]))
@@ -709,11 +1061,11 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
                                               max_hops=max_hops)
     boundary = build_boundary_routes(sources=sources, sinks=sinks, connections=connections, max_routes=max_routes,
                                      max_hops=max_hops, min_edges=2)
-    local = build_local_routes({item.detector_id: item.edge_id for item in active}, connections,
+    local = build_local_routes({item.detector_id: item.edge_id for item in seen_by_fit}, connections,
                                {edge_id: edge.length for edge_id, edge in edges.items()})
     routes = merge_routes([*anchored, *local], boundary, max_routes=max_routes)
     on_route = {edge_id for route in routes for edge_id in route.edges}
-    unsupported = sorted(item.detector_id for item in active if item.edge_id not in on_route)
+    unsupported = sorted(item.detector_id for item in seen_by_fit if item.edge_id not in on_route)
     candidates = output_dir / "route-candidates.csv"
     write_csv(candidates, route_rows(routes, edges),
               ["route_id", "source_edge", "sink_edge", "edge_count", "route_length", "edges"])
@@ -728,31 +1080,65 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
         report["warnings"].append(f"{len(unsupported)} active detectors lie on no candidate route; their counts cannot be met")
 
     # Stage 4: demand fitted to the edge constraints.
-    fit = run_route_sampler(candidate_manifest_csv=candidates, edge_data_file=edge_data, output_dir=output_dir / "fit",
-                            prefix="twin", begin=window["begin"], end=window["end"], interval=interval, seed=seed,
-                            optimize=route_sampler_optimize, timeout_seconds=timeout_seconds)
-    fitted = fit.get("status") in {"pass", "partial"}
+    window_model = Window(window["begin"], interval, bins, lead_s=interval)
+    # The simulation starts one count interval before the counts, so a vehicle can be sent early enough to cross
+    # its detector inside the interval it was fitted for.
+    warmup = interval
+    identifiability = audit_route_sensor_incidence(candidates, edge_data)
     report["stages"]["fit"] = {
-        "status": "measured" if fitted else "blocked", "route_sampler_status": fit.get("status"),
-        "vehicles": fit.get("demand_vehicle_count"), "constraint_match_fraction": fit.get("constraint_match_fraction"),
-        "mismatch": fit.get("mismatch"),
+        "status": "blocked", "method": fit_method,
         # Counts rarely decide the routes: nullity is the number of free route directions they leave open.
-        "identifiability": {key: (fit.get("identifiability") or {}).get(key)
-                            for key in ("identifiability_status", "rank", "nullity", "shape")},
-        "route_sampler_report": str(output_dir / "fit" / "twin_route_sampler_command.json"),
-        "error": fit.get("error") or fit.get("reason")}
-    if not fitted:
-        return finish("blocked", f"route_sampler_{fit.get('status')}")
-    if not fit.get("demand_vehicle_count"):
-        return finish("no_effect", "fitted_demand_has_no_vehicle")
-    report["artifacts"]["demand"] = str(fit["demand_route_file"])
-    crowded = _departures_over_capacity(Path(fit["demand_route_file"]), net, begin=window["begin"], interval=interval)
+        "identifiability": {key: identifiability.get(key)
+                            for key in ("identifiability_status", "rank", "nullity", "shape")}}
+    lengths = {edge_id: edge.length for edge_id, edge in edges.items()}
+    # Only edges with a count in the window: a fitted detector without any count constrains nothing.
+    fit_positions = {edge_id: position for edge_id, position in _fit_positions(active, roles).items()
+                     if any(key[2] == edge_id for key in constraints)}
+    targets = {(edge_id, (first - window["begin"]) // interval): count
+               for (first, _last, edge_id), count in constraints.items()}
+    if fit_method == "route_sampler":
+        fit = run_route_sampler(candidate_manifest_csv=candidates, edge_data_file=edge_data,
+                                output_dir=output_dir / "fit", prefix="twin", begin=window["begin"],
+                                end=window["end"], interval=interval, seed=seed, optimize=route_sampler_optimize,
+                                timeout_seconds=timeout_seconds)
+        fitted = fit.get("status") in {"pass", "partial"}
+        report["stages"]["fit"].update(
+            status="measured" if fitted else "blocked", route_sampler_status=fit.get("status"),
+            vehicles=fit.get("demand_vehicle_count"), constraint_match_fraction=fit.get("constraint_match_fraction"),
+            mismatch=fit.get("mismatch"), route_sampler_report=str(output_dir / "fit" / "twin_route_sampler_command.json"),
+            error=fit.get("error") or fit.get("reason"))
+        if not fitted:
+            return finish("blocked", f"route_sampler_{fit.get('status')}")
+        if not fit.get("demand_vehicle_count"):
+            return finish("no_effect", "fitted_demand_has_no_vehicle")
+        first_demand = Path(fit["demand_route_file"])
+        demand: _Demand | _DynamicDemand = _Demand(first_demand, warmup=warmup)
+    else:
+        speeds = {edge_id: net.getEdge(edge_id).getSpeed() for edge_id in edges}
+        weights_of = _prior(route_prior, lengths, net)
+        demand = _DynamicDemand([(route.route_id, route.edges) for route in routes], fit_positions, targets,
+                                window_model, lengths=lengths, free_flow=free_flow_travel_times(lengths, speeds),
+                                prior=weights_of, seed=seed, warmup=warmup)
+        (output_dir / "fit").mkdir(exist_ok=True)
+        first_demand = output_dir / "fit" / "twin_demand.rou.xml"
+        demand.write(first_demand)
+        static = demand.static_match()
+        report["stages"]["fit"].update(
+            status="measured" if demand.vehicles else "blocked", vehicles=len(demand.vehicles),
+            routes_used=len({vehicle.route_id for vehicle in demand.vehicles}),
+            candidate_routes_with_a_count=len(demand.model.route_ids),
+            constraint_match_fraction=static["match_fraction"], unmet_count=static["unmet"],
+            route_prior=route_prior or {"capacity_power": 0.0, "length_scale_m": None})
+        if not demand.vehicles:
+            return finish("no_effect", "fitted_demand_has_no_vehicle")
+    report["artifacts"]["demand"] = str(first_demand)
+    crowded = _departures_over_capacity(first_demand, net, begin=window["begin"], interval=interval)
     report["stages"]["fit"]["departures_over_lane_capacity"] = {"edge_intervals": len(crowded), "largest": crowded[:10]}
     if crowded:
         report["warnings"].append(
             f"{len(crowded)} edge intervals start more vehicles than their lanes can let in; the run may not complete")
 
-    # Stage 5: run with a loop on every counted lane and compare.
+    # Stage 5: run with a loop on every counted lane, retime, run again, and compare.
     slow_signals = long_signal_cycles(net_file)
     if slow_signals:
         report["warnings"].append(
@@ -761,18 +1147,36 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     loops = output_dir / "detectors.add.xml"
     groups = _write_loops(loops, active, interval=interval)
     report["artifacts"]["detector_loops"] = str(loops)
-    # The simulation starts one count interval before the counts, so a vehicle can be sent early enough to cross
-    # its detector inside the interval it was fitted for.
-    warmup = interval
     report["window"].update(warmup_s=warmup, simulation_end=window["end"] + warmup + completion_seconds)
     run_expected = output_dir / "expected-counts-run.csv"
     write_csv(run_expected, [{"detector_id": key[0], "edge_id": edge_of[key[0]], "begin": key[1] + warmup,
                               "end": key[2] + warmup, "expected_total": value}
                              for key, value in sorted(known.items())],
               ["detector_id", "edge_id", "begin", "end", "expected_total"])
-    demand = _Demand(Path(fit["demand_route_file"]), warmup=warmup)
+    safe_roles = {safe_id(key): role for key, role in roles.items()}
     fit_loops = {loop for detector_id, loop_ids in groups.items() for loop in loop_ids
-                 if {safe_id(key): role for key, role in roles.items()}.get(detector_id) == "fit"}
+                 if safe_roles.get(detector_id) == "fit"}
+    edge_of_loop = {loop: edge_of[item.detector_id] for item in active for loop in groups.get(safe_id(item.detector_id), [])
+                    if loop in fit_loops}
+    supply_report: dict[str, Any] = {}
+    if supply.get("signal_timing") == "actuated":
+        supply_report = actuated_programs(net_file, output_dir / "fit" / "actuated-signals.add.xml",
+                                          min_green_s=float(supply.get("min_green_s", MIN_GREEN_S)),
+                                          max_green_s=float(supply.get("max_green_s", MAX_GREEN_S)))
+        signal_program = Path(supply_report["file"]) if supply_report["file"] else None
+        report["artifacts"]["signal_programs"] = supply_report["file"]
+    elif supply.get("signal_timing") == "webster":
+        supply_report = webster_programs(net_file, first_demand, output_dir / "fit" / "webster-signals.add.xml",
+                                         begin_s=0.0, end_s=float(window["end"] + warmup),
+                                         min_green_s=float(supply.get("min_green_s", MIN_GREEN_S)))
+        signal_program = Path(supply_report["file"]) if supply_report["file"] else None
+        report["artifacts"]["signal_programs"] = supply_report["file"]
+    report["stages"]["supply"] = {
+        "status": "measured", "signal_timing": supply.get("signal_timing", "network"), **supply_report,
+        "signal_program_file": None if signal_program is None else str(signal_program),
+        "time_to_teleport_s": teleport_s, "model": "mesoscopic" if mesoscopic else "microscopic",
+        "ignore_junction_blocker_s": None if blocker_s is None else float(blocker_s),
+        "claim_boundary": "Run settings chosen to carry the fitted demand; they are not observed signal timing."}
     rounds: list[dict[str, Any]] = []
     best: dict[str, Any] | None = None
     for number in range(timing_rounds + 1):
@@ -782,30 +1186,43 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
         run = run_point_detector_demand(
             net_file=net_file, route_file=demand_file, e1_additional_file=loops, expected_counts_csv=run_expected,
             output_dir=run_dir, end_s=float(window["end"] + warmup + completion_seconds), sumo_binary=sumo_binary,
-            step_length=step_length, seed=seed, timeout_seconds=timeout_seconds, loop_groups=groups)
+            step_length=step_length, seed=seed, timeout_seconds=timeout_seconds, loop_groups=groups,
+            signal_program_file=signal_program, time_to_teleport_s=teleport_s,
+            sumo_options=run_options)
         completion = run.get("completion") or {}
         ran_to_end = (run.get("native_status") == "pass" and bool(completion)
                       and (run.get("stall_monitor") or {}).get("status") == "completed")
-        measured = ran_to_end and run.get("missing_field_bins") == 0
-        metrics = _fit_metrics(Path(run["field_comparison"]), roles) if run.get("missing_field_bins") == 0 else None
+        if mesoscopic:
+            simulated = _simulated_counts(run_dir, groups, active, warmup=warmup, window=window, mesoscopic=True)
+            if isinstance(simulated, str):
+                measured, metrics = False, None
+            else:
+                run["field_comparison"] = str(_write_trajectory_comparison(
+                    run_dir / "trajectory-comparison.csv", simulated, known, edge_of, warmup=warmup))
+                measured, metrics = ran_to_end, _fit_metrics(Path(run["field_comparison"]), roles)
+        else:
+            measured = ran_to_end and run.get("missing_field_bins") == 0
+            metrics = _fit_metrics(Path(run["field_comparison"]), roles) if run.get("missing_field_bins") == 0 else None
         loaded = int(completion.get("loaded", 0))
         row = {"round": number, "measured": measured, "run": run, "run_dir": run_dir, "demand": demand_file,
-               "metrics": metrics, "completion": completion,
+               "metrics": metrics, "completion": completion, "vehicles": demand.count(),
                "arrived_share": round(int(completion.get("arrived", 0)) / loaded, 4) if loaded else None}
         rounds.append(row)
         if measured and (best is None or metrics["fit"]["MAE"] < best["metrics"]["fit"]["MAE"]):
             best = row
         if not measured or number == timing_rounds:
             break
-        # Each vehicle leaves earlier or later by the time it missed its first counted edge in this run.
-        demand.shift_by_lag(run_dir / "instant-e1.xml", run["instant_to_periodic_ids"], fit_loops)
+        row["retime"] = demand.retime(run_dir, run["instant_to_periodic_ids"], edge_of_loop, fit_loops, round_=number)
     chosen = best or rounds[0]
     run, completion, measured = chosen["run"], chosen["completion"], chosen["measured"]
     run_dir = chosen["run_dir"]
     report["stages"]["timing"] = {
         "status": "measured" if len(rounds) > 1 else "no_effect", "chosen_round": chosen["round"],
+        "selected_by": "MAE of the fitted detectors (in-sample)",
         "rounds": [{"round": row["round"], "measured": row["measured"], "arrived_share": row["arrived_share"],
+                    "vehicles": row["vehicles"],
                     "MAE": None if row["metrics"] is None else row["metrics"]["fit"]["MAE"],
+                    **({"retime": row["retime"]} if "retime" in row else {}),
                     "run": str(row["run_dir"])} for row in rounds]}
     report["artifacts"]["demand"] = str(chosen["demand"])
     # The twin measures and warns: the run counts as measured when SUMO reached the end and every detector bin
@@ -817,18 +1234,22 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
         "arrived_share": chosen["arrived_share"],
         "clean": bool(run.get("healthy")), "missing_detector_bins": run.get("missing_field_bins"),
         "errors": run.get("errors"), "report": str(run_dir / "run.json"),
-        "long_signal_cycles": slow_signals[:10]}
+        "long_signal_cycles": slow_signals[:10], "health": run_health(run_dir)}
     report["artifacts"]["comparison"] = run.get("field_comparison")
     stop = (run.get("stall_monitor") or {}).get("stop")
     if isinstance(stop, dict):  # every running vehicle stood still: where and since when
         report["stages"]["run"]["standstill"] = {
             "since_s": stop.get("stopped_since_s"), "vehicles": len(stop.get("vehicles") or {}),
             "blocked_lanes": (stop.get("blocked_lanes") or [])[:20], "state": (stop.get("state") or {}).get("path")}
+    simulated = _simulated_counts(run_dir, groups, active, warmup=warmup, window=window, mesoscopic=mesoscopic)
+    scores = ({"scorecards": None, "scorecards_reason": simulated} if isinstance(simulated, str) else
+              _scorecards(simulated, active, roles, known, window=window, validation_counts_csv=validation_counts_csv))
+    scores["identifiability"] = _what_counts_leave_open(identifiability, routes, active, roles)
     if not measured:
         if chosen["metrics"] is not None:
             # The bins exist but come from a run that stopped early: numbers for diagnosis, not a result.
             report["stages"]["comparison"] = {"status": "blocked", "reason": "run_did_not_reach_its_end",
-                                              **chosen["metrics"]}
+                                              **chosen["metrics"], **scores}
         return finish("blocked", "simulation_stopped_early" if chosen["metrics"] is not None
                       else "detector_bins_missing")
     if unfinished:
@@ -838,12 +1259,17 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
         report["warnings"].append(f"{completion.get('collisions', 0)} collisions and {completion.get('teleports', 0)} "
                                   "teleports: inspect collisions.xml of the run for the junctions")
     config = run_dir / "twin.sumocfg"
+    additional = "e1.add.xml" if signal_program is None else "signal-programs.add.xml,e1.add.xml"
     config.write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n<configuration>\n    <input>\n'
         '        <net-file value="network.net.xml"/>\n        <route-files value="demand.rou.xml"/>\n'
-        '        <additional-files value="e1.add.xml"/>\n    </input>\n    <time>\n'
+        f'        <additional-files value="{additional}"/>\n    </input>\n    <time>\n'
         f'        <begin value="0"/>\n        <end value="{window["end"] + warmup + completion_seconds}"/>\n'
-        f'        <step-length value="{step_length:g}"/>\n    </time>\n</configuration>\n', encoding="utf-8")
+        f'        <step-length value="{step_length:g}"/>\n    </time>\n'
+        f'    <processing>\n        <time-to-teleport value="{teleport_s:g}"/>\n    </processing>\n'
+        + ('    <mesoscopic>\n        <mesosim value="true"/>\n        <meso-junction-control value="true"/>\n'
+           '    </mesoscopic>\n' if mesoscopic else '') + '</configuration>\n',
+        encoding="utf-8")
     report["artifacts"]["sumo_config"] = str(config)
-    report["stages"]["comparison"] = {"status": "measured", **chosen["metrics"]}
+    report["stages"]["comparison"] = {"status": "measured", **chosen["metrics"], **scores}
     return finish("measured")
