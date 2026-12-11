@@ -63,6 +63,9 @@ Code and tests enforce these. Do not weaken them.
   handoff, not in the repository.
 - Run results go in the handoff, not in doc indexes or `docs/hamburg-readme-case.md`. Plans, reviews and scratch
   notes go in `outputs/agent-notes/`.
+- Read `docs/experiment-log.md` before you start an experiment, and add a short entry when one changes what the
+  next person should do: the symptom, the cause, what settled it and the number that decided it. Routine runs stay
+  out.
 - `docs/research-archive.md` takes link and typo fixes only.
 - Tests check behaviour and structure, never Markdown wording.
 - Keep unrelated uncommitted changes. Do not reformat files outside the task.
