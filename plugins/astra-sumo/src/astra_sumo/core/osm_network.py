@@ -783,6 +783,13 @@ def _merge_type_file_options(*options: list[str]) -> list[str]:
 
 
 MULTIMODAL_NETCONVERT_PROFILE = "multimodal"
+# The kind of program netconvert writes for every signal: "static" (fixed times) or "actuated" (a green ends
+# early when no car comes and lasts longer while cars come, between minDur and maxDur). Ten of the fifteen
+# signalised human references of the exam are actuated. With the reference's own trips on the 16 cases, actuated
+# programs brought the mean time loss of arrived trips from 492 s to 414 s (412 s on the human networks) and
+# raised arrivals on Brunswick (94.8 to 97.3 %) and Dublin (87.5 to 94.8 %), but lowered them on Bad Hersfeld
+# (98.9 to 83.7 %) and InTAS (80.3 to 76.5 %); the mean of arrivals went from 96.4 to 95.9 %.
+_SIGNAL_PROGRAM_TYPE = "actuated"
 # Lanes only: no signal guessing or rebuild, although crossings and bike links still change the programs netconvert
 # generates. The signal groups come from a vehicle-road build (_vehicle_signal_groups), not from --tls.join on the
 # master. No --sidewalks.guess* (they duplicate separately mapped sidewalks) and no type maps (the Pedestrians map
@@ -808,6 +815,13 @@ def _multimodal_modes(normalized_profile: str, modes: str | Iterable[str] | None
     if not requested:
         raise ValueError("netconvert_profile='multimodal' needs bicycle, pedestrian or both in multimodal_modes")
     return sorted(requested)
+
+
+def _signal_program_options(profile_options: Iterable[str]) -> list[str]:
+    """The netconvert option for the kind of signal program, unless the profile already names one."""
+    if _SIGNAL_PROGRAM_TYPE == "static" or "--tls.default-type" in profile_options:
+        return []
+    return ["--tls.default-type", _SIGNAL_PROGRAM_TYPE]
 
 
 def _netconvert_profile_options(profile: str | None, multimodal_modes: str | Iterable[str] | None = None) -> list[str]:
@@ -941,6 +955,13 @@ _SERIES_HORIZON_CAP_S = 3600
 _SERIES_MIN_COMMON_GREEN_SHARE = 0.5
 _SIGNAL_REBUILD_ROUNDS = 10
 _JOIN_ROUNDS = 1
+# Whether a join stays when it makes a turn restriction through its nodes impossible to state. Without the join
+# the nodes of the junction stay apart and unsignalised between the stop-line signals of their approaches. In the
+# human-reference exam (Bad Hersfeld, the junction of nodes 1719477035, 1719477040, 286944637, 286944638) dropping
+# the join left 67 % of the reference's trips arriving against 99 % with it (93 % on the human network); over the
+# 16 cases the mean went from 94.1 % to 96.4 % and no case lost more than half a point. The restrictions a kept
+# join loses stay listed in restriction_changes.
+_JOIN_OVER_LOST_RESTRICTIONS = True
 
 
 class _PlainRoadGraph(NamedTuple):
@@ -2183,10 +2204,16 @@ def _settle_master_signals(
             if pocketed:
                 joining.setdefault("pocket_dropped_joins", {}).update(pocketed)
             for cluster, rows in sorted(by_cluster.items()):
-                if finish is not None and cluster not in dropped and all(row.get("links") for row in rows):
-                    # The join only opens forbidden turns: it stays, and the finished master leaves them out.
-                    deletions[cluster] = [{"restriction": row["id"], "from": start, "to": end}
-                                          for row in rows for start, end in row["links"]]
+                # A forbidden turn the join opens is taken out again by the finished master; a mandatory turn it
+                # loses cannot be stated on the joined junction and is reported.
+                settled = all((row.get("links") and finish is not None)
+                              or (_JOIN_OVER_LOST_RESTRICTIONS and row.get("status") == "mandatory_turn_lost"
+                                  and not row.get("links")) for row in rows)
+                if cluster not in dropped and settled:
+                    turns = [{"restriction": row["id"], "from": start, "to": end}
+                             for row in rows for start, end in row["links"]]
+                    if turns:
+                        deletions[cluster] = turns
                 else:
                     dropped.add(cluster)
             for cluster in dropped:
@@ -2599,6 +2626,7 @@ def build_osm_network(
             *tls_join_options,
             *type_options,
             *profile_options,
+            *_signal_program_options(profile_options),
             *([] if output_precision is None else ["--precision", str(output_precision)]),
             *geo_boundary_options,
             "--verbose",
@@ -2687,7 +2715,8 @@ def build_osm_network(
                     edge_patches=[lane_width_patch] if lane_width_patch is not None else [],
                     options=["--precision", str(effective_precision), "--junctions.internal-link-detail", "25",
                              *traffic_side_options, *turnaround_options, OSM_ORIGINAL_NAME_OUTPUT_OPTION,
-                             *(["--walkingareas"] if "--walkingareas" in profile_options else [])],
+                             *(["--walkingareas"] if "--walkingareas" in profile_options else []),
+                             *_signal_program_options(profile_options)],
                     cwd=root, timeout_seconds=timeout_seconds, command_runner=command_runner)
 
             def geometry_joins() -> dict[str, Any]:

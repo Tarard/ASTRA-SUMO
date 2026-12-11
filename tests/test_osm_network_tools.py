@@ -1611,6 +1611,8 @@ def test_build_osm_network_from_existing_osm_runs_netconvert_and_records_artifac
             "--tls.join",
             "--tls.join-dist",
             "35",
+            "--tls.default-type",
+            "actuated",
             "--verbose",
         ]
     ]
@@ -2811,10 +2813,11 @@ def test_settle_master_signals_keeps_a_join_and_leaves_its_forbidden_turn_to_the
 
     joining = grouping["split_junction_joins"]
     assert result["status"] == "pass"
-    # The first rebuild joins both groups; the second drops C+D. No rebuild deletes a turn: the finish gets it.
-    assert joins_seen == [[["A", "B"], ["C", "D"]], [["A", "B"]]]
+    # Both joins stay: C+D loses a mandatory turn that a joined junction cannot state, which is reported. No
+    # rebuild deletes a turn: the finish gets the one A+B opens.
+    assert joins_seen == [[["A", "B"], ["C", "D"]]]
     assert all("<delete" not in text for text in builds) and finished == [[("in", "out")]]
-    assert (joining["join_count"], joining["dropped_joins"], joining["deleted_turn_count"]) == (1, ["cluster_C_D"], 1)
+    assert (joining["join_count"], joining["dropped_joins"], joining["deleted_turn_count"]) == (2, [], 1)
     assert joining["deleted_turns"] == {"cluster_A_B": [{"restriction": "7", "from": "in", "to": "out"}]}
     assert joining["restriction_change_count"] == 2
     assert grouping["plain_finish"]["remaining_restriction_change_count"] == 0
@@ -2830,15 +2833,16 @@ def test_settle_master_signals_reports_a_restriction_the_finished_master_still_b
     assert grouping["plain_finish"]["remaining_restriction_changes"][0]["id"] == "7"
 
 
-def test_settle_master_signals_drops_a_join_that_changes_a_restriction_when_nothing_finishes_the_master(
+def test_settle_master_signals_drops_a_join_that_opens_a_forbidden_turn_when_nothing_finishes_the_master(
     tmp_path: Path, monkeypatch,
 ) -> None:
     grouping, _, joins_seen, _, finished = _settle_two_joins(tmp_path, monkeypatch, changes_after_finish=[], with_finish=False)
 
     joining = grouping["split_junction_joins"]
-    assert joins_seen == [[["A", "B"], ["C", "D"]], []] and finished == []
+    # A+B opens a forbidden turn that nothing takes out again, so it goes; C+D only loses a mandatory turn.
+    assert joins_seen == [[["A", "B"], ["C", "D"]], [["C", "D"]]] and finished == []
     assert (joining["join_count"], joining["dropped_joins"], joining["deleted_turn_count"]) == (
-        0, ["cluster_A_B", "cluster_C_D"], 0)
+        1, ["cluster_A_B"], 0)
     assert grouping["plain_finish"] == {"status": "not_applicable"}
 
 
