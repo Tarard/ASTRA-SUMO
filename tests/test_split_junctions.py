@@ -45,6 +45,7 @@ def narrow_limits(monkeypatch) -> None:
     monkeypatch.setattr(split_junctions, "SPLIT_EDGE_M", 1.0)
     monkeypatch.setattr(split_junctions, "SPLIT_SPAN_M", 30.0)
     monkeypatch.setattr(split_junctions, "JOIN_SPAN_M", 40.0)
+    monkeypatch.setattr(split_junctions, "WIDE_GROUP_LINK_STEPS_M", ())
 
 
 @pytest.mark.usefixtures("narrow_limits")
@@ -379,6 +380,24 @@ def test_two_signals_in_a_row_closer_than_a_car_are_one_signal() -> None:
     view = NetView(edges=edges, junctions={"S": ("traffic_light", 0, 0), "T": ("traffic_light", 5, 0)},
                    controller_nodes={"S": {"S"}, "T": {"T"}})
     assert [row["nodes"] for row in split_junction_groups(view)["groups"]] == [["S", "T"]]
+
+
+def test_a_group_wider_than_the_span_is_cut_at_its_longest_links() -> None:
+    # Four junctions in a row, 40 m apart: A-B and C-D are linked by 0.2 m edges, B-C by a 6 m edge.
+    edges = {}
+    for start, end, length in (("A", "B", 0.2), ("B", "C", 6.0), ("C", "D", 0.2)):
+        edges[f"{start}{end}"] = (start, end, [length], True, True)
+        edges[f"{end}{start}"] = (end, start, [length], True, True)
+    for node in "ABCD":
+        for arm in "12":
+            edges[f"{node}{arm}"] = (node, f"{node}{arm}", [80.0], True, True)
+            edges[f"{arm}{node}"] = (f"{node}{arm}", node, [80.0], True, True)
+    view = NetView(edges=edges, junctions={node: ("priority", 40 * index, 0) for index, node in enumerate("ABCD")},
+                   controller_nodes={})
+    found = split_junction_groups(view)
+    # The whole chain is 120 m across; without the 6 m link its two halves fit.
+    assert [row["reason"] for row in found["skipped"]] == ["group_too_wide"]
+    assert [row["nodes"] for row in found["groups"]] == [["A", "B"], ["C", "D"]]
 
 
 def test_junction_halves_closer_than_a_car_join_up_to_the_width_of_a_human_built_junction() -> None:
