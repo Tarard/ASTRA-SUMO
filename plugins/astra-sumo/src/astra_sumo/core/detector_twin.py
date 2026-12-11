@@ -65,6 +65,7 @@ from .twin_calibration import (
     write_vehicles,
 )
 from .twin_metrics import pairs_from, scorecard, skill
+from .twin_capacity import signal_capacity_check
 from .twin_supply import MAX_GREEN_S, MIN_GREEN_S, actuated_programs, webster_programs
 
 SCHEMA = "astra.detector-twin/v1"
@@ -1036,6 +1037,19 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
         "compare_only_detectors": sum(role == "compare_only" for role in roles.values()),
         "holdout_detectors": sum(role == "holdout" for role in roles.values()),
         "constrained_edges": len({key[2] for key in constraints}), "edge_constraints": len(constraints)}
+    # Capacity before demand: a counted flow that a signal cannot pass will not be met by any routes.
+    peak: dict[str, float] = {}
+    for (detector_id, row_begin, row_end), value in known.items():
+        peak[detector_id] = max(peak.get(detector_id, 0.0), value * 3600.0 / (row_end - row_begin))
+    capacity = signal_capacity_check(net, net_file, peak, {
+        item.detector_id: item.edge_id for item in active if item.full_cross_section})
+    report["stages"]["capacity"] = capacity
+    if capacity["above_capacity_at_most"]:
+        worst = capacity["approaches"][0]
+        report["warnings"].append(
+            f"{capacity['above_capacity_at_most']} counted flows exceed what the next signal can pass even with its "
+            f"longest green (worst: {worst['counted_peak_per_hour']} vehicles an hour at {worst['detector_id']} "
+            f"against {worst['capacity_at_most_per_hour']} at {worst['controller']}); the run will queue there")
     if not known:
         return finish("blocked", "no_count_of_an_active_detector_in_the_window")
     if not constraints:
