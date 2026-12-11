@@ -81,6 +81,9 @@ Domain packages never import `tools` or `server`. Commands that take a JSON requ
 - Every signal program of a build is actuated (a green ends early when no car comes and lasts longer while cars
   come), as in ten of the fifteen signalised human reference networks ASTRA is compared with. The times are
   netconvert's defaults, not observed ones.
+- One real intersection is one junction: nodes linked by an edge too short to hold a car (under 7.5 m) are joined,
+  and so are two signals that close to each other, up to 75 m across. A signal next to an unsignalised junction
+  stays apart. The human reference networks have almost no such short edge between two signalised junctions.
 - A junction join that makes a mandatory turn restriction through its nodes impossible to state is kept and the
   restriction is listed in the build report; without the join the nodes stay unsignalised between the stop lines.
 - A network with traffic lights cannot reach `pass`: the signal reality gate stays `review_required` until a
