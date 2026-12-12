@@ -24,6 +24,7 @@ import gzip
 import heapq
 import math
 import re
+import shutil
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from dataclasses import dataclass
@@ -50,6 +51,13 @@ from .detector_demand_replay import run_point_detector_demand
 from .digests import file_sha256
 from .route_sampler import run_route_sampler
 from .route_sensor_matrix import audit_route_sensor_incidence
+from .twin_calibrators import (
+    TIME_TO_TELEPORT_S,
+    calibrator_shortfall,
+    run_calibrated,
+    sample_route_usage,
+    write_calibrators,
+)
 from .twin_calibration import (
     Window,
     build_route_model,
@@ -771,12 +779,12 @@ def _edge_length(run_dir: Path, edge_id: str) -> float:
 
 def _write_trajectory_comparison(path: Path, simulated: dict[tuple[str, int], int],
                                  known: dict[tuple[str, int, int], int], edge_of: dict[str, str], *,
-                                 warmup: int) -> Path:
+                                 warmup: int, attribute: str = "trajectory_crossings") -> Path:
     rows = []
     for (detector_id, first, last), expected in sorted(known.items()):
         measured = simulated.get((detector_id, first))
         rows.append({"detector_id": safe_id(detector_id), "edge_id": edge_of[detector_id], "begin": first + warmup,
-                     "end": last + warmup, "expected_total": expected, "measurement_attribute": "trajectory_crossings",
+                     "end": last + warmup, "expected_total": expected, "measurement_attribute": attribute,
                      "measurement_status": "matched" if measured is not None else "missing",
                      "measured_nVehContrib": measured,
                      "diff_nVehContrib_minus_expected": None if measured is None else measured - expected})
@@ -885,6 +893,95 @@ def mean_counts(paths: list[Path], output: Path) -> dict[str, Any]:
             "rows_measured_on_every_day": sum(len(found) == len(paths) for found in values.values())}
 
 
+def _run_with_calibrators(report: dict[str, Any], finish: Any, *, net_file: Path, output_dir: Path, edge_data: Path,
+                          constraints: dict[tuple[int, int, str], int], active: list[MappedDetector],
+                          roles: dict[str, str], known: dict[tuple[str, int, int], int], window: dict[str, Any],
+                          seed: int, step_length: float, completion_seconds: int, sumo_binary: str,
+                          timeout_seconds: float, supply: dict[str, Any], signal_program: Path | None,
+                          teleport_s: float, run_options: tuple[str, ...],
+                          validation_counts_csv: Path | None) -> dict[str, Any]:
+    """Stages fit, supply, run and comparison of a twin whose counted edges carry SUMO calibrators."""
+    interval = window["interval"]
+    usage = sample_route_usage(net_file=net_file, edge_data_file=edge_data, output_dir=output_dir / "fit",
+                               begin=window["begin"], end=window["end"], interval=interval, seed=seed,
+                               timeout_seconds=timeout_seconds)
+    driven = usage.pop("driven", [])
+    report["stages"]["fit"] = {"method": "calibrators", **usage}
+    if usage["status"] != "measured":
+        return finish("blocked", str(usage.get("reason")).replace(" ", "_"))
+    run_dir = output_dir / "run"
+    run_dir.mkdir()
+    written = write_calibrators(driven=driven, constraints=constraints, output_file=run_dir / "calibrators.add.xml")
+    report["stages"]["fit"].update(
+        calibrated_edges=len(written["calibrated_edges"]),
+        counted_edges_without_route=written["counted_edges_without_route"], routes_onward=written["routes_onward"],
+        claim_boundary="The counted edges carry the counted flow because a calibrator adds and removes vehicles "
+                       "there. Detectors on those edges are not evidence; held-out detectors are.")
+    report["artifacts"]["calibrators"] = written["file"]
+    if not written["calibrated_edges"]:
+        return finish("blocked", "no_fitted_route_crosses_a_counted_edge")
+    if written["counted_edges_without_route"]:
+        report["warnings"].append(f"{len(written['counted_edges_without_route'])} counted edges lie on no fitted "
+                                  "route and have no calibrator; their counts are not met")
+    groups = _write_loops(run_dir / "e1.add.xml", active, interval=interval)
+    report["artifacts"]["detector_loops"] = str(run_dir / "e1.add.xml")
+    additional = [run_dir / "calibrators.add.xml", run_dir / "e1.add.xml"]
+    supply_report: dict[str, Any] = {}
+    if supply.get("signal_timing") == "actuated":
+        supply_report = actuated_programs(net_file, run_dir / "signal-programs.add.xml",
+                                          min_green_s=float(supply.get("min_green_s", MIN_GREEN_S)),
+                                          max_green_s=float(supply.get("max_green_s", MAX_GREEN_S)))
+        signal_program = Path(supply_report["file"]) if supply_report["file"] else None
+    elif signal_program is not None:
+        signal_program = Path(shutil.copyfile(signal_program, run_dir / "signal-programs.add.xml"))
+    if signal_program is not None:
+        additional.insert(0, signal_program)
+        report["artifacts"]["signal_programs"] = str(signal_program)
+    report["stages"]["supply"] = {
+        "status": "measured", "signal_timing": supply.get("signal_timing", "network"), **supply_report,
+        "signal_program_file": None if signal_program is None else str(signal_program),
+        "time_to_teleport_s": teleport_s, "model": "microscopic",
+        "claim_boundary": "Run settings chosen to carry the counted flow; they are not observed signal timing."}
+    simulation_end = window["end"] + completion_seconds
+    report["window"].update(warmup_s=0, simulation_begin=window["begin"], simulation_end=simulation_end)
+    run = run_calibrated(net_file=net_file, run_dir=run_dir, additional_files=additional, begin=window["begin"],
+                         end=simulation_end, step_length=step_length, seed=seed, time_to_teleport_s=teleport_s,
+                         sumo_binary=sumo_binary, sumo_options=run_options, timeout_seconds=timeout_seconds)
+    report["stages"]["run"] = run
+    if run["status"] != "measured":
+        return finish("blocked", "simulation_failed")
+    report["artifacts"]["sumo_config"] = run["config"]
+    shortfall = calibrator_shortfall(run_dir / "calibrators.xml", constraints)
+    counted_total = sum(row["counted"] for row in shortfall)
+    run["calibrators"] = {
+        "counted": counted_total, "passed": sum(row["passed"] for row in shortfall),
+        "inserted": sum(row["inserted"] for row in shortfall), "removed": sum(row["removed"] for row in shortfall),
+        "edges_passing_under_90_percent": sum(1 for row in shortfall if (row["shortfall_share"] or 0) > 0.1),
+        "edges": shortfall}
+    short = [row for row in shortfall if (row["shortfall_share"] or 0) > 0.1]
+    if short:
+        report["warnings"].append(
+            f"{len(short)} calibrated edges passed under 90 % of their count (worst: {short[0]['edge_id']} with "
+            f"{short[0]['passed']} of {short[0]['counted']}); their lanes were full, look at the junction downstream")
+    if run["collisions"] or run["teleports"]:
+        report["warnings"].append(f"{run['collisions']} collisions and {run['teleports']} teleports: inspect "
+                                  "collisions.xml and sumo.log of the run for the junctions")
+    simulated = _simulated_counts(run_dir, groups, active, warmup=0, window=window, mesoscopic=False)
+    if isinstance(simulated, str):
+        report["stages"]["comparison"] = {"status": "blocked", "reason": simulated}
+        return finish("blocked", "detector_bins_missing")
+    edge_of = {item.detector_id: item.edge_id for item in active}
+    comparison = _write_trajectory_comparison(run_dir / "field-comparison.csv", simulated, known, edge_of, warmup=0,
+                                              attribute="e1_nVehContrib")
+    report["artifacts"]["comparison"] = str(comparison)
+    scores = _scorecards(simulated, active, roles, known, window=window, validation_counts_csv=validation_counts_csv)
+    if "fit" in scores["scorecards"]:
+        scores["scorecards"]["fit"]["scope"] = ("enforced: a calibrator on the edge of each of these detectors holds "
+                                                "the counted flow, so a small error here is not validation")
+    report["stages"]["comparison"] = {"status": "measured", **_fit_metrics(comparison, roles), **scores}
+    return finish("measured")
+
+
 def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv: Path | list[Path] | None,
                       output_dir: Path,
                       detector_mapping_csv: Path | None = None, begin: int | None = None, end: int | None = None,
@@ -904,6 +1001,10 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     vehicle by the time it missed its first counted edge after each run; ``route_sampler_optimize`` is None for its
     random sampling or ``full`` for its linear program. Either way the run is repeated ``timing_rounds`` times and
     the round with the smallest error on the fitted detectors is reported.
+    ``calibrators`` puts a SUMO calibrator on every counted edge that adds and removes vehicles to hold the counted
+    flow, with routes onward from a two-step routeSampler fit (``twin_calibrators``); the run starts at ``begin``,
+    is not repeated, and teleports after 300 s unless ``supply`` says otherwise. Its counted detectors are
+    enforced, so only held-out detectors and what the calibrators could not insert say anything about the twin.
 
     Validation that does not reuse the fitted observations: ``holdout_detectors`` are left out of the fit and
     scored on their counts; ``validation_counts_csv`` holds counts of the same detectors on another day or window,
@@ -931,8 +1032,8 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
         raise ValueError("output_dir must be new or empty")
     if completion_seconds <= 0 or max_snap_distance_m <= 0:
         raise ValueError("completion_seconds and max_snap_distance_m must be positive")
-    if fit_method not in {"dynamic", "route_sampler"}:
-        raise ValueError("fit_method must be dynamic or route_sampler")
+    if fit_method not in {"dynamic", "route_sampler", "calibrators"}:
+        raise ValueError("fit_method must be dynamic, route_sampler or calibrators")
     holdout = {str(detector_id).strip() for detector_id in holdout_detectors}
     validation_counts_csv = None if validation_counts_csv is None else Path(validation_counts_csv).resolve(strict=True)
     supply = dict(supply or {})
@@ -946,8 +1047,12 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
             signal_program is not None and supply.get("signal_timing", "network") != "network"):
         raise ValueError("supply.signal_timing must be network, actuated or webster, and only network takes a "
                          "signal_program_file")
-    teleport_s = float(supply.get("time_to_teleport_s", -1))
+    enforced = fit_method == "calibrators"
+    # Calibrators keep inserting whatever happens downstream, so a deadlock must be able to dissolve.
+    teleport_s = float(supply.get("time_to_teleport_s", TIME_TO_TELEPORT_S if enforced else -1))
     mesoscopic = bool(supply.get("mesoscopic", False))
+    if enforced and (mesoscopic or supply.get("signal_timing") == "webster"):
+        raise ValueError("fit_method calibrators takes neither supply.mesoscopic nor signal_timing webster")
     blocker_s = supply.get("ignore_junction_blocker_s")
     if blocker_s is not None and not float(blocker_s) > 0:
         raise ValueError("supply.ignore_junction_blocker_s must be positive")
@@ -1062,6 +1167,13 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
                                "expected_total": value, "role": roles[key[0]]} for key, value in sorted(known.items())],
               ["detector_id", "edge_id", "begin", "end", "expected_total", "role"])
     report["artifacts"].update(edge_counts=str(edge_data), expected_counts=str(expected_file))
+    if enforced:
+        return _run_with_calibrators(
+            report, finish, net_file=net_file, output_dir=output_dir, edge_data=edge_data, constraints=constraints,
+            active=active, roles=roles, known=known, window=window, seed=seed, step_length=step_length,
+            completion_seconds=completion_seconds, sumo_binary=sumo_binary, timeout_seconds=timeout_seconds,
+            supply=supply, signal_program=signal_program, teleport_s=teleport_s, run_options=run_options,
+            validation_counts_csv=validation_counts_csv)
 
     # Stage 3: candidate routes through the detectors.
     seen_by_fit = [item for item in active if roles.get(item.detector_id) != "holdout"]
