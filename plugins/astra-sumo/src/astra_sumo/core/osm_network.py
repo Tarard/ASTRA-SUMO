@@ -956,6 +956,11 @@ _SERIES_HORIZON_CAP_S = 3600
 _SERIES_MIN_COMMON_GREEN_SHARE = 0.5
 _SIGNAL_REBUILD_ROUNDS = 10
 _JOIN_ROUNDS = 1
+# Whether a group of a later join round that contains junctions joined earlier becomes one join with them. Off, such
+# a group waited for good: on the Hamburg twin network the two halves of one intersection (junction 266197514, a
+# signalised join of 17 nodes and an unsignalised join of 4) stayed two junctions with nine edges of 0.2-6 m between
+# them, and the calibrators of a whole day could insert 38-71 % of the counted vehicles on the approaches around it.
+_MERGE_LATER_JOINS = True
 # Whether a join stays when its controller is in a series trap that no demotion frees. Dropping it took a whole
 # intersection apart again: on the Hamburg twin network a join of 17 nodes 75 m across (Dammtor, junction
 # 266197514) was dropped, its centre stayed five unsignalised junctions with 0.2 m edges between them, and 250
@@ -2155,12 +2160,18 @@ def _settle_master_signals(
     geometry_found: list[list[str]] = []
     dropped_groups: set[frozenset[str]] = set()
     pocket_grown: set[str] = set()
+    first_view: Any = None  # the net before any join: merged joins are checked against it
+    merged_from: dict[str, tuple[list[list[str]], dict[str, list[dict[str, str]]]]] = {}
 
     def drop(clusters: set[str]) -> None:
         """Take the joins named ``clusters`` out; their nodes stay joinable while the round after the geometry
-        clusters is still to come."""
+        clusters is still to come. A join merged from earlier joins falls back to those."""
         nonlocal joins, excluded
         gone = [nodes for nodes in joins if cluster_id(nodes) in clusters]
+        for cluster in clusters & set(merged_from):
+            parts, turns = merged_from.pop(cluster)
+            joins += parts
+            deletions.update(turns)
         dropped_groups.update(frozenset(nodes) for nodes in gone)
         if not (geometry_found and len(joining["rounds"]) == 1):
             excluded |= {node_id for nodes in gone for node_id in nodes}
@@ -2267,6 +2278,28 @@ def _settle_master_signals(
             fresh = [row["nodes"] for row in found["groups"]
                      if not any(node_id.startswith("cluster_") for node_id in row["nodes"])
                      and frozenset(row["nodes"]) not in dropped_groups]
+            first_view = first_view or base_view
+            merged_count = 0
+            if _MERGE_LATER_JOINS and joining["rounds"]:
+                earlier = {cluster_id(nodes): nodes for nodes in joins}
+                for row in found["groups"]:
+                    clusters = [node_id for node_id in row["nodes"] if node_id.startswith("cluster_")]
+                    if not clusters or any(cluster not in earlier for cluster in clusters):
+                        continue
+                    whole = sorted({node_id for node_id in row["nodes"] if node_id not in clusters}.union(
+                        *(earlier[cluster] for cluster in clusters)))
+                    if frozenset(whole) in dropped_groups:
+                        continue
+                    merged_from[cluster_id(whole)] = (
+                        [earlier[cluster] for cluster in clusters],
+                        {cluster: deletions.pop(cluster) for cluster in clusters if cluster in deletions})
+                    joins = [nodes for nodes in joins if cluster_id(nodes) not in clusters]
+                    for cluster in clusters:
+                        del earlier[cluster]
+                    fresh.append(whole)
+                    merged_count += 1
+                if merged_count:
+                    base_view = first_view
             measured = {"edge_m": found["edge_m"], "controller_edge_m": found["controller_edge_m"],
                         "span_m": found["span_m"], "linker_edge_count": found["linker_edge_count"],
                         "controller_linker_edge_count": found["controller_linker_edge_count"],
@@ -2277,6 +2310,7 @@ def _settle_master_signals(
                         "skipped_groups": found["skipped"][:_STOP_LINE_CENTRE_LIMIT],
                         "skipped_group_count": len(found["skipped"])}
             joining["rounds"].append({**measured, "new_join_count": len(fresh),
+                                      "merged_with_earlier_joins": merged_count,
                                       "waiting_group_count": len(found["groups"]) - len(fresh)})
             if len(joining["rounds"]) == 1:
                 joining.update(measured)
