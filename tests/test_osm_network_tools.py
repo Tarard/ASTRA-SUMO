@@ -3028,6 +3028,8 @@ def test_geometry_join_groups_add_the_access_pairs_of_the_unjoined_master(tmp_pa
 def test_settle_master_signals_drops_a_join_whose_controller_stays_in_a_series_trap(tmp_path: Path, monkeypatch) -> None:
     from astra_sumo.core import osm_network, split_junctions
 
+    # The drop is off by default (a junction taken apart collides, a trap only costs green); this is what it does.
+    monkeypatch.setattr(osm_network, "_KEEP_SERIES_TRAPPED_JOINS", False)
     net_file = tmp_path / "master.net.xml"
     net_file.write_text("<net/>", encoding="utf-8")
     node_file = tmp_path / "groups.nod.xml"

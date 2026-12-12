@@ -956,8 +956,10 @@ _SERIES_HORIZON_CAP_S = 3600
 _SERIES_MIN_COMMON_GREEN_SHARE = 0.5
 _SIGNAL_REBUILD_ROUNDS = 10
 _JOIN_ROUNDS = 1
-# Whether a join stays when its nodes were in a series trap before they were joined: dropping it frees nothing.
-# A join that brought its trap is still dropped.
+# Whether a join stays when its controller is in a series trap that no demotion frees. Dropping it took a whole
+# intersection apart again: on the Hamburg twin network a join of 17 nodes 75 m across (Dammtor, junction
+# 266197514) was dropped, its centre stayed five unsignalised junctions with 0.2 m edges between them, and 250
+# junction collisions happened there in one morning-peak run. A trap costs green; a junction taken apart collides.
 _KEEP_SERIES_TRAPPED_JOINS = True
 # Whether a join stays when it makes a turn restriction through its nodes impossible to state. Without the join
 # the nodes of the junction stay apart and unsignalised between the stop-line signals of their approaches. In the
@@ -2139,7 +2141,6 @@ def _settle_master_signals(
 
     rounds: list[dict[str, Any]] = []
     traps_seen: dict[tuple[str, ...], dict[str, Any]] = {}
-    traps_before_joins: dict[tuple[str, ...], dict[str, Any]] = {}
     long_seen: set[str] = set()
     joins: list[list[str]] = []
     fresh: list[list[str]] = []
@@ -2211,9 +2212,10 @@ def _settle_master_signals(
             for cluster, rows in sorted(by_cluster.items()):
                 # A forbidden turn the join opens is taken out again by the finished master; a mandatory turn it
                 # loses cannot be stated on the joined junction and is reported.
+                # A row without links cannot be put right on the joined junction, whether it lost a mandatory turn
+                # only or opened a forbidden one as well (restriction_changes gives no links then).
                 settled = all((row.get("links") and finish is not None)
-                              or (_JOIN_OVER_LOST_RESTRICTIONS and row.get("status") == "mandatory_turn_lost"
-                                  and not row.get("links")) for row in rows)
+                              or (_JOIN_OVER_LOST_RESTRICTIONS and not row.get("links")) for row in rows)
                 if cluster not in dropped and settled:
                     turns = [{"restriction": row["id"], "from": start, "to": end}
                              for row in rows for start, end in row["links"]]
@@ -2279,8 +2281,6 @@ def _settle_master_signals(
             if len(joining["rounds"]) == 1:
                 joining.update(measured)
             if fresh:
-                if not joins:
-                    traps_before_joins.update({**traps_seen, **new_traps})
                 joins += fresh
                 restrictions = restrictions or osm_turn_restrictions(osm_file)
                 join_state, changed = "guard", True
@@ -2322,12 +2322,7 @@ def _settle_master_signals(
         trapped = {cluster_id(nodes) for nodes in joins} & set(
             (regrouped.get("stop_line_centres") or {}).get("unresolved_series_trap_controllers", ()))
         if _KEEP_SERIES_TRAPPED_JOINS:
-            # Dropping a join frees its trap only when the trap came with the join: a join whose nodes were in a
-            # series trap before they were joined stays.
-            earlier = {node_id for row in traps_before_joins.values()
-                       for node_id in (row.get("upstream_node"), row.get("downstream_node"))}
-            trapped = {cluster for cluster in trapped
-                       if not earlier & set(next(nodes for nodes in joins if cluster_id(nodes) == cluster))}
+            trapped = set()
         if trapped and regrouped.get("status") != "blocked":
             drop(trapped)
             dropped_joins |= trapped

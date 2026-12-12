@@ -42,6 +42,23 @@ How the numbers here were measured:
 
 ## Settled
 
+### 2026-12-12 A junction taken apart by a guard collides; a build status went unseen
+
+- Symptom, Hamburg morning peak: 250 junction collisions at one place (Dammtor, node 266197514) and 119 at
+  another. The join rules had found each as one junction (17 and 33 nodes), and a guard dropped it again: the
+  series check at the first, the turn-restriction check at the second. The centre stayed unsignalised nodes with
+  0.2 m edges between them, the signals at the stop lines around it.
+- Fix: a join the series check or the restriction check cannot settle stays and is reported. A node that only the
+  join reaches over an edge too short for a car (a road that leaves the junction and comes straight back) is
+  taken in as well: left out, it stopped five probe vehicles for good on Brunswick.
+- Decided by: Hamburg collisions 373 to 7; same trips on the 16 cases, three seeds: Brunswick 96.8 to 99.0 %,
+  none lower beyond seed noise; join recall up (Dublin 0.79 to 0.89, Turin 0.71 to 0.88), precision down (Dublin
+  0.89 to 0.83, Turin 0.37 to 0.33); the cycle gate passes on all.
+- Found on the way: since the actuated programs, Brunswick's build ended `fail` and nobody saw it, because the
+  comparisons read networks and simulations, not the build status. Cutting the vehicle layer merges phases that
+  became equal, and the check that the merged program still runs the same sequence knew fixed-time phases only.
+  It now accepts phases with minDur and maxDur. Read `status` and `gate_status` of every case after a build change.
+
 ### 2026-12-11 One junction per real intersection
 
 - Symptom: ASTRA built signal junctions 9-17 m across (human networks: 17-42 m at the median, 28-74 m at the 90th
