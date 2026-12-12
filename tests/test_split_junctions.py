@@ -400,6 +400,24 @@ def test_a_group_wider_than_the_span_is_cut_at_its_longest_links() -> None:
     assert [row["nodes"] for row in found["groups"]] == [["A", "B"], ["C", "D"]]
 
 
+def test_a_node_only_the_join_reaches_over_an_edge_too_short_for_a_car_is_taken_in() -> None:
+    # A and B are halves of one junction. A road leaves B, turns round at X and comes back over a 0.2 m edge;
+    # Y is a side node 60 m off that other roads reach too.
+    edges = {"ab": ("A", "B", [0.2], True, True), "ba": ("B", "A", [0.2], True, True),
+             "bx": ("B", "X", [40.0], True, True), "xa": ("X", "A", [0.2], True, True),
+             "by": ("B", "Y", [60.0], True, True), "yz": ("Y", "Z", [80.0], True, True)}
+    for node, arms in (("A", "12"), ("B", "34")):
+        for arm in arms:
+            edges[f"{node}{arm}"] = (node, arm, [80.0], True, True)
+            edges[f"{arm}{node}"] = (arm, node, [80.0], True, True)
+    view = NetView(edges=edges, junctions={"A": ("priority", 0, 0), "B": ("priority", 10, 0),
+                                           "X": ("priority", 5, 8), "Y": ("priority", 10, 60)},
+                   controller_nodes={})
+    found = split_junction_groups(view)
+    assert [row["nodes"] for row in found["groups"]] == [["A", "B", "X"]]
+    assert found["groups"][0]["approach_split_nodes"] == ["X"]
+
+
 def test_junction_halves_closer_than_a_car_join_up_to_the_width_of_a_human_built_junction() -> None:
     def halves(apart_m: float) -> NetView:
         edges = {"ab": ("A", "B", [5.0], True, True), "ba": ("B", "A", [5.0], True, True)}

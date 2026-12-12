@@ -43,6 +43,13 @@ JOIN_SIGNAL_SATELLITES = True
 # Link lengths at which a group wider than the span is cut into parts, longest first. On the Hamburg twin network a
 # chain of nine nodes 115 m across was left apart as a whole and kept three edges of 0.2-0.3 m between signals.
 WIDE_GROUP_LINK_STEPS_M = (5.0, 3.0, 1.5, 0.75, 0.3)
+# Whether a join takes in the nodes where one of its approaches splits into parallel edges (or its exits merge)
+# within APPROACH_SPLIT_M. The human references build a large signalised junction with 3-4 approaches (5 or more at
+# 0-6 % of the junctions over 40 m, 17 % on InTAS); ASTRA had 5 or more at 8-23 %, and on the Hamburg twin network
+# every one of those nine junctions had two or more edges arriving from one direction.
+ABSORB_APPROACH_SPLITS = True
+APPROACH_SPLIT_M = 20.0
+APPROACH_SPLIT_SPAN_M = 110.0
 # The widest group joined without a controller closure or a controller or median edge (geometry clusters, road
 # links, short edges). Without a limit such chains made joins of 54-118 m in the human-reference exam. At 30 m the
 # TUM Ingolstadt build lost 27 of its human joins, 10 of them 30-42 m wide; 9 were 30-40 m.
@@ -498,12 +505,69 @@ def split_junction_groups(
     groups, seeded, merged = grouping(layers[0][0])
     for nodes in sorted(groups, key=lambda rows: sorted(rows)):
         settle(nodes, seeded, merged, 0)
+    if ABSORB_APPROACH_SPLITS:
+        _absorb_approach_splits(view, kept, excluded, span)
     return {"edge_m": edge_m, "controller_edge_m": controller_edge_m, "span_m": span_m,
             "linker_edge_count": len(plain) + len(wider), "controller_linker_edge_count": len(by_controller),
             "road_linker_edge_count": len(by_road),
             "median_linker_edge_count": len(by_median),
             "geometry_group_count": geometry_count, "geometry_groups_not_in_net": geometry_unknown,
             "groups": kept, "skipped": skipped}
+
+
+def _absorb_approach_splits(view: NetView, kept: list[dict[str, Any]], excluded: set[str], span: Any) -> None:
+    """Take into each join the nodes where one of its approaches splits into parallel edges, or its exits merge.
+
+    A road often reaches a large junction as two parallel edges (the through lanes and a separately mapped turn
+    lane) that part a few metres before it. netconvert pairs opposing approaches into one phase only when each is
+    one edge; every further edge gets a phase of its own. A node whose vehicle edges all lead into the join, two or
+    more of them and none longer than APPROACH_SPLIT_M, is that split: with it inside, the approach is one edge
+    again. The same holds for a node that only the join feeds.
+    """
+    leaving: dict[str, list[tuple[str, float]]] = {}
+    entering: dict[str, list[tuple[str, float]]] = {}
+    for start, end, lengths, _, vehicle in view.edges.values():
+        if vehicle and start != end and lengths:
+            leaving.setdefault(start, []).append((end, max(lengths)))
+            entering.setdefault(end, []).append((start, max(lengths)))
+    taken = {node_id for row in kept for node_id in row["nodes"]}
+
+    def splits_of(nodes: set[str]) -> set[str]:
+        added: set[str] = set()
+        for links in (leaving, entering):
+            for node_id, edges in links.items():
+                if node_id in taken or node_id in excluded or node_id in added or len(edges) < 2:
+                    continue
+                if all(other in nodes and length < APPROACH_SPLIT_M for other, length in edges):
+                    added.add(node_id)
+        # A node that only the join reaches and that an edge too short for a car links to it (a loop road that
+        # leaves the junction and comes straight back) is inside the junction as well.
+        for node_id in set(leaving) | set(entering):
+            edges = leaving.get(node_id, []) + entering.get(node_id, [])
+            if (node_id not in taken and node_id not in excluded and node_id not in added
+                    and all(other in nodes for other, _ in edges)
+                    and any(length < SPLIT_EDGE_M for _, length in edges)):
+                added.add(node_id)
+        return added if added and span(nodes | added) <= APPROACH_SPLIT_SPAN_M else set()
+
+    for row in kept:
+        nodes = set(row["nodes"])
+        added = splits_of(nodes)
+        if added:
+            row.update(nodes=sorted(nodes | added), span_m=round(span(nodes | added), 2),
+                       approach_split_nodes=sorted(added))
+            taken |= added
+    # A junction that is one node already (joined in an earlier round, or mapped as one) takes its splits too.
+    for junction_id in sorted(view.junctions):
+        neighbours = {other for other, _ in leaving.get(junction_id, [])} | {
+            other for other, _ in entering.get(junction_id, [])}
+        if junction_id in taken or junction_id in excluded or len(neighbours) < 3:
+            continue
+        added = splits_of({junction_id})
+        if added:
+            kept.append({"nodes": sorted({junction_id} | added), "span_m": round(span({junction_id} | added), 2),
+                         "added_controller_nodes": [], "approach_split_nodes": sorted(added)})
+            taken |= added | {junction_id}
 
 
 def osm_turn_restrictions(osm_file: Path) -> list[dict[str, Any]]:
