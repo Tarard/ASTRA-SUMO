@@ -30,12 +30,13 @@ How the numbers here were measured:
 - This is not validation. With 6 of 22 stations held out, those read MAE 84 (WAPE 69 %), worse than guessing
   the mean of the other stations (40): three got almost no traffic because nothing is inserted upstream of them.
   Counts say nothing certain about roads without a counter; report held-out stations whenever a twin is shown.
-- The same run on the network ASTRA built for the smaller Hamburg box passes 77 % of the counted vehicles (MAE 32):
-  the calibrators cannot insert because the roads are full. `stages.run.calibrators.edges` names the edges, the
-  jam teleports in `sumo.log` the junctions. Turning all signals off does not help (70 %), so it is the junction
-  layout, not the timing: the largest jam is one real intersection left as four signal nodes and several
-  priority nodes with edges of 0.2 to 5 m between them. The human network is a corridor (47 km of edges against
-  92 km) and does not contain that intersection, so the two results are not a like-for-like comparison.
+- The same run on the network ASTRA built for the smaller Hamburg box (92 km of edges; the human network is a
+  47 km corridor, so the two are not like for like) passed 77 % of the counted vehicles at first (MAE 32). Two
+  causes, found from `stages.run.calibrators.edges` and the jam teleports in `sumo.log`, see "Settled" below.
+  After both: MAE 12.3, 91.7 % of the counted vehicles, GEH < 5 in 89 % of the hours.
+- Open: two counted sections of one road still pass 45 % and 61 % (edges 521045495 and -521045494). At the
+  signal next to the first, the two turns of the side road arrive on two parallel edges and get a green phase
+  each (three 21 s greens where the human network has two of 35 s and 49 s).
 
 ### Morning peak twin does not run (Hamburg, Zurich)
 
@@ -62,6 +63,20 @@ How the numbers here were measured:
 - What is left are mostly crossing signals away from junctions. Not addressed.
 
 ## Settled
+
+### 2026-12-12 Half of an intersection stayed outside its junction; random routes turned around
+
+- Symptom: on the Hamburg twin network the calibrators could insert 38-71 % of the count around junction
+  266197514. The intersection was two junctions, a signalised join of 17 nodes and an unsignalised join of 4,
+  with nine edges of 0.2-6 m between them. Turning every signal off did not help (70 % against 77 % overall).
+- Cause: a group found in the second join round that contains a junction joined in the first round waited and
+  was never built (26 such groups on this network). Now it becomes one join with the earlier joins
+  (`_MERGE_LATER_JOINS`), checked against the network before any join, and falls back to the earlier joins when
+  the guard drops it. Hamburg: signal junctions 190 to 171, calibrated day MAE 32.0 to 17.5, teleports 3,907 to 946.
+- Second cause, in the routes: fastest paths between random border edges turn around inside the network; 1,766
+  of 28,641 random routes did. A turning vehicle waits in a lane and blocks it. Without them: MAE 17.5 to 12.3,
+  teleports 946 to 160, collisions 398 to 22. Leaving out routes that come back on the other side of a road
+  after going around a block as well changed nothing (12.9).
 
 ### 2026-12-12 A junction taken apart by a guard collides; a build status went unseen
 

@@ -76,6 +76,20 @@ ASTRA continues the Torii project in this repository.
 
 ## Hamburg Digital Twin
 
+A whole day on a network ASTRA built from OpenStreetMap, against the city's open counting stations (1 December 2026, 15-minute counts, 15 counted road sections, 207,845 counted vehicles):
+
+<p align="center">
+  <img src="docs/assets/hamburg-digital-twin/astra-day-counts-2026-12-01.png" alt="Observed and simulated flow over 24 hours at 15 counted road sections in central Hamburg" width="100%">
+</p>
+
+| | 15-minute intervals | Hours |
+|---|---|---|
+| Intervals with GEH < 5 | 89.7 % | 89.2 % |
+| Mean absolute error | 12.3 vehicles (mean count 144) | 48 vehicles (mean count 577) |
+| Simulated of counted vehicles | 91.7 % | |
+
+`astra twin build` with `fit_method: calibrators` holds each counted flow with a SUMO calibrator, so these sections are calibrated, not predicted: the figure shows that the network carries the measured day, and where it does not (two sections pass 45 % and 61 % of their count). A common acceptance rule asks for GEH < 5 in 85 % of hourly counts. Counting stations left out of the calibration are not reproduced: counts do not determine traffic on roads without a counter. Counts: Freie und Hansestadt Hamburg, dl-de/by-2-0.
+
 ASTRA V1 reconstructed a real traffic corridor in central Hamburg from official traffic data and aerial imagery.
 
 <p align="center">
