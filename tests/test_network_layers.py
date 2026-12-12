@@ -657,3 +657,26 @@ def test_restore_that_cannot_be_written_keeps_the_first_cut(tmp_path, monkeypatc
     assert (report["status"], report["reason"]) == ("measured", "crossing_signal_timelines_replanned")
     assert file_sha256(Path(report["net_file"])) == restore["first_cut"]["sha256"]
     assert json.loads(Path(report["manifest_file"]).read_text(encoding="utf-8"))["status"] == "measured"
+
+
+def test_a_restored_actuated_program_whose_equal_phases_merged_counts_as_held() -> None:
+    import xml.etree.ElementTree as ET
+
+    from astra_sumo.core.network.network_layers import _same_sequence
+
+    expected = ET.fromstring(
+        '<tlLogic id="c" type="actuated" programID="0" offset="0">'
+        '<phase duration="11" state="Gr" minDur="5" maxDur="50"/><phase duration="5" state="Gr"/>'
+        '<phase duration="3" state="yr"/><phase duration="12" state="rG" minDur="5" maxDur="50"/></tlLogic>')
+    merged = ET.fromstring(
+        '<tlLogic id="c" type="actuated" programID="0" offset="0">'
+        '<phase duration="16" state="Gr" minDur="5" maxDur="50"/>'
+        '<phase duration="3" state="yr"/><phase duration="12" state="rG" minDur="5" maxDur="50"/></tlLogic>')
+    assert _same_sequence(merged, expected)
+    shorter = ET.fromstring(ET.tostring(merged))
+    shorter[0].set("duration", "15")
+    assert not _same_sequence(shorter, expected)
+    # A phase that names its successor is not a plain sequence: merging would change where it leads.
+    chained = ET.fromstring(ET.tostring(merged))
+    chained[1].set("next", "0")
+    assert not _same_sequence(chained, expected)

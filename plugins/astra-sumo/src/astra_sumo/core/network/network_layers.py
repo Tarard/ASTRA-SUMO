@@ -509,10 +509,17 @@ def _write_signal_restore(master: Mapping[str, Any], planned: Iterable[Mapping[s
 
 
 def _state_runs(logic: ET.Element) -> list[tuple[str, float]] | None:
-    """Each run of consecutive phases with one state and its seconds; None when a phase carries more than both."""
+    """Each run of consecutive phases with one state and its seconds; None when a phase carries more than a
+    duration, a state and the bounds of an actuated green.
+
+    netconvert merges two consecutive phases of one state into one with the summed duration and the first phase's
+    minDur and maxDur. An actuated green followed by a fixed extension of the same state (the pedestrian link
+    that told them apart was cut) becomes one actuated green of the same nominal length, so the bounds are not
+    compared.
+    """
     runs: list[tuple[str, float]] = []
     for phase in logic.findall("phase"):
-        if set(phase.attrib) != {"duration", "state"}:
+        if set(phase.attrib) - {"duration", "state", "minDur", "maxDur"}:
             return None
         state, seconds = phase.get("state", ""), float(phase.get("duration", "0"))
         if runs and runs[-1][0] == state:
