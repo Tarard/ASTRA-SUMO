@@ -16,6 +16,27 @@ How the numbers here were measured:
 
 ## Open
 
+### 2026-12-12 Counts are met by calibrators, not by fitted vehicles
+
+- Fitting vehicles and departure times to counts failed in the peak for two reasons that no tuning removed: counts
+  do not fix how many vehicles there are (the dynamic fit made 1.3 counted crossings per vehicle and 49,000
+  vehicles on the human Hamburg network; a two-step routeSampler 1.9 and 35,500), and a vehicle held up anywhere
+  upstream misses every count downstream. Wrong guesses on the way: routes starting on residential streets,
+  departure lane and speed, Webster retiming of actuated programs, signals next to detectors.
+- SUMO's calibrators settle it (`fit_method: calibrators`): each counted edge adds and removes vehicles to hold
+  its count. Hamburg, 15-minute counts of 1 Dec 2026 over the whole day, human network, 22 counted edges: MAE 5.0
+  vehicles per interval at a mean of 140 (Poisson floor 8.5), 95 % of intervals with GEH < 5. Counts of 2 Dec
+  calibrated again: 5.0. The two days differ from each other by 18.6.
+- This is not validation. With 6 of 22 stations held out, those read MAE 84 (WAPE 69 %), worse than guessing
+  the mean of the other stations (40): three got almost no traffic because nothing is inserted upstream of them.
+  Counts say nothing certain about roads without a counter; report held-out stations whenever a twin is shown.
+- The same run on the network ASTRA built for the smaller Hamburg box passes 77 % of the counted vehicles (MAE 32):
+  the calibrators cannot insert because the roads are full. `stages.run.calibrators.edges` names the edges, the
+  jam teleports in `sumo.log` the junctions. Turning all signals off does not help (70 %), so it is the junction
+  layout, not the timing: the largest jam is one real intersection left as four signal nodes and several
+  priority nodes with edges of 0.2 to 5 m between them. The human network is a corridor (47 km of edges against
+  92 km) and does not contain that intersection, so the two results are not a like-for-like comparison.
+
 ### Morning peak twin does not run (Hamburg, Zurich)
 
 - Symptom: the demand fitted to 06:00-10:00 counts stands still; 6-17 % of vehicles arrive in every variant tried.

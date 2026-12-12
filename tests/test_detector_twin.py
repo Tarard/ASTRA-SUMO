@@ -5,6 +5,7 @@ import csv
 import json
 import shutil
 import subprocess
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
@@ -213,3 +214,40 @@ def test_a_mesoscopic_run_is_counted_from_the_vehicles_crossing_times(net: Path,
     fit = report["stages"]["comparison"]["scorecards"]["fit"]["per_interval"]
     assert fit["bins"] == 4 and fit["MAE"] <= 5
     assert "mesosim" in Path(report["artifacts"]["sumo_config"]).read_text(encoding="utf-8")
+
+
+@needs_sumo
+def test_calibrators_hold_the_counted_flow_and_held_out_detectors_are_scored_apart(net: Path, tmp_path: Path) -> None:
+    detectors = _write(tmp_path / "detectors.csv", ["detector_id", "edge_id"],
+                       [["first", "w_m1"], ["middle", "m1_m2"], ["side", "n_m1"]])
+    # The window starts at 06:00; the last interval of the side road was not measured.
+    rows = [[name, 21600 + 300 * number, 21900 + 300 * number, count]
+            for name, counts in (("first", (30, 36, 33)), ("middle", (40, 44, 41)), ("side", (10, 8)))
+            for number, count in enumerate(counts)]
+    counts = _write(tmp_path / "counts.csv", ["detector_id", "begin", "end", "count"], rows)
+    before = {path: path.read_bytes() for path in (net, detectors, counts)}
+    report = run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "twin",
+                               completion_seconds=300, fit_method="calibrators", holdout_detectors=["middle"])
+    assert report["status"] == "measured", report
+    assert all(path.read_bytes() == content for path, content in before.items()) and report["inputs_unchanged"]
+    stages = report["stages"]
+    assert stages["fit"]["method"] == "calibrators" and stages["fit"]["calibrated_edges"] == 2
+    # The network has no turnarounds, so no random route turns back and none is left out.
+    assert stages["fit"]["random_routes_turning_back_left_out"] == 0 and stages["fit"]["random_routes"] > 0
+    assert stages["supply"]["time_to_teleport_s"] == 300 and report["window"]["simulation_begin"] == 21600
+    # Only the counted, not held-out edges carry a calibrator, each with one flow per measured interval.
+    root = ET.parse(report["artifacts"]["calibrators"]).getroot()
+    flows = {item.get("edge"): [float(flow.get("vehsPerHour")) for flow in item] for item in root.iter("calibrator")}
+    assert flows == {"w_m1": [360.0, 432.0, 396.0], "n_m1": [120.0, 96.0]}
+    cards = stages["comparison"]["scorecards"]
+    assert cards["fit"]["scope"].startswith("enforced") and "out-of-sample" in cards["holdout"]["scope"]
+    assert cards["fit"]["per_interval"]["bins"] == 5 and cards["fit"]["per_interval"]["MAE"] <= 3
+    assert cards["holdout"]["per_detector"].keys() == {"middle"} and cards["holdout"]["per_interval"]["bins"] == 3
+    # Every vehicle of the run came from a calibrator, and the report says per edge how many passed.
+    passed = {row["edge_id"]: row for row in stages["run"]["calibrators"]["edges"]}
+    assert passed.keys() == {"w_m1", "n_m1"} and passed["w_m1"]["counted"] == 99
+    assert stages["run"]["vehicles"]["inserted"] == stages["run"]["calibrators"]["inserted"] > 0
+    assert Path(report["artifacts"]["sumo_config"]).is_file()
+    with pytest.raises(ValueError, match="calibrators"):
+        run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "t2",
+                          fit_method="calibrators", supply={"mesoscopic": True})
