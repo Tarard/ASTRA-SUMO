@@ -13,7 +13,7 @@ import gzip
 import math
 import re
 import xml.etree.ElementTree as ET
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -218,6 +218,34 @@ def cluster_id(nodes: Iterable[str]) -> str:
     """The id netconvert 1.27.1 gives a joined node group: the first four sorted ids and a count of the rest."""
     ordered = sorted(nodes)
     return "cluster_" + "_".join(ordered[:4]) + (f"_#{len(ordered) - 4}more" if len(ordered) > 4 else "")
+
+
+def merge_with_earlier_joins(
+    groups: Iterable[Iterable[str]], joins: list[list[str]], dropped_groups: Collection[frozenset[str]] = (),
+) -> tuple[list[list[str]], list[list[str]], dict[str, list[list[str]]]]:
+    """Groups of a later join round that contain junctions joined earlier, as one join with those joins.
+
+    ``groups`` are node lists read from a network in which ``joins`` are built, so an earlier join appears in them
+    as its ``cluster_`` junction. Returns the joins without the ones taken up, the merged joins as lists of the
+    original nodes, and per merged cluster id the earlier joins it replaces. A group without a cluster is left to
+    the caller; one with a cluster no join made, one that an earlier group of the same call already took a join
+    of, and one whose merged nodes were dropped before stay out.
+    """
+    earlier = {cluster_id(nodes): list(nodes) for nodes in joins}
+    wholes: list[list[str]] = []
+    parts: dict[str, list[list[str]]] = {}
+    for group in groups:
+        nodes = list(group)
+        clusters = [node_id for node_id in nodes if node_id.startswith("cluster_")]
+        if not clusters or any(cluster not in earlier for cluster in clusters):
+            continue
+        whole = sorted({node_id for node_id in nodes if node_id not in clusters}.union(
+            *(earlier[cluster] for cluster in clusters)))
+        if frozenset(whole) in dropped_groups:
+            continue
+        parts[cluster_id(whole)] = [earlier.pop(cluster) for cluster in clusters]
+        wholes.append(whole)
+    return list(earlier.values()), wholes, parts
 
 
 def pocket_nodes(view: NetView, junction: str, edge_m: float) -> set[str]:

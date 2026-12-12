@@ -2141,8 +2141,8 @@ def _settle_master_signals(
     junction; a missing row in the plain connections can. The finished master is checked against the restrictions
     once more. Without ``finish`` a join that changes a restriction is dropped.
     """
-    from .split_junctions import (JUNCTION_LINK_LIMIT, cluster_id, osm_turn_restrictions, read_net,
-                                  restriction_changes, split_junction_groups)
+    from .split_junctions import (JUNCTION_LINK_LIMIT, cluster_id, merge_with_earlier_joins, osm_turn_restrictions,
+                                  read_net, restriction_changes, split_junction_groups)
 
     rounds: list[dict[str, Any]] = []
     traps_seen: dict[tuple[str, ...], dict[str, Any]] = {}
@@ -2281,23 +2281,15 @@ def _settle_master_signals(
             first_view = first_view or base_view
             merged_count = 0
             if _MERGE_LATER_JOINS and joining["rounds"]:
-                earlier = {cluster_id(nodes): nodes for nodes in joins}
-                for row in found["groups"]:
-                    clusters = [node_id for node_id in row["nodes"] if node_id.startswith("cluster_")]
-                    if not clusters or any(cluster not in earlier for cluster in clusters):
-                        continue
-                    whole = sorted({node_id for node_id in row["nodes"] if node_id not in clusters}.union(
-                        *(earlier[cluster] for cluster in clusters)))
-                    if frozenset(whole) in dropped_groups:
-                        continue
-                    merged_from[cluster_id(whole)] = (
-                        [earlier[cluster] for cluster in clusters],
-                        {cluster: deletions.pop(cluster) for cluster in clusters if cluster in deletions})
-                    joins = [nodes for nodes in joins if cluster_id(nodes) not in clusters]
-                    for cluster in clusters:
-                        del earlier[cluster]
-                    fresh.append(whole)
-                    merged_count += 1
+                joins, wholes, parts = merge_with_earlier_joins(
+                    [row["nodes"] for row in found["groups"]], joins, dropped_groups)
+                for whole in wholes:
+                    cluster = cluster_id(whole)
+                    merged_from[cluster] = (parts[cluster], {earlier: deletions.pop(earlier)
+                                                             for earlier in map(cluster_id, parts[cluster])
+                                                             if earlier in deletions})
+                fresh += wholes
+                merged_count = len(wholes)
                 if merged_count:
                     base_view = first_view
             measured = {"edge_m": found["edge_m"], "controller_edge_m": found["controller_edge_m"],
