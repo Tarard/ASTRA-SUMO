@@ -42,6 +42,17 @@ def _counted_edges(edge_data_file: Path) -> set[str]:
     return {edge.get("id", "") for interval in ET.parse(edge_data_file).getroot() for edge in interval}
 
 
+def _edge_ends(net_file: Path) -> dict[str, tuple[str, str]]:
+    """From and to junction of every edge that is not inside a junction."""
+    ends = {}
+    for _event, element in ET.iterparse(net_file, events=("end",)):
+        if element.tag == "edge":
+            if element.get("function") != "internal" and element.get("from"):
+                ends[element.get("id", "")] = (element.get("from", ""), element.get("to", ""))
+            element.clear()
+    return ends
+
+
 def _route_edges(route_file: Path) -> list[tuple[str, ...]]:
     """The edges of every vehicle of a route file, in file order."""
     named: dict[str, tuple[str, ...]] = {}
@@ -76,8 +87,15 @@ def sample_route_usage(*, net_file: Path, edge_data_file: Path, output_dir: Path
     if drawn.status != "pass" or not random_routes.is_file():
         return {"status": "blocked", "reason": "randomTrips failed", "error": (drawn.stderr or drawn.error)[-800:]}
     counted = _counted_edges(edge_data_file)
+    ends = _edge_ends(net_file)
     crossing: dict[tuple[str, ...], int] = {}
+    turned_back = 0
     for edges in _route_edges(random_routes):
+        # A fastest path between two random border edges may turn around inside the network; traffic that
+        # crosses a counter does not, and a turning vehicle blocks the lane it waits in.
+        if any(ends.get(first) == tuple(reversed(ends.get(second, ()))) for first, second in zip(edges, edges[1:])):
+            turned_back += edges not in crossing
+            continue
         crossing.setdefault(edges, len(counted & set(edges)))
 
     def candidates(name: str, at_least: int, power: int) -> tuple[Path, int]:
@@ -117,7 +135,8 @@ def sample_route_usage(*, net_file: Path, edge_data_file: Path, output_dir: Path
     driven = [edges for step in steps for edges in _route_edges(step["demand"])]
     crossings = sum(len(counted & set(edges)) for edges in driven)
     return {"status": "measured" if driven else "blocked", "reason": "" if driven else "routeSampler chose no vehicle",
-            "random_routes": len(crossing), "routes_over_several_counted_edges": several_count,
+            "random_routes": len(crossing), "random_routes_turning_back_left_out": turned_back,
+            "routes_over_several_counted_edges": several_count,
             "routes_over_a_counted_edge": every_count, "vehicles": len(driven),
             "counted_crossings_per_vehicle": round(crossings / len(driven), 3) if driven else None,
             "unmet_count": unmet, "constraint_match_fraction": round(1 - unmet / total, 4) if total else None,
