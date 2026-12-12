@@ -75,6 +75,20 @@ ASTRA benötigt Python 3.11+ und Eclipse SUMO.
 
 ## Hamburg Digital Twin
 
+Ein ganzer Tag auf einem Netz, das ASTRA aus OpenStreetMap gebaut hat, verglichen mit den offenen Zählstellen der Stadt (1. Dezember 2026, 15-Minuten-Zählungen, 15 Zählquerschnitte, 207.845 gezählte Fahrzeuge):
+
+<p align="center">
+  <img src="../assets/hamburg-digital-twin/astra-day-counts-2026-12-01.png" alt="Gezählter und simulierter Verkehr über 24 Stunden an 15 Zählquerschnitten in der Hamburger Innenstadt" width="100%">
+</p>
+
+| | 15-Minuten-Intervalle | Stunden |
+|---|---|---|
+| Intervalle mit GEH < 5 | 89,7 % | 89,2 % |
+| Mittlerer absoluter Fehler | 12,3 Fahrzeuge (Mittel 144) | 48 Fahrzeuge (Mittel 577) |
+| Simulierte von gezählten Fahrzeugen | 91,7 % | |
+
+`astra twin build` mit `fit_method: calibrators` hält jeden gezählten Fluss mit einem SUMO-Calibrator, die Querschnitte sind also kalibriert und nicht vorhergesagt: Die Abbildung zeigt, dass das Netz den gemessenen Tag trägt, und wo nicht (zwei Querschnitte lassen 45 % und 61 % ihrer Zählung durch). Eine übliche Abnahmeregel verlangt GEH < 5 bei 85 % der Stundenwerte. Zählstellen, die nicht kalibriert wurden, werden nicht reproduziert: Zählungen legen den Verkehr auf Straßen ohne Zählstelle nicht fest. Zähldaten: Freie und Hansestadt Hamburg, dl-de/by-2-0.
+
 ASTRA wird verwendet, um einen realen Verkehrskorridor in der Hamburger Innenstadt zu rekonstruieren und zu validieren.
 
 <p align="center">
