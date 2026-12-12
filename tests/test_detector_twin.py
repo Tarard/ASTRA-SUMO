@@ -232,6 +232,8 @@ def test_calibrators_hold_the_counted_flow_and_held_out_detectors_are_scored_apa
     assert all(path.read_bytes() == content for path, content in before.items()) and report["inputs_unchanged"]
     stages = report["stages"]
     assert stages["fit"]["method"] == "calibrators" and stages["fit"]["calibrated_edges"] == 2
+    # The network has no turnarounds, so no random route turns back and none is left out.
+    assert stages["fit"]["random_routes_turning_back_left_out"] == 0 and stages["fit"]["random_routes"] > 0
     assert stages["supply"]["time_to_teleport_s"] == 300 and report["window"]["simulation_begin"] == 21600
     # Only the counted, not held-out edges carry a calibrator, each with one flow per measured interval.
     root = ET.parse(report["artifacts"]["calibrators"]).getroot()
