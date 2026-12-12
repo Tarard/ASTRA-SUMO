@@ -462,3 +462,24 @@ def test_pocket_nodes_find_a_turn_around_node_only_the_joined_junction_reaches()
     # Long pocket edges store a car; a node with a way on (X) is no pocket.
     assert pocket_nodes(build({**joined, "jp": ("J", "P", 5.5), "pj": ("P", "J", 5.5)}), "J", 1.0) == set()
     assert pocket_nodes(build({**joined, "py": ("P", "Y", 30.0)}), "J", 1.0) == set()
+
+
+def test_a_later_group_becomes_one_join_with_the_earlier_joins_it_contains() -> None:
+    from astra_sumo.core.split_junctions import merge_with_earlier_joins
+
+    west, east, far = ["a", "b"], ["c", "d", "e", "f", "g"], ["x", "y"]
+    joins = [west, east, far]
+    groups = [
+        [cluster_id(west), cluster_id(east), "n"],  # two halves of one intersection and a node between them
+        ["p", "q"],  # no earlier join: left to the caller
+        [cluster_id(far), "cluster_made_by_netconvert"],  # a cluster no join made: stays out
+        [cluster_id(east), "z"],  # its join was taken by the first group: stays out
+    ]
+    left, wholes, parts = merge_with_earlier_joins(groups, joins)
+    assert wholes == [["a", "b", "c", "d", "e", "f", "g", "n"]]
+    assert left == [far] and joins == [west, east, far]  # the caller's list is not changed
+    assert parts == {cluster_id(wholes[0]): [west, east]}  # what to fall back to when the guard drops the join
+
+    # A merged group that was dropped before does not come back.
+    dropped = {frozenset(wholes[0])}
+    assert merge_with_earlier_joins(groups[:1], joins, dropped) == (joins, [], {})
