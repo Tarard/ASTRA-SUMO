@@ -1,0 +1,246 @@
+"""SUMO calibrators on the counted edges: the simulation is made to carry the observed flow there.
+
+A calibrator (https://sumo.dlr.de/docs/Simulation/Calibrator.html) sits at the start of an edge and adds or
+removes vehicles so that the edge carries a given flow in each interval. With one on every counted edge the
+counts decide how many vehicles drive there; what remains to choose is where a vehicle goes after the counted
+edge. That comes from routes SUMO's own tools fit to the counts: random routes between the borders of the
+network (``randomTrips.py``), then ``routeSampler.py`` in two steps, first on routes that cross several counted
+edges, then on all routes for what the first step left unmet. Each counted edge gets the remainders of the
+fitted routes from that edge on, weighted by how many fitted vehicles took them.
+
+A count enforced by a calibrator is not evidence for the twin. Evidence is a detector on an edge without a
+calibrator, and what the calibrators could not insert: an edge that cannot take its counted flow shows where
+the network, or its signals, carry less than the road did.
+"""
+from __future__ import annotations
+
+import os
+import sys
+import xml.etree.ElementTree as ET
+from collections import Counter, defaultdict
+from pathlib import Path
+from typing import Any
+
+from .command_runner import resolve_sumo_program, run_command
+from .route_sampler import resolve_route_sampler_script
+
+RANDOM_TRIPS = 30000  # candidate routes drawn; routeSampler picks among them
+SEVERAL_COUNTED_EDGES = 2  # the first routeSampler step uses routes that cross at least this many counted edges
+ROUTES_PER_CALIBRATOR = 60  # most used remainders kept per counted edge
+JAM_THRESHOLD = 0.5
+TIME_TO_TELEPORT_S = 300.0
+
+
+def _write(root: ET.Element, path: Path) -> Path:
+    tree = ET.ElementTree(root)
+    ET.indent(tree, space="    ")
+    tree.write(path, encoding="utf-8", xml_declaration=True)
+    return path
+
+
+def _counted_edges(edge_data_file: Path) -> set[str]:
+    return {edge.get("id", "") for interval in ET.parse(edge_data_file).getroot() for edge in interval}
+
+
+def _edge_ends(net_file: Path) -> dict[str, tuple[str, str]]:
+    """From and to junction of every edge that is not inside a junction."""
+    ends = {}
+    for _event, element in ET.iterparse(net_file, events=("end",)):
+        if element.tag == "edge":
+            if element.get("function") != "internal" and element.get("from"):
+                ends[element.get("id", "")] = (element.get("from", ""), element.get("to", ""))
+            element.clear()
+    return ends
+
+
+def _route_edges(route_file: Path) -> list[tuple[str, ...]]:
+    """The edges of every vehicle of a route file, in file order."""
+    named: dict[str, tuple[str, ...]] = {}
+    driven: list[tuple[str, ...]] = []
+    for _event, element in ET.iterparse(route_file, events=("end",)):
+        if element.tag == "route" and element.get("id"):
+            named[element.get("id", "")] = tuple((element.get("edges") or "").split())
+        elif element.tag == "vehicle":
+            inner = element.find("route")
+            edges = named.get(element.get("route", "")) if inner is None else tuple((inner.get("edges") or "").split())
+            if edges:
+                driven.append(edges)
+            element.clear()
+    return driven
+
+
+def sample_route_usage(*, net_file: Path, edge_data_file: Path, output_dir: Path, begin: int, end: int,
+                       interval: int, seed: int = 42, timeout_seconds: float = 3600.0) -> dict[str, Any]:
+    """Routes fitted to the edge counts by randomTrips and a two-step routeSampler; nothing is simulated."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    sampler = resolve_route_sampler_script()
+    trips_script = None if sampler is None else sampler.with_name("randomTrips.py")
+    if sampler is None or trips_script is None or not trips_script.is_file():
+        return {"status": "blocked", "reason": "routeSampler.py or randomTrips.py was not found"}
+    env = {**os.environ, "DUAROUTER_BINARY": resolve_sumo_program("duarouter")}
+    random_routes = output_dir / "random.rou.xml"
+    drawn = run_command(
+        [sys.executable, str(trips_script), "-n", str(net_file), "-b", "0", "-e", str(RANDOM_TRIPS), "-p", "1",
+         "--seed", str(seed), "--vehicle-class", "passenger", "--fringe-factor", "20", "--min-distance", "400", "-L",
+         "--random-routing-factor", "2", "--remove-loops", "-o", str(output_dir / "random.trips.xml"),
+         "-r", str(random_routes)], cwd=output_dir, timeout_seconds=timeout_seconds, env=env)
+    if drawn.status != "pass" or not random_routes.is_file():
+        return {"status": "blocked", "reason": "randomTrips failed", "error": (drawn.stderr or drawn.error)[-800:]}
+    counted = _counted_edges(edge_data_file)
+    ends = _edge_ends(net_file)
+    crossing: dict[tuple[str, ...], int] = {}
+    turned_back = 0
+    for edges in _route_edges(random_routes):
+        # A fastest path between two random border edges may turn around inside the network; traffic that
+        # crosses a counter does not, and a turning vehicle blocks the lane it waits in.
+        if any(ends.get(first) == tuple(reversed(ends.get(second, ()))) for first, second in zip(edges, edges[1:])):
+            turned_back += edges not in crossing
+            continue
+        crossing.setdefault(edges, len(counted & set(edges)))
+
+    def candidates(name: str, at_least: int, power: int) -> tuple[Path, int]:
+        root = ET.Element("routes")
+        kept = 0
+        for number, (edges, count) in enumerate(crossing.items()):
+            if count >= at_least:
+                ET.SubElement(root, "route", id=f"r{number}", edges=" ".join(edges), probability=str(count ** power))
+                kept += 1
+        return _write(root, output_dir / name), kept
+
+    # Counts leave open how many vehicles there are: one vehicle over three counted edges and three vehicles over
+    # one each give the same counts. Routes over several counted edges are fitted first, so the fewer vehicles.
+    several, several_count = candidates("routes-several-counts.rou.xml", SEVERAL_COUNTED_EDGES, 2)
+    every, every_count = candidates("routes-any-count.rou.xml", 1, 0)
+    if not every_count:
+        return {"status": "blocked", "reason": "no_random_route_crosses_a_counted_edge", "random_routes": len(crossing)}
+    window = ["--begin", str(begin), "--end", str(end), "--interval", str(interval), "--seed", str(seed), "--weighted"]
+    steps = []
+    counts_file, attribute = edge_data_file, "count"
+    for number, (routes, kept) in enumerate(((several, several_count), (every, every_count)), start=1):
+        if not kept:
+            continue
+        demand, mismatch = output_dir / f"sampled-{number}.rou.xml", output_dir / f"mismatch-{number}.xml"
+        fitted = run_command(
+            [sys.executable, str(sampler), "-r", str(routes), "--edgedata-files", str(counts_file),
+             "--edgedata-attribute", attribute, "--mismatch-output", str(mismatch), "-o", str(demand),
+             "--prefix", f"s{number}_", *window], cwd=output_dir, timeout_seconds=timeout_seconds, env=env)
+        if fitted.status != "pass" or not demand.is_file() or not mismatch.is_file():
+            return {"status": "blocked", "reason": f"routeSampler step {number} failed",
+                    "error": (fitted.stderr or fitted.error)[-800:]}
+        steps.append({"routes": kept, "demand": demand, "mismatch": mismatch})
+        counts_file, attribute = mismatch, "deficit"
+    unmet = sum(abs(float(edge.get("deficit") or 0)) for interval_ in ET.parse(steps[-1]["mismatch"]).getroot()
+                for edge in interval_)
+    total = sum(float(edge.get("count") or 0) for interval_ in ET.parse(edge_data_file).getroot() for edge in interval_)
+    driven = [edges for step in steps for edges in _route_edges(step["demand"])]
+    crossings = sum(len(counted & set(edges)) for edges in driven)
+    return {"status": "measured" if driven else "blocked", "reason": "" if driven else "routeSampler chose no vehicle",
+            "random_routes": len(crossing), "random_routes_turning_back_left_out": turned_back,
+            "routes_over_several_counted_edges": several_count,
+            "routes_over_a_counted_edge": every_count, "vehicles": len(driven),
+            "counted_crossings_per_vehicle": round(crossings / len(driven), 3) if driven else None,
+            "unmet_count": unmet, "constraint_match_fraction": round(1 - unmet / total, 4) if total else None,
+            "demand_files": [str(step["demand"]) for step in steps], "driven": driven}
+
+
+def write_calibrators(*, driven: list[tuple[str, ...]], constraints: dict[tuple[int, int, str], int],
+                      output_file: Path, log_name: str = "calibrators.xml") -> dict[str, Any]:
+    """One calibrator per counted edge with the counted flow of each interval and the fitted routes onward.
+
+    ``constraints`` maps (begin, end, edge) to a count. An interval without a count gets no flow: the calibrator
+    leaves the edge alone then. An edge no fitted route crosses gets no calibrator and is named in the result.
+    """
+    counted = {edge_id for _begin, _end, edge_id in constraints}
+    onward: dict[str, Counter[tuple[str, ...]]] = defaultdict(Counter)
+    for edges in driven:
+        for index, edge_id in enumerate(edges):
+            if edge_id in counted:
+                onward[edge_id][edges[index:]] += 1
+    root = ET.Element("additional")
+    for edge_id in sorted(onward):
+        distribution = ET.SubElement(root, "routeDistribution", id=f"onward_{edge_id}")
+        for edges, vehicles in onward[edge_id].most_common(ROUTES_PER_CALIBRATOR):
+            ET.SubElement(distribution, "route", edges=" ".join(edges), probability=str(vehicles))
+    for edge_id in sorted(onward):
+        calibrator = ET.SubElement(root, "calibrator", id=f"cal_{edge_id}", edge=edge_id, pos="0", output=log_name,
+                                   jamThreshold=f"{JAM_THRESHOLD:g}")
+        for (first, last, constrained), count in sorted(constraints.items()):
+            if constrained == edge_id:
+                ET.SubElement(calibrator, "flow", begin=str(first), end=str(last),
+                              vehsPerHour=f"{count * 3600 / (last - first):.2f}", route=f"onward_{edge_id}",
+                              departSpeed="max", departLane="best")
+    _write(root, output_file)
+    return {"file": str(output_file), "calibrated_edges": sorted(onward),
+            "counted_edges_without_route": sorted(counted - set(onward)),
+            "routes_onward": sum(min(len(routes), ROUTES_PER_CALIBRATOR) for routes in onward.values())}
+
+
+def calibrator_shortfall(log_file: Path, constraints: dict[tuple[int, int, str], int]) -> list[dict[str, Any]]:
+    """Per calibrated edge: counted vehicles, vehicles that passed, inserted and removed ones; largest shortfall first.
+
+    An edge that passes clearly fewer vehicles than counted could not take them: its lanes were full, which points
+    at the junction downstream. Removed vehicles arrived from upstream beyond the count.
+    """
+    asked: dict[str, int] = defaultdict(int)
+    for (_first, _last, edge_id), count in constraints.items():
+        asked[edge_id] += count
+    seen: dict[str, dict[str, int]] = defaultdict(lambda: {"passed": 0, "inserted": 0, "removed": 0})
+    full: dict[str, int] = defaultdict(int)
+    for _event, element in ET.iterparse(log_file, events=("end",)):
+        if element.tag != "interval":
+            continue
+        edge_id = (element.get("id") or "")[4:]
+        row = seen[edge_id]
+        row["passed"] += int(float(element.get("nVehContrib") or 0))
+        row["inserted"] += int(float(element.get("inserted") or 0))
+        row["removed"] += int(float(element.get("removed") or 0)) + int(float(element.get("cleared") or 0))
+        if float(element.get("flow") or 0) < 0.9 * float(element.get("aspiredFlow") or 0):
+            full[edge_id] += 1
+        element.clear()
+    rows = [{"edge_id": edge_id, "counted": asked.get(edge_id, 0), **row,
+             "shortfall": asked.get(edge_id, 0) - row["passed"],
+             "shortfall_share": round(1 - row["passed"] / asked[edge_id], 4) if asked.get(edge_id) else None,
+             "intervals_below_90_percent": full.get(edge_id, 0)} for edge_id, row in seen.items()]
+    return sorted(rows, key=lambda row: -row["shortfall"])
+
+
+def run_calibrated(*, net_file: Path, run_dir: Path, additional_files: list[Path], begin: int, end: int,
+                   step_length: float = 1.0, seed: int = 42, time_to_teleport_s: float = TIME_TO_TELEPORT_S,
+                   sumo_binary: str = "sumo", sumo_options: tuple[str, ...] = (),
+                   timeout_seconds: float = 3600.0) -> dict[str, Any]:
+    """Run SUMO from a configuration in ``run_dir`` whose only vehicles come from the calibrators."""
+    (run_dir / "demand.rou.xml").write_text('<?xml version="1.0" encoding="UTF-8"?>\n<routes/>\n', encoding="utf-8")
+    config = run_dir / "twin.sumocfg"
+    config.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n<configuration>\n    <input>\n'
+        f'        <net-file value="{net_file}"/>\n        <route-files value="demand.rou.xml"/>\n'
+        f'        <additional-files value="{",".join(path.name for path in additional_files)}"/>\n    </input>\n'
+        '    <output>\n        <statistic-output value="statistics.xml"/>\n'
+        '        <summary-output value="summary.xml"/>\n        <summary-output.period value="900"/>\n'
+        '        <collision-output value="collisions.xml"/>\n    </output>\n    <time>\n'
+        f'        <begin value="{begin}"/>\n        <end value="{end}"/>\n'
+        f'        <step-length value="{step_length:g}"/>\n    </time>\n    <processing>\n'
+        f'        <time-to-teleport value="{time_to_teleport_s:g}"/>\n'
+        '        <collision.check-junctions value="true"/>\n    </processing>\n    <report>\n'
+        '        <duration-log.statistics value="true"/>\n        <no-step-log value="true"/>\n'
+        '        <log value="sumo.log"/>\n    </report>\n'
+        f'    <random_number>\n        <seed value="{seed}"/>\n    </random_number>\n</configuration>\n',
+        encoding="utf-8")
+    result = run_command([sumo_binary, "-c", config.name, *sumo_options], cwd=run_dir, timeout_seconds=timeout_seconds)
+    statistics = run_dir / "statistics.xml"
+    if result.status != "pass" or not statistics.is_file():
+        return {"status": "blocked", "reason": "sumo_failed", "config": str(config),
+                "error": (result.stderr or result.error)[-800:]}
+    root = ET.parse(statistics).getroot()
+
+    def numbers(tag: str) -> dict[str, float]:
+        element = root.find(tag)
+        return {} if element is None else {key: float(value) for key, value in element.attrib.items()}
+
+    vehicles = numbers("vehicles")
+    return {"status": "measured", "config": str(config),
+            "vehicles": {key: int(value) for key, value in vehicles.items()},
+            "teleports": int(numbers("teleports").get("total", 0)),
+            "collisions": int(numbers("safety").get("collisions", 0)),
+            "emergency_braking": int(numbers("safety").get("emergencyBraking", 0)),
+            "trip_statistics": numbers("vehicleTripStatistics")}

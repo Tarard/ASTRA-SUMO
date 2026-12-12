@@ -50,6 +50,7 @@ A comparison with a reference network is a separate step after the build
 - `core/twin_capacity.py`: counted peak flow against the green capacity of the next signal, reported before the fit.
 - `core/detector_twin.py`: the detector-count twin of any network, as one list of stages behind `astra twin build`;
   `core/twin_calibration.py` fits vehicles and departures to the counts at simulated travel times,
+  `core/twin_calibrators.py` holds the counted flow on counted edges with SUMO calibrators (`fit_method: calibrators`),
   `core/twin_metrics.py` scores simulated against observed counts, `core/twin_supply.py` writes run-time signal programs.
 - `sources/`: city data adapters that write the twin's detector and count tables (`hamburg.py`, `zurich.py`). City-specific
   code lives only here; `core` never imports an adapter.
