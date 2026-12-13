@@ -16,6 +16,29 @@ How the numbers here were measured:
 
 ## Open
 
+### 2026-12-13 The same stations on the human network and on ASTRA's; a second city
+
+- Like for like at last: Hamburg, the 27 stations the human corridor network holds, the day of 1 Dec 2026,
+  calibrators on both. Human network: MAE 5.0 per 15 minutes, 97 % of the counted vehicles. The network ASTRA
+  builds for the same box (6.6 x 2.9 km): MAE 28.8, 80 %, 12 of 22 counted edges under 90 %. The 12.3 of the
+  README is the 3 x 2 km box. The gap is the network, not the calibration: compare the two networks downstream
+  of the edges in `stages.run.calibrators.edges`, station by station.
+- Paris (`astra source paris`, 24 Nov 2026, 2.325,48.850,2.365,48.872): the whole chain runs without a manual
+  step: 260 of 277 counted arcs bind by heading, 174 edges get a calibrator. 73 % of 2.2 million counted
+  crossings pass (WAPE 27 %, GEH < 5 in 63 % of the hours); 107 of 174 edges are under 90 %; 7,850 teleports.
+  Consecutive arcs of one street are counted, so calibrators stand a block apart.
+- `supply.reroute_period_s: 60` helps a little everywhere and never solved a case: Paris 73 % to 75 % and half
+  the teleports, the small Hamburg box 88.8 % to 89.7 %.
+- Stations without a calibrator cannot be predicted from the others. Tried on the human network with 6 of 22
+  held out (MAE 84 with calibrators alone): the fitted vehicles driven in from the border as well give 73.5
+  and ruin the calibrated stations (5.3 to 45.7); with rerouting 61 and 17.7. The fitted routes alone, without
+  a simulation, give 76.5. Guessing a station from the others (leave one out, flow per lane times lanes) is
+  off by 54 at a mean of 140 in Hamburg and by 208 at a mean of 512 in Paris, about 40 % in both: that is
+  what counts say about a road without a counter. Traffic that crosses no counter is not in the data.
+- Car connections following OSM `turn:lanes` (branch `claude/arm-phases`, not merged): frees one stuck Hamburg
+  section (45 % to 73 %) and costs two others; MAE 12.3 to 13.5; exam so far Bad Hersfeld 99.2 % to 96.4 %,
+  Dublin DCC 98.9 % to 99.2 %, ten cases unchanged, four not run.
+
 ### 2026-12-12 Counts are met by calibrators, not by fitted vehicles
 
 - Fitting vehicles and departure times to counts failed in the peak for two reasons that no tuning removed: counts
