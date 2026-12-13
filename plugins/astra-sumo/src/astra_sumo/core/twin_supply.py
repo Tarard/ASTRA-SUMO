@@ -61,6 +61,84 @@ def actuated_programs(net_file: Path, output: Path, *, min_green_s: float = MIN_
             "min_green_s": min_green_s, "max_green_s": max_green_s}
 
 
+# The longest phase that is red for every link and still counts as the clearance between two greens.
+CLEARANCE_S = 5.0
+
+
+def served_programs(net_file: Path, output: Path, *, programs_file: Path | None = None,
+                    program_id: str = "astra_served") -> dict[str, Any]:
+    """Write the programs without the phases that serve only links the network does not have.
+
+    A passenger network cut from a multimodal one keeps the signal programs of the whole junction: the green
+    phase of a bus lane, a tram track or a cycle path stays, and every car waits through it at a junction where
+    nothing drives. 241 of the 300 programs of a Hamburg network and 330 of 379 of a Paris network held such
+    phases, and without them the calibrated day passed 85 % instead of 80 % and 85 % instead of 78 % of the
+    counted vehicles. A phase goes when it is red for every link of the network and either green or yellow for an
+    index no link uses, or longer than a clearance (``CLEARANCE_S``) or an actuated phase: the cut also shortens the
+    states, so the green of a removed approach is left as a long phase that is red everywhere. The phases after
+    it that are red for every link (its yellow and clearance) go with it. A short phase that is red everywhere
+    after a phase that serves a link, the clearance between two greens, stays.
+
+    ``programs_file`` holds programs that replace the network's (an additional file of ``tlLogic``); all of them
+    are written again, changed or not, so that ``output`` is the one file the run loads. Returns ``file`` None
+    when nothing is to be written.
+    """
+    used: dict[str, set[int]] = {}
+    logics: dict[str, ET.Element] = {}
+    for _event, element in ET.iterparse(net_file, events=("end",)):
+        if element.tag == "connection":
+            if element.get("tl") and (element.get("linkIndex") or "").isdigit():
+                used.setdefault(element.get("tl", ""), set()).add(int(element.get("linkIndex", "0")))
+            element.clear()
+        elif element.tag == "tlLogic":
+            logics[element.get("id", "")] = element
+        elif element.tag in {"edge", "junction"}:
+            element.clear()
+    replaced: set[str] = set()
+    if programs_file is not None:
+        for element in ET.parse(programs_file).getroot().iter("tlLogic"):
+            logics[element.get("id", "")] = element
+            replaced.add(element.get("id", ""))
+    root = ET.Element("additional")
+    changed: list[dict[str, Any]] = []
+    for tls_id, element in sorted(logics.items()):
+        indices = used.get(tls_id, set())
+        phases = element.findall("phase")
+        kept = []
+        after_unserved = False
+        for phase in phases:
+            state = phase.get("state", "")
+            if any(state[index] != "r" for index in indices if index < len(state)):
+                kept.append(phase)
+                after_unserved = False
+            elif (any(signal in "GgyY" for signal in state) or float(phase.get("duration", "0")) > CLEARANCE_S
+                  or "maxDur" in phase.attrib or after_unserved):
+                after_unserved = True  # and what follows it red for every link is its yellow and clearance
+            else:
+                kept.append(phase)
+        if any(set(phase.attrib) & {"next", "name"} for phase in phases) or not any(
+                any(signal in "Gg" for signal in phase.get("state", "")) for phase in kept):
+            kept = phases  # a program that names its phase order, or would lose every green, stays as it is
+        if len(kept) == len(phases) and tls_id not in replaced:
+            continue
+        logic = ET.SubElement(root, "tlLogic", id=tls_id, programID=program_id, type=element.get("type", "static"),
+                              offset=element.get("offset", "0"))
+        for phase in kept:
+            ET.SubElement(logic, "phase", dict(phase.attrib))
+        for parameter in element.findall("param"):
+            ET.SubElement(logic, "param", dict(parameter.attrib))
+        if len(kept) < len(phases):
+            changed.append({"tls_id": tls_id, "phases_before": len(phases), "phases_after": len(kept),
+                            "cycle_before_s": sum(float(phase.get("duration", "0")) for phase in phases),
+                            "cycle_after_s": sum(float(phase.get("duration", "0")) for phase in kept)})
+    if not len(root):
+        return {"file": None, "programs_without_unserved_phases": 0, "unserved_phases": []}
+    tree = ET.ElementTree(root)
+    ET.indent(tree, space="    ")
+    tree.write(output, encoding="utf-8", xml_declaration=True)
+    return {"file": str(output), "programs_without_unserved_phases": len(changed), "unserved_phases": changed[:20]}
+
+
 # Arms within this angle of each other arrive side by side; arms further than 180 minus it apart face each other.
 ARM_ANGLE_DEG = 45.0
 _TURNS_RIGHT = frozenset({"r", "R"})

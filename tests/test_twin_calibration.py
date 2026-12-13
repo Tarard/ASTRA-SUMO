@@ -9,7 +9,7 @@ import pytest
 
 from astra_sumo.core import twin_calibration as tc
 from astra_sumo.core.twin_metrics import aggregate, count_metrics, poisson_mean_absolute_deviation, scorecard, skill
-from astra_sumo.core.twin_supply import actuated_programs, arm_programs
+from astra_sumo.core.twin_supply import actuated_programs, arm_programs, served_programs
 
 # A chain a -> b -> c of 1000 m edges driven at 10 m/s: 100 s per edge. Detectors halfway along a and c.
 LENGTHS = {"a": 1000.0, "b": 1000.0, "c": 1000.0, "d": 1000.0}
@@ -220,3 +220,52 @@ def test_an_arm_that_arrives_as_two_edges_shares_the_green_of_the_arm_it_faces(t
                     "--no-turnarounds", "--output-file", str(plain)], check=True, capture_output=True)
     assert arm_programs(plain, tmp_path / "none.add.xml") == {"programs": 0, "file": None, "changed": []}
     assert not (tmp_path / "none.add.xml").exists()
+
+
+def test_phases_that_serve_only_links_the_network_lacks_are_left_out(tmp_path: Path) -> None:
+    import xml.etree.ElementTree as ET
+
+    # Signal indices 0-1 are the car approach, 2 a crossing; 3-4 belonged to a bus lane the layer cut removed.
+    net = tmp_path / "net.net.xml"
+    net.write_text(
+        '<net><tlLogic id="j" type="actuated" programID="0" offset="0">'
+        '<phase duration="30" state="GGrrr" minDur="5" maxDur="50"/><phase duration="3" state="yyrrr"/>'
+        '<phase duration="2" state="rrrrr"/>'
+        '<phase duration="20" state="rrrGG" minDur="5" maxDur="50"/><phase duration="3" state="rrryy"/>'
+        '<phase duration="10" state="rrGrr"/><phase duration="2" state="rrrrr"/>'
+        # the cut shortened the states of a tram phase: what is left is a long phase that is red everywhere
+        '<phase duration="15" state="rrrrr"/><phase duration="3" state="rrrrr"/></tlLogic>'
+        '<tlLogic id="k" type="static" programID="0" offset="0"><phase duration="40" state="Gr"/>'
+        '<phase duration="40" state="rG"/></tlLogic>'
+        '<connection from="a" to="b" fromLane="0" toLane="0" tl="j" linkIndex="0" dir="s" state="O"/>'
+        '<connection from="a" to="c" fromLane="0" toLane="0" tl="j" linkIndex="1" dir="r" state="O"/>'
+        '<connection from=":j_w0" to=":j_c0" fromLane="0" toLane="0" tl="j" linkIndex="2" dir="s" state="M"/>'
+        '<connection from="a" to="b" fromLane="0" toLane="0" tl="k" linkIndex="0" dir="s" state="O"/>'
+        '<connection from="d" to="b" fromLane="0" toLane="0" tl="k" linkIndex="1" dir="s" state="O"/></net>',
+        encoding="utf-8")
+    before = net.read_bytes()
+    report = served_programs(net, tmp_path / "served.add.xml")
+    assert net.read_bytes() == before and report["programs_without_unserved_phases"] == 1
+    assert report["unserved_phases"] == [{"tls_id": "j", "phases_before": 9, "phases_after": 5,
+                                          "cycle_before_s": 88.0, "cycle_after_s": 47.0}]
+    logics = ET.parse(tmp_path / "served.add.xml").getroot().findall("tlLogic")
+    # Only the changed program is written; the bus green and its yellow are gone, both clearances stay.
+    assert [logic.get("id") for logic in logics] == ["j"]
+    assert [phase.get("state") for phase in logics[0]] == ["GGrrr", "yyrrr", "rrrrr", "rrGrr", "rrrrr"]
+    assert logics[0].find("phase").get("maxDur") == "50" and logics[0].get("type") == "actuated"
+
+    # Programs given for the run replace the network's and are all written, so the run loads one file.
+    given = tmp_path / "given.add.xml"
+    given.write_text('<additional><tlLogic id="k" type="static" programID="mine" offset="0">'
+                     '<phase duration="60" state="Gr"/><phase duration="20" state="rG"/></tlLogic></additional>',
+                     encoding="utf-8")
+    both = served_programs(net, tmp_path / "both.add.xml", programs_file=given)
+    written = {logic.get("id"): [phase.get("duration") for phase in logic]
+               for logic in ET.parse(tmp_path / "both.add.xml").getroot().findall("tlLogic")}
+    assert written == {"j": ["30", "3", "2", "10", "2"], "k": ["60", "20"]} and both["programs_without_unserved_phases"] == 1
+    # Nothing to leave out and nothing given: no file.
+    clean = tmp_path / "clean.net.xml"
+    clean.write_text(net.read_text(encoding="utf-8").replace('state="rrrGG" minDur="5" maxDur="50"', 'state="rrGrr"')
+                     .replace('state="rrryy"', 'state="rryrr"').replace('<phase duration="15" state="rrrrr"/><phase duration="3" state="rrrrr"/>', ""),
+                     encoding="utf-8")
+    assert served_programs(clean, tmp_path / "none.add.xml")["file"] is None and not (tmp_path / "none.add.xml").exists()
