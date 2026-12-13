@@ -45,6 +45,25 @@ How the numbers here were measured:
   with 231 teleports instead of 16, Paris 77.5 % to 78.3 % with 1,974 collisions instead of 1,180. It helps
   where this pattern is the bottleneck and costs a little elsewhere, so it is not the default. Phases that
   serve crossings only are not merged yet.
+- The largest step so far: the passenger network is cut from the multimodal master, and its signal programs keep
+  the green phases of approaches the cut removed (bus, tram and cycle edges). Cars wait through them at an empty
+  junction: 241 of 300 programs of the big Hamburg box and 330 of 379 in Paris hold such phases. A run-time
+  program without the phases that are red for every link the network still has (together with the arm
+  programs): Hamburg big box 82.2 % to 88.4 % (MAE 25.1 to 16.5), small box 90.3 % to 93.0 % (MAE 14.2 to 10.3,
+  GEH < 5 in 94 % of the intervals), Paris 78.3 % to 88.4 % (WAPE 21.8 % to 11.7 %, GEH < 5 in 82 % of the
+  hours). The script also dropped the all-red clearance phases; a product version keeps those. Not in the
+  product yet. The layer cut keeps the master's signal timeline on purpose, so this belongs to the run.
+- What Hamburg's signals really do (`HH_STA_traffic_lights` on tld.iot.hamburg.de, 92 intersections of the big
+  box, 8 Dec 2026 07-08 UTC): 69 % of the car signal groups run a 90 s cycle; the green share of a car group
+  has quartiles 0.21, 0.33, 0.52; the best-served car group of an intersection has 0.49, 0.60, 0.69. In the
+  network ASTRA builds the same three numbers per car link are 0.00, 0.29, 0.47 and 0.38, 0.47, 0.86: a
+  quarter of the car links have no protected green at all. The box has 92 official intersections; ASTRA's
+  network has 300 signal programs there, the human corridor 43.
+- The service gives every connection a lane-level line and its signal group, so observed states can be put on
+  the network by geometry. A first matching (stop line within 25 m, headings within 40-50 degrees) finds the
+  official connection for 40 % of the signal-controlled car connections of ASTRA's network (55 programs
+  completely, 161 not at all) and for 66 % of the human network's. The server keeps about ten days, so the
+  twin's day must lie inside that window; Paris publishes no signal timing.
 - Next junctions on the list: a crossing-only signal (junction 6181164355, one car approach, 24 s of 90 s green
   for cars, the human network has no signal within 400 m) and an approach where one of three lanes continues.
 - Stations without a calibrator cannot be predicted from the others. Tried on the human network with 6 of 22
