@@ -51,8 +51,13 @@ How the numbers here were measured:
   program without the phases that are red for every link the network still has (together with the arm
   programs): Hamburg big box 82.2 % to 88.4 % (MAE 25.1 to 16.5), small box 90.3 % to 93.0 % (MAE 14.2 to 10.3,
   GEH < 5 in 94 % of the intervals), Paris 78.3 % to 88.4 % (WAPE 21.8 % to 11.7 %, GEH < 5 in 82 % of the
-  hours). The script also dropped the all-red clearance phases; a product version keeps those. Not in the
-  product yet. The layer cut keeps the master's signal timeline on purpose, so this belongs to the run.
+  hours). That script also dropped every clearance phase. In the product (`twin_supply.served_programs`, the
+  default of a twin run, `unserved_phases: keep` turns it off) the clearance after a phase that serves a link
+  stays: Hamburg small box MAE 13.8 to 9.6 (93.5 %), big box 28.1 to 22.1 and 17.7 with `signal_timing: arms`
+  (87.6 %), Paris WAPE 22.6 % to 15.8 % and 14.5 % with arms (85.6 %). Two tries were needed: the layer cut
+  also cuts the state columns of the removed links, so an unserved green shows as a long phase that is red
+  everywhere, and its yellow and clearance as short ones after it. The layer cut keeps the master's signal
+  timeline on purpose, so this belongs to the run.
 - What Hamburg's signals really do (`HH_STA_traffic_lights` on tld.iot.hamburg.de, 92 intersections of the big
   box, 8 Dec 2026 07-08 UTC): 69 % of the car signal groups run a 90 s cycle; the green share of a car group
   has quartiles 0.21, 0.33, 0.52; the best-served car group of an intersection has 0.49, 0.60, 0.69. In the
