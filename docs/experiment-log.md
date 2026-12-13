@@ -34,6 +34,16 @@ How the numbers here were measured:
   Candidate routes are now routed with duarouter's `--weights.priority-factor 5`, which keeps them on main
   roads: Paris 73 % to 77.5 % and 7,850 teleports to 3,290; Hamburg big box 79.7 % to 80.1 %, teleports 2,645
   to 1,765, collisions 582 to 72; small box 91.7 % to 90.6 %, teleports 160 to 16. Cleaner runs, no jump.
+- Where the big Hamburg box loses its vehicles: an `edgeData` output of the run, each short edge followed along
+  its most used onward route to the last slow edge. Twelve stations end at seven junctions; four of them at
+  Millerntorplatz (junction 16334344). There the human network has four approaches and two green groups of 33 s;
+  ASTRA's has five (two carriageways arrive side by side) and four groups of 15-20 s, because netconvert pairs
+  single edges. A run-time program that lets arms facing each other or arriving side by side share a green
+  (turns yield, right turns do not decide the arm) rewrote 35 programs: 80.1 % to 82.8 %, MAE 28.1 to 24.4,
+  the Millerntorplatz stations +15 to +20 points. Not in the product yet: the script drops yellows when it
+  also merges phases that serve crossings only, so that part is not measured.
+- Next junctions on the list: a crossing-only signal (junction 6181164355, one car approach, 24 s of 90 s green
+  for cars, the human network has no signal within 400 m) and an approach where one of three lanes continues.
 - Stations without a calibrator cannot be predicted from the others. Tried on the human network with 6 of 22
   held out (MAE 84 with calibrators alone): the fitted vehicles driven in from the border as well give 73.5
   and ruin the calibrated stations (5.3 to 45.7); with rerouting 61 and 17.7. The fitted routes alone, without
