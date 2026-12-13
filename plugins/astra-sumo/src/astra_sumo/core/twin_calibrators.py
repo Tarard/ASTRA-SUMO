@@ -27,6 +27,7 @@ from .route_sampler import resolve_route_sampler_script
 RANDOM_TRIPS = 30000  # candidate routes drawn; routeSampler picks among them
 SEVERAL_COUNTED_EDGES = 2  # the first routeSampler step uses routes that cross at least this many counted edges
 ROUTES_PER_CALIBRATOR = 60  # most used remainders kept per counted edge
+PRIORITY_FACTOR = 5.0  # duarouter --weights.priority-factor for the candidate routes
 JAM_THRESHOLD = 0.5
 TIME_TO_TELEPORT_S = 300.0
 
@@ -79,13 +80,22 @@ def sample_route_usage(*, net_file: Path, edge_data_file: Path, output_dir: Path
         return {"status": "blocked", "reason": "routeSampler.py or randomTrips.py was not found"}
     env = {**os.environ, "DUAROUTER_BINARY": resolve_sumo_program("duarouter")}
     random_routes = output_dir / "random.rou.xml"
+    trips = output_dir / "random.trips.xml"
     drawn = run_command(
         [sys.executable, str(trips_script), "-n", str(net_file), "-b", "0", "-e", str(RANDOM_TRIPS), "-p", "1",
          "--seed", str(seed), "--vehicle-class", "passenger", "--fringe-factor", "20", "--min-distance", "400", "-L",
-         "--random-routing-factor", "2", "--remove-loops", "-o", str(output_dir / "random.trips.xml"),
-         "-r", str(random_routes)], cwd=output_dir, timeout_seconds=timeout_seconds, env=env)
-    if drawn.status != "pass" or not random_routes.is_file():
+         "-o", str(trips)], cwd=output_dir, timeout_seconds=timeout_seconds, env=env)
+    if drawn.status != "pass" or not trips.is_file():
         return {"status": "blocked", "reason": "randomTrips failed", "error": (drawn.stderr or drawn.error)[-800:]}
+    # Fastest paths on an empty network cut through side streets; counted traffic keeps to the main roads.
+    # duarouter's priority factor makes an edge of a higher road class count as faster.
+    routed = run_command(
+        ["duarouter", "-n", str(net_file), "--route-files", str(trips), "-o", str(random_routes),
+         "--seed", str(seed), "--weights.random-factor", "2", "--weights.priority-factor", f"{PRIORITY_FACTOR:g}",
+         "--remove-loops", "true", "--ignore-errors", "true", "--no-warnings", "true", "--no-step-log", "true"],
+        cwd=output_dir, timeout_seconds=timeout_seconds)
+    if routed.status != "pass" or not random_routes.is_file():
+        return {"status": "blocked", "reason": "duarouter failed", "error": (routed.stderr or routed.error)[-800:]}
     counted = _counted_edges(edge_data_file)
     ends = _edge_ends(net_file)
     crossing: dict[tuple[str, ...], int] = {}
