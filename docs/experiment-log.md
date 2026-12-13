@@ -29,6 +29,11 @@ How the numbers here were measured:
   Consecutive arcs of one street are counted, so calibrators stand a block apart.
 - `supply.reroute_period_s: 60` helps a little everywhere and never solved a case: Paris 73 % to 75 % and half
   the teleports, the small Hamburg box 88.8 % to 89.7 %.
+- Seen side by side with the human network: downstream of one counted section the human corridor has only the
+  main road, while ASTRA's network lets the fitted route turn into a one-lane street with a yielding green.
+  Candidate routes are now routed with duarouter's `--weights.priority-factor 5`, which keeps them on main
+  roads: Paris 73 % to 77.5 % and 7,850 teleports to 3,290; Hamburg big box 79.7 % to 80.1 %, teleports 2,645
+  to 1,765, collisions 582 to 72; small box 91.7 % to 90.6 %, teleports 160 to 16. Cleaner runs, no jump.
 - Stations without a calibrator cannot be predicted from the others. Tried on the human network with 6 of 22
   held out (MAE 84 with calibrators alone): the fitted vehicles driven in from the border as well give 73.5
   and ruin the calibrated stations (5.3 to 45.7); with rerouting 61 and 17.7. The fitted routes alone, without
