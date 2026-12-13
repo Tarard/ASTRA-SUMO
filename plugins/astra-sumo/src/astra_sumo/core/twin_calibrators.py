@@ -207,9 +207,18 @@ def calibrator_shortfall(log_file: Path, constraints: dict[tuple[int, int, str],
 def run_calibrated(*, net_file: Path, run_dir: Path, additional_files: list[Path], begin: int, end: int,
                    step_length: float = 1.0, seed: int = 42, time_to_teleport_s: float = TIME_TO_TELEPORT_S,
                    sumo_binary: str = "sumo", sumo_options: tuple[str, ...] = (),
-                   timeout_seconds: float = 3600.0) -> dict[str, Any]:
-    """Run SUMO from a configuration in ``run_dir`` whose only vehicles come from the calibrators."""
+                   timeout_seconds: float = 3600.0, reroute_period_s: float | None = None) -> dict[str, Any]:
+    """Run SUMO from a configuration in ``run_dir`` whose only vehicles come from the calibrators.
+
+    ``reroute_period_s`` lets every vehicle look for the fastest path to its destination that often (SUMO's
+    rerouting device). The fitted routes follow fastest paths on an empty network and can send most vehicles of
+    a counted edge into one street; with a period shorter than a trip they leave a queue for another path.
+    """
     (run_dir / "demand.rou.xml").write_text('<?xml version="1.0" encoding="UTF-8"?>\n<routes/>\n', encoding="utf-8")
+    rerouting = "" if reroute_period_s is None else (
+        '    <routing>\n        <device.rerouting.probability value="1"/>\n'
+        f'        <device.rerouting.period value="{reroute_period_s:g}"/>\n'
+        f'        <device.rerouting.adaptation-interval value="{max(1.0, reroute_period_s / 2):g}"/>\n    </routing>\n')
     config = run_dir / "twin.sumocfg"
     config.write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n<configuration>\n    <input>\n'
@@ -224,7 +233,7 @@ def run_calibrated(*, net_file: Path, run_dir: Path, additional_files: list[Path
         '        <collision.check-junctions value="true"/>\n    </processing>\n    <report>\n'
         '        <duration-log.statistics value="true"/>\n        <no-step-log value="true"/>\n'
         '        <log value="sumo.log"/>\n    </report>\n'
-        f'    <random_number>\n        <seed value="{seed}"/>\n    </random_number>\n</configuration>\n',
+        f'    <random_number>\n        <seed value="{seed}"/>\n    </random_number>\n{rerouting}</configuration>\n',
         encoding="utf-8")
     result = run_command([sumo_binary, "-c", config.name, *sumo_options], cwd=run_dir, timeout_seconds=timeout_seconds)
     statistics = run_dir / "statistics.xml"
