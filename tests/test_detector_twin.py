@@ -256,6 +256,11 @@ def test_calibrators_hold_the_counted_flow_and_held_out_detectors_are_scored_apa
                               completion_seconds=300, fit_method="calibrators", supply={"reroute_period_s": 60})
     assert again["status"] == "measured" and again["stages"]["supply"]["reroute_period_s"] == 60
     assert 'device.rerouting.period value="60"' in Path(again["artifacts"]["sumo_config"]).read_text(encoding="utf-8")
+    # Arm programs are a signal timing of the run; this network has no signal, so none is written.
+    arms = run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "t5",
+                             completion_seconds=300, fit_method="calibrators", supply={"signal_timing": "arms"})
+    assert (arms["status"], arms["stages"]["supply"]["signal_timing"], arms["stages"]["supply"]["programs"]) == (
+        "measured", "arms", 0)
     with pytest.raises(ValueError, match="reroute_period_s"):
         run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "t4",
                           supply={"reroute_period_s": 60})

@@ -40,8 +40,11 @@ How the numbers here were measured:
   ASTRA's has five (two carriageways arrive side by side) and four groups of 15-20 s, because netconvert pairs
   single edges. A run-time program that lets arms facing each other or arriving side by side share a green
   (turns yield, right turns do not decide the arm) rewrote 35 programs: 80.1 % to 82.8 %, MAE 28.1 to 24.4,
-  the Millerntorplatz stations +15 to +20 points. Not in the product yet: the script drops yellows when it
-  also merges phases that serve crossings only, so that part is not measured.
+  the Millerntorplatz stations +15 to +20 points. In the product as `supply.signal_timing: arms`, a setting of
+  the run, not of the network: Hamburg big box 80.1 % to 82.2 % (MAE 28.1 to 25.1), small box 90.6 % to 90.3 %
+  with 231 teleports instead of 16, Paris 77.5 % to 78.3 % with 1,974 collisions instead of 1,180. It helps
+  where this pattern is the bottleneck and costs a little elsewhere, so it is not the default. Phases that
+  serve crossings only are not merged yet.
 - Next junctions on the list: a crossing-only signal (junction 6181164355, one car approach, 24 s of 90 s green
   for cars, the human network has no signal within 400 m) and an approach where one of three lanes continues.
 - Stations without a calibrator cannot be predicted from the others. Tried on the human network with 6 of 22
