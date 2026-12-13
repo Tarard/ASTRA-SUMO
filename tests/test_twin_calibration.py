@@ -9,7 +9,7 @@ import pytest
 
 from astra_sumo.core import twin_calibration as tc
 from astra_sumo.core.twin_metrics import aggregate, count_metrics, poisson_mean_absolute_deviation, scorecard, skill
-from astra_sumo.core.twin_supply import actuated_programs
+from astra_sumo.core.twin_supply import actuated_programs, arm_programs
 
 # A chain a -> b -> c of 1000 m edges driven at 10 m/s: 100 s per edge. Detectors halfway along a and c.
 LENGTHS = {"a": 1000.0, "b": 1000.0, "c": 1000.0, "d": 1000.0}
@@ -175,3 +175,48 @@ def test_a_network_without_signals_keeps_its_programs(tmp_path: Path) -> None:
     net = tmp_path / "plain.net.xml"
     net.write_text('<net><edge id="e"/></net>', encoding="utf-8")
     assert actuated_programs(net, tmp_path / "a.add.xml")["file"] is None and not (tmp_path / "a.add.xml").exists()
+
+
+@pytest.mark.skipif(not shutil.which("netconvert"), reason="SUMO required")
+def test_an_arm_that_arrives_as_two_edges_shares_the_green_of_the_arm_it_faces(tmp_path: Path) -> None:
+    import subprocess
+    import xml.etree.ElementTree as ET
+
+    (tmp_path / "n.nod.xml").write_text(
+        '<nodes><node id="c" x="0" y="0" type="traffic_light"/><node id="w1" x="-200" y="4"/>'
+        '<node id="w2" x="-200" y="-6"/><node id="e" x="200" y="0"/><node id="n" x="0" y="200"/>'
+        '<node id="s" x="0" y="-200"/></nodes>', encoding="utf-8")
+    edges = [("w1_c", "w1", "c", 2), ("w2_c", "w2", "c", 1), ("c_w", "c", "w1", 2), ("e_c", "e", "c", 2),
+             ("c_e", "c", "e", 2), ("n_c", "n", "c", 1), ("c_n", "c", "n", 1), ("s_c", "s", "c", 1), ("c_s", "c", "s", 1)]
+    (tmp_path / "e.edg.xml").write_text("<edges>" + "".join(
+        f'<edge id="{name}" from="{a}" to="{b}" numLanes="{lanes}" speed="13.9"/>' for name, a, b, lanes in edges)
+        + "</edges>", encoding="utf-8")
+    net = tmp_path / "net.net.xml"
+    subprocess.run(["netconvert", "--node-files", str(tmp_path / "n.nod.xml"), "--edge-files", str(tmp_path / "e.edg.xml"),
+                    "--no-turnarounds", "--output-file", str(net)], check=True, capture_output=True)
+    before = net.read_bytes()
+    original = [phase.get("state") for phase in ET.parse(net).getroot().find("tlLogic")]
+    # netconvert pairs single edges: the second western edge is left with a green group of its own.
+    assert sum("y" not in state for state in original) == 3
+
+    report = arm_programs(net, tmp_path / "arms.add.xml")
+    assert net.read_bytes() == before and report["programs"] == 1
+    assert (report["changed"][0]["green_groups_before"], report["changed"][0]["green_groups_after"]) == (3, 2)
+    phases = [phase.get("state") for phase in ET.parse(tmp_path / "arms.add.xml").getroot().find("tlLogic")]
+    greens = [state for state in phases if "y" not in state]
+    assert len(greens) == 2 and len(phases) == 4  # every green keeps its yellow
+    # The two groups are the east-west arms and the north-south arms: no signal is green in both.
+    assert not any(a in "Gg" and b in "Gg" for a, b in zip(*greens))
+    # Every signal that was green somewhere is still green somewhere.
+    assert all(any(state[index] in "Gg" for state in greens) for index in range(len(original[0]))
+               if any(state[index] in "Gg" for state in original))
+
+    # A junction whose arms already share their greens is left alone and nothing is written.
+    plain = tmp_path / "plain.net.xml"
+    (tmp_path / "p.edg.xml").write_text("<edges>" + "".join(
+        f'<edge id="{name}" from="{a}" to="{b}" numLanes="{lanes}" speed="13.9"/>' for name, a, b, lanes in edges
+        if name != "w2_c") + "</edges>", encoding="utf-8")
+    subprocess.run(["netconvert", "--node-files", str(tmp_path / "n.nod.xml"), "--edge-files", str(tmp_path / "p.edg.xml"),
+                    "--no-turnarounds", "--output-file", str(plain)], check=True, capture_output=True)
+    assert arm_programs(plain, tmp_path / "none.add.xml") == {"programs": 0, "file": None, "changed": []}
+    assert not (tmp_path / "none.add.xml").exists()

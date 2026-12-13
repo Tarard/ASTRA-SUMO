@@ -74,7 +74,7 @@ from .twin_calibration import (
 )
 from .twin_metrics import pairs_from, scorecard, skill
 from .twin_capacity import signal_capacity_check
-from .twin_supply import MAX_GREEN_S, MIN_GREEN_S, actuated_programs, webster_programs
+from .twin_supply import MAX_GREEN_S, MIN_GREEN_S, actuated_programs, arm_programs, webster_programs
 
 SCHEMA = "astra.detector-twin/v1"
 MAPPING_FIELDS = ["detector_id", "edge_id", "lane_indices", "pos", "full_cross_section", "mapping_status",
@@ -932,6 +932,9 @@ def _run_with_calibrators(report: dict[str, Any], finish: Any, *, net_file: Path
                                           min_green_s=float(supply.get("min_green_s", MIN_GREEN_S)),
                                           max_green_s=float(supply.get("max_green_s", MAX_GREEN_S)))
         signal_program = Path(supply_report["file"]) if supply_report["file"] else None
+    elif supply.get("signal_timing") == "arms":
+        supply_report = arm_programs(net_file, run_dir / "signal-programs.add.xml")
+        signal_program = Path(supply_report["file"]) if supply_report["file"] else None
     elif signal_program is not None:
         signal_program = Path(shutil.copyfile(signal_program, run_dir / "signal-programs.add.xml"))
     if signal_program is not None:
@@ -1013,7 +1016,8 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     scored on their counts; ``validation_counts_csv`` holds counts of the same detectors on another day or window,
     in the same clock as ``counts_csv``, scored against the simulated counts with the fit counts as the baseline.
     ``supply`` changes the run, not the network file: ``signal_timing`` ``network`` (default), ``actuated``
-    (every fixed-time program run as a gap-actuated one with greens between ``min_green_s`` and ``max_green_s``)
+    (every fixed-time program run as a gap-actuated one with greens between ``min_green_s`` and ``max_green_s``),
+    ``arms`` (approaches that face each other or arrive side by side share a green),
     or ``webster`` (fixed-time cycle and splits by Webster's method for the fitted demand), see ``twin_supply``; or
     a ``signal_program_file`` of your own; ``time_to_teleport_s`` (default -1, never);
     ``ignore_junction_blocker_s`` (a vehicle that waited that long ignores a vehicle blocking the junction);
@@ -1047,9 +1051,9 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
                       "mesoscopic", "ignore_junction_blocker_s", "reroute_period_s"}:
         raise ValueError("supply takes signal_timing, signal_program_file, time_to_teleport_s, min_green_s, "
                          "max_green_s, mesoscopic and ignore_junction_blocker_s")
-    if supply.get("signal_timing", "network") not in {"network", "actuated", "webster"} or (
+    if supply.get("signal_timing", "network") not in {"network", "actuated", "arms", "webster"} or (
             signal_program is not None and supply.get("signal_timing", "network") != "network"):
-        raise ValueError("supply.signal_timing must be network, actuated or webster, and only network takes a "
+        raise ValueError("supply.signal_timing must be network, actuated, arms or webster, and only network takes a "
                          "signal_program_file")
     enforced = fit_method == "calibrators"
     # Calibrators keep inserting whatever happens downstream, so a deadlock must be able to dissolve.
@@ -1295,6 +1299,10 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
         supply_report = actuated_programs(net_file, output_dir / "fit" / "actuated-signals.add.xml",
                                           min_green_s=float(supply.get("min_green_s", MIN_GREEN_S)),
                                           max_green_s=float(supply.get("max_green_s", MAX_GREEN_S)))
+        signal_program = Path(supply_report["file"]) if supply_report["file"] else None
+        report["artifacts"]["signal_programs"] = supply_report["file"]
+    elif supply.get("signal_timing") == "arms":
+        supply_report = arm_programs(net_file, output_dir / "fit" / "arm-signals.add.xml")
         signal_program = Path(supply_report["file"]) if supply_report["file"] else None
         report["artifacts"]["signal_programs"] = supply_report["file"]
     elif supply.get("signal_timing") == "webster":
