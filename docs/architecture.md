@@ -52,8 +52,8 @@ A comparison with a reference network is a separate step after the build
   `core/twin_calibration.py` fits vehicles and departures to the counts at simulated travel times,
   `core/twin_calibrators.py` holds the counted flow on counted edges with SUMO calibrators (`fit_method: calibrators`),
   `core/twin_metrics.py` scores simulated against observed counts, `core/twin_supply.py` writes run-time signal programs.
-- `sources/`: city data adapters that write the twin's detector and count tables (`hamburg.py`, `zurich.py`). City-specific
-  code lives only here; `core` never imports an adapter.
+- `sources/`: city data adapters that write the twin's detector and count tables (`hamburg.py`, `paris.py`, `zurich.py`).
+  City-specific code lives only here; `core` never imports an adapter.
 - `corridor/netxml.py` and its neighbours: network XML reading and exact comparison used by the audits.
 - `road_network/`: the MATSim import.
 - `tools/`: thin adapters behind the commands. `server.py` registers the MCP tools; `cli.py` is the `astra` command.
