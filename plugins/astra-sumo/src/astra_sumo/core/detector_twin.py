@@ -944,7 +944,10 @@ def _run_with_calibrators(report: dict[str, Any], finish: Any, *, net_file: Path
         "claim_boundary": "Run settings chosen to carry the counted flow; they are not observed signal timing."}
     simulation_end = window["end"] + completion_seconds
     report["window"].update(warmup_s=0, simulation_begin=window["begin"], simulation_end=simulation_end)
-    run = run_calibrated(net_file=net_file, run_dir=run_dir, additional_files=additional, begin=window["begin"],
+    reroute = supply.get("reroute_period_s")
+    report["stages"]["supply"]["reroute_period_s"] = None if reroute is None else float(reroute)
+    run = run_calibrated(reroute_period_s=None if reroute is None else float(reroute),
+                         net_file=net_file, run_dir=run_dir, additional_files=additional, begin=window["begin"],
                          end=simulation_end, step_length=step_length, seed=seed, time_to_teleport_s=teleport_s,
                          sumo_binary=sumo_binary, sumo_options=run_options, timeout_seconds=timeout_seconds)
     report["stages"]["run"] = run
@@ -1014,6 +1017,7 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     or ``webster`` (fixed-time cycle and splits by Webster's method for the fitted demand), see ``twin_supply``; or
     a ``signal_program_file`` of your own; ``time_to_teleport_s`` (default -1, never);
     ``ignore_junction_blocker_s`` (a vehicle that waited that long ignores a vehicle blocking the junction);
+    ``reroute_period_s`` (calibrators only: every vehicle looks for the fastest path to its destination that often);
     ``mesoscopic`` (queue-based edges, counted from the vehicles' crossing times).
     """
     net_file = Path(net_file).resolve(strict=True)
@@ -1040,7 +1044,7 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     signal_program = supply.get("signal_program_file")
     signal_program = None if signal_program is None else Path(signal_program).resolve(strict=True)
     if set(supply) - {"signal_timing", "signal_program_file", "time_to_teleport_s", "min_green_s", "max_green_s",
-                      "mesoscopic", "ignore_junction_blocker_s"}:
+                      "mesoscopic", "ignore_junction_blocker_s", "reroute_period_s"}:
         raise ValueError("supply takes signal_timing, signal_program_file, time_to_teleport_s, min_green_s, "
                          "max_green_s, mesoscopic and ignore_junction_blocker_s")
     if supply.get("signal_timing", "network") not in {"network", "actuated", "webster"} or (
@@ -1051,6 +1055,8 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     # Calibrators keep inserting whatever happens downstream, so a deadlock must be able to dissolve.
     teleport_s = float(supply.get("time_to_teleport_s", TIME_TO_TELEPORT_S if enforced else -1))
     mesoscopic = bool(supply.get("mesoscopic", False))
+    if supply.get("reroute_period_s") is not None and (not enforced or not float(supply["reroute_period_s"]) > 0):
+        raise ValueError("supply.reroute_period_s is a positive number of seconds and belongs to fit_method calibrators")
     if enforced and (mesoscopic or supply.get("signal_timing") == "webster"):
         raise ValueError("fit_method calibrators takes neither supply.mesoscopic nor signal_timing webster")
     blocker_s = supply.get("ignore_junction_blocker_s")
