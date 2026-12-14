@@ -11,6 +11,7 @@ from typing import Any, Mapping, Sequence
 from urllib.parse import quote
 
 from .artifact_io import atomic_writer, write_json_atomic
+from .json_stream import write_json
 from .network.network_visualization import build_network_review_visuals
 from .claim_tiers import evaluate_claim_tiers
 from .xml_stream import DirectChildren, binary_blocks
@@ -55,6 +56,14 @@ class _JsonableList(list):
 
 def _lazy_jsonable(value: Any) -> Any:
     """``_jsonable(value)`` for the pure-Python JSON encoder, converting only what it is encoding."""
+    # Nearly every value is one of the plain types; the general tests below give the same answer for them.
+    kind = type(value)
+    if kind is str or kind is int or kind is float or kind is bool or value is None:
+        return value
+    if kind is dict:
+        return _JsonableDict(value)
+    if kind is list or kind is tuple:
+        return _JsonableList(value)
     if isinstance(value, Path):
         return str(value)
     if isinstance(value, Mapping):
@@ -78,10 +87,14 @@ _REVIEW_DATA_MARKER = "<torii-review-data/>"
 def _write_json_script(handle: Any, value: Any) -> None:
     """Write ``_json_script(value)`` chunk by chunk, keeping a trailing '<' so no '</' is split between chunks."""
     pending = ""
-    for chunk in json.JSONEncoder(ensure_ascii=False, sort_keys=True).iterencode(_lazy_jsonable(value)):
+
+    def write(chunk: str) -> None:
+        nonlocal pending
         text = pending + chunk
         pending = "<" if text.endswith("<") else ""
         handle.write(text[: len(text) - len(pending)].replace("</", "<\\/"))
+
+    write_json(write, _lazy_jsonable(value), ensure_ascii=False, sort_keys=True)
     handle.write(pending)
 
 

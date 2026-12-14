@@ -19,6 +19,7 @@ from typing import Any
 
 import anyio
 
+from .core.json_stream import write_json
 from .server import create_server
 from .mcp_contract_tools import (
     AstraToolResult,
@@ -65,7 +66,7 @@ def _print_json(result: dict[str, Any]) -> None:
     stdout encodes it, so a result stdout cannot encode also prints nothing, as ``print`` of the whole string.
     """
     with tempfile.TemporaryFile("w+", encoding="utf-8", errors="surrogatepass", newline="") as spool:
-        json.dump(result, spool, ensure_ascii=False, indent=2, sort_keys=True)
+        write_json(spool.write, result, ensure_ascii=False, indent=2, sort_keys=True)
         if sys.stdout is None:  # print writes nothing without a stdout
             return
         encoding = getattr(sys.stdout, "encoding", None)
