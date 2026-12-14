@@ -97,7 +97,7 @@ How the numbers here were measured:
 - The lane-count rule on the exam, same trips, 10 seeds: Dublin DCC 98.9 % to 99.9 %, Turin centre 96.4 % to
   96.3 %, Luxembourg 99.9 % to 99.8 %, ten cases at 100 % before and after, Bad Hersfeld with 20 seeds a median
   of 99.7 % before and after, Ingolstadt a median of 97.4 % against 98.8 % with three seeds under 90 % on both
-  sides; Brunswick not finished. A run stopped by a time limit still writes its statistics: three "collapsed"
+  sides; Brunswick 98.7 % before and 98.6 % after (8 full runs). A run stopped by a time limit still writes its statistics: three "collapsed"
   seeds here were runs cut at 555-904 simulated seconds. Check the simulated duration before believing one.
 - Lane counts from the city's own data (`approach_lanes`, an experiment switch, not merged): Hamburg publishes
   every lane of its signalised intersections. Against 850 official car lanes, ASTRA's network had fewer lanes
@@ -180,10 +180,11 @@ How the numbers here were measured:
   was never built (26 such groups on this network). Now it becomes one join with the earlier joins
   (`_MERGE_LATER_JOINS`), checked against the network before any join, and falls back to the earlier joins when
   the guard drops it. Hamburg: signal junctions 190 to 171, calibrated day MAE 32.0 to 17.5, teleports 3,907 to 946.
-- Exam, same trips, arrived share: Turin centre 86.2 % to 96.4 % and Luxembourg 91.1 % to 99.9 % (10 seeds; the
-  baseline collapsed in 3 and 1 of them), Dublin DCC 98.0 % to 98.9 %, nine cases stay at 100 %. Not better
-  everywhere, 20 seeds each: Ingolstadt's median rises from 95.6 % to 98.8 % but 3 seeds instead of 1 end under
-  90 %; Brunswick's median falls from 99.7 % to 98.8 %, with one collapsed seed before and after.
+- Exam, same trips, arrived share, full runs only: Turin centre 93.5 % to 96.4 %, Luxembourg 99.4 % to 99.9 %,
+  Dublin DCC 98.0 % to 98.9 %, nine cases stay at 100 %. Not better everywhere, 20 seeds each: Ingolstadt's
+  median rises from 95.6 % to 98.8 % but 3 seeds instead of 1 end under 90 %; Brunswick falls from 99.6 % to
+  98.7 %. (Corrected on 2026-12-14: this entry first said 86.2 % and 91.1 % for the two baselines and a
+  collapsed seed on both sides of Brunswick. Those were runs a time limit had cut short, see above.)
 - Second cause, in the routes: fastest paths between random border edges turn around inside the network; 1,766
   of 28,641 random routes did. A turning vehicle waits in a lane and blocks it. Without them: MAE 17.5 to 12.3,
   teleports 946 to 160, collisions 398 to 22. Leaving out routes that come back on the other side of a road
