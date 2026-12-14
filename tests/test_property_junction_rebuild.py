@@ -212,10 +212,6 @@ def test_retained_end_directions_keep_the_first_and_last_segment_direction(shape
     assert _end_direction_change(padded, result, start=False) <= 1e-3
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    'shape (-119.83,0) (0.04,0) (0.04,0) with end correction (0,0.01): the last sample is a '
-    'rounded copy of the end vertex and becomes the retained end segment'
-))
 @example(shape=[(-119.83, 0.0), (0.04, 0.0)], first=(0.0, 0.0), last=(0.0, 0.01), head=1, tail=2)
 @given(_points(dimensions=2), st.tuples(_SMALL, _SMALL), st.tuples(_SMALL, _SMALL), st.integers(1, 2), st.integers(1, 2))
 def test_a_repeated_end_vertex_does_not_change_the_curve_or_its_retained_end_directions(shape, first, last, head, tail):
