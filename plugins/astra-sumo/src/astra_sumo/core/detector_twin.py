@@ -346,10 +346,18 @@ def map_detectors(net_file: Path, detector_rows: list[dict[str, str]], *, max_sn
 def read_detector_mapping_file(path: Path) -> list[MappedDetector]:
     """A mapping written by ``write_detector_mapping_file``, possibly corrected by a person."""
     mapped = []
+    seen: set[str] = set()
     for row in read_csv_rows(path):
         status = (row.get("mapping_status") or "").strip()
         if status not in {"active", "needs_review", "unmapped"}:
             raise ValueError(f"detector {row.get('detector_id')!r}: mapping_status must be active, needs_review or unmapped")
+        # The loops and counts of a detector are kept under its sanitized id, as map_detectors requires.
+        detector_id = (row.get("detector_id") or "").strip()
+        if not detector_id:
+            raise ValueError("every detector row needs a detector_id")
+        if safe_id(detector_id) in seen:
+            raise ValueError(f"detector id {detector_id!r} is not unique")
+        seen.add(safe_id(detector_id))
         mapped.append(MappedDetector(
             (row.get("detector_id") or "").strip(), (row.get("edge_id") or "").strip(),
             tuple(sorted(int(text) for text in (row.get("lane_indices") or "").split())), float(row.get("pos") or 0.0),
