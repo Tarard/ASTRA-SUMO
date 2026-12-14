@@ -19,7 +19,7 @@ import xml.etree.ElementTree as ET
 from .artifact_io import atomic_writer, copy_file_atomic, write_json_atomic
 from .command_runner import run_command
 from .sumolib_load_check import SumolibLoadCheck
-from .xml_stream import DirectChildren, binary_blocks, read_blocks
+from .xml_stream import DirectChildren, binary_blocks, element_bytes, read_blocks
 from astra_sumo.core.digests import file_sha256 as _file_sha256
 from astra_sumo.core.command_results import command_result_dict
 
@@ -354,7 +354,7 @@ def _write_kept_osm(source: Path, target: Path, kept: Mapping[str, set], *, name
                 if keep and namespaced:
                     groups[group].append(element)
                 elif keep:
-                    spools[group].write(ET.tostring(element, encoding="utf-8"))
+                    spools[group].write(element_bytes(element))
         root = ET.Element("osm", stream.root.attrib)
         for elements in groups.values():
             root.extend(elements)
