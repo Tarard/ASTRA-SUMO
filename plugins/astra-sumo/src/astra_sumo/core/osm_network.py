@@ -375,6 +375,36 @@ def _write_kept_osm(source: Path, target: Path, kept: Mapping[str, set], *, name
     return kept_node_count
 
 
+# Whether a one-way main road without a lane count takes the count of the roads it continues (osm_lanes) instead of
+# the default of its road class.
+_INFER_MISSING_LANE_COUNTS = True
+
+
+def _add_inferred_lane_counts(osm_file: Path) -> dict[str, Any]:
+    """Write the inferred lane counts into the filtered extract (ASTRA's own copy, never the source file)."""
+    from .osm_lanes import infer_lane_counts
+
+    with _open_xml(osm_file, "rt") as handle:
+        tree = ET.parse(handle)
+    root = tree.getroot()
+    positions = {node.get("id", ""): (float(node.get("lon", "0")), float(node.get("lat", "0")))
+                 for node in root.findall("node")}
+    elements = {way.get("id", ""): way for way in root.findall("way")}
+    ways = {way_id: ({tag.get("k", ""): tag.get("v", "") for tag in way.findall("tag")},
+                     [node.get("ref", "") for node in way.findall("nd")]) for way_id, way in elements.items()}
+    inferred = infer_lane_counts(ways, positions)
+    if inferred:
+        for way_id, lanes in inferred.items():
+            ET.SubElement(elements[way_id], "tag", k="lanes", v=str(lanes))
+            ET.SubElement(elements[way_id], "tag", k="astra:lanes", v="inferred")
+        staged = osm_file.with_name("lanes-" + osm_file.name)
+        with _open_xml(staged, "wt") as handle:
+            tree.write(handle, encoding="unicode", xml_declaration=True)
+        os.replace(staged, osm_file)
+    return {"status": "measured" if inferred else "no_effect", "ways_given_a_lane_count": len(inferred),
+            "ways": dict(sorted(inferred.items())[:_STOP_LINE_CENTRE_LIMIT])}
+
+
 def filter_osm_by_highways(
     source: Path,
     target: Path,
@@ -2524,6 +2554,8 @@ def build_osm_network(
             include_railway=include_railway,
             allowed_railways=allowed_railways,
         )
+        filter_stats["lane_inference"] = (_add_inferred_lane_counts(filtered_osm) if _INFER_MISSING_LANE_COUNTS
+                                          else {"status": "not_run"})
         source_osm_sha256 = _file_sha256(source_osm)
         filtered_osm_sha256 = _file_sha256(filtered_osm)
         forced_way_report = (
