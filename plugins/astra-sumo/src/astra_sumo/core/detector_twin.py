@@ -937,8 +937,9 @@ def _run_with_calibrators(report: dict[str, Any], finish: Any, *, net_file: Path
         signal_program = Path(supply_report["file"]) if supply_report["file"] else None
     elif signal_program is not None:
         signal_program = Path(shutil.copyfile(signal_program, run_dir / "signal-programs.add.xml"))
-    if supply.get("unserved_phases", "skip") == "skip":
-        served = served_programs(net_file, run_dir / "signal-programs-served.add.xml", programs_file=signal_program)
+    if supply.get("unserved_phases", "shorten") != "keep":
+        served = served_programs(net_file, run_dir / "signal-programs-served.add.xml", programs_file=signal_program,
+                                 mode=supply.get("unserved_phases", "shorten"))
         supply_report.update({key: value for key, value in served.items() if key != "file"})
         if served["file"]:
             signal_program = Path(served["file"])
@@ -967,8 +968,17 @@ def _run_with_calibrators(report: dict[str, Any], finish: Any, *, net_file: Path
     run["calibrators"] = {
         "counted": counted_total, "passed": sum(row["passed"] for row in shortfall),
         "inserted": sum(row["inserted"] for row in shortfall), "removed": sum(row["removed"] for row in shortfall),
+        "cleared_in_jams": sum(row["cleared"] for row in shortfall),
         "edges_passing_under_90_percent": sum(1 for row in shortfall if (row["shortfall_share"] or 0) > 0.1),
         "edges": shortfall}
+    totals = run["calibrators"]
+    totals["passed_share"] = round(totals["passed"] / counted_total, 4) if counted_total else None
+    totals["cleared_share_of_inserted"] = (round(totals["cleared_in_jams"] / totals["inserted"], 4)
+                                           if totals["inserted"] else None)
+    if (totals["cleared_share_of_inserted"] or 0) > 0.1:
+        report["warnings"].append(
+            f"the calibrators took {totals['cleared_in_jams']} of {totals['inserted']} inserted vehicles out of jams; "
+            "quote passed_share of the calibrators with the detector error")
     short = [row for row in shortfall if (row["shortfall_share"] or 0) > 0.1]
     if short:
         report["warnings"].append(
@@ -1026,8 +1036,8 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     or ``webster`` (fixed-time cycle and splits by Webster's method for the fitted demand), see ``twin_supply``; or
     a ``signal_program_file`` of your own; ``time_to_teleport_s`` (default -1, never);
     ``ignore_junction_blocker_s`` (a vehicle that waited that long ignores a vehicle blocking the junction);
-    ``unserved_phases`` ``skip`` (default: a signal phase that serves only links the network does not have is
-    left out, see ``twin_supply.served_programs``) or ``keep``;
+    ``unserved_phases`` ``shorten`` (default: a signal phase that serves only links the network does not have is
+    held at 5 s), ``skip`` (left out) or ``keep``, see ``twin_supply.served_programs``;
     ``reroute_period_s`` (calibrators only: every vehicle looks for the fastest path to its destination that often);
     ``mesoscopic`` (queue-based edges, counted from the vehicles' crossing times).
     """
@@ -1066,8 +1076,8 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     # Calibrators keep inserting whatever happens downstream, so a deadlock must be able to dissolve.
     teleport_s = float(supply.get("time_to_teleport_s", TIME_TO_TELEPORT_S if enforced else -1))
     mesoscopic = bool(supply.get("mesoscopic", False))
-    if supply.get("unserved_phases", "skip") not in {"skip", "keep"}:
-        raise ValueError("supply.unserved_phases is skip or keep")
+    if supply.get("unserved_phases", "shorten") not in {"shorten", "skip", "keep"}:
+        raise ValueError("supply.unserved_phases is shorten, skip or keep")
     if supply.get("reroute_period_s") is not None and (not enforced or not float(supply["reroute_period_s"]) > 0):
         raise ValueError("supply.reroute_period_s is a positive number of seconds and belongs to fit_method calibrators")
     if enforced and (mesoscopic or supply.get("signal_timing") == "webster"):
@@ -1320,8 +1330,9 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
                                          min_green_s=float(supply.get("min_green_s", MIN_GREEN_S)))
         signal_program = Path(supply_report["file"]) if supply_report["file"] else None
         report["artifacts"]["signal_programs"] = supply_report["file"]
-    if supply.get("unserved_phases", "skip") == "skip":
-        served = served_programs(net_file, output_dir / "fit" / "served-signals.add.xml", programs_file=signal_program)
+    if supply.get("unserved_phases", "shorten") != "keep":
+        served = served_programs(net_file, output_dir / "fit" / "served-signals.add.xml", programs_file=signal_program,
+                                 mode=supply.get("unserved_phases", "shorten"))
         supply_report.update({key: value for key, value in served.items() if key != "file"})
         if served["file"]:
             signal_program = Path(served["file"])

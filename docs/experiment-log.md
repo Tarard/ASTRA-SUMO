@@ -16,6 +16,43 @@ How the numbers here were measured:
 
 ## Open
 
+### 2026-12-14 An independent review: what the calibrated numbers measure
+
+A second agent recomputed every number below from the raw files and reran two runs (identical). The arithmetic
+held; the reading did not. Read this entry before quoting any number of the entry after it.
+
+- Every vehicle of a calibrated run comes from a calibrator; the fitted vehicles only give the routes onward.
+  In Hamburg 64-84 % of the counted vehicles were inserted on the counted edge itself, a few metres before the
+  loop, and a vehicle drives 1.1-1.6 km (Paris 0.4-0.5 km). The detector error is therefore not a fit quality.
+  It is the flow a calibrator could not push onto its edge because the edge was full: 99 % of it is undercount,
+  and three to five stations carry most of it. It says nothing about routes, travel times or uncounted roads.
+- Calibrators take jammed vehicles out again: 5 % of the inserted vehicles on the human network, 15-24 % on
+  ASTRA's Hamburg networks, 32-45 % in Paris. A loop near the start of an edge has counted them. The README
+  run reads MAE 12.3 and 91.7 % on the loops and 16.1 and 88.8 % on the calibrators' own count. The manifest
+  now reports `passed_share` and `cleared_share_of_inserted`; quote them with every error.
+- Leaving out the phases that serve no link of the network (the default for a day) was a gift to cars, not a
+  correction: on the changed programs the car green share rose from 0.48 to 0.71 and 72 of 300 programs kept
+  green and yellow only. The city's own signals give the best-served car group 0.49, 0.60, 0.69 (quartiles);
+  the programs as built give 0.37, 0.47, 0.86, with those phases held at 5 s 0.40, 0.63, 0.91, without them
+  0.41, 0.83, 0.93. The default is now `unserved_phases: shorten`; `skip` and `keep` are explicit. The counts
+  "241 of 300" and "330 of 379" below came from the experiment script; the product rule touched 119 and 241.
+- With that default the step disappears. Hamburg, same 22 stations with counts (27 mapped), 1 Dec 2026, one
+  seed, detector MAE / calibrators' passed share / cleared share of inserted:
+  human network 5.0 / 96.6 % / 5 %; ASTRA's network with the programs as built 28.1 / 79.1 % / 24 %; phases
+  shortened 28.5 / 78.8 % / 24 %; with the lane-count rule 25.5 / 81.3 % / 21 %; with the city's lanes and
+  connections (experiment) 19.5 / 86.0 % / 18 %. Small box 13.0 / 89.7 % / 15 %. Paris MAE 107.6 per hour,
+  79.0 %, 41 %. What moved the result is lanes. The 22.1, 17.7, 16.9, 14.8, 9.6 and 15.8 % further down were
+  measured with `skip` and are not the state of the product.
+- The human network's 5.0 has about 2,900 junction collisions a day at three junctions, where conflicting
+  streams pass through each other and the collider is teleported. It is a reference, not a clean one.
+- `signal_timing: arms` helped on the network as built and hurt on the network with the city's lanes, and it
+  multiplies collisions (22 to 129, 220 to 636). One seed cannot read differences of one or two vehicles.
+- There is no out-of-sample evidence for any of these twins: the one held-out test is worse than a constant.
+- Smaller things put right or still open: Bad Hersfeld's mean falls through the join merge and the lane rule
+  (99.1 %, 98.1 %, 97.2 %; the median stays near 99.7 %); two GEH conventions were in use (on counts scaled
+  to an hour, and on the 15-minute counts as they are); the big Hamburg box is built from a 2020 extract
+  against 2026 counts because the human network is from 2020; no number here has more than one seed.
+
 ### 2026-12-13 The same stations on the human network and on ASTRA's; a second city
 
 - Like for like at last: Hamburg, the 27 stations the human corridor network holds, the day of 1 Dec 2026,
