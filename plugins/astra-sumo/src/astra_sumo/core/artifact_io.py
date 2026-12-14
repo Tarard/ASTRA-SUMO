@@ -9,6 +9,8 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
 
+from .json_stream import write_json
+
 
 _ATOMIC_TEMP_PREFIX = ".torii-"
 _ATOMIC_TEMP_SUFFIX = ".tmp"
@@ -50,8 +52,8 @@ def write_json_atomic(
 ) -> None:
     """Serialize JSON into a same-directory temporary file before atomically replacing the destination.
 
-    With an indent the encoder's chunks are written as it produces them, so a city-scale report never exists as
-    one string; the bytes are those of ``json.dumps`` with the same options.
+    With an indent the text is written in pieces as it is encoded, so a city-scale report never exists as one
+    string; the bytes are those of ``json.dumps`` with the same options.
     """
     if indent is None:
         # json.dumps uses the C encoder only for a one-shot call without indent.
@@ -59,7 +61,7 @@ def write_json_atomic(
         write_text_atomic(path, text, encoding="utf-8")
         return
     with atomic_writer(path, mode="w", encoding="utf-8", newline="") as handle:
-        json.dump(payload, handle, indent=indent, ensure_ascii=ensure_ascii, sort_keys=sort_keys)
+        write_json(handle.write, payload, indent=indent, ensure_ascii=ensure_ascii, sort_keys=sort_keys)
 
 
 @contextmanager
