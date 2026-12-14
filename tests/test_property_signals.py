@@ -142,10 +142,6 @@ class _Net:
         return self.edges[edge_id]
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    'one always-green lane with a peak flow of 1 veh/h: ratio 0.0 is read as missing and '
-    'counted above capacity'
-))
 @settings(max_examples=50)
 @given(phase_lists(), st.lists(st.tuples(st.lists(st.integers(0, LINKS - 1), min_size=1, max_size=2, unique=True),
                                          st.booleans()), min_size=1, max_size=3),
