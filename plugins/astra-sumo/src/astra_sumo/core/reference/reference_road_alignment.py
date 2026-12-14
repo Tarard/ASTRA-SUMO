@@ -469,12 +469,25 @@ def _build_review_locations(
         seen.add(location_id)
         locations.append(location)
 
+    # The first edge of each id per network, from one table instead of a scan of every edge for every row.
+    first_edges: dict[int, dict[str | None, ET.Element]] = {}
+
+    def find_edge(root: ET.Element, edge_id: str) -> ET.Element | None:
+        if not edge_id:
+            return None
+        table = first_edges.get(id(root))
+        if table is None:
+            table = first_edges[id(root)] = {}
+            for edge in root.findall("edge"):
+                table.setdefault(edge.attrib.get("id"), edge)
+        return table.get(edge_id)
+
     for row in manual_source_rows:
         group_key = row.get("source_way_id") or row.get("teacher_example_edge_id", "")
         edge_id = str(row.get("teacher_example_edge_id", ""))
         point = _edge_point_in_candidate_space(
-            teacher_groups.get(str(row.get("source_way_id", "")), [(edge_id, _find_edge(teacher_root, edge_id))])[0][1]
-            if edge_id and _find_edge(teacher_root, edge_id) is not None
+            teacher_groups.get(str(row.get("source_way_id", "")), [(edge_id, find_edge(teacher_root, edge_id))])[0][1]
+            if edge_id and find_edge(teacher_root, edge_id) is not None
             else None,
             teacher_root,
             candidate_root,
@@ -508,7 +521,7 @@ def _build_review_locations(
     ):
         source_id = str(row.get("source_way_id", ""))
         candidate_edge_id = str(row.get("candidate_edge_id", ""))
-        candidate_edge = _find_edge(candidate_root, candidate_edge_id)
+        candidate_edge = find_edge(candidate_root, candidate_edge_id)
         point = _edge_local_midpoint(candidate_edge) if candidate_edge is not None else None
         if point is None:
             continue
@@ -557,15 +570,6 @@ def _build_review_locations(
             }
         )
     return locations
-
-
-def _find_edge(root: ET.Element, edge_id: str) -> ET.Element | None:
-    if not edge_id:
-        return None
-    for edge in root.findall("edge"):
-        if edge.attrib.get("id") == edge_id:
-            return edge
-    return None
 
 
 def _edge_local_midpoint(edge: ET.Element | None) -> tuple[float, float] | None:
