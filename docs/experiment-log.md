@@ -69,6 +69,19 @@ How the numbers here were measured:
   official connection for 40 % of the signal-controlled car connections of ASTRA's network (55 programs
   completely, 161 not at all) and for 66 % of the human network's. The server keeps about ten days, so the
   twin's day must lie inside that window; Paris publishes no signal timing.
+- Lane counts, measured against the human network on the 319 ways (per direction) both hold: ASTRA's network had
+  fewer car lanes on 68, by one on 52, by two on 13, by three on 3. The largest queue of the box ended where
+  a two-lane primary runs into a one-way secondary without a `lanes` tag, which netconvert builds with one lane.
+  `osm_lanes` now gives a one-way main road without a lane count the count of the roads it continues (73 of 85
+  such ways in the box): MAE 22.1 to 20.0 and teleports 1,378 to 449 with the default programs, 17.7 to 16.9
+  with arms, the station behind that queue 47 % to 61 %. What is left of the difference is not in the OSM
+  tags: 19 ways the human widened by a lane over the last 5 to 70 m before a junction, 32 the human made wider
+  over their whole length (among them ways whose tags ASTRA follows exactly), 9 two-way ways without a tag.
+- Car lanes that end at a junction without a connection while a neighbour goes on: 6 % and 7 % of the
+  multi-lane approach edges of the two Hamburg networks, 15 % in Paris, 1 % in the human network. Connecting
+  them to the free target lane beside their neighbour's (branch `claude/dead-lanes`) reaches 10 edges in
+  Hamburg and none in Paris: the target edge has no lane to take them. It is the same lack of lanes seen from
+  the other side, so no rule was added.
 - Next junctions on the list: a crossing-only signal (junction 6181164355, one car approach, 24 s of 90 s green
   for cars, the human network has no signal within 400 m) and an approach where one of three lanes continues.
 - Stations without a calibrator cannot be predicted from the others. Tried on the human network with 6 of 22
