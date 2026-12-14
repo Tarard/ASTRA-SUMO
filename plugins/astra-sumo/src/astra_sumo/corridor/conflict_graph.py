@@ -1384,7 +1384,10 @@ def _geometry_conflict(
                     relation = _segment_relation(first_segment, second_segment)
                     distance = _segment_distance(first_segment, second_segment)
                     angle = _crossing_angle(first_segment, second_segment)
-                    if distance < minimum_distance:
+                    # Among segment pairs equally close the widest angle counts, whichever movement comes first.
+                    if distance < minimum_distance or (
+                        distance == minimum_distance and angle is not None and (best_angle is None or angle > best_angle)
+                    ):
                         minimum_distance = distance
                         best_angle = angle
                     proper_intersection |= relation == "proper"
