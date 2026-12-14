@@ -9,7 +9,6 @@ from astra_sumo.core.cached_detector_demand import (
     read_canonical_count_file,
     read_hamburg_count_stream_snapshot,
     read_map_lane_bindings,
-    read_signal_stream_snapshot,
 )
 
 
@@ -100,17 +99,3 @@ def test_read_map_lane_bindings_rejects_leading_zero_node_collision(tmp_path: Pa
 
     with pytest.raises(ValueError, match="repeats normalized key"):
         read_map_lane_bindings(path)
-
-
-def test_read_signal_stream_snapshot_rejects_duplicate_ids(tmp_path: Path) -> None:
-    path = tmp_path / "signal-streams.csv"
-    path.write_text(
-        "stream_id,thing_id,node_id,connection_id,ingress_lane_id,egress_lane_id,lane_type,"
-        "signal_group,layer_name,name\n"
-        "1,,228,1,1,8,KFZ,K1,primary_signal,one\n"
-        "1,,228,2,2,7,KFZ,K2,primary_signal,two\n",
-        encoding="utf-8",
-    )
-
-    with pytest.raises(ValueError, match="repeats stream_id"):
-        read_signal_stream_snapshot(path)

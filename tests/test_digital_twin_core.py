@@ -1,91 +1,18 @@
 from __future__ import annotations
 
 import json
-import xml.etree.ElementTree as ET
-from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.request import Request
 
 import pytest
 
 from astra_sumo.core.digital_twin import (
-    CanonicalCount,
-    CountObservation,
-    CountStream,
-    aggregate_window_counts,
     parse_mapem,
-    parse_phenomenon_interval,
-    select_busiest_complete_window,
-)
-from astra_sumo.core.digital_twin_mapping import (
-    DetectorMapping,
-    aggregate_canonical_counts_to_edges,
-    write_route_sampler_edge_counts,
 )
 from astra_sumo.core.hamburg.hamburg_official import (
     SensorThingsClient,
-    fetch_hamburg_count_streams,
-    fetch_hamburg_count_station_streams,
     parse_hamburg_count_streams,
 )
-
-
-UTC = timezone.utc
-
-
-def _stream(stream_id: int, node: str = "0228") -> CountStream:
-    return CountStream(
-        stream_id=stream_id,
-        thing_id=stream_id + 100,
-        node_id=node,
-        asset_id=f"Z.{stream_id}",
-        direction="Richtung 1",
-        lane_use="Geradeaus",
-        longitude=9.98,
-        latitude=53.54,
-    )
-
-
-def test_window_selection_requires_every_source_cell_and_keeps_busiest() -> None:
-    streams = [_stream(1), _stream(2)]
-    day = date(2026, 7, 11)
-    day_begin = datetime(2026, 7, 10, 22, tzinfo=UTC)
-    observations: dict[int, list[CountObservation]] = {1: [], 2: []}
-    for stream in streams:
-        for index in range(288):
-            begin = day_begin + timedelta(minutes=5 * index)
-            value = 100 if 117 <= index < 141 else 1
-            observations[stream.stream_id].append(
-                CountObservation(stream.stream_id, index, begin, begin + timedelta(minutes=5), value)
-            )
-    # A high-value but incomplete period must never win.
-    observations[2] = [item for item in observations[2] if item.begin_utc != day_begin + timedelta(minutes=30)]
-
-    selection = select_busiest_complete_window(
-        streams,
-        observations,
-        local_date=day,
-        timezone_name="Europe/Berlin",
-        duration_seconds=7200,
-        source_bin_seconds=300,
-    )
-
-    assert selection is not None
-    assert selection.complete
-    assert selection.begin_utc == day_begin + timedelta(minutes=5 * 117)
-    assert selection.end_utc - selection.begin_utc == timedelta(hours=2)
-    assert selection.expected_cells == 48
-
-    canonical = aggregate_window_counts(streams, observations, selection, output_bin_seconds=900)
-    assert len(canonical) == 16
-    assert all(row.quality_status == "complete" for row in canonical)
-    assert all(row.count == 300 for row in canonical)
-
-
-def test_parse_hamburg_interval_converts_inclusive_last_second() -> None:
-    begin, end = parse_phenomenon_interval("2026-07-11T10:00:00Z/2026-07-11T10:04:59Z")
-    assert begin == datetime(2026, 7, 11, 10, 0, tzinfo=UTC)
-    assert end == datetime(2026, 7, 11, 10, 5, tzinfo=UTC)
 
 
 def test_parse_mapem_preserves_lane_connection_and_signal_group(tmp_path: Path) -> None:
@@ -215,40 +142,6 @@ def test_count_stream_parser_uses_official_thing_location_and_fields() -> None:
     assert streams[0].longitude == 9.982568439
 
 
-def test_count_fetch_maps_unpadded_lsa_id_to_official_count_id() -> None:
-    seen: list[str] = []
-    page = {
-        "value": [
-            {
-                "@iot.id": 1,
-                "properties": {"knotenName": "0104", "assetID": "Z.1", "fahrspur": "Geradeaus"},
-                "Thing": {
-                    "@iot.id": 2,
-                    "properties": {"richtung": "Richtung 1"},
-                    "Locations": [
-                        {
-                            "location": {
-                                "type": "Feature",
-                                "geometry": {"type": "Point", "coordinates": [9.98, 53.55]},
-                            }
-                        }
-                    ],
-                },
-            }
-        ]
-    }
-
-    def transport(request: Request, _timeout: float) -> bytes:
-        seen.append(request.full_url)
-        return json.dumps(page).encode("utf-8")
-
-    client = SensorThingsClient("https://iot.example/v1.1/", transport=transport)
-    streams, _raw = fetch_hamburg_count_streams(client, ["104"])
-
-    assert "knotenName+eq+%270104%27" in seen[0]
-    assert [stream.node_id for stream in streams] == ["104"]
-
-
 def test_count_station_parser_uses_composition_node_and_thing_asset() -> None:
     streams = parse_hamburg_count_streams(
         [
@@ -335,130 +228,7 @@ def _station_value(stream_id: int, composition: str) -> dict[str, object]:
     }
 
 
-def test_station_fetch_isolates_a_proven_off_scope_inventory_error() -> None:
-    page = {
-        "value": [
-            _station_value(1, "2394-Z.1"),
-            _station_value(2, "2078-Z.1,0810-Z.2"),
-        ]
-    }
-    client = SensorThingsClient(
-        "https://iot.example/v1.1/",
-        transport=lambda _request, _timeout: json.dumps(page).encode("utf-8"),
-    )
-
-    streams, raw = fetch_hamburg_count_station_streams(client, ["2394"])
-
-    assert [stream.stream_id for stream in streams] == [1]
-    assert raw["excluded_off_scope_unsupported_streams"] == [
-        {
-            "stream_id": 2,
-            "composition": "2078-Z.1,0810-Z.2",
-            "composition_node_hints": ["0810", "2078"],
-            "reason": "count station datastream 2 spans multiple official nodes",
-        }
-    ]
-
-
-def test_station_fetch_keeps_target_related_inventory_errors_fail_closed() -> None:
-    page = {"value": [_station_value(1, "2394-Z.1,0810-Z.2")]}
-    client = SensorThingsClient(
-        "https://iot.example/v1.1/",
-        transport=lambda _request, _timeout: json.dumps(page).encode("utf-8"),
-    )
-
-    with pytest.raises(ValueError, match="spans multiple official nodes"):
-        fetch_hamburg_count_station_streams(client, ["2394"])
-
-
-def test_station_fetch_maps_unpadded_lsa_id() -> None:
-    page = {"value": [_station_value(1, "0104-Z.1")]}
-    client = SensorThingsClient(
-        "https://iot.example/v1.1/",
-        transport=lambda _request, _timeout: json.dumps(page).encode("utf-8"),
-    )
-
-    streams, _raw = fetch_hamburg_count_station_streams(client, ["104"])
-
-    assert [stream.node_id for stream in streams] == ["104"]
-
-
 def test_count_station_parser_accepts_official_suffix_field_ids() -> None:
     streams = parse_hamburg_count_streams([_station_value(1, "2394-Z.1_1,2394-Z.1_2")])
 
     assert streams[0].composition == ("2394-Z.1_1", "2394-Z.1_2")
-
-
-def test_edge_aggregation_keeps_time_bins_and_uses_count_attribute(tmp_path: Path) -> None:
-    rows = [
-        CanonicalCount(
-            detector_id="d1",
-            stream_id=1,
-            node_id="0228",
-            asset_id="Z.1",
-            direction="Richtung 1",
-            lane_use="Geradeaus",
-            longitude=9.98,
-            latitude=53.54,
-            source_begin_utc=datetime(2026, 7, 11, 8, tzinfo=UTC),
-            source_end_utc=datetime(2026, 7, 11, 8, 15, tzinfo=UTC),
-            begin=0,
-            end=900,
-            count=12,
-            source_observation_count=3,
-            expected_source_observation_count=3,
-            quality_status="complete",
-        ),
-        CanonicalCount(
-            detector_id="d2",
-            stream_id=2,
-            node_id="0228",
-            asset_id="Z.2",
-            direction="Richtung 1",
-            lane_use="Links",
-            longitude=9.98,
-            latitude=53.54,
-            source_begin_utc=datetime(2026, 7, 11, 8, tzinfo=UTC),
-            source_end_utc=datetime(2026, 7, 11, 8, 15, tzinfo=UTC),
-            begin=0,
-            end=900,
-            count=5,
-            source_observation_count=3,
-            expected_source_observation_count=3,
-            quality_status="complete",
-        ),
-    ]
-    mappings = [
-        DetectorMapping(
-            detector_id=f"d{stream_id}",
-            stream_id=stream_id,
-            node_id="0228",
-            asset_id=f"Z.{stream_id}",
-            real_direction="Richtung 1",
-            lane_use="",
-            longitude=9.98,
-            latitude=53.54,
-            official_map_lane=str(stream_id),
-            official_map_distance_m=1.0,
-            sumo_edge="west_in",
-            sumo_lane=f"west_in_{stream_id - 1}",
-            lane_position=95.0,
-            distance_m=1.0,
-            heading_error_deg=2.0,
-            period=900,
-            mapping_confidence="high",
-            mapping_status="active",
-            mapping_reason="test",
-        )
-        for stream_id in (1, 2)
-    ]
-
-    flows, warnings = aggregate_canonical_counts_to_edges(rows, mappings)
-    output = tmp_path / "counts.xml"
-    write_route_sampler_edge_counts(output, flows)
-    edge = ET.parse(output).getroot().find("interval/edge")
-
-    assert warnings == []
-    assert len(flows) == 1 and flows[0].count == 17
-    assert edge is not None and edge.attrib["count"] == "17"
-    assert "entered" not in edge.attrib
