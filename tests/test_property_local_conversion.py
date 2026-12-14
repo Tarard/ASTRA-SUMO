@@ -208,7 +208,7 @@ _TOKENS = st.sampled_from(("netconvert", "-s", "source.net.xml", "--sumo-net-fil
 
 @given(st.lists(_TOKENS, min_size=1, max_size=10))
 def test_geometry_precision_is_added_once_and_never_replaces_the_callers_value(command):
-    """f384a107, 292c1ac9, 3c5c32dd: every native command gets the shared geometry precision exactly once, placed
+    """e98554a1, f384a107, 292c1ac9, 3c5c32dd: every native command gets the shared geometry precision exactly once, placed
     before the output option so the output path stays its value; a command that names a precision is returned as
     it is; the caller's list is not changed and a second application changes nothing."""
     before = list(command)

@@ -159,7 +159,7 @@ def test_a_geometry_refresh_changes_nothing_when_the_declared_lengths_cannot_be_
 
 @given(st.lists(_points(), min_size=1, max_size=3), st.integers(10, 50000), st.sampled_from(("{:.1f}", "{:.3f}", "{:.6f}")))
 def test_a_lane_length_that_already_has_the_right_value_keeps_its_spelling(shapes, length, spelling):
-    """3c5c32dd (explicit length precision, tests/test_normal_lane_construction.py): a lane length that already
+    """3c5c32dd, b09ece97 (explicit length precision, tests/test_normal_lane_construction.py): a lane length that already
     equals the road's explicit length is not rewritten to two decimals."""
     value = round(length / 100, 1)
     edge = _edge(shapes, lane_length=spelling.format(value), length=spelling.format(value))
