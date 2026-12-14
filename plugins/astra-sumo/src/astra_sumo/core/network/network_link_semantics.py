@@ -16,10 +16,10 @@ from ..artifact_io import write_json_atomic
 from ..candidate_contracts import file_sha256
 from ..command_runner import run_command, _terminate_process_tree
 from ..internal_ownership import resolve_internal_ownership
+from ..traci_connect import connect_when_listening
 
 
 def _capture(network, binary, label):
-    import traci
     from sumolib.miscutils import getFreeSocketPort
 
     root = ET.parse(network).getroot()
@@ -37,7 +37,7 @@ def _capture(network, binary, label):
         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     connection = None
     try:
-        connection = traci.connect(port, numRetries=3, proc=process, label=label)
+        connection = connect_when_listening(port, process, label=label)
         if set(connection.junction.getIDList()) != {row.get("id") for row in root.findall("junction")}:
             raise ValueError("Loaded junctions differ from the explicit network inventory.")
         if set(connection.lane.getIDList()) != {row.get("id") for row in root.findall("edge/lane")}:
