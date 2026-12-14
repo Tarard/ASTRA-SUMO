@@ -69,6 +69,23 @@ How the numbers here were measured:
   official connection for 40 % of the signal-controlled car connections of ASTRA's network (55 programs
   completely, 161 not at all) and for 66 % of the human network's. The server keeps about ten days, so the
   twin's day must lie inside that window; Paris publishes no signal timing.
+- Correction to the count above: the service does not cover every signal of the box. Of ASTRA's 303 signal
+  nodes 194 lie inside the 93 official intersections, 2.1 per intersection (55 intersections hold one, 38 hold
+  two to nine); 109 of the 194 are crossing-like nodes the road passes straight through, each with a program of
+  its own where the city runs one controller. Letting cars pass them freely moved little (MAE 17.7 to 16.7
+  for those within 60 m of a signalised junction, 15.9 for all), and `_STOP_LINE_CROSSING_SIGNALS = "demote"`
+  touches only 12 of them (21.8 against 22.1).
+- Observed states replayed (8 Dec 2026, 1.5 million state changes of 324 car signal groups, static programs
+  for the junctions with 60 % of their car links matched and one official intersection): worse than the
+  inferred programs, twice. First try MAE 33.0 against 18.0: 21 car links never got green, and a dark signal
+  (code 0, a crossing signal at rest) was mapped to blinking instead of free. Second try, both put right and
+  57 junctions replayed: 28.0. What is left is the matching itself: a link without an official partner takes
+  the group of another link of its edge, and edges are matched, not lanes. Do not trust a replay before each
+  junction's green shares per approach have been compared with the official ones. The same day without
+  replay: human network MAE 5.6, ASTRA 21.9, with arms 18.0, as on 1 Dec.
+- After the two fixes above the big box loses most at two stations (47 % and 35 % pass). The first queues
+  780 m to junction 122354, which the human network has without a signal and with two through lanes where
+  ASTRA's approach edge has two lanes and one connection.
 - Next junctions on the list: a crossing-only signal (junction 6181164355, one car approach, 24 s of 90 s green
   for cars, the human network has no signal within 400 m) and an approach where one of three lanes continues.
 - Stations without a calibrator cannot be predicted from the others. Tried on the human network with 6 of 22
