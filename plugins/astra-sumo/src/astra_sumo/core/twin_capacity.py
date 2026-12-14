@@ -88,9 +88,13 @@ def signal_capacity_check(net: Any, net_file: Path, peak_flow_per_hour: dict[str
                      "capacity_at_most_per_hour": round(largest),
                      "ratio_as_written": round(flow / written, 2) if written else None,
                      "ratio_at_most": round(flow / largest, 2) if largest else None})
-    rows.sort(key=lambda row: -(row["ratio_at_most"] or 99.0))
+    def ratio(row: dict[str, Any], key: str) -> float:
+        # No ratio: the approach never gets green. A ratio that rounds to 0.0 is a small flow, not a missing one.
+        return 99.0 if row[key] is None else row[key]
+
+    rows.sort(key=lambda row: -ratio(row, "ratio_at_most"))
     return {"status": "measured" if rows else "no_effect", "saturation_flow_per_lane_h": SATURATION_FLOW_PER_LANE_H,
             "detectors_checked": len(rows),
-            "above_capacity_as_written": sum((row["ratio_as_written"] or 99.0) > 1.0 for row in rows),
-            "above_capacity_at_most": sum((row["ratio_at_most"] or 99.0) > 1.0 for row in rows),
+            "above_capacity_as_written": sum(ratio(row, "ratio_as_written") > 1.0 for row in rows),
+            "above_capacity_at_most": sum(ratio(row, "ratio_at_most") > 1.0 for row in rows),
             "approaches": rows}
