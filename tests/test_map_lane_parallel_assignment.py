@@ -121,8 +121,8 @@ def test_detector_uses_its_physical_position_and_the_logical_lane_scale(monkeypa
 
 @pytest.mark.skipif(not shutil.which("sumo"), reason="SUMO required")
 def test_native_detector_position_roundtrip_uses_logical_scale(tmp_path):
-    import traci
     from pyproj import Transformer
+    from native_sumo import start_sumo
     network = tmp_path / "scaled.net.xml"
     network.write_bytes(b'''<net version="1.20"><location netOffset="0,0" convBoundary="565950,5933204,566050,5933206" origBoundary="0,0,1,1" projParameter="!"/>
     <edge id="road" from="a" to="b" priority="1"><lane id="road_0" index="0" speed="10" length="200" shape="565950,5933205 566050,5933205"/></edge>
@@ -137,10 +137,9 @@ def test_native_detector_position_roundtrip_uses_logical_scale(tmp_path):
         network_projection="EPSG:25832",lane_shapes=shapes)
     assert detector.mapping_status == "active" and detector.lane_position == pytest.approx(50)
     label = "detector-coordinate-scale"
-    traci.start([shutil.which("sumo"), "-n", str(network), "--end", "1", "--no-step-log", "true",
-                 "--log", str(tmp_path / "sumo.log"), "--error-log", str(tmp_path / "sumo-error.log")],
-                label=label, numRetries=3)
-    connection = traci.getConnection(label)
+    connection = start_sumo([shutil.which("sumo"), "-n", str(network), "--end", "1", "--no-step-log", "true",
+                             "--log", str(tmp_path / "sumo.log"), "--error-log", str(tmp_path / "sumo-error.log")],
+                            label=label)
     try:
         assert connection.simulation.convert2D("road",detector.lane_position,0) == pytest.approx((565975,5933205),abs=1e-6)
     finally:
