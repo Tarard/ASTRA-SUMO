@@ -7,12 +7,12 @@ import subprocess
 import xml.etree.ElementTree as ET
 
 import pytest
-import traci
 
 from astra_sumo.core.candidate_contracts import file_sha256
 from astra_sumo.core.command_runner import run_command
 from astra_sumo.core.local_network_conversion import local_conversion_input, validate_local_conversion, validate_join_boundary_conversion
 from astra_sumo.core.network_edit_operations import write_scoped_edit_plan, check_scoped_edit
+from native_sumo import start_sumo
 
 
 @pytest.mark.parametrize("candidate_length", ["999", "35.35114"])
@@ -713,8 +713,7 @@ def test_new_connection_keeps_modern_permissions_in_a_legacy_format_candidate(tm
     assert root.get("version") == "1.3"
     via = root.find("connection[@from='in'][@to='west']").get("via")
     label = f"new-legacy-turn-{tmp_path.name}"
-    traci.start([shutil.which("sumo"), "-n", str(candidate), "--end", "1", "--no-step-log", "true"], label=label, numRetries=3)
-    connection = traci.getConnection(label)
+    connection = start_sumo([shutil.which("sumo"), "-n", str(candidate), "--end", "1", "--no-step-log", "true"], label=label)
     try:
         denied = set(connection.lane.getDisallowed(via))
     finally:
