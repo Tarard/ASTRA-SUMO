@@ -10,6 +10,7 @@ import sys
 from .artifact_io import write_json_atomic
 from .candidate_contracts import file_sha256
 from .command_runner import _terminate_process_tree
+from .traci_connect import connect_when_listening
 
 
 def stopped_vehicle_report(connection, identities):
@@ -107,7 +108,7 @@ def monitor_sumo(request):
         else:
             process = subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=os.name != "nt",
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
-            connection = traci.connect(int(command[-1]), numRetries=3, proc=process)
+            connection = connect_when_listening(int(command[-1]), process)
         report["native_version"] = connection.getVersion()
         connection.simulation.subscribe([tc.VAR_TIME, tc.VAR_DEPARTED_VEHICLES_IDS])
         now = connection.simulation.getTime()
