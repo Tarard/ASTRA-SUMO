@@ -7,7 +7,18 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from hypothesis import HealthCheck, settings
 
+
+# Property tests draw the same examples on every run and on every machine: a red run can be repeated, and CI does
+# not fail on an example nobody else sees. ``HYPOTHESIS_PROFILE=search`` draws fresh examples and many more of them.
+settings.register_profile(
+    "astra", derandomize=True, deadline=None, max_examples=100, database=None,
+    suppress_health_check=[HealthCheck.too_slow, HealthCheck.function_scoped_fixture],
+)
+settings.register_profile("search", deadline=None, max_examples=2000, database=None,
+                          suppress_health_check=[HealthCheck.too_slow, HealthCheck.function_scoped_fixture])
+settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "astra"))
 
 ROOT = Path(__file__).resolve().parents[1]
 # ``python -m pytest`` without an activated environment leaves the interpreter's script directory off PATH, so
