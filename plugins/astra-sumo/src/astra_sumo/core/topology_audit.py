@@ -14,6 +14,7 @@ from .modal_aggregation_policy import classify_cluster_modal_policy, classify_ed
 from .candidate_contracts import file_sha256
 from .artifact_io import write_json_atomic
 from .osm_network import _net_xy_to_latlon
+from .point_grid import neighbours_within
 from .sumolib_load_check import SumolibLoadCheck
 from .xml_stream import DirectChildren, binary_blocks
 from .road.road_corridor import (
@@ -482,12 +483,20 @@ def _dense_clusters(
     xy_to_latlon: Callable[[float, float], tuple[float, float]] | None = None,
     edges: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    neighbors = {index: set() for index in range(len(junctions))}
-    for left in range(len(junctions)):
-        for right in range(left + 1, len(junctions)):
-            if _distance(junctions[left], junctions[right]) <= radius_m:
-                neighbors[left].add(right)
-                neighbors[right].add(left)
+    # Each set is filled in ascending order, as a loop over all pairs fills it.
+    near = neighbours_within([(float(junction["x"]), float(junction["y"])) for junction in junctions], radius_m)
+    neighbors: dict[int, set[int]] = {index: set() for index in range(len(junctions))}
+    for index, others in enumerate(near):
+        for other in others:
+            neighbors[index].add(other)
+    edges = edges or []
+    junction_by_id = {str(junction["id"]): junction for junction in junctions}
+    edges_at: dict[str, list[int]] = {}
+    for position, edge in enumerate(edges):
+        from_node, to_node = str(edge["from"]), str(edge["to"])
+        edges_at.setdefault(from_node, []).append(position)
+        if to_node != from_node:
+            edges_at.setdefault(to_node, []).append(position)
 
     remaining = set(range(len(junctions)))
     clusters = []
@@ -503,8 +512,12 @@ def _dense_clusters(
                     component.add(neighbor)
                     queue.append(neighbor)
         if len(component) >= min_cluster_nodes:
+            # Only an edge at a node of the cluster counts in its summary; they are passed in file order.
+            positions = sorted({position for index in component
+                                for position in edges_at.get(str(junctions[index]["id"]), ())})
             clusters.append(
-                _cluster_summary(junctions, component, radius_m, xy_to_latlon=xy_to_latlon, edges=edges or [])
+                _cluster_summary(junctions, component, radius_m, xy_to_latlon=xy_to_latlon,
+                                 edges=[edges[position] for position in positions], junction_by_id=junction_by_id)
             )
     clusters.sort(key=lambda cluster: (-cluster["node_count"], cluster["centroid_x"], cluster["centroid_y"]))
     for index, cluster in enumerate(clusters, start=1):
@@ -534,13 +547,23 @@ def _connection_cell_candidates(
         graph.setdefault(left, {})[right] = None
         graph.setdefault(right, {})[left] = None
 
+    edges_at: dict[str, list[int]] = {}
+    for position, edge in enumerate(edges):
+        from_node, to_node = str(edge["from"]), str(edge["to"])
+        edges_at.setdefault(from_node, []).append(position)
+        if to_node != from_node:
+            edges_at.setdefault(to_node, []).append(position)
+
     candidates = []
     for component in _connected_node_components(graph):
         if len(component) < 2:
             continue
+        # Only an edge at a node of the cell can be a boundary or an internal edge; they are read in file order.
+        incident_edges = [edges[position] for position in sorted(
+            {position for node in component for position in edges_at.get(node, ())})]
         boundary_edges = [
             edge
-            for edge in edges
+            for edge in incident_edges
             if (str(edge["from"]) in component) ^ (str(edge["to"]) in component)
             and classify_edge_modal_role(edge)["modal_primary_role"] == "vehicle_core"
         ]
@@ -548,7 +571,7 @@ def _connection_cell_candidates(
             continue
         internal_edges = [
             edge
-            for edge in edges
+            for edge in incident_edges
             if str(edge["from"]) in component and str(edge["to"]) in component
         ]
         members = sorted(component)
@@ -603,6 +626,7 @@ def _cluster_summary(
     *,
     xy_to_latlon: Callable[[float, float], tuple[float, float]] | None,
     edges: list[dict[str, Any]],
+    junction_by_id: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     nodes = [junctions[index] for index in sorted(component, key=lambda item: junctions[item]["id"])]
     centroid_x = sum(node["x"] for node in nodes) / len(nodes)
@@ -612,7 +636,8 @@ def _cluster_summary(
         for right in range(left + 1, len(nodes)):
             max_pair_distance = max(max_pair_distance, _distance(nodes[left], nodes[right]))
     lat, lon, coordinate_status = _cluster_latlon(centroid_x, centroid_y, xy_to_latlon)
-    junction_by_id = {str(junction["id"]): junction for junction in junctions}
+    if junction_by_id is None:
+        junction_by_id = {str(junction["id"]): junction for junction in junctions}
     graph = _cluster_graph_summary(nodes, edges, junction_by_id)
     return {
         "cluster_id": "",
