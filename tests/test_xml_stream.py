@@ -6,11 +6,14 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 import pytest
+from hypothesis import given, strategies as st
 
 from astra_sumo.core.xml_stream import (
     DirectChildren,
     binary_blocks,
     compact_tree,
+    element_bytes,
+    element_text,
     read_blocks,
     rewrite_indented,
     text_blocks,
@@ -194,3 +197,53 @@ def test_a_caller_owned_file_passed_as_its_own_blocks_stays_open():
     handle.seek(0)
     assert ET.tostring(compact_tree(handle)) == ET.tostring(ET.fromstring(DOCUMENT))
     assert not handle.closed
+
+
+_names = st.sampled_from(["edge", "lane", "param", "a.b", "x-y", "{urn:ns}tagged", "xml:lang"])
+_texts = st.one_of(st.none(), st.just(""), st.text(alphabet="ab <>&\"'\t\r\nß€\U0001f600\ud83d", max_size=8))
+
+
+@st.composite
+def _elements(draw, depth=0):
+    kind = draw(st.integers(0, 30)) if depth else 2
+    if kind == 0:
+        element = ET.Comment(draw(st.text(alphabet="ab ", max_size=4)))
+    elif kind == 1:
+        element = ET.ProcessingInstruction("pi", draw(st.text(alphabet="ab ", max_size=4)))
+    else:
+        attributes = draw(st.dictionaries(_names, st.text(alphabet="ab <>&\"'\t\r\nß\ud83d", max_size=8), max_size=3))
+        element = ET.Element(draw(_names), attributes)
+        element.text = draw(_texts)
+        if depth < 3:
+            for child in draw(st.lists(_elements(depth + 1), max_size=3)):
+                element.append(child)
+    element.tail = draw(_texts)
+    return element
+
+
+@given(element=_elements())
+def test_the_direct_serializer_writes_what_elementtree_writes(element) -> None:
+    assert element_text(element) == ET.tostring(element, encoding="unicode")
+    assert element_bytes(element) == ET.tostring(element, encoding="utf-8")
+
+
+@pytest.mark.parametrize("spoil", [
+    lambda element: element.set("count", 3),
+    lambda element: setattr(element, "text", 3),
+    lambda element: setattr(element[0], "tail", 3),
+    lambda element: setattr(element[0], "tag", None),
+    lambda element: setattr(element[0], "tag", ET.QName("urn:ns", "lane")),
+    lambda element: element.set(ET.QName("urn:ns", "key"), "value"),
+    lambda element: element.set("key", ET.QName("urn:ns", "value")),
+])
+def test_an_element_that_is_not_plain_is_left_to_elementtree(spoil) -> None:
+    def outcome(serialize):
+        element = ET.fromstring('<edge id="a"><lane id="a_0">text</lane>tail</edge>')
+        spoil(element)
+        try:
+            return serialize(element)
+        except Exception as error:  # noqa: BLE001 - the error is the outcome to compare.
+            return type(error), str(error)
+
+    assert outcome(element_text) == outcome(lambda element: ET.tostring(element, encoding="unicode"))
+    assert outcome(element_bytes) == outcome(lambda element: ET.tostring(element, encoding="utf-8"))
