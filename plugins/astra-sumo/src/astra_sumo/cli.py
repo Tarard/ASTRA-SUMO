@@ -15,29 +15,57 @@ import sys
 import tempfile
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
-
-import anyio
+from typing import TYPE_CHECKING, Any
 
 from .core.json_stream import write_json
-from .server import create_server
-from .mcp_contract_tools import (
-    AstraToolResult,
-    astra_config_inspect,
-    astra_demand_audit,
-    astra_netedit_close,
-    astra_netedit_observe,
-    astra_netedit_open,
-    astra_network_audit,
-    astra_network_compare,
-    astra_network_import_matsim,
-    astra_place_resolve,
-    astra_preflight,
-    astra_review_create,
-    astra_run_compare,
-)
-from .tools.osm_tools import sumo_network_routeability_audit
 
+if TYPE_CHECKING:
+    from .mcp_contract_tools import AstraToolResult
+
+# What the commands call, imported when a command first needs it: ``astra --help`` and a usage error start without
+# the MCP SDK, the tool models, sumolib or pyproj, and every other command without the MCP SDK. The names are
+# attributes of this module as before, so ``cli.astra_preflight`` can still be read and replaced.
+_LAZY_NAMES = {
+    "create_server": "astra_sumo.server",
+    "AstraToolResult": "astra_sumo.mcp_contract_tools",
+    "astra_config_inspect": "astra_sumo.mcp_contract_tools",
+    "astra_demand_audit": "astra_sumo.mcp_contract_tools",
+    "astra_netedit_close": "astra_sumo.mcp_contract_tools",
+    "astra_netedit_observe": "astra_sumo.mcp_contract_tools",
+    "astra_netedit_open": "astra_sumo.mcp_contract_tools",
+    "astra_network_audit": "astra_sumo.mcp_contract_tools",
+    "astra_network_compare": "astra_sumo.mcp_contract_tools",
+    "astra_network_import_matsim": "astra_sumo.mcp_contract_tools",
+    "astra_place_resolve": "astra_sumo.mcp_contract_tools",
+    "astra_preflight": "astra_sumo.mcp_contract_tools",
+    "astra_review_create": "astra_sumo.mcp_contract_tools",
+    "astra_run_compare": "astra_sumo.mcp_contract_tools",
+    "sumo_network_routeability_audit": "astra_sumo.tools.osm_tools",
+}
+
+
+def __getattr__(name: str) -> Any:
+    module = _LAZY_NAMES.get(name)
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    import importlib
+
+    value = getattr(importlib.import_module(module), name)
+    globals()[name] = value
+    return value
+
+
+def _lazy(name: str) -> Any:
+    """The object ``name`` of _LAZY_NAMES; one set on this module, such as a test double, is used as it is."""
+    try:
+        return globals()[name]
+    except KeyError:
+        return __getattr__(name)
+
+
+def _is_tool_result(result: Any) -> bool:
+    # A request command returns a dict, which is never the tool model: no need to import the model for it.
+    return not isinstance(result, dict) and isinstance(result, _lazy("AstraToolResult"))
 
 
 def _exit_code(result: AstraToolResult | dict[str, Any]) -> int:
@@ -83,12 +111,12 @@ def _print_json(result: dict[str, Any]) -> None:
 
 def _emit(result: AstraToolResult | dict[str, Any], *, json_output: bool) -> int:
     if json_output:
-        if isinstance(result, AstraToolResult):
+        if _is_tool_result(result):
             print(result.model_dump_json(indent=2))
         else:
             _print_json(result)
     else:
-        if isinstance(result, AstraToolResult):
+        if _is_tool_result(result):
             print(f"{result.status}: {result.summary}")
             if result.next_actions:
                 for action in result.next_actions:
@@ -409,15 +437,15 @@ def _dispatch(args: argparse.Namespace) -> int:
         function = getattr(importlib.import_module(request_command[0]), request_command[1])
         return _emit(function(**_load_request(args.request_file)), json_output=json_output)
     if args.command == "preflight":
-        return _emit(astra_preflight(), json_output=json_output)
+        return _emit(_lazy("astra_preflight")(), json_output=json_output)
     if args.command == "config" and args.config_command == "inspect":
         return _emit(
-            astra_config_inspect(args.baseline_config, args.variant_config),
+            _lazy("astra_config_inspect")(args.baseline_config, args.variant_config),
             json_output=json_output,
         )
     if args.command == "run" and args.run_command == "compare":
         return _emit(
-            astra_run_compare(
+            _lazy("astra_run_compare")(
                 baseline_summary=args.baseline_summary,
                 baseline_tripinfo=args.baseline_tripinfo,
                 variant_summary=args.variant_summary,
@@ -426,10 +454,10 @@ def _dispatch(args: argparse.Namespace) -> int:
             json_output=json_output,
         )
     if args.command == "place" and args.place_command == "resolve":
-        return _emit(astra_place_resolve(args.place_name, limit=args.limit), json_output=json_output)
+        return _emit(_lazy("astra_place_resolve")(args.place_name, limit=args.limit), json_output=json_output)
     if args.command == "network" and args.network_command == "audit":
         return _emit(
-            astra_network_audit(
+            _lazy("astra_network_audit")(
                 args.net_file,
                 args.output_dir,
                 profile=args.profile,
@@ -439,7 +467,7 @@ def _dispatch(args: argparse.Namespace) -> int:
         )
     if args.command == "network" and args.network_command == "compare":
         return _emit(
-            astra_network_compare(
+            _lazy("astra_network_compare")(
                 args.source_net_file,
                 args.candidate_net_file,
                 args.output_dir,
@@ -449,7 +477,7 @@ def _dispatch(args: argparse.Namespace) -> int:
         )
     if args.command == "network" and args.network_command == "import-matsim":
         return _emit(
-            astra_network_import_matsim(
+            _lazy("astra_network_import_matsim")(
                 args.network_file,
                 args.output_dir,
                 name=args.name,
@@ -493,7 +521,7 @@ def _dispatch(args: argparse.Namespace) -> int:
         )
     if args.command == "network" and args.network_command == "routeability":
         return _emit(
-            sumo_network_routeability_audit(
+            _lazy("sumo_network_routeability_audit")(
                 net_file=args.net_file,
                 output_dir=args.output_dir,
                 prefix=args.prefix,
@@ -522,7 +550,7 @@ def _dispatch(args: argparse.Namespace) -> int:
                                      max_end=args.max_end, timeout_seconds=args.timeout_seconds), json_output=json_output)
     if args.command == "demand" and args.demand_command == "audit":
         return _emit(
-            astra_demand_audit(
+            _lazy("astra_demand_audit")(
                 args.expected_counts_csv,
                 args.detector_output_xml,
                 args.output_dir,
@@ -549,7 +577,7 @@ def _dispatch(args: argparse.Namespace) -> int:
                      json_output=json_output)
     if args.command == "review" and args.review_command == "create":
         return _emit(
-            astra_review_create(
+            _lazy("astra_review_create")(
                 args.output_dir,
                 net_file=args.net_file,
                 title=args.title,
@@ -569,15 +597,15 @@ def _dispatch(args: argparse.Namespace) -> int:
         destination = Path(args.output_dir).resolve()
         if destination.exists():
             raise ValueError("Choose a new NetEdit review output directory.")
-        opened = astra_netedit_open(args.source_net_file, str(destination / "candidate.net.xml"), str(destination),
+        opened = _lazy("astra_netedit_open")(args.source_net_file, str(destination / "candidate.net.xml"), str(destination),
                                     args.expected_source_sha256, gui_settings_file=args.gui_settings_file)
         if opened.status != "pass":
             return _emit(opened, json_output=json_output)
         session_id = opened.payload["session_id"]
         try:
-            observed = astra_netedit_observe(session_id)
+            observed = _lazy("astra_netedit_observe")(session_id)
         finally:
-            closed = astra_netedit_close(session_id, mode="abort", reason="one_shot_review_complete")
+            closed = _lazy("astra_netedit_close")(session_id, mode="abort", reason="one_shot_review_complete")
         if closed.status != "pass":
             return _emit(closed, json_output=json_output)
         if observed.status != "pass":
@@ -587,7 +615,9 @@ def _dispatch(args: argparse.Namespace) -> int:
                       "observation": observed.model_dump(mode="json"), "close": closed.model_dump(mode="json")},
                      json_output=json_output)
     if args.command == "mcp" and args.mcp_command == "serve":
-        server = create_server(args.profile)
+        import anyio
+
+        server = _lazy("create_server")(args.profile)
 
         async def _run() -> None:
             await server.run_stdio_async()
