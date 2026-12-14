@@ -11,7 +11,6 @@ import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-import pytest
 from hypothesis import given, settings, strategies as st
 
 from astra_sumo.core import connectivity
@@ -252,10 +251,6 @@ def passenger_networks(draw):
     return root, cars, [(f"e{first}", f"e{last}") for first, last in turns]
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    'four passenger roads, one connection e0 -> e4 where e4 is closed to cars: 3 isolated '
-    'roads reported, not 4'
-))
 @settings(max_examples=60)
 @given(passenger_networks(), st.randoms(use_true_random=False), st.integers(1, 3))
 def test_passenger_connectivity_summary_matches_a_slow_reference_for_any_element_order(network, random, threshold):
