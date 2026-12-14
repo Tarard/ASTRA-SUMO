@@ -92,16 +92,18 @@ def count_metrics(pairs: Iterable[Pair], *, interval_s: int) -> dict[str, Any]:
     }
 
 
-def aggregate(pairs: Iterable[Pair], *, begin: int, width_s: int) -> list[Pair]:
+def aggregate(pairs: Iterable[Pair], *, begin: int, width_s: int, interval_s: int | None = None) -> list[Pair]:
     """Sum the pairs of each detector over consecutive blocks of ``width_s`` seconds starting at ``begin``.
 
-    Only blocks whose every interval is known are kept, so an unknown interval never counts as zero.
+    Only blocks whose every interval is known are kept, so an unknown interval never counts as zero: a block is
+    complete when it holds ``width_s // interval_s`` pairs. Without ``interval_s`` the largest block found stands
+    for a complete one, which keeps incomplete blocks when every block has a gap.
     """
     blocks: dict[tuple[str, int], list[Pair]] = defaultdict(list)
     for row in pairs:
         blocks[(row[0], begin + (row[1] - begin) // width_s * width_s)].append(row)
     sizes = [len(rows) for rows in blocks.values()]
-    full = max(sizes, default=0)
+    full = max(sizes, default=0) if interval_s is None else width_s // interval_s
     return [(detector, start, sum(row[2] for row in rows), sum(row[3] for row in rows))
             for (detector, start), rows in sorted(blocks.items()) if len(rows) == full]
 
@@ -112,8 +114,9 @@ def scorecard(pairs: Iterable[Pair], *, begin: int, end: int, interval_s: int) -
     rows = list(pairs)
     card: dict[str, Any] = {"per_interval": count_metrics(rows, interval_s=interval_s)}
     if interval_s < 3600 and 3600 % interval_s == 0 and end - begin > 3600:
-        card["per_hour"] = count_metrics(aggregate(rows, begin=begin, width_s=3600), interval_s=3600)
-    window = aggregate(rows, begin=begin, width_s=end - begin)
+        card["per_hour"] = count_metrics(aggregate(rows, begin=begin, width_s=3600, interval_s=interval_s),
+                                         interval_s=3600)
+    window = aggregate(rows, begin=begin, width_s=end - begin, interval_s=interval_s)
     card["per_window"] = count_metrics(window, interval_s=end - begin)
     card["per_detector"] = {
         detector: {key: value for key, value in count_metrics(
