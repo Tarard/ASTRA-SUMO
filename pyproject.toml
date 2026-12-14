@@ -40,7 +40,8 @@ dev = [
   "pytest>=8.0",
   "PyYAML>=6.0",
   "ruff>=0.15",
-  "hypothesis>=6.100"
+  "hypothesis>=6.100",
+  "z3-solver>=4.13"
 ]
 
 [project.scripts]
