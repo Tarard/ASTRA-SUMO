@@ -562,15 +562,19 @@ def _absorb_approach_splits(view: NetView, kept: list[dict[str, Any]], excluded:
 
     def splits_of(nodes: set[str]) -> set[str]:
         added: set[str] = set()
-        for links in (leaving, entering):
-            for node_id, edges in links.items():
+        # Every test below needs an edge between the node and the join, so only the join's neighbours are tried.
+        before = {start for node_id in nodes for start, _ in entering.get(node_id, ())}
+        after = {end for node_id in nodes for end, _ in leaving.get(node_id, ())}
+        for links, neighbours in ((leaving, before), (entering, after)):
+            for node_id in neighbours:
+                edges = links[node_id]
                 if node_id in taken or node_id in excluded or node_id in added or len(edges) < 2:
                     continue
                 if all(other in nodes and length < APPROACH_SPLIT_M for other, length in edges):
                     added.add(node_id)
         # A node that only the join reaches and that an edge too short for a car links to it (a loop road that
         # leaves the junction and comes straight back) is inside the junction as well.
-        for node_id in set(leaving) | set(entering):
+        for node_id in before | after:
             edges = leaving.get(node_id, []) + entering.get(node_id, [])
             if (node_id not in taken and node_id not in excluded and node_id not in added
                     and all(other in nodes for other, _ in edges)
