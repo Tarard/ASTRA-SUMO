@@ -247,6 +247,9 @@ def test_calibrators_hold_the_counted_flow_and_held_out_detectors_are_scored_apa
     passed = {row["edge_id"]: row for row in stages["run"]["calibrators"]["edges"]}
     assert passed.keys() == {"w_m1", "n_m1"} and passed["w_m1"]["counted"] == 99
     assert stages["run"]["vehicles"]["inserted"] == stages["run"]["calibrators"]["inserted"] > 0
+    # The calibrators' own count and what they took out of jams stand beside the detector error.
+    assert 0.9 <= stages["run"]["calibrators"]["passed_share"] <= 1.01
+    assert stages["run"]["calibrators"]["cleared_share_of_inserted"] == 0
     assert Path(report["artifacts"]["sumo_config"]).is_file()
     with pytest.raises(ValueError, match="calibrators"):
         run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "t2",

@@ -188,13 +188,16 @@ def write_calibrators(*, driven: list[tuple[str, ...]], constraints: dict[tuple[
 def calibrator_shortfall(log_file: Path, constraints: dict[tuple[int, int, str], int]) -> list[dict[str, Any]]:
     """Per calibrated edge: counted vehicles, vehicles that passed, inserted and removed ones; largest shortfall first.
 
-    An edge that passes clearly fewer vehicles than counted could not take them: its lanes were full, which points
-    at the junction downstream. Removed vehicles arrived from upstream beyond the count.
+    ``passed`` is the calibrator's own count of the vehicles that drove on from its edge. An edge that passes
+    clearly fewer than counted could not take them: its lanes were full, which points at the junction downstream.
+    ``removed`` vehicles arrived from upstream beyond the count; ``cleared`` vehicles stood in a jam on the edge
+    and were taken out by the calibrator. A loop near the start of the edge has counted a cleared vehicle
+    already, so where many are cleared the loops read more than passed on.
     """
     asked: dict[str, int] = defaultdict(int)
     for (_first, _last, edge_id), count in constraints.items():
         asked[edge_id] += count
-    seen: dict[str, dict[str, int]] = defaultdict(lambda: {"passed": 0, "inserted": 0, "removed": 0})
+    seen: dict[str, dict[str, int]] = defaultdict(lambda: {"passed": 0, "inserted": 0, "removed": 0, "cleared": 0})
     full: dict[str, int] = defaultdict(int)
     for _event, element in ET.iterparse(log_file, events=("end",)):
         if element.tag != "interval":
@@ -203,7 +206,8 @@ def calibrator_shortfall(log_file: Path, constraints: dict[tuple[int, int, str],
         row = seen[edge_id]
         row["passed"] += int(float(element.get("nVehContrib") or 0))
         row["inserted"] += int(float(element.get("inserted") or 0))
-        row["removed"] += int(float(element.get("removed") or 0)) + int(float(element.get("cleared") or 0))
+        row["removed"] += int(float(element.get("removed") or 0))
+        row["cleared"] += int(float(element.get("cleared") or 0))
         if float(element.get("flow") or 0) < 0.9 * float(element.get("aspiredFlow") or 0):
             full[edge_id] += 1
         element.clear()

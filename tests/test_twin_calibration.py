@@ -244,7 +244,7 @@ def test_phases_that_serve_only_links_the_network_lacks_are_left_out(tmp_path: P
         '<connection from="d" to="b" fromLane="0" toLane="0" tl="k" linkIndex="1" dir="s" state="O"/></net>',
         encoding="utf-8")
     before = net.read_bytes()
-    report = served_programs(net, tmp_path / "served.add.xml")
+    report = served_programs(net, tmp_path / "served.add.xml", mode="skip")
     assert net.read_bytes() == before and report["programs_without_unserved_phases"] == 1
     assert report["unserved_phases"] == [{"tls_id": "j", "phases_before": 9, "phases_after": 5,
                                           "cycle_before_s": 88.0, "cycle_after_s": 47.0}]
@@ -254,12 +254,21 @@ def test_phases_that_serve_only_links_the_network_lacks_are_left_out(tmp_path: P
     assert [phase.get("state") for phase in logics[0]] == ["GGrrr", "yyrrr", "rrrrr", "rrGrr", "rrrrr"]
     assert logics[0].find("phase").get("maxDur") == "50" and logics[0].get("type") == "actuated"
 
+    # Shortened instead: the bus green and the tram remainder last 5 s, their yellow and clearance stay.
+    short = served_programs(net, tmp_path / "short.add.xml")
+    phases = [(phase.get("duration"), phase.get("state"), phase.get("maxDur"))
+              for phase in ET.parse(tmp_path / "short.add.xml").getroot().find("tlLogic")]
+    assert phases == [("30", "GGrrr", "50"), ("3", "yyrrr", None), ("2", "rrrrr", None), ("5", "rrrGG", None),
+                      ("3", "rrryy", None), ("10", "rrGrr", None), ("2", "rrrrr", None), ("5", "rrrrr", None),
+                      ("3", "rrrrr", None)]
+    assert short["unserved_phases"][0]["cycle_after_s"] == 63.0
+
     # Programs given for the run replace the network's and are all written, so the run loads one file.
     given = tmp_path / "given.add.xml"
     given.write_text('<additional><tlLogic id="k" type="static" programID="mine" offset="0">'
                      '<phase duration="60" state="Gr"/><phase duration="20" state="rG"/></tlLogic></additional>',
                      encoding="utf-8")
-    both = served_programs(net, tmp_path / "both.add.xml", programs_file=given)
+    both = served_programs(net, tmp_path / "both.add.xml", programs_file=given, mode="skip")
     written = {logic.get("id"): [phase.get("duration") for phase in logic]
                for logic in ET.parse(tmp_path / "both.add.xml").getroot().findall("tlLogic")}
     assert written == {"j": ["30", "3", "2", "10", "2"], "k": ["60", "20"]} and both["programs_without_unserved_phases"] == 1

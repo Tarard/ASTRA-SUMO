@@ -65,15 +65,25 @@ def actuated_programs(net_file: Path, output: Path, *, min_green_s: float = MIN_
 CLEARANCE_S = 5.0
 
 
+# How long a phase lasts that serves only links the network does not have, when it is shortened.
+UNSERVED_PHASE_S = 5.0
+
+
 def served_programs(net_file: Path, output: Path, *, programs_file: Path | None = None,
-                    program_id: str = "astra_served") -> dict[str, Any]:
-    """Write the programs without the phases that serve only links the network does not have.
+                    program_id: str = "astra_served", mode: str = "shorten") -> dict[str, Any]:
+    """Write the programs with the phases shortened, or left out, that serve only links the network does not have.
 
     A passenger network cut from a multimodal one keeps the signal programs of the whole junction: the green
     phase of a bus lane, a tram track or a cycle path stays, and every car waits through it at a junction where
-    nothing drives. 241 of the 300 programs of a Hamburg network and 330 of 379 of a Paris network held such
-    phases, and without them the calibrated day passed 85 % instead of 80 % and 85 % instead of 78 % of the
-    counted vehicles. A phase goes when it is red for every link of the network and either green or yellow for an
+    nothing drives. In the city those phases exist, but they run on demand and are short; netconvert gives each a
+    full share of the cycle. ``mode`` ``shorten`` holds such a phase at ``UNSERVED_PHASE_S`` with its yellow and
+    clearance, ``skip`` leaves it out with them. Measured on a Hamburg network of 300 programs against the
+    city's observed signals (best-served car group of an intersection: green for 0.49, 0.60, 0.69 of the time at
+    the quartiles): the programs as built give their best-served car link 0.37, 0.47, 0.86, shortened 0.40, 0.63,
+    0.91, skipped 0.41, 0.83, 0.93. Skipping makes many signals green for cars all the time; it passes more
+    counted vehicles and is further from the street.
+
+    Such a phase is one that is red for every link of the network and either green or yellow for an
     index no link uses, or longer than a clearance (``CLEARANCE_S``) or an actuated phase: the cut also shortens the
     states, so the green of a removed approach is left as a long phase that is red everywhere. The phases after
     it that are red for every link (its yellow and clearance) go with it. A short phase that is red everywhere
@@ -83,6 +93,8 @@ def served_programs(net_file: Path, output: Path, *, programs_file: Path | None 
     are written again, changed or not, so that ``output`` is the one file the run loads. Returns ``file`` None
     when nothing is to be written.
     """
+    if mode not in {"shorten", "skip"}:
+        raise ValueError("mode is shorten or skip")
     used: dict[str, set[int]] = {}
     logics: dict[str, ET.Element] = {}
     for _event, element in ET.iterparse(net_file, events=("end",)):
@@ -106,6 +118,7 @@ def served_programs(net_file: Path, output: Path, *, programs_file: Path | None 
         phases = element.findall("phase")
         kept = []
         after_unserved = False
+        shortened = 0
         for phase in phases:
             state = phase.get("state", "")
             if any(state[index] != "r" for index in indices if index < len(state)):
@@ -113,13 +126,21 @@ def served_programs(net_file: Path, output: Path, *, programs_file: Path | None 
                 after_unserved = False
             elif (any(signal in "GgyY" for signal in state) or float(phase.get("duration", "0")) > CLEARANCE_S
                   or "maxDur" in phase.attrib or after_unserved):
-                after_unserved = True  # and what follows it red for every link is its yellow and clearance
+                # and what follows it red for every link is its yellow and clearance
+                if mode == "shorten":
+                    green = not after_unserved and "y" not in state and "Y" not in state
+                    short = ET.Element("phase", {"duration": f"{min(float(phase.get('duration', '0')), UNSERVED_PHASE_S):g}",
+                                                 "state": state}) if green else phase
+                    kept.append(short)
+                    shortened += green and float(phase.get("duration", "0")) > UNSERVED_PHASE_S
+                after_unserved = True
             else:
                 kept.append(phase)
         if any(set(phase.attrib) & {"next", "name"} for phase in phases) or not any(
                 any(signal in "Gg" for signal in phase.get("state", "")) for phase in kept):
             kept = phases  # a program that names its phase order, or would lose every green, stays as it is
-        if len(kept) == len(phases) and tls_id not in replaced:
+            shortened = 0
+        if len(kept) == len(phases) and not shortened and tls_id not in replaced:
             continue
         logic = ET.SubElement(root, "tlLogic", id=tls_id, programID=program_id, type=element.get("type", "static"),
                               offset=element.get("offset", "0"))
@@ -127,7 +148,7 @@ def served_programs(net_file: Path, output: Path, *, programs_file: Path | None 
             ET.SubElement(logic, "phase", dict(phase.attrib))
         for parameter in element.findall("param"):
             ET.SubElement(logic, "param", dict(parameter.attrib))
-        if len(kept) < len(phases):
+        if len(kept) < len(phases) or shortened:
             changed.append({"tls_id": tls_id, "phases_before": len(phases), "phases_after": len(kept),
                             "cycle_before_s": sum(float(phase.get("duration", "0")) for phase in phases),
                             "cycle_after_s": sum(float(phase.get("duration", "0")) for phase in kept)})
