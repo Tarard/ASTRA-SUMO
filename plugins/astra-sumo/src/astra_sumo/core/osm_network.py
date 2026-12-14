@@ -2825,7 +2825,9 @@ def build_osm_network(
                 turn_patch=turn_patch, regroup=group_signals, finish=finish_on_plain if plain_prefix is not None else None,
                 geometry_groups=geometry_joins if split_junctions.GEOMETRY_JOIN_DISTANCE_M is not None else None,
                 rebuild=lambda: _result_to_dict(command_runner(command, cwd=root, timeout_seconds=timeout_seconds)))
-            if signal_grouping["master_check"]["status"] != "pass":
+            # A master that was not built has no check to count rows in: the build fails on its netconvert result.
+            if (signal_grouping["master_check"]["status"] != "pass"
+                    and "not_applied_count" in signal_grouping["master_check"]):
                 signal_warnings.append(f"{signal_grouping['master_check']['not_applied_count']} signal node file "
                                        "rows did not take effect in the master.")
         _write_text(

@@ -588,10 +588,6 @@ def _build_requests(draw):
             "output_precision": draw(st.one_of(st.none(), st.integers(0, 9)))}
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    'multimodal build whose master netconvert run crashes three times: KeyError '
-    "'not_applied_count'"
-))
 @given(_build_requests(), st.booleans(), st.integers(0, 3))
 @settings(max_examples=40)
 def test_every_netconvert_run_of_a_build_carries_the_side_the_program_type_and_one_precision(
@@ -649,10 +645,6 @@ def test_every_netconvert_run_of_a_build_carries_the_side_the_program_type_and_o
             assert row["sha256"] == hashlib.sha256(Path(row["path"]).read_bytes()).hexdigest()
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "multimodal build whose import fails: KeyError 'not_applied_count' instead of a fail "
-    'report'
-))
 @given(_build_requests(), st.booleans())
 @settings(max_examples=25)
 def test_a_build_whose_import_fails_reports_fail_and_does_not_raise(request, joined) -> None:
