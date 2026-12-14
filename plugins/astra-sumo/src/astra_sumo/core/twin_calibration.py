@@ -217,7 +217,8 @@ def sample_demand(model: RouteModel, targets: Mapping[tuple[str, int], int], win
         for edge_id, _offset in crossings:
             routes_of_edge[edge_id].append(index)
     masks: list[tuple[np.ndarray, np.ndarray]] = [room.usable(crossings) for crossings in model.crossings]
-    open_ = np.array([mask[0].any() for mask in masks]) & (weight > 0)
+    # dtype given: without a route the empty array would be of floats, which ``&`` refuses.
+    open_ = np.array([mask[0].any() for mask in masks], dtype=bool) & (weight > 0)
     vehicles: list[Vehicle] = []
     while open_.any() and len(vehicles) < max_vehicles:
         probability = weight * open_
