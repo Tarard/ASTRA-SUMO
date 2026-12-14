@@ -86,6 +86,31 @@ How the numbers here were measured:
 - After the two fixes above the big box loses most at two stations (47 % and 35 % pass). The first queues
   780 m to junction 122354, which the human network has without a signal and with two through lanes where
   ASTRA's approach edge has two lanes and one connection.
+- Lane counts, measured against the human network on the 319 ways (per direction) both hold: ASTRA's network had
+  fewer car lanes on 68, by one on 52, by two on 13, by three on 3. The largest queue of the box ended where
+  a two-lane primary runs into a one-way secondary without a `lanes` tag, which netconvert builds with one lane.
+  `osm_lanes` now gives a one-way main road without a lane count the count of the roads it continues (73 of 85
+  such ways in the box): MAE 22.1 to 20.0 and teleports 1,378 to 449 with the default programs, 17.7 to 16.9
+  with arms, the station behind that queue 47 % to 61 %. What is left of the difference is not in the OSM
+  tags: 19 ways the human widened by a lane over the last 5 to 70 m before a junction, 32 the human made wider
+  over their whole length (among them ways whose tags ASTRA follows exactly), 9 two-way ways without a tag.
+- The lane-count rule on the exam, same trips, 10 seeds: Dublin DCC 98.9 % to 99.9 %, Turin centre 96.4 % to
+  96.3 %, Luxembourg 99.9 % to 99.8 %, ten cases at 100 % before and after, Bad Hersfeld with 20 seeds a median
+  of 99.7 % before and after, Ingolstadt a median of 97.4 % against 98.8 % with three seeds under 90 % on both
+  sides; Brunswick not finished. A run stopped by a time limit still writes its statistics: three "collapsed"
+  seeds here were runs cut at 555-904 simulated seconds. Check the simulated duration before believing one.
+- Lane counts from the city's own data (`approach_lanes`, an experiment switch, not merged): Hamburg publishes
+  every lane of its signalised intersections. Against 850 official car lanes, ASTRA's network had fewer lanes
+  on 18 % of 352 approaches and the human network on 6 % of 142. Widening 60 approach edges to the official
+  count leaves 4 % short. With the default programs MAE 20.0 to 16.5 and the worst station 61 % to 94 %, but
+  another station falls from 66 % to 31 % and collisions rise from 22 to 387; with arm programs 16.9 to 18.1.
+  The widened edges get their connections from netconvert; the official data names the exit lane of every
+  lane and is the next thing to use.
+- Car lanes that end at a junction without a connection while a neighbour goes on: 6 % and 7 % of the
+  multi-lane approach edges of the two Hamburg networks, 15 % in Paris, 1 % in the human network. Connecting
+  them to the free target lane beside their neighbour's (branch `claude/dead-lanes`) reaches 10 edges in
+  Hamburg and none in Paris: the target edge has no lane to take them. It is the same lack of lanes seen from
+  the other side, so no rule was added.
 - Next junctions on the list: a crossing-only signal (junction 6181164355, one car approach, 24 s of 90 s green
   for cars, the human network has no signal within 400 m) and an approach where one of three lanes continues.
 - Stations without a calibrator cannot be predicted from the others. Tried on the human network with 6 of 22
