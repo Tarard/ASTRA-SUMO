@@ -69,10 +69,6 @@ def _cli_json(argv: list[str]) -> tuple[int, dict]:
     return code, json.loads(out.getvalue())
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "a report with artifacts=None: _result raises TypeError ('NoneType' object is not "
-    'iterable)'
-))
 @given(raw=st.dictionaries(st.text(max_size=6), json_values, max_size=4),
        raw_status=st.none() | st.sampled_from(RESULT_STATUSES) | json_values,
        findings=st.none() | json_values, artifacts=st.none() | json_scalars | st.lists(artifact_items | json_scalars, max_size=4),
@@ -188,10 +184,6 @@ step_reports = st.fixed_dictionaries(
               "artifacts": st.none() | st.lists(artifact_items, max_size=2)})
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    'a topology report with artifacts=None: the network audit raises TypeError instead of '
-    'returning a result'
-))
 @given(profile=st.sampled_from(["quick", "standard", None]), topology=step_reports, connection=step_reports,
        overlap=step_reports, groups=st.none() | st.lists(st.fixed_dictionaries({"group_id": st.text(max_size=5)}), max_size=2),
        files=st.fixed_dictionaries({}, optional={"groups_file": plain_token, "summary_file": plain_token}),

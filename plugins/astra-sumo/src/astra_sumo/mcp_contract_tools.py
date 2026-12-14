@@ -78,7 +78,7 @@ def _result(
                 sha256=item.get("sha256"),
                 media_type=item.get("media_type"),
             )
-            for item in raw.get("artifacts", [])
+            for item in (raw.get("artifacts") if isinstance(raw.get("artifacts"), (list, tuple)) else [])
             if isinstance(item, dict)
         ],
         next_actions=next_actions or [],
