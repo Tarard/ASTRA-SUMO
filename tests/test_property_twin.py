@@ -107,10 +107,6 @@ def test_metrics_and_aggregation_do_not_depend_on_row_order(rows, random) -> Non
         assert second[key] == (pytest.approx(value, abs=1e-9) if isinstance(value, float) else value)
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    'aggregate has no interval_s: three of four quarter hours known in every hour are summed '
-    'as a whole hour'
-))
 @given(pair_rows(min_size=0))
 def test_an_hour_with_an_unknown_interval_is_never_aggregated(rows) -> None:
     """3ccc1b33, AGENTS rule 6: an hourly sum exists exactly for the detector hours whose four intervals are all

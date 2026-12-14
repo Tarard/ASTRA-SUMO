@@ -96,14 +96,15 @@ def aggregate(pairs: Iterable[Pair], *, begin: int, width_s: int, interval_s: in
     """Sum the pairs of each detector over consecutive blocks of ``width_s`` seconds starting at ``begin``.
 
     Only blocks whose every interval is known are kept, so an unknown interval never counts as zero: a block is
-    complete when it holds ``width_s // interval_s`` pairs. Without ``interval_s`` the largest block found stands
-    for a complete one, which keeps incomplete blocks when every block has a gap.
+    complete when it holds the ``width_s / interval_s`` intervals that begin in it (rounded up). Without
+    ``interval_s`` the largest block found stands for a complete one, which keeps incomplete blocks when every
+    block has a gap.
     """
     blocks: dict[tuple[str, int], list[Pair]] = defaultdict(list)
     for row in pairs:
         blocks[(row[0], begin + (row[1] - begin) // width_s * width_s)].append(row)
     sizes = [len(rows) for rows in blocks.values()]
-    full = max(sizes, default=0) if interval_s is None else width_s // interval_s
+    full = max(sizes, default=0) if interval_s is None else -(-width_s // interval_s)
     return [(detector, start, sum(row[2] for row in rows), sum(row[3] for row in rows))
             for (detector, start), rows in sorted(blocks.items()) if len(rows) == full]
 
