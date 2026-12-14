@@ -245,10 +245,15 @@ def test_a_one_shot_netedit_review_closes_what_it_opened_and_passes_only_if_ever
         assert code == cli._exit_code({"status": opened})
         return
     assert calls == [("open", None), ("observe", session_id), ("close", (session_id, "abort"))]
-    # A close status other than "pass" is reported as it is, so a success synonym there ("ok", "complete": no
-    # NetEdit tool returns one) decides the exit code alone; with a close that passed, only the observation does.
-    if closed == "pass" or cli._exit_code({"status": closed}) != 0:
-        assert (code == 0) == (observed == "pass" and closed == "pass")
+    # The first step that is not "pass" is reported as it is, so a success synonym there ("ok", "complete": no
+    # NetEdit tool returns one) would decide the exit code alone. For the statuses the tools return, the review
+    # exits 0 exactly when every step passed.
+    every_step_passed = observed == "pass" and closed == "pass"
+    if every_step_passed:
+        assert code == 0
+    tool_statuses = {"pass", "fail", "blocked", "error", "cleanup_failed", "review_required", "not_run"}
+    if closed in tool_statuses and observed in tool_statuses | {"raise"}:
+        assert (code == 0) == every_step_passed
     if observed == "raise":
         assert code == 3 and json.loads(out)["status"] == "error"
     else:
