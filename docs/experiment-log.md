@@ -77,6 +77,18 @@ How the numbers here were measured:
   with arms, the station behind that queue 47 % to 61 %. What is left of the difference is not in the OSM
   tags: 19 ways the human widened by a lane over the last 5 to 70 m before a junction, 32 the human made wider
   over their whole length (among them ways whose tags ASTRA follows exactly), 9 two-way ways without a tag.
+- The lane-count rule on the exam, same trips, 10 seeds: Dublin DCC 98.9 % to 99.9 %, Turin centre 96.4 % to
+  96.3 %, Luxembourg 99.9 % to 99.8 %, ten cases at 100 % before and after, Bad Hersfeld with 20 seeds a median
+  of 99.7 % before and after, Ingolstadt a median of 97.4 % against 98.8 % with three seeds under 90 % on both
+  sides; Brunswick not finished. A run stopped by a time limit still writes its statistics: three "collapsed"
+  seeds here were runs cut at 555-904 simulated seconds. Check the simulated duration before believing one.
+- Lane counts from the city's own data (`approach_lanes`, an experiment switch, not merged): Hamburg publishes
+  every lane of its signalised intersections. Against 850 official car lanes, ASTRA's network had fewer lanes
+  on 18 % of 352 approaches and the human network on 6 % of 142. Widening 60 approach edges to the official
+  count leaves 4 % short. With the default programs MAE 20.0 to 16.5 and the worst station 61 % to 94 %, but
+  another station falls from 66 % to 31 % and collisions rise from 22 to 387; with arm programs 16.9 to 18.1.
+  The widened edges get their connections from netconvert; the official data names the exit lane of every
+  lane and is the next thing to use.
 - Car lanes that end at a junction without a connection while a neighbour goes on: 6 % and 7 % of the
   multi-lane approach edges of the two Hamburg networks, 15 % in Paris, 1 % in the human network. Connecting
   them to the free target lane beside their neighbour's (branch `claude/dead-lanes`) reaches 10 edges in
