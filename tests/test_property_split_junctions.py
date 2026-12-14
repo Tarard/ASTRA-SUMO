@@ -5,7 +5,6 @@ import math
 import tempfile
 from pathlib import Path
 
-import pytest
 from hypothesis import assume, given, settings, strategies as st
 
 from astra_sumo.core import split_junctions
@@ -245,10 +244,6 @@ def test_a_node_only_the_join_reaches_is_taken_in_when_an_edge_to_it_holds_no_ca
 _SHORT_LINKS = st.sampled_from((0.2, 0.5, 1.0, 2.0, 4.0, 6.0))
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    'chain at x=0,5,10,36,76 m with 0.2 m links and a second 0.5 m edge on the last link: '
-    'joins depend on which of the two edges has the later id'
-))
 @given(st.lists(st.tuples(st.integers(5, 40), _SHORT_LINKS, st.none() | _SHORT_LINKS), min_size=2, max_size=8),
        st.booleans())
 def test_two_edges_between_the_same_junctions_link_them_by_the_shorter_whatever_they_are_called(links, swap) -> None:

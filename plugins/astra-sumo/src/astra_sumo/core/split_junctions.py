@@ -387,7 +387,8 @@ def split_junction_groups(
         junctions = len(neighbours.get(start, ())) >= 3 and len(neighbours.get(end, ())) >= 3
         if max(lengths) < edge_m and joinable(start, end) and joinable(end, start):
             plain.append((start, end))
-            plain_length[(start, end)] = max(lengths)
+            # Two edges between the same junctions link them at the shorter one, whichever id comes last.
+            plain_length[(start, end)] = min(max(lengths), plain_length.get((start, end), math.inf))
         elif max(lengths) < controller_edge_m and junctions and signalled_by.get(start, set()) & signalled_by.get(end, set()):
             by_controller.append((start, end))
         elif (SPLIT_JOIN_YIELDING_MEDIANS and max(lengths) < controller_edge_m and junctions
