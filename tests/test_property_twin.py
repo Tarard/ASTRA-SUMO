@@ -374,10 +374,6 @@ def _own_counts(vehicles, window, targets) -> dict:
     return counts
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    'a route model without a route that crosses a counted edge: sample_demand raises '
-    'TypeError (bitwise_and)'
-))
 @settings(max_examples=60)
 @given(fit_cases(), st.integers(0, 5))
 def test_fitted_vehicles_never_exceed_a_count_at_the_model_travel_times(case, seed) -> None:
@@ -404,10 +400,6 @@ def test_fitted_vehicles_never_exceed_a_count_at_the_model_travel_times(case, se
     assert [(item.route_id, item.depart) for item in again] == [(item.route_id, item.depart) for item in vehicles]
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    'a route model without a route that crosses a counted edge: sample_demand raises '
-    'TypeError (bitwise_and)'
-))
 @settings(max_examples=60)
 @given(fit_cases(), st.data())
 def test_retimed_vehicles_keep_the_counts_at_their_measured_crossings(case, data) -> None:
