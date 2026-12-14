@@ -1270,6 +1270,26 @@ def _program_cycles(path: Path, prefix: str) -> dict[str, float]:
     return cycles
 
 
+class _ProgramDurations:
+    """The phase durations of every program of one streamed file, as written: ``cycles(prefix)`` is then
+    ``_program_cycles(path, prefix)`` without another read of the file."""
+
+    def __init__(self) -> None:
+        self._programs: list[tuple[str | None, list[str]]] = []
+
+    def add(self, element: ET.Element) -> None:
+        if element.tag == "tlLogic":
+            self._programs.append(
+                (element.get("id"), [phase.get("duration", "0") for phase in element.findall("phase")]))
+
+    def cycles(self, prefix: str) -> dict[str | None, float]:
+        cycles: dict[str | None, float] = {}
+        for tl_id, durations in self._programs:
+            if ("" if tl_id is None else tl_id).startswith(prefix):
+                cycles[tl_id] = round(sum(float(duration) for duration in durations), 6)
+        return cycles
+
+
 def _signal_node_rows(
     patched: list[tuple[str, str, str]], centres: list[dict[str, Any]], demoted: Iterable[str],
 ) -> tuple[list[tuple[str, str, str | None]], list[str]]:
@@ -1324,22 +1344,34 @@ def _series_signal_traps(net_file: Path) -> dict[str, Any]:
     compared: a pair is a trap when both links turn green but are green together for less than
     _SERIES_MIN_COMMON_GREEN_SHARE of the shorter green.
     """
-    storage_m, walk_lanes = _SERIES_STORAGE_M, _SERIES_WALK_LANES
-    min_share, horizon_cap_s = _SERIES_MIN_COMMON_GREEN_SHARE, _SERIES_HORIZON_CAP_S
-    from .network.network_layers import VEHICLE_LAYER_CLASSES
-    from .osm_access import _permission_set
-
-    vehicle_classes = frozenset(VEHICLE_LAYER_CLASSES)
-    lane_length: dict[str, float] = {}
-    edge_to: dict[str, str] = {}
-    out: dict[str, list[tuple[str, str | None, int]]] = {}
-    programs: dict[str, tuple[int, list[str]]] = {}
+    scan = _SeriesSignalScan()
     for element in _completed_elements(net_file.open("rb")):
+        scan.add(element)
+    return scan.traps()
+
+
+class _SeriesSignalScan:
+    """What _series_signal_traps reads of a streamed net: ``add`` takes each completed element and ``traps`` gives
+    the result, so a caller that already reads the net can share its read."""
+
+    def __init__(self) -> None:
+        from .network.network_layers import VEHICLE_LAYER_CLASSES
+        from .osm_access import _permission_set
+
+        self._permission_set = _permission_set
+        self._vehicle_classes = frozenset(VEHICLE_LAYER_CLASSES)
+        self._lane_length: dict[str, float] = {}
+        self._edge_to: dict[str, str] = {}
+        self._out: dict[str, list[tuple[str, str | None, int]]] = {}
+        self._programs: dict[str, tuple[int, list[str]]] = {}
+
+    def add(self, element: ET.Element) -> None:
+        lane_length, edge_to, programs = self._lane_length, self._edge_to, self._programs
         if element.tag == "edge" and not element.get("function"):
             edge_to[element.get("id")] = element.get("to")
             for lane in element.findall("lane"):
                 attributes = lane.attrib if "allow" in lane.attrib or "disallow" in lane.attrib else element.attrib
-                if _permission_set(attributes) & vehicle_classes:
+                if self._permission_set(attributes) & self._vehicle_classes:
                     lane_length[lane.get("id")] = float(lane.get("length", "0"))
         elif element.tag == "tlLogic" and element.get("id") not in programs:
             seconds = [phase.get("state", "") for phase in element.findall("phase")
@@ -1350,8 +1382,20 @@ def _series_signal_traps(net_file: Path) -> dict[str, Any]:
             from_lane = f"{element.get('from')}_{element.get('fromLane')}"
             to_lane = f"{element.get('to')}_{element.get('toLane')}"
             if from_lane in lane_length and to_lane in lane_length:
-                out.setdefault(from_lane, []).append(
+                self._out.setdefault(from_lane, []).append(
                     (to_lane, element.get("tl"), int(element.get("linkIndex", "-1"))))
+
+    def traps(self) -> dict[str, Any]:
+        return _series_traps_of(self._lane_length, self._edge_to, self._out, self._programs)
+
+
+def _series_traps_of(
+    lane_length: dict[str, float], edge_to: dict[str, str], out: dict[str, list[tuple[str, str | None, int]]],
+    programs: dict[str, tuple[int, list[str]]],
+) -> dict[str, Any]:
+    """The pairs and traps of _series_signal_traps from the lanes, links and programs of a net."""
+    storage_m, walk_lanes = _SERIES_STORAGE_M, _SERIES_WALK_LANES
+    min_share, horizon_cap_s = _SERIES_MIN_COMMON_GREEN_SHARE, _SERIES_HORIZON_CAP_S
     green_cache: dict[tuple[str, int], list[bool]] = {}
 
     def green(tl_id: str, index: int) -> list[bool]:
@@ -1706,7 +1750,18 @@ def _signal_node_file_master_check(node_file: Path, net_file: Path) -> dict[str,
     junctions: dict[str, tuple[str, list[str]]] = {}
     controllers_at: dict[str, set[str]] = {}
     controlled_crossings: set[str] = set()
+    # One read of the master serves the rows, the cycles and the series traps. The series scan is fed while it
+    # reads without an error; what it raises is raised after the cycles, where its own read of the file raised it.
+    durations = _ProgramDurations()
+    series_scan: _SeriesSignalScan | None = _SeriesSignalScan()
+    series_error: Exception | None = None
     for element in _completed_elements(net_file.open("rb")):
+        durations.add(element)
+        if series_scan is not None:
+            try:
+                series_scan.add(element)
+            except Exception as error:  # noqa: BLE001 - kept and raised below, in the order of the separate reads.
+                series_scan, series_error = None, error
         if element.tag == "edge":
             if element.get("function") == "crossing":
                 crossing_edges.add(element.get("id"))
@@ -1746,16 +1801,18 @@ def _signal_node_file_master_check(node_file: Path, net_file: Path) -> dict[str,
             lost |= crossings(node_id)
         elif tl_id.startswith(_STOP_LINE_CENTRE_PREFIX):
             gained |= crossings(node_id) & controlled_crossings
-    cycles = _program_cycles(net_file, _STOP_LINE_CENTRE_PREFIX)
-    joined_cycles = {tl_id: cycle for tl_id, cycle in _program_cycles(net_file, "cluster_").items()
+    cycles = durations.cycles(_STOP_LINE_CENTRE_PREFIX)
+    joined_cycles = {tl_id: cycle for tl_id, cycle in durations.cycles("cluster_").items()
                      if tl_id in set(joined_into.values())}
     cluster_cycles = {tl_id: cycle for tl_id, cycle in joined_cycles.items() if tl_id in centre_clusters}
     longest = sorted({**cycles, **cluster_cycles}.items(), key=lambda row: (-row[1], row[0]))
     # Controllers of the tls join that the node file names for two or more signals (not centres, not joins).
     group_ids = {tl_id for node_id, _, tl_id in rows if tl_id and not tl_id.startswith(_STOP_LINE_CENTRE_PREFIX)
                  and node_id not in joined_into}
-    group_cycles = {tl_id: cycle for tl_id, cycle in _program_cycles(net_file, "").items() if tl_id in group_ids}
-    series = _series_signal_traps(net_file)
+    group_cycles = {tl_id: cycle for tl_id, cycle in durations.cycles("").items() if tl_id in group_ids}
+    if series_error is not None:
+        raise series_error
+    series = series_scan.traps()
     return {
         "status": "review_required" if not_applied else "pass",
         **({"reason": "node_file_rows_not_applied"} if not_applied else {}),
