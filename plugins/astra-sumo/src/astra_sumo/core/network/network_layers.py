@@ -526,7 +526,8 @@ def _state_runs(logic: ET.Element) -> list[tuple[str, float]] | None:
             runs[-1] = (state, runs[-1][1] + seconds)
         else:
             runs.append((state, seconds))
-    return runs
+    # Rounded as _timeline rounds: 1.1 s and 2.2 s in two phases are the 3.3 s of the merged phase.
+    return [(state, round(seconds, 6)) for state, seconds in runs]
 
 
 def _same_sequence(found: ET.Element, expected: ET.Element) -> bool:
