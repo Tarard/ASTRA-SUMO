@@ -362,7 +362,8 @@ def summarize_passenger_connectivity(
     }
     components = _weak_components(passenger_edges, passenger_connections)
     component_sizes = sorted((len(component) for component in components), reverse=True)
-    connected_edges = set(passenger_connections)
+    # A road whose only connections lead to roads closed to cars has no passenger connection.
+    connected_edges = {from_edge for from_edge, to_edges in passenger_connections.items() if to_edges}
     for to_edges in passenger_connections.values():
         connected_edges.update(to_edges)
     isolated_edges = passenger_edges - connected_edges
