@@ -5,6 +5,7 @@ import math
 import tempfile
 from pathlib import Path
 
+import pytest
 from hypothesis import assume, given, settings, strategies as st
 
 from astra_sumo.core import split_junctions
@@ -239,6 +240,44 @@ def test_a_node_only_the_join_reaches_is_taken_in_when_an_edge_to_it_holds_no_ca
     found = split_junction_groups(_view(junctions, edges))
     assert [row["nodes"] for row in found["groups"]] == (
         [["A", "B", "N"]] if min(out_m, back_m) < SPLIT_EDGE_M else [["A", "B"]])
+
+
+_SHORT_LINKS = st.sampled_from((0.2, 0.5, 1.0, 2.0, 4.0, 6.0))
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    'chain at x=0,5,10,36,76 m with 0.2 m links and a second 0.5 m edge on the last link: '
+    'joins depend on which of the two edges has the later id'
+))
+@given(st.lists(st.tuples(st.integers(5, 40), _SHORT_LINKS, st.none() | _SHORT_LINKS), min_size=2, max_size=8),
+       st.booleans())
+def test_two_edges_between_the_same_junctions_link_them_by_the_shorter_whatever_they_are_called(links, swap) -> None:
+    """da6f4ae5, 967624e1, log 2026-12-03: where two edges run between the same two junctions, the joins do not
+    depend on which edge has which id: the junctions are linked at the length of the shorter edge, so the cut of a
+    chain wider than the span is the cut of the chain with only the shorter edge of each pair."""
+    positions = [0.0]
+    for gap, _, _ in links:
+        positions.append(positions[-1] + gap)
+    nodes = [f"c{index}" for index in range(len(positions))]
+    junctions = {node: ("priority", x, 0.0) for node, x in zip(nodes, positions)}
+    arms = {}
+    for node, x in zip(nodes, positions):
+        for arm, dy in enumerate((200.0, -200.0)):
+            junctions[f"{node}arm{arm}"] = ("priority", x, dy)
+            arms[f"{node}arm{arm}in"] = (f"{node}arm{arm}", node, [150.0], True, True)
+            # With a long way out as well, no chain node is the place where an approach of its neighbour splits.
+            arms[f"{node}arm{arm}out"] = (node, f"{node}arm{arm}", [150.0], True, True)
+
+    def groups(named: dict) -> list[list[str]]:
+        return sorted(row["nodes"] for row in split_junction_groups(_view(junctions, {**named, **arms}))["groups"])
+
+    both, shorter = {}, {}
+    for index, (_, first, second) in enumerate(links):
+        lengths = [first] if second is None else [first, second]
+        for name, length in zip(("a", "b") if not swap else ("b", "a"), lengths):
+            both[f"{name}{index}"] = (nodes[index], nodes[index + 1], [length], True, True)
+        shorter[f"a{index}"] = (nodes[index], nodes[index + 1], [min(lengths)], True, True)
+    assert groups(both) == groups(shorter)
 
 
 _NODE_NAMES = st.integers(1, 10 ** 10).map(str)
