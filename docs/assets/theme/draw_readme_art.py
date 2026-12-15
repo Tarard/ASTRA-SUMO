@@ -22,25 +22,21 @@ def sparkle(cx, cy, r, w=0.16):
     return (f'M{cx},{cy-r} Q{cx+q},{cy-q} {cx+r},{cy} Q{cx+q},{cy+q} {cx},{cy+r} '
             f'Q{cx-q},{cy+q} {cx-r},{cy} Q{cx-q},{cy-q} {cx},{cy-r}Z')
 def logo_body(uid='l'):
-    """512x512: a road that runs to its vanishing point (the letter A), a star where it ends."""
+    """512x512: a road that runs to its vanishing point (the letter A), in a rounded square."""
     dashes = ''.join(f'<rect x="{256-w/2:.1f}" y="{y0}" width="{w}" height="{y1-y0}" rx="{w/2:.1f}" fill="url(#{uid}g2)"/>'
                      for y0, y1, w in [(372, 418, 17), (312, 346, 13), (266, 290, 10), (231, 249, 7.5), (205, 218, 5.5)])
     return f'''<defs>
 <linearGradient id="{uid}g1" x1="0" y1="0" x2="0.35" y2="1"><stop offset="0" stop-color="#d9f6e6"/><stop offset="0.55" stop-color="#9fe3c0"/><stop offset="1" stop-color="#5fca98"/></linearGradient>
 <linearGradient id="{uid}g2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8fdcb6"/><stop offset="1" stop-color="#3fb682"/></linearGradient>
-<radialGradient id="{uid}g3" cx="0.5" cy="0.24" r="0.42"><stop offset="0" stop-color="#ffffff" stop-opacity="0.85"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>
+<radialGradient id="{uid}g3" cx="0.5" cy="0.12" r="0.5"><stop offset="0" stop-color="#ffffff" stop-opacity="0.85"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>
 <linearGradient id="{uid}g4" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.90"/></linearGradient>
 <filter id="{uid}f1" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="9"/></filter>
 <clipPath id="{uid}c"><path d="{squircle(256,256,236)}"/></clipPath></defs>
 <path d="{squircle(256,256,236)}" fill="url(#{uid}g1)"/>
 <g clip-path="url(#{uid}c)">
 <rect width="512" height="512" fill="url(#{uid}g3)"/>
-<path d="M232,186 Q256,150 280,186 L392,452 Q396,466 380,466 L132,466 Q116,466 120,452 Z" fill="url(#{uid}g4)"/>
-{dashes}
-<path d="{sparkle(256,124,74)}" fill="#ffffff" opacity="0.55" filter="url(#{uid}f1)"/>
-<path d="{sparkle(256,124,66)}" fill="#ffffff"/>
-<path d="{sparkle(352,92,22)}" fill="#ffffff" opacity="0.95"/>
-<path d="{sparkle(170,150,13)}" fill="#ffffff" opacity="0.85"/>
+<g transform="translate(0,-52)"><path d="M232,186 Q256,150 280,186 L392,452 Q396,466 380,466 L132,466 Q116,466 120,452 Z" fill="url(#{uid}g4)"/>
+{dashes}</g>
 </g>'''
 def svg(w, h, body, extra=''):
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" {extra}>{body}</svg>\n'
@@ -104,9 +100,9 @@ def framework(name):
     t(668, 72, 'A task in plain language', 20, T['ink'], 550)
     arrow('M800,104 L800,136')
     # left: inputs
-    card(48, 240, 340, 290)
-    eyebrow(80, 284, 'OPEN DATA')
-    rows(80, 330, 276, [('OpenStreetMap', 'a place, a bbox or an OSM file'), ('Detector counts', 'observations on the network'), ('Signal states', 'optional')])
+    card(48, 176, 340, 396)
+    eyebrow(80, 220, 'OPEN DATA')
+    rows(80, 266, 276, [('OpenStreetMap', 'a place, a bbox or an OSM file'), ('Detector counts', 'Hamburg, Paris, Zurich'), ('Signal states', 'observed, for replay'), ('Signalised intersections', 'lane by lane, Hamburg'), ('Aerial imagery', 'for review')], step=62)
     arrow('M396,385 L440,385')
     # centre: the plugin
     card(448, 144, 704, 566, 34)
