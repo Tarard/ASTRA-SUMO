@@ -10,7 +10,7 @@ read the photos. Nothing in ASTRA recognises road markings.
 ```json
 {"net_file": "<the network to check>", "output_dir": "outputs/area-v1/aerial-views",
  "imagery": {"wms_url": "https://geodienste.hamburg.de/wms_dop_zeitreihe_unbelaubt", "layer": "dop_zeitreihe_unbelaubt",
-             "crs": "EPSG:25832", "time": "2026",
+             "crs": "EPSG:25832", "time": "2026", "resolution_m": 0.2,
              "attribution": "Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung",
              "licence": "dl-de/by-2-0"},
  "junction_ids": ["<junction id>"]}
@@ -19,6 +19,13 @@ read the photos. Nothing in ASTRA recognises road markings.
 - `imagery` is a WMS 1.3.0 endpoint with a projected CRS in metres, or an image file: `{"path": ..., "crs": ...,
   "bbox": [west, south, east, north], "attribution": ..., "licence": ...}`. The example is Hamburg's leaf-off
   orthophoto. Keep the attribution with every picture you pass on.
+- Give `resolution_m`, the ground resolution the imagery really has (Hamburg's orthophotos: 0.2). A service
+  answers any picture size, so check it once: ask for a small square at 1 cm per pixel and measure how wide the
+  blocks of equal colour are. `view.json` repeats it as `imagery_resolution_m`. At 0.2 m, lane lines, stop lines,
+  islands, queues and the extent of a junction are plain and turn arrows are blobs of a few pixels: read junction
+  shape and lane counts from such imagery, and take which lane turns where from another source (a city's lane
+  data with `astra network lane-movements`, prescribed-direction signs, OSM `turn:lanes`). Arrows need about
+  0.05 to 0.08 m.
 - Without `junction_ids` every signalised junction is drawn, the one with most approaches first; `limit` caps the
   number. `margin_m` (45) is the ground shown around the junction, `width_px` (1100) the picture size.
 - Each view is a folder `junctions/<n>/` with `aerial.jpg` (the photo alone), `network.png` (the same square with
