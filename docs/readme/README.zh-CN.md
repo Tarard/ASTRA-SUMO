@@ -32,12 +32,10 @@
 </p>
 
 <p align="center">
-  <img src="../assets/hamburg-digital-twin/compare-site-0296-aerial.jpg" alt="汉堡市中心一个路口的官方航拍影像" width="32%">
-  <img src="../assets/hamburg-digital-twin/compare-site-0296-hand-built.png" alt="同一路口在人工清洗的 SUMO 路网中，带仿真车流" width="32%">
-  <img src="../assets/hamburg-digital-twin/compare-site-0296-astra.png" alt="同一路口在 ASTRA 从 OpenStreetMap 构建的 SUMO 路网中，带仿真车流" width="32%">
+  <img src="../assets/hamburg-digital-twin/hamburg-astra-over-aerial.jpg" alt="ASTRA 从 OpenStreetMap 构建的路网，以绿色叠加在汉堡市中心的官方航拍影像上" width="100%">
 </p>
 
-<p align="center"><sub>汉堡市中心的一组路口（北纬 53.5511°，东经 9.9688°），从左到右：官方航拍影像、人工清洗的路网（TAVF-Hamburg，DLR，2020 年）、ASTRA 从 OpenStreetMap 构建的路网。两个路网显示的都是用 <code>fit_method: calibrators</code> 按 2026 年 12 月 1 日计数运行时的一个时刻（08:30，一个随机种子）：只说明相似程度，不是精度的度量。<br>航拍影像：Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0。人工路网：TAVF-Hamburg scenario, DLR sumo-scenarios, EPL-2.0。两个路网：© OpenStreetMap contributors。计数数据：Freie und Hansestadt Hamburg，dl-de/by-2-0。</sub></p>
+<p align="center"><sub>汉堡市中心，横向 4.4 公里：ASTRA 从 OpenStreetMap 构建的路网，取自它的 sumo-gui 视图，以绿色叠加在官方航拍影像上。<br>航拍影像：Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0。路网：© OpenStreetMap contributors。</sub></p>
 
 ## ASTRA 能做什么
 
