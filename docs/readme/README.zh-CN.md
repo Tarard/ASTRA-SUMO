@@ -1,15 +1,12 @@
 <p align="center">
-  <img src="../assets/banner.png" alt="ASTRA for SUMO" width="100%">
-</p>
-
-<h1 align="center">ASTRA</h1>
-
-<p align="center">
-  <strong>Automated Simulation of TRAnsportation networks for SUMO</strong><br>
-  面向 SUMO 的交通网络自动化仿真
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/theme/astra-banner-dark.png">
+    <img src="../assets/theme/astra-banner-light.png" alt="ASTRA for SUMO" width="100%">
+  </picture>
 </p>
 
 <p align="center">
+  面向 SUMO 的交通网络自动化仿真<br>
   ASTRA 将真实交通数据和自然语言任务转换为 SUMO 仿真。
 </p>
 
@@ -47,14 +44,17 @@
 <table>
 <tr>
 <td width="33%" valign="top">
+<img src="../assets/theme/icon-build.svg" alt="" width="56">
 <h3>构建</h3>
 从 OpenStreetMap、车辆轨迹数据和道路施工图构建 SUMO 路网。
 </td>
 <td width="33%" valign="top">
+<img src="../assets/theme/icon-calibrate.svg" alt="" width="56">
 <h3>校准</h3>
 使用真实传感器观测重建交通需求并校准仿真。
 </td>
 <td width="33%" valign="top">
+<img src="../assets/theme/icon-simulate.svg" alt="" width="56">
 <h3>仿真</h3>
 根据自然语言指令继续运行 SUMO 实验。
 </td>
@@ -91,7 +91,10 @@ ASTRA 需要 Python 3.11+ 和 Eclipse SUMO。
 ## ASTRA 如何工作
 
 <p align="center">
-  <img src="../assets/astra-framework.png" alt="ASTRA agent 驱动的交通场景构建工作流" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/theme/astra-framework-dark.png">
+    <img src="../assets/theme/astra-framework-light.png" alt="ASTRA agent 驱动的交通场景构建工作流" width="100%">
+  </picture>
 </p>
 
 ### 在 Codex 中

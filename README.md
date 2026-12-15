@@ -1,11 +1,8 @@
 <p align="center">
-  <img src="docs/assets/banner.png" alt="ASTRA for SUMO" width="100%">
-</p>
-
-<h1 align="center">ASTRA</h1>
-
-<p align="center">
-  <strong>Automated Simulation of TRAnsportation networks for SUMO</strong>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/theme/astra-banner-dark.png">
+    <img src="docs/assets/theme/astra-banner-light.png" alt="ASTRA for SUMO" width="100%">
+  </picture>
 </p>
 
 <p align="center">
@@ -46,14 +43,17 @@
 <table>
 <tr>
 <td width="33%" valign="top">
+<img src="docs/assets/theme/icon-build.svg" alt="" width="56">
 <h3>Build</h3>
 Build SUMO networks from OpenStreetMap, vehicle trajectory data, and road construction maps.
 </td>
 <td width="33%" valign="top">
+<img src="docs/assets/theme/icon-calibrate.svg" alt="" width="56">
 <h3>Calibrate</h3>
 Reconstruct traffic demand and calibrate simulations using real sensor measurements.
 </td>
 <td width="33%" valign="top">
+<img src="docs/assets/theme/icon-simulate.svg" alt="" width="56">
 <h3>Simulate</h3>
 Run further SUMO experiments from natural-language instructions.
 </td>
@@ -90,7 +90,10 @@ Details and other hosts: [Codex plugin installation](docs/codex-plugin-install.m
 ## How ASTRA Works
 
 <p align="center">
-  <img src="docs/assets/astra-framework.png" alt="ASTRA agent-driven traffic scenario construction workflow" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/theme/astra-framework-dark.png">
+    <img src="docs/assets/theme/astra-framework-light.png" alt="ASTRA agent-driven traffic scenario construction workflow" width="100%">
+  </picture>
 </p>
 
 ### In Codex
