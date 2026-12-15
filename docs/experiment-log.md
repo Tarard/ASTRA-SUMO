@@ -16,6 +16,42 @@ How the numbers here were measured:
 
 ## Open
 
+### 2026-12-15 The big Hamburg box passes more than the human network after three repairs
+
+Hamburg big box, 22 stations, 1 Dec 2026, calibrators that delete no queued vehicle, two seeds of fit and run per
+network (five for the first two rows). Every station is enforced; this is how much counted flow the network takes,
+not a validation.
+
+| network | passed | detector MAE | GEH < 5 | teleports | collisions |
+| --- | --- | --- | --- | --- | --- |
+| hand-cleaned | 96.0 % | 7.2 | 95 % | 4,696 | 3,805 |
+| ASTRA from the OSM of July 2020 (as in every entry below) | 83.6 % | 23.7 | 80 % | 2,183 | 105 |
+| ASTRA from the OSM of 15 Dec 2026 | 91.2 % | 13.1 | 89 % | 1,830 | 217 |
+| and short pieces joined into signalised junctions | 93.7 % | 9.5 | 91 % | 1,384 | 239 |
+| and lane-to-road connections of the city's signal service | 97.2 % | 4.6 | 96 % | 226 | 6 |
+
+- The box had been built from the 2020 extract to match the age of the human network, against counts and official
+  lanes of 2026. Of 66 signal approaches with fewer car lanes than the signal service, 43 had the lanes OSM had
+  in 2020 and 18 had no `lanes` tag; 21 of the 46 ways still there have changed lane tags since. Build a twin
+  from the map of its day.
+- In the network from current OSM, 281 of 664 car approaches of signals were shorter than 15 m (hand network 39 of
+  151, median 35 m): OSM nodes at stop lines, crossings and lane changes cut the approach into pieces of 0 to 6 m,
+  some with a signal of their own. A signalised junction that takes in every node with one car edge in and one
+  out reached over an edge under 15 m, up to 40 m along the road (89 junctions, 291 nodes, as `<join>` rows for
+  netconvert on the built network), leaves 187 short approaches. The join rule of the build stops at 7.5 m and
+  leaves signalised two-neighbour nodes out; this result is the reason to look at that again, on the exam.
+- The last large station (0296911, 44 %) had the official three lanes, but one led straight on, one only right
+  and one nowhere; the signal service has all three straight on, and 26 s green in a 90 s cycle where the built
+  program has 16 s. Of 255 approaches with the official number of lanes, 143 had the official lane-to-road
+  connections, 76 did not and were restated from the official movements, 36 had movements that do not fit the
+  network. Green times are untouched.
+- Did not help: widening approaches to the official number of lanes on the 2026 network (90.5 %, collisions 217
+  to 480); making a yielding green a full green where nothing it yields to is green (44 links, 83.6 % either way).
+- At the nine approaches where the queues of the 2020 network ended, a discharging lane passes a vehicle every
+  2 s in both networks: the junction form does not lower the discharge per lane.
+- Both repairs are scripts on a built network (`/root/exp/next/net/join`), not yet in `astra build`. Runs:
+  `/root/exp/next/step1/prod/big26*`. Screenshots of both networks at the same places: `/root/exp/next/gui`.
+
 ### 2026-12-15 What the calibrators' passed share measured, and what it measures now
 
 Read from `MSCalibrator.cpp` (v1_27_1), then measured. Unless said otherwise: Hamburg, 1 Dec 2026, full day,
