@@ -1,0 +1,38 @@
+from __future__ import annotations
+
+from typing import Any
+
+from astra_sumo.core.network.aerial_junctions import apply_aerial_edits, render_junction_views
+
+_ERRORS = (OSError, ValueError, KeyError)
+
+
+def sumo_review_junction_views(
+    net_file: str,
+    output_dir: str,
+    imagery: dict[str, Any],
+    junction_ids: list[str] | None = None,
+    margin_m: float = 45.0,
+    width_px: int = 1100,
+    limit: int | None = None,
+) -> dict[str, Any]:
+    """Draw each junction's aerial photo and the network at the same extent, with labels and a table of what is there."""
+    try:
+        return render_junction_views(net_file=net_file, output_dir=output_dir, imagery=imagery, junction_ids=junction_ids,
+                                     margin_m=margin_m, width_px=width_px, limit=limit)
+    except _ERRORS as exc:
+        return {"status": "blocked", "reason": f"invalid_request_or_imagery_error: {type(exc).__name__}: {exc}"}
+
+
+def sumo_network_aerial_edits(
+    edits_file: str,
+    output_dir: str,
+    min_confidence: float = 0.6,
+    netconvert_binary: str = "netconvert",
+) -> dict[str, Any]:
+    """Apply edits read off aerial photos, one typed edit after the other, through the controlled edit path."""
+    try:
+        return apply_aerial_edits(edits_file=edits_file, output_dir=output_dir, min_confidence=min_confidence,
+                                  netconvert_binary=netconvert_binary)
+    except _ERRORS as exc:
+        return {"status": "blocked", "reason": f"invalid_request: {type(exc).__name__}: {exc}"}
