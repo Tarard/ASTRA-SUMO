@@ -32,10 +32,10 @@
 </p>
 
 <p align="center">
-  <img src="../assets/hamburg-digital-twin/hamburg-astra-over-aerial.jpg" alt="ASTRA 从 OpenStreetMap 构建的路网，以绿色叠加在汉堡市中心的官方航拍影像上" width="100%">
+  <a href="../site/index.html"><img src="../assets/hamburg-digital-twin/hamburg-zoom.webp" alt="从汉堡市中心的整片路网一直拉近到一组路口，再依次显示 ASTRA、直接导入 OSM 和人工建模对同一路口的建模" width="100%"></a>
 </p>
 
-<p align="center"><sub>汉堡市中心，横向 4.4 公里：ASTRA 从 OpenStreetMap 构建的路网，取自它的 sumo-gui 视图，以绿色叠加在官方航拍影像上。<br>航拍影像：Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0。路网：© OpenStreetMap contributors。</sub></p>
+<p align="center"><sub>从横向 4.4 公里的汉堡市中心一直拉近到一组路口：ASTRA 从 OpenStreetMap 构建的路网的 sumo-gui 截图，半透明地叠在官方航拍影像上；随后是同一路口的三种建模：ASTRA、对同一份 OSM 数据直接用 netconvert 导入、人工路网（TAVF-Hamburg，DLR，2020 年）。车流是按 2026 年 12 月 1 日计数运行的一个时刻（08:30，一个随机种子）：只说明相似程度，不是精度的度量。<a href="../site/index.html">滚动网页</a>。<br>航拍影像：Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0。路网：© OpenStreetMap contributors。人工路网：TAVF-Hamburg scenario, DLR sumo-scenarios, EPL-2.0。计数数据：Freie und Hansestadt Hamburg，dl-de/by-2-0。</sub></p>
 
 ## ASTRA 能做什么
 
