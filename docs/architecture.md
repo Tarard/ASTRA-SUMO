@@ -47,13 +47,14 @@ A comparison with a reference network is a separate step after the build
   OSM import, access correction, signal handling, layers, audits, review rendering, command execution.
 - `core/digital_twin*.py`, `core/detector_demand*.py`, `core/route_sampler.py`, `core/cached_detector_demand.py`:
   the observation model, detector mapping, demand fitting and replay of Calibrate and Twin.
+- `core/osm_lanes.py`: lane counts for one-way main roads that OSM gives none, from the roads they continue.
 - `core/twin_capacity.py`: counted peak flow against the green capacity of the next signal, reported before the fit.
 - `core/detector_twin.py`: the detector-count twin of any network, as one list of stages behind `astra twin build`;
   `core/twin_calibration.py` fits vehicles and departures to the counts at simulated travel times,
   `core/twin_calibrators.py` holds the counted flow on counted edges with SUMO calibrators (`fit_method: calibrators`),
   `core/twin_metrics.py` scores simulated against observed counts, `core/twin_supply.py` writes run-time signal programs.
-- `sources/`: city data adapters that write the twin's detector and count tables (`hamburg.py`, `zurich.py`). City-specific
-  code lives only here; `core` never imports an adapter.
+- `sources/`: city data adapters that write the twin's detector and count tables (`hamburg.py`, `paris.py`, `zurich.py`).
+  City-specific code lives only here; `core` never imports an adapter.
 - `corridor/netxml.py` and its neighbours: network XML reading and exact comparison used by the audits.
 - `road_network/`: the MATSim import.
 - `tools/`: thin adapters behind the commands. `server.py` registers the MCP tools; `cli.py` is the `astra` command.

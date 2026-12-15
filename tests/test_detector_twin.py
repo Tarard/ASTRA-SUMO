@@ -247,7 +247,23 @@ def test_calibrators_hold_the_counted_flow_and_held_out_detectors_are_scored_apa
     passed = {row["edge_id"]: row for row in stages["run"]["calibrators"]["edges"]}
     assert passed.keys() == {"w_m1", "n_m1"} and passed["w_m1"]["counted"] == 99
     assert stages["run"]["vehicles"]["inserted"] == stages["run"]["calibrators"]["inserted"] > 0
+    # The calibrators' own count and what they took out of jams stand beside the detector error.
+    assert 0.9 <= stages["run"]["calibrators"]["passed_share"] <= 1.01
+    assert stages["run"]["calibrators"]["cleared_share_of_inserted"] == 0
     assert Path(report["artifacts"]["sumo_config"]).is_file()
     with pytest.raises(ValueError, match="calibrators"):
         run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "t2",
                           fit_method="calibrators", supply={"mesoscopic": True})
+    # Rerouting is a setting of the calibrated run; it is written into the configuration SUMO ran.
+    again = run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "t3",
+                              completion_seconds=300, fit_method="calibrators", supply={"reroute_period_s": 60})
+    assert again["status"] == "measured" and again["stages"]["supply"]["reroute_period_s"] == 60
+    assert 'device.rerouting.period value="60"' in Path(again["artifacts"]["sumo_config"]).read_text(encoding="utf-8")
+    # Arm programs are a signal timing of the run; this network has no signal, so none is written.
+    arms = run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "t5",
+                             completion_seconds=300, fit_method="calibrators", supply={"signal_timing": "arms"})
+    assert (arms["status"], arms["stages"]["supply"]["signal_timing"], arms["stages"]["supply"]["programs"]) == (
+        "measured", "arms", 0)
+    with pytest.raises(ValueError, match="reroute_period_s"):
+        run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "t4",
+                          supply={"reroute_period_s": 60})

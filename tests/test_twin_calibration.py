@@ -9,7 +9,7 @@ import pytest
 
 from astra_sumo.core import twin_calibration as tc
 from astra_sumo.core.twin_metrics import aggregate, count_metrics, poisson_mean_absolute_deviation, scorecard, skill
-from astra_sumo.core.twin_supply import actuated_programs
+from astra_sumo.core.twin_supply import actuated_programs, arm_programs, served_programs
 
 # A chain a -> b -> c of 1000 m edges driven at 10 m/s: 100 s per edge. Detectors halfway along a and c.
 LENGTHS = {"a": 1000.0, "b": 1000.0, "c": 1000.0, "d": 1000.0}
@@ -175,3 +175,106 @@ def test_a_network_without_signals_keeps_its_programs(tmp_path: Path) -> None:
     net = tmp_path / "plain.net.xml"
     net.write_text('<net><edge id="e"/></net>', encoding="utf-8")
     assert actuated_programs(net, tmp_path / "a.add.xml")["file"] is None and not (tmp_path / "a.add.xml").exists()
+
+
+@pytest.mark.skipif(not shutil.which("netconvert"), reason="SUMO required")
+def test_an_arm_that_arrives_as_two_edges_shares_the_green_of_the_arm_it_faces(tmp_path: Path) -> None:
+    import subprocess
+    import xml.etree.ElementTree as ET
+
+    (tmp_path / "n.nod.xml").write_text(
+        '<nodes><node id="c" x="0" y="0" type="traffic_light"/><node id="w1" x="-200" y="4"/>'
+        '<node id="w2" x="-200" y="-6"/><node id="e" x="200" y="0"/><node id="n" x="0" y="200"/>'
+        '<node id="s" x="0" y="-200"/></nodes>', encoding="utf-8")
+    edges = [("w1_c", "w1", "c", 2), ("w2_c", "w2", "c", 1), ("c_w", "c", "w1", 2), ("e_c", "e", "c", 2),
+             ("c_e", "c", "e", 2), ("n_c", "n", "c", 1), ("c_n", "c", "n", 1), ("s_c", "s", "c", 1), ("c_s", "c", "s", 1)]
+    (tmp_path / "e.edg.xml").write_text("<edges>" + "".join(
+        f'<edge id="{name}" from="{a}" to="{b}" numLanes="{lanes}" speed="13.9"/>' for name, a, b, lanes in edges)
+        + "</edges>", encoding="utf-8")
+    net = tmp_path / "net.net.xml"
+    subprocess.run(["netconvert", "--node-files", str(tmp_path / "n.nod.xml"), "--edge-files", str(tmp_path / "e.edg.xml"),
+                    "--no-turnarounds", "--output-file", str(net)], check=True, capture_output=True)
+    before = net.read_bytes()
+    original = [phase.get("state") for phase in ET.parse(net).getroot().find("tlLogic")]
+    # netconvert pairs single edges: the second western edge is left with a green group of its own.
+    assert sum("y" not in state for state in original) == 3
+
+    report = arm_programs(net, tmp_path / "arms.add.xml")
+    assert net.read_bytes() == before and report["programs"] == 1
+    assert (report["changed"][0]["green_groups_before"], report["changed"][0]["green_groups_after"]) == (3, 2)
+    phases = [phase.get("state") for phase in ET.parse(tmp_path / "arms.add.xml").getroot().find("tlLogic")]
+    greens = [state for state in phases if "y" not in state]
+    assert len(greens) == 2 and len(phases) == 4  # every green keeps its yellow
+    # The two groups are the east-west arms and the north-south arms: no signal is green in both.
+    assert not any(a in "Gg" and b in "Gg" for a, b in zip(*greens))
+    # Every signal that was green somewhere is still green somewhere.
+    assert all(any(state[index] in "Gg" for state in greens) for index in range(len(original[0]))
+               if any(state[index] in "Gg" for state in original))
+
+    # A junction whose arms already share their greens is left alone and nothing is written.
+    plain = tmp_path / "plain.net.xml"
+    (tmp_path / "p.edg.xml").write_text("<edges>" + "".join(
+        f'<edge id="{name}" from="{a}" to="{b}" numLanes="{lanes}" speed="13.9"/>' for name, a, b, lanes in edges
+        if name != "w2_c") + "</edges>", encoding="utf-8")
+    subprocess.run(["netconvert", "--node-files", str(tmp_path / "n.nod.xml"), "--edge-files", str(tmp_path / "p.edg.xml"),
+                    "--no-turnarounds", "--output-file", str(plain)], check=True, capture_output=True)
+    assert arm_programs(plain, tmp_path / "none.add.xml") == {"programs": 0, "file": None, "changed": []}
+    assert not (tmp_path / "none.add.xml").exists()
+
+
+def test_phases_that_serve_only_links_the_network_lacks_are_left_out(tmp_path: Path) -> None:
+    import xml.etree.ElementTree as ET
+
+    # Signal indices 0-1 are the car approach, 2 a crossing; 3-4 belonged to a bus lane the layer cut removed.
+    net = tmp_path / "net.net.xml"
+    net.write_text(
+        '<net><tlLogic id="j" type="actuated" programID="0" offset="0">'
+        '<phase duration="30" state="GGrrr" minDur="5" maxDur="50"/><phase duration="3" state="yyrrr"/>'
+        '<phase duration="2" state="rrrrr"/>'
+        '<phase duration="20" state="rrrGG" minDur="5" maxDur="50"/><phase duration="3" state="rrryy"/>'
+        '<phase duration="10" state="rrGrr"/><phase duration="2" state="rrrrr"/>'
+        # the cut shortened the states of a tram phase: what is left is a long phase that is red everywhere
+        '<phase duration="15" state="rrrrr"/><phase duration="3" state="rrrrr"/></tlLogic>'
+        '<tlLogic id="k" type="static" programID="0" offset="0"><phase duration="40" state="Gr"/>'
+        '<phase duration="40" state="rG"/></tlLogic>'
+        '<connection from="a" to="b" fromLane="0" toLane="0" tl="j" linkIndex="0" dir="s" state="O"/>'
+        '<connection from="a" to="c" fromLane="0" toLane="0" tl="j" linkIndex="1" dir="r" state="O"/>'
+        '<connection from=":j_w0" to=":j_c0" fromLane="0" toLane="0" tl="j" linkIndex="2" dir="s" state="M"/>'
+        '<connection from="a" to="b" fromLane="0" toLane="0" tl="k" linkIndex="0" dir="s" state="O"/>'
+        '<connection from="d" to="b" fromLane="0" toLane="0" tl="k" linkIndex="1" dir="s" state="O"/></net>',
+        encoding="utf-8")
+    before = net.read_bytes()
+    report = served_programs(net, tmp_path / "served.add.xml", mode="skip")
+    assert net.read_bytes() == before and report["programs_without_unserved_phases"] == 1
+    assert report["unserved_phases"] == [{"tls_id": "j", "phases_before": 9, "phases_after": 5,
+                                          "cycle_before_s": 88.0, "cycle_after_s": 47.0}]
+    logics = ET.parse(tmp_path / "served.add.xml").getroot().findall("tlLogic")
+    # Only the changed program is written; the bus green and its yellow are gone, both clearances stay.
+    assert [logic.get("id") for logic in logics] == ["j"]
+    assert [phase.get("state") for phase in logics[0]] == ["GGrrr", "yyrrr", "rrrrr", "rrGrr", "rrrrr"]
+    assert logics[0].find("phase").get("maxDur") == "50" and logics[0].get("type") == "actuated"
+
+    # Shortened instead: the bus green and the tram remainder last 5 s, their yellow and clearance stay.
+    short = served_programs(net, tmp_path / "short.add.xml")
+    phases = [(phase.get("duration"), phase.get("state"), phase.get("maxDur"))
+              for phase in ET.parse(tmp_path / "short.add.xml").getroot().find("tlLogic")]
+    assert phases == [("30", "GGrrr", "50"), ("3", "yyrrr", None), ("2", "rrrrr", None), ("5", "rrrGG", None),
+                      ("3", "rrryy", None), ("10", "rrGrr", None), ("2", "rrrrr", None), ("5", "rrrrr", None),
+                      ("3", "rrrrr", None)]
+    assert short["unserved_phases"][0]["cycle_after_s"] == 63.0
+
+    # Programs given for the run replace the network's and are all written, so the run loads one file.
+    given = tmp_path / "given.add.xml"
+    given.write_text('<additional><tlLogic id="k" type="static" programID="mine" offset="0">'
+                     '<phase duration="60" state="Gr"/><phase duration="20" state="rG"/></tlLogic></additional>',
+                     encoding="utf-8")
+    both = served_programs(net, tmp_path / "both.add.xml", programs_file=given, mode="skip")
+    written = {logic.get("id"): [phase.get("duration") for phase in logic]
+               for logic in ET.parse(tmp_path / "both.add.xml").getroot().findall("tlLogic")}
+    assert written == {"j": ["30", "3", "2", "10", "2"], "k": ["60", "20"]} and both["programs_without_unserved_phases"] == 1
+    # Nothing to leave out and nothing given: no file.
+    clean = tmp_path / "clean.net.xml"
+    clean.write_text(net.read_text(encoding="utf-8").replace('state="rrrGG" minDur="5" maxDur="50"', 'state="rrGrr"')
+                     .replace('state="rrryy"', 'state="rryrr"').replace('<phase duration="15" state="rrrrr"/><phase duration="3" state="rrrrr"/>', ""),
+                     encoding="utf-8")
+    assert served_programs(clean, tmp_path / "none.add.xml")["file"] is None and not (tmp_path / "none.add.xml").exists()
