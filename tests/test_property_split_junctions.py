@@ -117,33 +117,41 @@ def test_no_join_holds_two_junctions_of_one_roundabout_ring(case) -> None:
 
 
 @given(_net_views(), st.randoms(use_true_random=False))
-def test_joins_do_not_depend_on_node_names_edge_names_or_edge_order(case, random) -> None:
-    """967624e1, 6b76cd3d: the joins are a function of the network, not of its ids or of the order its edges were
-    read in (netconvert's own join gave 12 different signal sets in 38 runs of one input, log 2026-12-03)."""
+def test_joins_do_not_depend_on_edge_names_or_edge_order(case, random) -> None:
+    """967624e1, 6b76cd3d: the joins are a function of the network, not of the ids of its edges or of the order
+    they were read in (netconvert's own join gave 12 different signal sets in 38 runs of one input, log
+    2026-12-03). The node ids are kept: they decide a tie, see the next test."""
     view, geometry, excluded = case
-    names = sorted(view.junctions)
-    shuffled = names[:]
-    if not view.roundabouts:
-        # A join may hold one junction of a roundabout ring only; which one it keeps follows the node ids, so
-        # with a ring the nodes keep their names and only the edges are renamed and reordered.
-        random.shuffle(shuffled)
-    rename = dict(zip(names, shuffled))
     edge_ids = sorted(view.edges)
     random.shuffle(edge_ids)
     renamed = _view(
-        {rename[node]: row for node, row in view.junctions.items()},
-        {f"x{position}": (rename[view.edges[edge_id][0]], rename[view.edges[edge_id][1]], *view.edges[edge_id][2:])
-         for position, edge_id in enumerate(edge_ids)},
+        dict(view.junctions),
+        {f"x{position}": view.edges[edge_id] for position, edge_id in enumerate(edge_ids)},
         yielding_edges={f"x{position}" for position, edge_id in enumerate(edge_ids) if edge_id in view.yielding_edges},
-        controller_nodes={tl: {rename[node] for node in nodes} for tl, nodes in view.controller_nodes.items()},
-        roundabouts=[frozenset(rename[node] for node in ring) for ring in view.roundabouts])
+        controller_nodes={tl: set(nodes) for tl, nodes in view.controller_nodes.items()},
+        roundabouts=list(view.roundabouts))
     before = split_junction_groups(view, excluded=excluded, geometry_groups=geometry)
-    after = split_junction_groups(renamed, excluded={rename[node] for node in excluded},
-                                  geometry_groups=[[rename[node] for node in group] for group in geometry])
-    assert {frozenset(rename[node] for node in row["nodes"]) for row in before["groups"]} \
-        == {frozenset(row["nodes"]) for row in after["groups"]}
-    # The report of the groups left apart is not compared: which reasons a too-wide group is listed under can
-    # follow the node names when junctions lie on one point (seen under the search profile); the joins do not.
+    after = split_junction_groups(renamed, excluded=set(excluded), geometry_groups=[list(group) for group in geometry])
+    assert {frozenset(row["nodes"]) for row in before["groups"]} == {frozenset(row["nodes"]) for row in after["groups"]}
+
+
+def test_a_node_between_two_junctions_goes_to_the_one_whose_id_sorts_first() -> None:
+    """What the joins do depend on: a node linked to two junctions by parallel edges of 0.2 m, as far from one as
+    from the other, is taken in by one of them as the place where its approach splits. Which one is decided by
+    the ids, so the same network with two names swapped gives the other join (found under the search profile,
+    where the general statement over node names failed)."""
+    def joins(first: str, second: str) -> list[list[str]]:
+        junctions = {first: ("priority", 0.0, 0.0), "m": ("priority", 0.0, 10.0), second: ("priority", 0.0, 20.0)}
+        edges = {"e0": (first, "m", [0.2], True, True), "e1": (first, "m", [0.2], True, True),
+                 "e2": ("m", second, [0.2], True, True), "e3": ("m", second, [0.2], True, True)}
+        for end in (first, second):
+            for arm in range(2):
+                junctions[f"{end}arm{arm}"] = ("priority", 300.0 + arm, junctions[end][2] + 300.0)
+                edges[f"{end}arm{arm}in"] = (f"{end}arm{arm}", end, [50.0], True, True)
+        return [row["nodes"] for row in split_junction_groups(_view(junctions, edges))["groups"]]
+
+    assert joins("a", "b") == [["a", "m"]]
+    assert joins("b", "a") == [["a", "m"]]  # the junction now called a is the other one
 
 
 @given(_net_views(controllers=False, geometry=False))
