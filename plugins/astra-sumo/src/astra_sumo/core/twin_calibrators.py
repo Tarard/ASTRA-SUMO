@@ -28,7 +28,14 @@ RANDOM_TRIPS = 30000  # candidate routes drawn; routeSampler picks among them
 SEVERAL_COUNTED_EDGES = 2  # the first routeSampler step uses routes that cross at least this many counted edges
 ROUTES_PER_CALIBRATOR = 60  # most used remainders kept per counted edge
 PRIORITY_FACTOR = 5.0  # duarouter --weights.priority-factor for the candidate routes
-JAM_THRESHOLD = 0.5
+# SUMO's calibrator deletes every vehicle that enters its edge while a lane of the edge is slower than
+# ``jamThreshold`` times the speed limit, holds more vehicles than one per (vehicle length and gap plus one
+# headway at the speed limit, about 21 m at 50 km/h) and has its last vehicle within that distance of the lane
+# start (``MSCalibrator::invalidJam``; SUMO's default threshold is 0.5). It counts a deleted vehicle towards its
+# target and does not replace it. In front of a signal that is true in every red phase once four vehicles queue on
+# a lane shorter than about 200 m, so the calibrator takes flow out that the signal would have passed. 0 turns
+# the deleting off: a counted flow then falls short only where it could not be put on the edge.
+JAM_THRESHOLD = 0.0
 TIME_TO_TELEPORT_S = 300.0
 
 
@@ -154,11 +161,14 @@ def sample_route_usage(*, net_file: Path, edge_data_file: Path, output_dir: Path
 
 
 def write_calibrators(*, driven: list[tuple[str, ...]], constraints: dict[tuple[int, int, str], int],
-                      output_file: Path, log_name: str = "calibrators.xml") -> dict[str, Any]:
+                      output_file: Path, log_name: str = "calibrators.xml",
+                      jam_threshold: float = JAM_THRESHOLD) -> dict[str, Any]:
     """One calibrator per counted edge with the counted flow of each interval and the fitted routes onward.
 
     ``constraints`` maps (begin, end, edge) to a count. An interval without a count gets no flow: the calibrator
     leaves the edge alone then. An edge no fitted route crosses gets no calibrator and is named in the result.
+    ``jam_threshold`` is the calibrators' ``jamThreshold``: 0 (default) never deletes a queued vehicle, a value
+    up to 1 deletes the vehicles that enter while a lane is that much slower than its limit and full to its start.
     """
     counted = {edge_id for _begin, _end, edge_id in constraints}
     onward: dict[str, Counter[tuple[str, ...]]] = defaultdict(Counter)
@@ -173,7 +183,7 @@ def write_calibrators(*, driven: list[tuple[str, ...]], constraints: dict[tuple[
             ET.SubElement(distribution, "route", edges=" ".join(edges), probability=str(vehicles))
     for edge_id in sorted(onward):
         calibrator = ET.SubElement(root, "calibrator", id=f"cal_{edge_id}", edge=edge_id, pos="0", output=log_name,
-                                   jamThreshold=f"{JAM_THRESHOLD:g}")
+                                   jamThreshold=f"{jam_threshold:g}")
         for (first, last, constrained), count in sorted(constraints.items()):
             if constrained == edge_id:
                 ET.SubElement(calibrator, "flow", begin=str(first), end=str(last),
@@ -188,16 +198,18 @@ def write_calibrators(*, driven: list[tuple[str, ...]], constraints: dict[tuple[
 def calibrator_shortfall(log_file: Path, constraints: dict[tuple[int, int, str], int]) -> list[dict[str, Any]]:
     """Per calibrated edge: counted vehicles, vehicles that passed, inserted and removed ones; largest shortfall first.
 
-    ``passed`` is the calibrator's own count of the vehicles that drove on from its edge. An edge that passes
-    clearly fewer than counted could not take them: its lanes were full, which points at the junction downstream.
-    ``removed`` vehicles arrived from upstream beyond the count; ``cleared`` vehicles stood in a jam on the edge
-    and were taken out by the calibrator. A loop near the start of the edge has counted a cleared vehicle
-    already, so where many are cleared the loops read more than passed on.
+    ``passed`` is the calibrator's own count: the vehicles that came onto its edge, from upstream or inserted,
+    and that it did not delete. ``removed`` vehicles arrived from upstream beyond the count. ``cleared`` vehicles
+    entered while the calibrator held the edge for jammed and were deleted (none with ``jam_threshold`` 0); they
+    count towards its target, so they are not replaced, and a loop near the start of the edge has counted them
+    already. ``not_inserted`` is the rest of the shortfall: flow the calibrator could not put on the edge because
+    the start of its lanes was occupied, which points at the junction downstream.
     """
     asked: dict[str, int] = defaultdict(int)
     for (_first, _last, edge_id), count in constraints.items():
         asked[edge_id] += count
-    seen: dict[str, dict[str, int]] = defaultdict(lambda: {"passed": 0, "inserted": 0, "removed": 0, "cleared": 0})
+    seen: dict[str, dict[str, int]] = defaultdict(
+        lambda: {"passed": 0, "inserted": 0, "removed": 0, "cleared": 0, "not_inserted": 0})
     full: dict[str, int] = defaultdict(int)
     for _event, element in ET.iterparse(log_file, events=("end",)):
         if element.tag != "interval":
@@ -208,6 +220,11 @@ def calibrator_shortfall(log_file: Path, constraints: dict[tuple[int, int, str],
         row["inserted"] += int(float(element.get("inserted") or 0))
         row["removed"] += int(float(element.get("removed") or 0))
         row["cleared"] += int(float(element.get("cleared") or 0))
+        # The calibrator inserts while passed + cleared is below the target of the interval (MSCalibrator::execute).
+        wished = int(float(element.get("aspiredFlow") or 0)
+                     * (float(element.get("end") or 0) - float(element.get("begin") or 0)) / 3600 + 0.5)
+        row["not_inserted"] += max(0, wished - int(float(element.get("nVehContrib") or 0))
+                                   - int(float(element.get("cleared") or 0)))
         if float(element.get("flow") or 0) < 0.9 * float(element.get("aspiredFlow") or 0):
             full[edge_id] += 1
         element.clear()
