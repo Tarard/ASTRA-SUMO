@@ -16,6 +16,51 @@ How the numbers here were measured:
 
 ## Open
 
+### 2026-12-15 The big Hamburg box at the level of the human network: the map of the day and programs planned for the network
+
+Hamburg big box, 22 stations, 1 Dec 2026, calibrators that delete no queued vehicle, seeds of fit and run. Every
+station is enforced; this is how much counted flow the network takes, not a validation.
+
+| network | seeds | passed | detector MAE | GEH < 5 | teleports | collisions |
+| --- | --- | --- | --- | --- | --- | --- |
+| hand-cleaned (2020) | 5 | 96.0 % | 7.2 | 95 % | 4,696 | 3,805 |
+| ASTRA from the OSM of July 2020 (as in every entry below) | 5 | 83.6 % | 23.7 | 80 % | 2,183 | 105 |
+| ASTRA from the OSM of 15 Dec 2026 | 2 | 91.2 % | 13.1 | 89 % | 1,830 | 217 |
+| and its signal programs planned again for the passenger network (the product now) | 5 | 96.7 % | 5.2 | 96 % | 1,140 | 17 |
+| netconvert with the recipe of the SUMO documentation, cars only, same OSM | 2 | 97.7 % | 3.7 | 96 % | 3,446 | 674 |
+
+- The map. The box had been built from the 2020 extract to match the age of the human network, against counts
+  and official lanes of 2026. Of 66 signal approaches with fewer car lanes than the city's signal service, 43 had
+  the lanes OSM had in 2020 and 18 had no `lanes` tag; 21 of the 46 ways still there have other lane tags now.
+  Build a twin from the map of its day.
+- The programs. The passenger network is cut from the multimodal master and keeps the master's signal timeline,
+  so cars wait through the phases of links the cut removed; holding those phases at 5 s was a patch.
+  `netconvert --sumo-net-file ... --tls.rebuild` on the passenger network alone is worth 5.6 points and takes
+  collisions from 217 to 17. The twin does it when the network holds such phases (`unserved_phases: replan`,
+  the default); the small box goes from 95.4 % to 97.0 % (five seeds), teleports 218 to 79. A network without
+  such phases (the human one) is not touched. The signal indices change, so the run uses a copy of the network.
+- A correction to this session's own reading: "short pieces joined into signalised junctions" was first measured
+  at +2.5 points. That netconvert pass had also planned every program again. With the programs equal, joining
+  the pieces (89 junctions take in 291 chain nodes over edges under 15 m) loses 3 points (93.7 %): netconvert
+  guesses the lanes of the joined approaches. Inside the join rounds of the build the same rule gave 66.6 % and
+  12,500 teleports. Not kept. The fact behind it stands: 281 of 664 car approaches of signals are shorter than
+  15 m in ASTRA's network, 39 of 151 in the human one, 88 of 401 with the documentation's recipe.
+- Lane-to-road connections of the city's signal service (`sources/hamburg_lanes.py` reads them; 908 car lanes at 96
+  intersections of the box): of the approaches with the official number of lanes, about 80 have other
+  connections in the network and were restated. On replanned programs 96.9 % (95.0 and 98.7), with the joined
+  pieces as well 97.2 % (96.8 and 97.6), teleports 226, collisions 6. Two seeds do not separate these from the
+  96.7 % without them; the lower teleports are the reason to test it with more seeds. Not in the product.
+- The documentation's recipe passes as much, and 697 of its 819 collisions lie at two priority nodes where a
+  signalised junction stands: two streams of more than 20,000 vehicles a day pass through each other there. With
+  the official connections it reads 99.9 %, with 791 collisions. ASTRA's network has the signal there.
+- Did not help: widening approaches to the official number of lanes (90.5 %, collisions 217 to 480); making a
+  yielding green a full green where nothing it yields to is green (44 links, no change).
+- At the nine approaches where the queues of the 2020 network ended, a discharging lane passes a vehicle every
+  2 s in both networks: the junction form does not lower the discharge per lane.
+- Runs: `/root/exp/next/step1/prod/` (`big26r` is the product; `big26ts`, `big26join`, `big26jc`, `big26tc`,
+  `big26w*` the experiments). Scripts: `/root/exp/next/net/join`, `/root/exp/next/learn`. Screenshots of the
+  networks at the same places: `/root/exp/next/gui`.
+
 ### 2026-12-15 What the calibrators' passed share measured, and what it measures now
 
 Read from `MSCalibrator.cpp` (v1_27_1), then measured. Unless said otherwise: Hamburg, 1 Dec 2026, full day,
