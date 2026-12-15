@@ -31,10 +31,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/hamburg-digital-twin/hamburg-astra-over-aerial.jpg" alt="The network ASTRA built from OpenStreetMap, drawn in green over the official aerial photo of central Hamburg" width="100%">
+  <a href="docs/site/index.html"><img src="docs/assets/hamburg-digital-twin/hamburg-zoom.webp" alt="A scroll from the whole network of central Hamburg down to one junction group, then the same junction as ASTRA, a plain OSM import and a hand-built network model it" width="100%"></a>
 </p>
 
-<p align="center"><sub>Central Hamburg, 4.4 km across: the network ASTRA built from OpenStreetMap, taken from its sumo-gui view and drawn in green over the official aerial photo.<br>Aerial photo: Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0. Network: © OpenStreetMap contributors.</sub></p>
+<p align="center"><sub>From 4.4 km of central Hamburg down to one junction group: sumo-gui screenshots of the network ASTRA built from OpenStreetMap, half transparent over the official aerial photo, then the same junction as ASTRA, a plain netconvert import of the same OSM extract and a hand-built network (TAVF-Hamburg, DLR, 2020) model it. Vehicles: one instant (08:30, one seed) of a run on the counts of 1 December 2026; a likeness, not a measure of accuracy. <a href="docs/site/index.html">The scrolling page</a>.<br>Aerial photo: Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0. Networks: © OpenStreetMap contributors. Hand-built network: TAVF-Hamburg scenario, DLR sumo-scenarios, EPL-2.0. Counts: Freie und Hansestadt Hamburg, dl-de/by-2-0.</sub></p>
 
 ## What ASTRA Does
 

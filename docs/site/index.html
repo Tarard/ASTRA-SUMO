@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ASTRA: from the map of Hamburg to one junction</title>
+<style>
+:root{--ink:#1d1d1f;--sub:#6e6e73;--line:#dfe9e3;--panel:#f4f9f6;--tint:#e9f7ef;--accent:#2fa56f;--deep:#17694a;--bg:#fff;--card:#fff}
+@media (prefers-color-scheme:dark){:root{--ink:#f5f5f7;--sub:#a1a1a6;--line:#2a3530;--panel:#111614;--tint:#17302a;--accent:#6fdca6;--deep:#a8efcb;--bg:#0d1110;--card:#1a211e}}
+*{box-sizing:border-box}html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Helvetica Neue","Segoe UI",Inter,"PingFang SC","Microsoft YaHei",Arial,sans-serif;-webkit-font-smoothing:antialiased;line-height:1.5}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+code{font-family:"SF Mono",ui-monospace,Menlo,Consolas,monospace;font-size:.88em}
+nav{position:fixed;top:0;left:0;right:0;z-index:20;height:52px;display:flex;align-items:center;gap:10px;padding:0 22px;background:color-mix(in srgb,var(--bg) 78%,transparent);backdrop-filter:saturate(180%) blur(18px);-webkit-backdrop-filter:saturate(180%) blur(18px);border-bottom:1px solid var(--line)}
+nav img{width:26px;height:26px}nav b{font-weight:650;letter-spacing:.14em;font-size:14px}nav span{flex:1}
+nav a,nav button{font-size:13px;color:var(--sub);background:none;border:0;cursor:pointer;font-family:inherit;padding:6px 8px}
+.hero{min-height:92vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:90px 24px 40px;background:linear-gradient(var(--bg),var(--panel))}
+.hero img{width:104px;height:104px;filter:drop-shadow(0 14px 22px rgba(11,61,42,.16))}
+.eyebrow{color:var(--accent);font-weight:650;font-size:13px;letter-spacing:.22em;text-transform:uppercase}
+h1{font-size:clamp(38px,6.4vw,76px);line-height:1.05;letter-spacing:-.025em;font-weight:680;margin:26px 0 18px;max-width:15em}
+.hero p{font-size:clamp(17px,2vw,22px);color:var(--sub);max-width:34em;margin:0 0 34px}
+.hint{font-size:13px;color:var(--sub);margin-top:40px;animation:bob 2.2s ease-in-out infinite}@keyframes bob{50%{transform:translateY(7px)}}
+.track{position:relative;background:var(--panel)}
+.sticky{position:sticky;top:52px;height:calc(100vh - 52px);display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:34px;align-items:center;padding:22px clamp(16px,4vw,56px);max-width:1560px;margin:0 auto}
+.stage{position:relative;width:100%;max-width:calc((100vh - 110px)*1.6);aspect-ratio:16/10;justify-self:end;border-radius:26px;overflow:hidden;background:#222;box-shadow:0 24px 60px rgba(11,61,42,.18),0 0 0 1px var(--line)}
+.lvl{position:absolute;inset:0;transform-origin:50% 50%;will-change:transform,opacity}
+.lvl img,.cmp img{position:absolute;inset:0;width:100%;height:100%;display:block}
+.veil{position:absolute;inset:0;background:#fff;pointer-events:none}
+.cmp{position:absolute;inset:0;opacity:0}.cmp img{transition:opacity .45s ease}
+.badge{position:absolute;left:16px;bottom:14px;z-index:5;font-size:12px;font-weight:600;color:#1d1d1f;background:rgba(255,255,255,.82);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);padding:6px 11px;border-radius:999px}
+.credit{position:absolute;right:14px;bottom:14px;z-index:5;font-size:10.5px;color:#1d1d1f;background:rgba(255,255,255,.72);padding:4px 9px;border-radius:999px;max-width:70%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.side{position:relative;min-height:300px}
+.cap{position:absolute;inset:0;opacity:0;transform:translateY(14px);transition:opacity .4s ease,transform .4s ease;pointer-events:none}
+.cap.on{opacity:1;transform:none;pointer-events:auto}
+.cap h2{font-size:clamp(24px,2.4vw,34px);line-height:1.12;letter-spacing:-.02em;margin:10px 0 12px;font-weight:660}
+.cap p{color:var(--sub);font-size:16px;margin:0 0 12px}
+.seg{display:inline-flex;background:var(--tint);border-radius:999px;padding:4px;margin-top:8px;opacity:0;transition:opacity .4s;pointer-events:none}
+.seg.on{opacity:1;pointer-events:auto}
+.seg button{border:0;background:none;font:inherit;font-size:13.5px;font-weight:600;color:var(--deep);padding:8px 14px;border-radius:999px;cursor:pointer}
+.seg button.on{background:var(--card);box-shadow:0 2px 8px rgba(11,61,42,.14);color:var(--ink)}
+.segwrap{position:absolute;left:0;right:0;bottom:-8px}
+.bar{position:absolute;left:0;top:-18px;height:3px;border-radius:3px;background:var(--accent);width:0}
+section.text{max-width:860px;margin:0 auto;padding:90px 24px}
+section.text h2{font-size:clamp(28px,3.4vw,44px);letter-spacing:-.02em;line-height:1.1;margin:10px 0 18px}
+section.text p{color:var(--sub);font-size:17px}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:30px 0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:22px;box-shadow:0 8px 24px rgba(11,61,42,.06)}
+.card h3{margin:0 0 6px;font-size:18px}.card p{font-size:14.5px;margin:0}
+pre{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px 18px;overflow:auto;font-size:13px;line-height:1.6}
+footer{border-top:1px solid var(--line);padding:34px 24px 60px;color:var(--sub);font-size:12.5px;max-width:860px;margin:0 auto}
+[data-zh]{}
+@media (max-width:900px){.sticky{grid-template-columns:1fr;grid-template-rows:auto 1fr;gap:16px;align-items:start;padding-top:16px}.stage{justify-self:center;max-width:100%}.side{min-height:230px}.cards{grid-template-columns:1fr}.cap h2{font-size:22px}.cap p{font-size:14.5px}.credit{display:none}}
+</style>
+</head>
+<body>
+<nav><img src="img/logo.svg" alt=""><b>ASTRA</b><span></span>
+<a href="https://github.com/Tarard/ASTRA-SUMO" data-zh="GitHub 仓库">GitHub</a><button id="lang">中文</button></nav>
+
+<header class="hero">
+<img src="img/logo.svg" alt="ASTRA">
+<h1 data-zh="从汉堡的地图，到一个路口">From the map of Hamburg to one junction</h1>
+<p data-zh="ASTRA 将真实交通数据和自然语言任务转换为 SUMO 仿真。向下滚动，从整片路网一直看到一组路口。">ASTRA turns real-world traffic data and natural-language tasks into SUMO simulations. Scroll to go from the whole network down to one junction group.</p>
+<div class="eyebrow" data-zh="构建 · 校准 · 仿真">Build · Calibrate · Simulate</div>
+<div class="hint" data-zh="向下滚动 ↓">Scroll ↓</div>
+</header>
+
+<div class="track" id="track">
+<div class="sticky">
+<div class="stage" id="stage">
+<div id="levels"></div>
+<div class="cmp" id="cmp">
+<img src="img/z4-aerial.jpg" alt="">
+<img data-k="astra" src="img/z4-astra-empty.png" alt="">
+<img data-k="plain" src="img/z4-plain-empty.png" alt="" style="opacity:0">
+<img data-k="human" src="img/z4-human-empty.png" alt="" style="opacity:0">
+</div>
+<div class="badge" id="badge"></div>
+<div class="credit">Aerial photo: Freie und Hansestadt Hamburg, LGV, dl-de/by-2-0 · Networks © OpenStreetMap contributors</div>
+</div>
+<div class="side"><div class="bar" id="bar"></div>
+<div class="cap"><div class="eyebrow" data-zh="汉堡市中心">Central Hamburg</div><h2 data-zh="一座城市，一张路网">One city, one network</h2><p data-zh="黑色线条是 ASTRA 从 OpenStreetMap 构建的路网，按 sumo-gui 画出的样子，半透明地叠在汉堡市的航拍影像上。">The black lines are the network ASTRA built from OpenStreetMap, as sumo-gui draws it, half transparent over the city's aerial photo.</p></div>
+<div class="cap"><div class="eyebrow" data-zh="拉近">Closer</div><h2 data-zh="街道变成带车道的路段">Streets become edges with lanes</h2><p data-zh="航拍和截图使用同一个投影和范围，所以不需要任何变形就能对齐。">Photo and screenshot share one projection and one extent, so they line up without warping.</p></div>
+<div class="cap"><div class="eyebrow" data-zh="再拉近">Closer still</div><h2 data-zh="路口变成节点">Crossings become junctions</h2><p data-zh="一个真实路口对应一个节点；信号灯在同一个控制器下。">One real intersection is one junction, its signals under one controller.</p></div>
+<div class="cap"><div class="eyebrow" data-zh="车流">Traffic</div><h2 data-zh="黄色的是车">The yellow marks are vehicles</h2><p data-zh="这是按 2026 年 12 月 1 日计数运行的一个时刻：08:30，一个随机种子。">One instant of a run on the counts of 1 December 2026: 08:30, one seed.</p></div>
+<div class="cap"><div class="eyebrow" data-zh="一组路口">One junction group</div><h2 data-zh="横向 380 米">380 metres across</h2><p data-zh="橙色方块是校准器：它们把实测流量放到被计数的道路上。黄色小标记是感应线圈。">The orange boxes are calibrators: they put the counted flow on the counted roads. The small yellow marks are induction loops.</p></div>
+<div class="cap"><div class="eyebrow" data-zh="对比 1 / 3">Compare 1 / 3</div><h2>ASTRA</h2><p data-zh="同一个位置，不带车流。这是 ASTRA 用 2026 年 12 月的 OpenStreetMap 构建的路网。">The same place without traffic. The network ASTRA built from OpenStreetMap of December 2026.</p></div>
+<div class="cap"><div class="eyebrow" data-zh="对比 2 / 3">Compare 2 / 3</div><h2 data-zh="直接导入 OSM">Plain OSM import</h2><p data-zh="同一份 OSM 数据，直接交给 netconvert，使用 SUMO 文档推荐的选项。数据里的所有道路类型都在，包括人行道和轨道。">The same OSM extract given to netconvert with the options SUMO's documentation recommends. Every kind of way of the extract is in it, footpaths and railways too.</p></div>
+<div class="cap"><div class="eyebrow" data-zh="对比 3 / 3">Compare 3 / 3</div><h2 data-zh="人工建模">Built by hand</h2><p data-zh="DLR sumo-scenarios 中的 TAVF-Hamburg 场景，最后一次用 netedit 保存是在 2020 年。">The TAVF-Hamburg scenario of DLR's sumo-scenarios, last saved with netedit in 2020.</p></div>
+<div class="segwrap"><div class="seg" id="seg"><button data-k="astra" class="on">ASTRA</button><button data-k="plain" data-zh="直接导入">Plain import</button><button data-k="human" data-zh="人工">By hand</button></div></div>
+</div>
+</div>
+</div>
+
+<section class="text">
+<div class="eyebrow" data-zh="这三张图是什么">What the three pictures are</div>
+<h2 data-zh="同一个地方，三种建模方式">One place, three ways to model it</h2>
+<p data-zh="图片只能说明看起来像不像，不能说明精度。数字见 README 的汉堡数字孪生一节。">A picture shows likeness, not accuracy. The numbers are in the Hamburg section of the <a href="https://github.com/Tarard/ASTRA-SUMO#hamburg-digital-twin">README</a>.</p>
+<div class="cards">
+<div class="card"><h3>ASTRA</h3><p data-zh="astra build 从 OpenStreetMap 构建，每一步都留下可审阅的记录。"><code>astra build</code> from OpenStreetMap, with a record to review at each stage.</p></div>
+<div class="card"><h3 data-zh="直接导入 OSM">Plain OSM import</h3><p data-zh="netconvert 1.27.1，使用下面的命令，没有其他处理。">netconvert 1.27.1 with the command below and nothing else.</p></div>
+<div class="card"><h3 data-zh="人工建模">Built by hand</h3><p data-zh="TAVF-Hamburg，DLR sumo-scenarios，EPL-2.0。">TAVF-Hamburg, DLR sumo-scenarios, EPL-2.0.</p></div>
+</div>
+<pre>netconvert --osm-files bbox.osm.xml.gz --type-files osmNetconvert.typ.xml \
+  --geometry.remove --ramps.guess --junctions.join \
+  --tls.guess-signals --tls.discard-simple --tls.join \
+  --tls.default-type actuated -o plain.net.xml</pre>
+</section>
+
+<footer>
+<p data-zh="航拍影像：Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0。路网：© OpenStreetMap contributors。人工路网：TAVF-Hamburg scenario, DLR sumo-scenarios, EPL-2.0。计数数据：Freie und Hansestadt Hamburg，dl-de/by-2-0。">Aerial photo: Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0. Networks: © OpenStreetMap contributors. Hand-built network: TAVF-Hamburg scenario, DLR sumo-scenarios, EPL-2.0. Counts: Freie und Hansestadt Hamburg, dl-de/by-2-0.</p>
+<p data-zh="截图来自 sumo-gui 的 “real world” 配色；绿色地面被去掉，其余保持原色并设为半透明。">Screenshots are sumo-gui's "real world" scheme; the green ground is removed, everything else keeps its colours and is made half transparent.</p>
+</footer>
+
+<script>
+const V=[[565004.9, 5934605.0, 4400], [564596.9, 5934311.6, 2400], [564372.5, 5934150.2, 1300], [564250.0, 5934062.2, 700], [564184.7, 5934015.2, 380]];                     // [x, y, width] in EPSG:25832, one per zoom level
+const NZ=V.length, NC=3, KEYS=['astra','plain','human'];
+const track=document.getElementById('track'), levels=document.getElementById('levels'), cmp=document.getElementById('cmp');
+const caps=[...document.querySelectorAll('.cap')], seg=document.getElementById('seg'), badge=document.getElementById('badge'), bar=document.getElementById('bar');
+const STEPS=(NZ-1)+1+NC;                // zoom segments, a rest at the junction, the comparison
+track.style.height=(STEPS*85+100)+'vh';
+const L=V.map((v,i)=>{const d=document.createElement('div');d.className='lvl';
+  d.innerHTML=`<img src="img/z${i}-aerial.jpg" alt=""><div class="veil"></div><img src="img/z${i}-astra.png" alt="">`;levels.appendChild(d);return d});
+let pick=null;
+const ease=t=>t*t*(3-2*t), clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+function show(k){[...cmp.querySelectorAll('img[data-k]')].forEach(im=>im.style.opacity=im.dataset.k===k?1:0);
+  [...seg.children].forEach(b=>b.classList.toggle('on',b.dataset.k===k))}
+function frame(){
+  const r=track.getBoundingClientRect(), total=r.height-innerHeight;
+  const p=clamp(-r.top/total,0,1)*STEPS;            // 0 .. STEPS
+  bar.style.width=(p/STEPS*100)+'%';
+  const z=clamp(p,0,NZ-1), i=Math.min(Math.floor(z),NZ-2), f=ease(z-i);
+  const w=V[i][2]*Math.pow(V[i+1][2]/V[i][2],f);    // camera width in metres
+  const t=(Math.log(w)-Math.log(V[i][2]))/(Math.log(V[i+1][2])-Math.log(V[i][2]));
+  const cx=V[i][0]+(V[i+1][0]-V[i][0])*((w-V[i][2])/(V[i+1][2]-V[i][2])), cy=V[i][1]+(V[i+1][1]-V[i][1])*((w-V[i][2])/(V[i+1][2]-V[i][2]));
+  const veil=clamp((Math.log(w)-Math.log(600))/(Math.log(4400)-Math.log(600)),0,1)*.5;
+  L.forEach((d,j)=>{
+    if(j!==i&&j!==i+1){d.style.opacity=0;return}
+    const s=V[j][2]/w, tx=(V[j][0]-cx)/w*100, ty=-(V[j][1]-cy)/w*100*1.6;   // % of the stage; the stage is 16:10
+    d.style.transform=`translate(${tx}%,${ty}%) scale(${s})`;
+    d.style.opacity=j===i?1:clamp((t-.35)/.5,0,1);
+    d.children[1].style.opacity=veil;
+  });
+  badge.textContent=(w>=1000?(w/1000).toFixed(1)+' km':Math.round(w/10)*10+' m');
+  const c=p-NZ;                                      // < 0 before the comparison
+  cmp.style.opacity=clamp(c+.6,0,1)/.6>1?1:clamp((c+.6)/.6,0,1);
+  seg.classList.toggle('on',c>-.3);
+  const step=c<0?-1:Math.min(NC-1,Math.floor(c));
+  if(step>=0&&pick===null)show(KEYS[step]); if(step<0){pick=null;show('astra')}
+  frame.step!==step&&(pick=null); frame.step=step;
+  const ci=c<0?Math.min(NZ-1,Math.round(z)):NZ+(pick!==null?KEYS.indexOf(pick):step);
+  caps.forEach((e,k)=>e.classList.toggle('on',k===ci));
+}
+seg.addEventListener('click',e=>{const k=e.target.dataset.k;if(!k)return;pick=k;show(k);frame()});
+addEventListener('scroll',()=>requestAnimationFrame(frame),{passive:true});addEventListener('resize',frame);frame();
+const en=new Map();let zh=false;
+document.getElementById('lang').onclick=function(){zh=!zh;document.documentElement.lang=zh?'zh-CN':'en';this.textContent=zh?'English':'中文';
+  document.querySelectorAll('[data-zh]').forEach(e=>{if(!en.has(e))en.set(e,e.innerHTML);e.innerHTML=zh?e.dataset.zh:en.get(e)})};
+</script>
+</body>
+</html>
