@@ -30,8 +30,7 @@
 
 <p align="center">
   <a href="README.md">English</a> ·
-  <a href="docs/readme/README.zh-CN.md">简体中文</a> ·
-  <a href="docs/readme/README.de.md">Deutsch</a>
+  <a href="docs/readme/README.zh-CN.md">简体中文</a>
 </p>
 
 <p align="center">

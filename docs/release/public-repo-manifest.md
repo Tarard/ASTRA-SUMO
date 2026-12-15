@@ -13,7 +13,6 @@ The public project is ASTRA: Automated Simulation of TRAnsportation networks for
 ```text
 README.md
 docs/readme/README.zh-CN.md
-docs/readme/README.de.md
 docs/architecture.md
 docs/legal/NOTICE.md
 LICENSE
