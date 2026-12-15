@@ -49,6 +49,11 @@ not a validation.
   to 480); making a yielding green a full green where nothing it yields to is green (44 links, 83.6 % either way).
 - At the nine approaches where the queues of the 2020 network ended, a discharging lane passes a vehicle every
   2 s in both networks: the junction form does not lower the discharge per lane.
+- Putting the short-piece rule into the join rounds of the build (`split_junctions`, on the master before its
+  joins) made it worse: 69.5 % and 11,400 teleports (one seed), 74.0 % with the official connections. There the
+  pieces that carry the stop-line signals go into junctions whose signals the build has already moved to
+  those stop lines, and joined junctions came out as priority nodes or with 12 to 18 phases in 90 s. Not kept.
+  The measured repair is a last netconvert pass over the finished passenger network; that is where it has to go.
 - Both repairs are scripts on a built network (`/root/exp/next/net/join`), not yet in `astra build`. Runs:
   `/root/exp/next/step1/prod/big26*`. Screenshots of both networks at the same places: `/root/exp/next/gui`.
 
