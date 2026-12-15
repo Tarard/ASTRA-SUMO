@@ -75,7 +75,15 @@ from .twin_calibration import (
 )
 from .twin_metrics import pairs_from, scorecard, skill
 from .twin_capacity import signal_capacity_check
-from .twin_supply import MAX_GREEN_S, MIN_GREEN_S, actuated_programs, arm_programs, served_programs, webster_programs
+from .twin_supply import (
+    MAX_GREEN_S,
+    MIN_GREEN_S,
+    actuated_programs,
+    arm_programs,
+    replanned_network,
+    served_programs,
+    webster_programs,
+)
 
 SCHEMA = "astra.detector-twin/v1"
 MAPPING_FIELDS = ["detector_id", "edge_id", "lane_indices", "pos", "full_cross_section", "mapping_status",
@@ -1050,8 +1058,11 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     or ``webster`` (fixed-time cycle and splits by Webster's method for the fitted demand), see ``twin_supply``; or
     a ``signal_program_file`` of your own; ``time_to_teleport_s`` (default -1, never);
     ``ignore_junction_blocker_s`` (a vehicle that waited that long ignores a vehicle blocking the junction);
-    ``unserved_phases`` ``shorten`` (default: a signal phase that serves only links the network does not have is
-    held at 5 s), ``skip`` (left out) or ``keep``, see ``twin_supply.served_programs``;
+    ``unserved_phases`` says what happens when the network's signal programs hold phases that serve only links the
+    network does not have (a passenger network cut from a multimodal one): ``replan`` (default: netconvert plans
+    every program again for this network, the run uses the copy ``network.net.xml`` in the output directory, see
+    ``twin_supply.replanned_network``; with a ``signal_program_file`` it acts as ``shorten``), ``shorten`` (such a
+    phase is held at 5 s), ``skip`` (left out) or ``keep``, see ``twin_supply.served_programs``;
     ``reroute_period_s`` (calibrators only: every vehicle looks for the fastest path to its destination that often);
     ``calibrator_jam_threshold`` (calibrators only, default 0: the calibrators delete no queued vehicle; SUMO's own
     default 0.5 deletes the vehicles entering an edge whose queue reaches back to its start, which an ordinary
@@ -1095,8 +1106,8 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     # Calibrators keep inserting whatever happens downstream, so a deadlock must be able to dissolve.
     teleport_s = float(supply.get("time_to_teleport_s", TIME_TO_TELEPORT_S if enforced else -1))
     mesoscopic = bool(supply.get("mesoscopic", False))
-    if supply.get("unserved_phases", "shorten") not in {"shorten", "skip", "keep"}:
-        raise ValueError("supply.unserved_phases is shorten, skip or keep")
+    if supply.get("unserved_phases", "replan") not in {"replan", "shorten", "skip", "keep"}:
+        raise ValueError("supply.unserved_phases is replan, shorten, skip or keep")
     if supply.get("reroute_period_s") is not None and (not enforced or not float(supply["reroute_period_s"]) > 0):
         raise ValueError("supply.reroute_period_s is a positive number of seconds and belongs to fit_method calibrators")
     jam_threshold = supply.get("calibrator_jam_threshold")
@@ -1129,6 +1140,21 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
         report["artifacts"]["manifest"] = str(manifest)
         write_json_atomic(manifest, report)
         return report
+
+    # Signal programs made for the network of the run, where the network came with phases that serve none of its links.
+    if supply.get("unserved_phases", "replan") == "replan" and not map_only:
+        replanned: dict[str, Any] = {"status": "no_effect", "reason": "a_signal_program_file_was_given", "file": None}
+        if signal_program is None:
+            replanned = replanned_network(net_file, output_dir / "network.net.xml", timeout_seconds=timeout_seconds)
+        report["stages"]["signal_replan"] = replanned
+        if replanned["file"]:
+            net_file = Path(replanned["file"])
+            report["artifacts"]["network"] = replanned["file"]
+        elif replanned["status"] == "blocked":
+            report["warnings"].append("netconvert could not plan the signal programs again for this network; the "
+                                      "phases that serve none of its links are held at 5 s instead")
+        # What a given program file, or a network that could not be replanned, still gets.
+        supply["unserved_phases"] = "shorten"
 
     # Stage 1: detectors onto the network.
     if detector_mapping_csv is None:

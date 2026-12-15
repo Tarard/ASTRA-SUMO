@@ -16,46 +16,50 @@ How the numbers here were measured:
 
 ## Open
 
-### 2026-12-15 The big Hamburg box passes more than the human network after three repairs
+### 2026-12-15 The big Hamburg box at the level of the human network: the map of the day and programs planned for the network
 
-Hamburg big box, 22 stations, 1 Dec 2026, calibrators that delete no queued vehicle, two seeds of fit and run per
-network (five for the first two rows). Every station is enforced; this is how much counted flow the network takes,
-not a validation.
+Hamburg big box, 22 stations, 1 Dec 2026, calibrators that delete no queued vehicle, seeds of fit and run. Every
+station is enforced; this is how much counted flow the network takes, not a validation.
 
-| network | passed | detector MAE | GEH < 5 | teleports | collisions |
-| --- | --- | --- | --- | --- | --- |
-| hand-cleaned | 96.0 % | 7.2 | 95 % | 4,696 | 3,805 |
-| ASTRA from the OSM of July 2020 (as in every entry below) | 83.6 % | 23.7 | 80 % | 2,183 | 105 |
-| ASTRA from the OSM of 15 Dec 2026 | 91.2 % | 13.1 | 89 % | 1,830 | 217 |
-| and short pieces joined into signalised junctions | 93.7 % | 9.5 | 91 % | 1,384 | 239 |
-| and lane-to-road connections of the city's signal service | 97.2 % | 4.6 | 96 % | 226 | 6 |
+| network | seeds | passed | detector MAE | GEH < 5 | teleports | collisions |
+| --- | --- | --- | --- | --- | --- | --- |
+| hand-cleaned (2020) | 5 | 96.0 % | 7.2 | 95 % | 4,696 | 3,805 |
+| ASTRA from the OSM of July 2020 (as in every entry below) | 5 | 83.6 % | 23.7 | 80 % | 2,183 | 105 |
+| ASTRA from the OSM of 15 Dec 2026 | 2 | 91.2 % | 13.1 | 89 % | 1,830 | 217 |
+| and its signal programs planned again for the passenger network (the product now) | 5 | 96.7 % | 5.2 | 96 % | 1,140 | 17 |
+| netconvert with the recipe of the SUMO documentation, cars only, same OSM | 2 | 97.7 % | 3.7 | 96 % | 3,446 | 674 |
 
-- The box had been built from the 2020 extract to match the age of the human network, against counts and official
-  lanes of 2026. Of 66 signal approaches with fewer car lanes than the signal service, 43 had the lanes OSM had
-  in 2020 and 18 had no `lanes` tag; 21 of the 46 ways still there have changed lane tags since. Build a twin
-  from the map of its day.
-- In the network from current OSM, 281 of 664 car approaches of signals were shorter than 15 m (hand network 39 of
-  151, median 35 m): OSM nodes at stop lines, crossings and lane changes cut the approach into pieces of 0 to 6 m,
-  some with a signal of their own. A signalised junction that takes in every node with one car edge in and one
-  out reached over an edge under 15 m, up to 40 m along the road (89 junctions, 291 nodes, as `<join>` rows for
-  netconvert on the built network), leaves 187 short approaches. The join rule of the build stops at 7.5 m and
-  leaves signalised two-neighbour nodes out; this result is the reason to look at that again, on the exam.
-- The last large station (0296911, 44 %) had the official three lanes, but one led straight on, one only right
-  and one nowhere; the signal service has all three straight on, and 26 s green in a 90 s cycle where the built
-  program has 16 s. Of 255 approaches with the official number of lanes, 143 had the official lane-to-road
-  connections, 76 did not and were restated from the official movements, 36 had movements that do not fit the
-  network. Green times are untouched.
-- Did not help: widening approaches to the official number of lanes on the 2026 network (90.5 %, collisions 217
-  to 480); making a yielding green a full green where nothing it yields to is green (44 links, 83.6 % either way).
+- The map. The box had been built from the 2020 extract to match the age of the human network, against counts
+  and official lanes of 2026. Of 66 signal approaches with fewer car lanes than the city's signal service, 43 had
+  the lanes OSM had in 2020 and 18 had no `lanes` tag; 21 of the 46 ways still there have other lane tags now.
+  Build a twin from the map of its day.
+- The programs. The passenger network is cut from the multimodal master and keeps the master's signal timeline,
+  so cars wait through the phases of links the cut removed; holding those phases at 5 s was a patch.
+  `netconvert --sumo-net-file ... --tls.rebuild` on the passenger network alone is worth 5.6 points and takes
+  collisions from 217 to 17. The twin does it when the network holds such phases (`unserved_phases: replan`,
+  the default); the small box goes from 95.4 % to 97.0 % (five seeds), teleports 218 to 79. A network without
+  such phases (the human one) is not touched. The signal indices change, so the run uses a copy of the network.
+- A correction to this session's own reading: "short pieces joined into signalised junctions" was first measured
+  at +2.5 points. That netconvert pass had also planned every program again. With the programs equal, joining
+  the pieces (89 junctions take in 291 chain nodes over edges under 15 m) loses 3 points (93.7 %): netconvert
+  guesses the lanes of the joined approaches. Inside the join rounds of the build the same rule gave 66.6 % and
+  12,500 teleports. Not kept. The fact behind it stands: 281 of 664 car approaches of signals are shorter than
+  15 m in ASTRA's network, 39 of 151 in the human one, 88 of 401 with the documentation's recipe.
+- Lane-to-road connections of the city's signal service (`sources/hamburg_lanes.py` reads them; 908 car lanes at 96
+  intersections of the box): of the approaches with the official number of lanes, about 80 have other
+  connections in the network and were restated. On replanned programs 96.9 % (95.0 and 98.7), with the joined
+  pieces as well 97.2 % (96.8 and 97.6), teleports 226, collisions 6. Two seeds do not separate these from the
+  96.7 % without them; the lower teleports are the reason to test it with more seeds. Not in the product.
+- The documentation's recipe passes as much, and 697 of its 819 collisions lie at two priority nodes where a
+  signalised junction stands: two streams of more than 20,000 vehicles a day pass through each other there. With
+  the official connections it reads 99.9 %, with 791 collisions. ASTRA's network has the signal there.
+- Did not help: widening approaches to the official number of lanes (90.5 %, collisions 217 to 480); making a
+  yielding green a full green where nothing it yields to is green (44 links, no change).
 - At the nine approaches where the queues of the 2020 network ended, a discharging lane passes a vehicle every
   2 s in both networks: the junction form does not lower the discharge per lane.
-- Putting the short-piece rule into the join rounds of the build (`split_junctions`, on the master before its
-  joins) made it worse: 69.5 % and 11,400 teleports (one seed), 74.0 % with the official connections. There the
-  pieces that carry the stop-line signals go into junctions whose signals the build has already moved to
-  those stop lines, and joined junctions came out as priority nodes or with 12 to 18 phases in 90 s. Not kept.
-  The measured repair is a last netconvert pass over the finished passenger network; that is where it has to go.
-- Both repairs are scripts on a built network (`/root/exp/next/net/join`), not yet in `astra build`. Runs:
-  `/root/exp/next/step1/prod/big26*`. Screenshots of both networks at the same places: `/root/exp/next/gui`.
+- Runs: `/root/exp/next/step1/prod/` (`big26r` is the product; `big26ts`, `big26join`, `big26jc`, `big26tc`,
+  `big26w*` the experiments). Scripts: `/root/exp/next/net/join`, `/root/exp/next/learn`. Screenshots of the
+  networks at the same places: `/root/exp/next/gui`.
 
 ### 2026-12-15 What the calibrators' passed share measured, and what it measures now
 
