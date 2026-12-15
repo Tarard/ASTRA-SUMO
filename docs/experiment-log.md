@@ -44,9 +44,13 @@ counts, 1 Dec 2026, one seed, the calibrators' own passed share (human network 9
   because it stops there. The reference is not like for like at its biggest station.
 - Webster splits from the fitted routes, made fixed-time, for calibrated runs: worse everywhere (Hamburg big
   box 78.8 % to 73.2 %, small box 89.7 % to 84.1 %, Paris 79.0 % to 70.5 %). Not kept.
-- Next: compare only stations with a junction after them in both networks; and give the signal after a counted
-  edge at least the green its count needs (`stages.capacity` already finds those), which is a bound the
-  counts themselves give.
+- Giving the signal after a counted edge the green its counted peak needs (15 of 20 such controllers retimed
+  in the big box, 95 of 137 in Paris; a script, not kept): Hamburg big box 78.8 % to 79.6 %, small box 89.7 %
+  to 90.0 %, Paris 79.0 % to 76.9 %; with 600 m tails 89.3 % to 90.9 %, 89.9 % to 91.3 %, 80.0 % to 80.0 %.
+- Where this stands: the tail length is the one large factor. Lanes, connections, signal presence, signal
+  programs and count-driven greens are each worth one to three points and add nothing once the tails are
+  short. Before more experiments: a survey of how published count-driven twins handle the traffic between
+  and beyond their counters, and how they validate.
 
 ### 2026-12-14 An independent review: what the calibrated numbers measure
 
