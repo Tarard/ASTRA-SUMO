@@ -16,6 +16,38 @@ How the numbers here were measured:
 
 ## Open
 
+### 2026-12-15 Fitting ASTRA's Hamburg network to the human one, part by part
+
+Owner's idea: make ASTRA's network like the human one by code, measure what each kind of change is worth, then
+turn what matters into rules and test those on the other human networks. All numbers: same 22 stations with
+counts, 1 Dec 2026, one seed, the calibrators' own passed share (human network 96.6 %, ASTRA as built 78.8 %).
+
+- The human network's car lanes and their connections put on ASTRA's network through the observed-lane table
+  (62 of 290 approaches had fewer lanes): 82.0 %. Then the 42 signals on the corridor the human network does
+  not have made free for cars: 83.7 %. Then the human signal programs on 39 junctions, each car link taking
+  the states of the human link with the same headings: 84.0 %. Lanes, connections, signal presence and
+  programs together close 5 of 18 points.
+- ASTRA's network cut to the edges on the human corridor (30 km of 199): 90.5 %, teleports 1,233 to 16. Cut to
+  main roads by class instead (primary to tertiary, 77 km): 78.2 %. So it is not the side streets.
+- It is how far a vehicle drives after its counter. Same network as built, nothing changed but the onward
+  routes cut after a distance: uncut 78.8 %, 1,200 m 81.9 %, 600 m 89.3 %, 300 m 90.5 % (no teleport, no
+  collision). A calibrated vehicle sent on to the border of a 199 km network crosses junctions nobody has data
+  for, jams there, and the jam reaches back to the counter. The human corridor lets it leave after a few
+  hundred metres. The shorter the tail, the easier the number: at 0 m it is 100 % by construction, so a tail
+  length is a statement of what the twin covers and must be the same on both sides of any comparison.
+- With 600 m tails on both: human 97.2 %, ASTRA as built 89.3 %, with the lane-count rule 89.7 %, with the
+  city's lanes 86.2 %, with human lanes and signals 88.8 %; small box 89.9 %; Paris 80.0 % (300 m: 82.7 %).
+  The transplanted lanes and signals do not help once the tails are short.
+- What is left at 300 m sits at two stations. The larger (27,118 vehicles a day, half of ASTRA's shortfall):
+  in the human network it lies on a 1.4 km edge that ends at the border, with no junction after it; in ASTRA's
+  network the road goes on 250 m to a signal with 15 s of green in 90 s. The human network passes that count
+  because it stops there. The reference is not like for like at its biggest station.
+- Webster splits from the fitted routes, made fixed-time, for calibrated runs: worse everywhere (Hamburg big
+  box 78.8 % to 73.2 %, small box 89.7 % to 84.1 %, Paris 79.0 % to 70.5 %). Not kept.
+- Next: compare only stations with a junction after them in both networks; and give the signal after a counted
+  edge at least the green its count needs (`stages.capacity` already finds those), which is a bound the
+  counts themselves give.
+
 ### 2026-12-14 An independent review: what the calibrated numbers measure
 
 A second agent recomputed every number below from the raw files and reran two runs (identical). The arithmetic
