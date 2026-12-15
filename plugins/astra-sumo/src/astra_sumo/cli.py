@@ -146,6 +146,10 @@ _REQUEST_COMMANDS: dict[tuple[str, str | None], tuple[str, str, str]] = {
                           "Fetch detector and count tables from Paris's open permanent counting loops."),
     ("source", "zurich"): ("astra_sumo.tools.source_tools", "sumo_source_zurich_tables",
                            "Write detector and count tables from a Stadt Zürich hourly count file."),
+    ("source", "hamburg-lanes"): ("astra_sumo.tools.source_tools", "sumo_source_hamburg_movements",
+                                  "Fetch the lane movements of Hamburg's signalised intersections."),
+    ("network", "lane-movements"): ("astra_sumo.tools.source_tools", "sumo_network_lane_movements",
+                                    "Restate lane-to-road connections of a network from a movement table."),
     ("calibrate", "map-detectors"): ("astra_sumo.tools.digital_twin_tools", "sumo_detector_map",
                                      "Bind detectors to edges of a network and write the mapping for review."),
     ("calibrate", "route-support"): ("astra_sumo.tools.demand_tools", "sumo_detector_route_support",
@@ -419,7 +423,7 @@ def _build_parser() -> argparse.ArgumentParser:
     netedit_close.add_argument("--reason")
     _add_output_argument(netedit_close)
 
-    _add_request_commands(subparsers, {"run": run_sub})
+    _add_request_commands(subparsers, {"run": run_sub, "network": network_sub})
 
     mcp = subparsers.add_parser("mcp", help="Run the ASTRA MCP server.")
     mcp_sub = mcp.add_subparsers(dest="mcp_command", required=True)
