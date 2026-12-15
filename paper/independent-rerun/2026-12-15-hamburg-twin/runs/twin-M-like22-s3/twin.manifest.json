@@ -1,0 +1,998 @@
+{
+  "schema": "astra.detector-twin/v1",
+  "status": "measured",
+  "reason": "",
+  "inputs": {
+    "net_file": {
+      "path": "/root/exp/repro/build-multimodal/connected_core/sumo_osm_cleanup_connected_core.net.xml",
+      "sha256": "1d962456a62d6ca305433931ef6cafbabef05c0b26d0c9d45f43a3cb3a98343a"
+    },
+    "detectors": {
+      "path": "/root/exp/cal/like-tables/detectors.csv",
+      "sha256": "64e0acbdbe5c09ea46117ebb7bd4a687eab00c5e25167249f68a12b7b0ae1d75"
+    },
+    "counts_csv": {
+      "path": "/root/exp/cal/like-tables/counts.csv",
+      "sha256": "580e254d2cb6aad945a1f10b4b6610756f62ebd2586500e27a6eee6c7cc006cf"
+    }
+  },
+  "stages": {
+    "signal_replan": {
+      "status": "measured",
+      "file": "/root/exp/repro/twin-M-like22-s3/network.net.xml",
+      "controllers": 281,
+      "programs_with_unserved_phases": 135
+    },
+    "mapping": {
+      "status": "measured",
+      "detectors": 27,
+      "active": 27,
+      "needs_review": 0,
+      "unmapped": 0,
+      "not_active_reasons": {},
+      "active_bound_by": {
+        "nearest_edge_with_heading": 27
+      },
+      "source": "detectors_csv"
+    },
+    "counts": {
+      "status": "measured",
+      "rows_in_window": 2112,
+      "rows_outside_window": 0,
+      "rows_of_detectors_not_active": 0,
+      "detectors_with_counts": 22,
+      "unknown_detector_bins": 480,
+      "fit_detectors": 27,
+      "compare_only_detectors": 0,
+      "holdout_detectors": 0,
+      "constrained_edges": 22,
+      "edge_constraints": 2112
+    },
+    "capacity": {
+      "status": "measured",
+      "saturation_flow_per_lane_h": 1800.0,
+      "detectors_checked": 22,
+      "above_capacity_as_written": 1,
+      "above_capacity_at_most": 0,
+      "approaches": [
+        {
+          "detector_id": "hh_0297982",
+          "detector_edge": "142770547",
+          "signal_edge": "199239119",
+          "controller": "cluster_14230866613_1561539020_1561539023_1706850646_#7more",
+          "signalised_lanes": 2,
+          "counted_peak_per_hour": 2040,
+          "capacity_as_written_per_hour": 1640,
+          "capacity_at_most_per_hour": 2903,
+          "ratio_as_written": 1.24,
+          "ratio_at_most": 0.7
+        },
+        {
+          "detector_id": "hh_0300981",
+          "detector_edge": "1418250823",
+          "signal_edge": "40152904#0",
+          "controller": "cluster_6566612776_719148316",
+          "signalised_lanes": 1,
+          "counted_peak_per_hour": 800,
+          "capacity_as_written_per_hour": 1640,
+          "capacity_at_most_per_hour": 1552,
+          "ratio_as_written": 0.49,
+          "ratio_at_most": 0.52
+        },
+        {
+          "detector_id": "hh_0273981",
+          "detector_edge": "158325325",
+          "signal_edge": "158325325",
+          "controller": "cluster_1705496724_1705496742_18653539_243813317_#9more",
+          "signalised_lanes": 3,
+          "counted_peak_per_hour": 2052,
+          "capacity_as_written_per_hour": 2460,
+          "capacity_at_most_per_hour": 4068,
+          "ratio_as_written": 0.83,
+          "ratio_at_most": 0.5
+        },
+        {
+          "detector_id": "hh_0296911",
+          "detector_edge": "861022765",
+          "signal_edge": "861022766",
+          "controller": "cluster_122354_122355_12965001198_12965061804_#13more",
+          "signalised_lanes": 2,
+          "counted_peak_per_hour": 1168,
+          "capacity_as_written_per_hour": 1440,
+          "capacity_at_most_per_hour": 2466,
+          "ratio_as_written": 0.81,
+          "ratio_at_most": 0.47
+        },
+        {
+          "detector_id": "hh_0296981",
+          "detector_edge": "143065638",
+          "signal_edge": "808363452#0",
+          "controller": "cluster_63627468_7558904772_7558904773_7558904774_#3more",
+          "signalised_lanes": 2,
+          "counted_peak_per_hour": 1176,
+          "capacity_as_written_per_hour": 1680,
+          "capacity_at_most_per_hour": 2789,
+          "ratio_as_written": 0.7,
+          "ratio_at_most": 0.42
+        },
+        {
+          "detector_id": "hh_0259921",
+          "detector_edge": "521045495",
+          "signal_edge": "521045495",
+          "controller": "cluster_12944541222_18653532_2588659084_2588659086_#5more",
+          "signalised_lanes": 2,
+          "counted_peak_per_hour": 1144,
+          "capacity_as_written_per_hour": 1680,
+          "capacity_at_most_per_hour": 2903,
+          "ratio_as_written": 0.68,
+          "ratio_at_most": 0.39
+        },
+        {
+          "detector_id": "hh_0273982",
+          "detector_edge": "142944367",
+          "signal_edge": "142944405#0",
+          "controller": "cluster_12945122846_1705496764_240314058_6442436246_#1more",
+          "signalised_lanes": 3,
+          "counted_peak_per_hour": 1744,
+          "capacity_as_written_per_hour": 2520,
+          "capacity_at_most_per_hour": 4433,
+          "ratio_as_written": 0.69,
+          "ratio_at_most": 0.39
+        },
+        {
+          "detector_id": "hh_0274922",
+          "detector_edge": "45741811",
+          "signal_edge": "45741813#0",
+          "controller": "cluster_14231486655_6187759215",
+          "signalised_lanes": 1,
+          "counted_peak_per_hour": 604,
+          "capacity_as_written_per_hour": 1640,
+          "capacity_at_most_per_hour": 1552,
+          "ratio_as_written": 0.37,
+          "ratio_at_most": 0.39
+        },
+        {
+          "detector_id": "hh_0264962",
+          "detector_edge": "1377971929",
+          "signal_edge": "143018812#0",
+          "controller": "cluster_230536584_5249032635_5249032636_652794204_#3more",
+          "signalised_lanes": 2,
+          "counted_peak_per_hour": 1128,
+          "capacity_as_written_per_hour": 3280,
+          "capacity_at_most_per_hour": 3421,
+          "ratio_as_written": 0.34,
+          "ratio_at_most": 0.33
+        },
+        {
+          "detector_id": "hh_0296951",
+          "detector_edge": "186239191#0",
+          "signal_edge": "186239191#2",
+          "controller": "cluster_16334344_218172662_4484043469_484926799",
+          "signalised_lanes": 3,
+          "counted_peak_per_hour": 1128,
+          "capacity_as_written_per_hour": 1980,
+          "capacity_at_most_per_hour": 3506,
+          "ratio_as_written": 0.57,
+          "ratio_at_most": 0.32
+        },
+        {
+          "detector_id": "hh_0259922",
+          "detector_edge": "-521045494",
+          "signal_edge": "-6376884",
+          "controller": "cluster_1154916217_13518416548_13518416569_16334337_#30more",
+          "signalised_lanes": 4,
+          "counted_peak_per_hour": 1376,
+          "capacity_as_written_per_hour": 2660,
+          "capacity_at_most_per_hour": 4753,
+          "ratio_as_written": 0.52,
+          "ratio_at_most": 0.29
+        },
+        {
+          "detector_id": "hh_0272982",
+          "detector_edge": "23925231",
+          "signal_edge": "24732668#0",
+          "controller": "cluster_1703191999_18130101",
+          "signalised_lanes": 2,
+          "counted_peak_per_hour": 892,
+          "capacity_as_written_per_hour": 3280,
+          "capacity_at_most_per_hour": 3103,
+          "ratio_as_written": 0.27,
+          "ratio_at_most": 0.29
+        },
+        {
+          "detector_id": "hh_0296912",
+          "detector_edge": "43664476#0",
+          "signal_edge": "1347561642#0",
+          "controller": "cluster_12465203202_12465203203_12465203207_12465203208_#9more",
+          "signalised_lanes": 2,
+          "counted_peak_per_hour": 776,
+          "capacity_as_written_per_hour": 1680,
+          "capacity_at_most_per_hour": 2789,
+          "ratio_as_written": 0.46,
+          "ratio_at_most": 0.28
+        },
+        {
+          "detector_id": "hh_0296952",
+          "detector_edge": "790005551#1",
+          "signal_edge": "790005551#1",
+          "controller": "cluster_122354_122355_12965001198_12965061804_#13more",
+          "signalised_lanes": 4,
+          "counted_peak_per_hour": 1840,
+          "capacity_as_written_per_hour": 6400,
+          "capacity_at_most_per_hour": 6758,
+          "ratio_as_written": 0.29,
+          "ratio_at_most": 0.27
+        },
+        {
+          "detector_id": "hh_0297981",
+          "detector_edge": "-142770547",
+          "signal_edge": "199239121#0",
+          "controller": "cluster_1562406613_1966837175_244203534_244203536_#8more",
+          "signalised_lanes": 3,
+          "counted_peak_per_hour": 1456,
+          "capacity_as_written_per_hour": 5400,
+          "capacity_at_most_per_hour": 5400,
+          "ratio_as_written": 0.27,
+          "ratio_at_most": 0.27
+        },
+        {
+          "detector_id": "hh_0300982",
+          "detector_edge": "704160492#0",
+          "signal_edge": "1197213768",
+          "controller": "cluster_484926795_484926810_499170115_499170118_#4more",
+          "signalised_lanes": 3,
+          "counted_peak_per_hour": 1024,
+          "capacity_as_written_per_hour": 2100,
+          "capacity_at_most_per_hour": 3774,
+          "ratio_as_written": 0.49,
+          "ratio_at_most": 0.27
+        },
+        {
+          "detector_id": "hh_0264961",
+          "detector_edge": "415853624",
+          "signal_edge": "415853624",
+          "controller": "cluster_12768198410_21093480_252504568_3673470608_#18more",
+          "signalised_lanes": 4,
+          "counted_peak_per_hour": 1516,
+          "capacity_as_written_per_hour": 3680,
+          "capacity_at_most_per_hour": 6393,
+          "ratio_as_written": 0.41,
+          "ratio_at_most": 0.24
+        },
+        {
+          "detector_id": "hh_0272981",
+          "detector_edge": "23925229",
+          "signal_edge": "606439147#0",
+          "controller": "cluster_18130104_243491807",
+          "signalised_lanes": 2,
+          "counted_peak_per_hour": 580,
+          "capacity_as_written_per_hour": 3280,
+          "capacity_at_most_per_hour": 3103,
+          "ratio_as_written": 0.18,
+          "ratio_at_most": 0.19
+        },
+        {
+          "detector_id": "hh_0274921",
+          "detector_edge": "22964540",
+          "signal_edge": "953772530",
+          "controller": "cluster_1215982745_12292069426_12459438164_16738091_#1more",
+          "signalised_lanes": 2,
+          "counted_peak_per_hour": 456,
+          "capacity_as_written_per_hour": 3080,
+          "capacity_at_most_per_hour": 3213,
+          "ratio_as_written": 0.15,
+          "ratio_at_most": 0.14
+        },
+        {
+          "detector_id": "hh_0285942",
+          "detector_edge": "566711302",
+          "signal_edge": "566711298#0",
+          "controller": "cluster_5456797803_5456797807_5456797926_5456797927_#3more",
+          "signalised_lanes": 3,
+          "counted_peak_per_hour": 684,
+          "capacity_as_written_per_hour": 2820,
+          "capacity_at_most_per_hour": 4879,
+          "ratio_as_written": 0.24,
+          "ratio_at_most": 0.14
+        },
+        {
+          "detector_id": "hh_0285941",
+          "detector_edge": "566711304#1",
+          "signal_edge": "40196165#0",
+          "controller": "cluster_12768198410_21093480_252504568_3673470608_#18more",
+          "signalised_lanes": 3,
+          "counted_peak_per_hour": 428,
+          "capacity_as_written_per_hour": 2160,
+          "capacity_at_most_per_hour": 3803,
+          "ratio_as_written": 0.2,
+          "ratio_at_most": 0.11
+        },
+        {
+          "detector_id": "hh_0296982",
+          "detector_edge": "33890764#0",
+          "signal_edge": "33890764#0",
+          "controller": "cluster_122354_122355_12965001198_12965061804_#13more",
+          "signalised_lanes": 1,
+          "counted_peak_per_hour": 120,
+          "capacity_as_written_per_hour": 700,
+          "capacity_at_most_per_hour": 1233,
+          "ratio_as_written": 0.17,
+          "ratio_at_most": 0.1
+        }
+      ]
+    },
+    "fit": {
+      "method": "calibrators",
+      "status": "measured",
+      "reason": "",
+      "random_routes": 28479,
+      "random_routes_turning_back_left_out": 1036,
+      "routes_over_several_counted_edges": 9607,
+      "routes_over_a_counted_edge": 16678,
+      "vehicles": 126131,
+      "counted_crossings_per_vehicle": 2.348,
+      "unmet_count": 254.0,
+      "constraint_match_fraction": 0.9991,
+      "demand_files": [
+        "/root/exp/repro/twin-M-like22-s3/fit/sampled-1.rou.xml",
+        "/root/exp/repro/twin-M-like22-s3/fit/sampled-2.rou.xml"
+      ],
+      "calibrated_edges": 22,
+      "counted_edges_without_route": [],
+      "routes_onward": 1246,
+      "claim_boundary": "The counted edges carry the counted flow because a calibrator adds and removes vehicles there. Detectors on those edges are not evidence; held-out detectors are."
+    },
+    "supply": {
+      "status": "measured",
+      "signal_timing": "network",
+      "programs_without_unserved_phases": 1,
+      "unserved_phases": [
+        {
+          "tls_id": "cluster_1499089036_2132959391_249451913_299772972_#10more",
+          "phases_before": 8,
+          "phases_after": 8,
+          "cycle_before_s": 90.0,
+          "cycle_after_s": 89.0
+        }
+      ],
+      "signal_program_file": "/root/exp/repro/twin-M-like22-s3/run/signal-programs-served.add.xml",
+      "time_to_teleport_s": 300.0,
+      "model": "microscopic",
+      "claim_boundary": "Run settings chosen to carry the counted flow; they are not observed signal timing.",
+      "reroute_period_s": null,
+      "calibrator_jam_threshold": 0.0
+    },
+    "run": {
+      "status": "measured",
+      "config": "/root/exp/repro/twin-M-like22-s3/run/twin.sumocfg",
+      "vehicles": {
+        "loaded": 286114,
+        "inserted": 154175,
+        "running": 0,
+        "waiting": 0
+      },
+      "teleports": 1057,
+      "collisions": 4,
+      "emergency_braking": 2,
+      "trip_statistics": {
+        "count": 154175.0,
+        "routeLength": 1768.7,
+        "speed": 7.43,
+        "duration": 326.41,
+        "waitingTime": 118.15,
+        "timeLoss": 187.84,
+        "departDelay": 0.0,
+        "departDelayWaiting": -1.0,
+        "totalTravelTime": 50324239.0,
+        "totalDepartDelay": 0.0
+      },
+      "calibrators": {
+        "counted": 296445,
+        "passed": 286642,
+        "inserted": 154175,
+        "removed": 10225,
+        "cleared_in_jams": 0,
+        "not_inserted": 9803,
+        "edges_passing_under_90_percent": 2,
+        "edges": [
+          {
+            "edge_id": "861022765",
+            "counted": 14515,
+            "passed": 8105,
+            "inserted": 2254,
+            "removed": 146,
+            "cleared": 0,
+            "not_inserted": 6410,
+            "shortfall": 6410,
+            "shortfall_share": 0.4416,
+            "intervals_below_90_percent": 50
+          },
+          {
+            "edge_id": "415853624",
+            "counted": 18195,
+            "passed": 16928,
+            "inserted": 16684,
+            "removed": 1,
+            "cleared": 0,
+            "not_inserted": 1267,
+            "shortfall": 1267,
+            "shortfall_share": 0.0696,
+            "intervals_below_90_percent": 11
+          },
+          {
+            "edge_id": "142770547",
+            "counted": 27118,
+            "passed": 26549,
+            "inserted": 14250,
+            "removed": 32,
+            "cleared": 0,
+            "not_inserted": 569,
+            "shortfall": 569,
+            "shortfall_share": 0.021,
+            "intervals_below_90_percent": 1
+          },
+          {
+            "edge_id": "566711304#1",
+            "counted": 5230,
+            "passed": 4709,
+            "inserted": 4709,
+            "removed": 0,
+            "cleared": 0,
+            "not_inserted": 521,
+            "shortfall": 521,
+            "shortfall_share": 0.0996,
+            "intervals_below_90_percent": 15
+          },
+          {
+            "edge_id": "566711302",
+            "counted": 7494,
+            "passed": 7193,
+            "inserted": 568,
+            "removed": 2415,
+            "cleared": 0,
+            "not_inserted": 301,
+            "shortfall": 301,
+            "shortfall_share": 0.0402,
+            "intervals_below_90_percent": 6
+          },
+          {
+            "edge_id": "186239191#0",
+            "counted": 14203,
+            "passed": 13924,
+            "inserted": 7874,
+            "removed": 250,
+            "cleared": 0,
+            "not_inserted": 279,
+            "shortfall": 279,
+            "shortfall_share": 0.0196,
+            "intervals_below_90_percent": 4
+          },
+          {
+            "edge_id": "521045495",
+            "counted": 10867,
+            "passed": 10659,
+            "inserted": 10659,
+            "removed": 0,
+            "cleared": 0,
+            "not_inserted": 208,
+            "shortfall": 208,
+            "shortfall_share": 0.0191,
+            "intervals_below_90_percent": 3
+          },
+          {
+            "edge_id": "33890764#0",
+            "counted": 1055,
+            "passed": 854,
+            "inserted": 854,
+            "removed": 0,
+            "cleared": 0,
+            "not_inserted": 201,
+            "shortfall": 201,
+            "shortfall_share": 0.1905,
+            "intervals_below_90_percent": 36
+          },
+          {
+            "edge_id": "142944367",
+            "counted": 23376,
+            "passed": 23351,
+            "inserted": 4798,
+            "removed": 1192,
+            "cleared": 0,
+            "not_inserted": 25,
+            "shortfall": 25,
+            "shortfall_share": 0.0011,
+            "intervals_below_90_percent": 0
+          },
+          {
+            "edge_id": "158325325",
+            "counted": 27331,
+            "passed": 27309,
+            "inserted": 24366,
+            "removed": 6,
+            "cleared": 0,
+            "not_inserted": 22,
+            "shortfall": 22,
+            "shortfall_share": 0.0008,
+            "intervals_below_90_percent": 0
+          },
+          {
+            "edge_id": "-142770547",
+            "counted": 19028,
+            "passed": 19028,
+            "inserted": 5637,
+            "removed": 365,
+            "cleared": 0,
+            "not_inserted": 0,
+            "shortfall": 0,
+            "shortfall_share": 0.0,
+            "intervals_below_90_percent": 0
+          },
+          {
+            "edge_id": "704160492#0",
+            "counted": 14224,
+            "passed": 14224,
+            "inserted": 14224,
+            "removed": 0,
+            "cleared": 0,
+            "not_inserted": 0,
+            "shortfall": 0,
+            "shortfall_share": 0.0,
+            "intervals_below_90_percent": 0
+          },
+          {
+            "edge_id": "-521045494",
+            "counted": 13523,
+            "passed": 13523,
+            "inserted": 3957,
+            "removed": 955,
+            "cleared": 0,
+            "not_inserted": 0,
+            "shortfall": 0,
+            "shortfall_share": 0.0,
+            "intervals_below_90_percent": 0
+          },
+          {
+            "edge_id": "45741811",
+            "counted": 6231,
+            "passed": 6231,
+            "inserted": 4519,
+            "removed": 13,
+            "cleared": 0,
+            "not_inserted": 0,
+            "shortfall": 0,
+            "shortfall_share": 0.0,
+            "intervals_below_90_percent": 0
+          },
+          {
+            "edge_id": "23925229",
+            "counted": 5579,
+            "passed": 5579,
+            "inserted": 4023,
+            "removed": 7,
+            "cleared": 0,
+            "not_inserted": 0,
+            "shortfall": 0,
+            "shortfall_share": 0.0,
+            "intervals_below_90_percent": 0
+          },
+          {
+            "edge_id": "43664476#0",
+            "counted": 9190,
+            "passed": 9190,
+            "inserted": 3653,
+            "removed": 25,
+            "cleared": 0,
+            "not_inserted": 0,
+            "shortfall": 0,
+            "shortfall_share": 0.0,
+            "intervals_below_90_percent": 0
+          },
+          {
+            "edge_id": "23925231",
+            "counted": 9731,
+            "passed": 9731,
+            "inserted": 7311,
+            "removed": 18,
+            "cleared": 0,
+            "not_inserted": 0,
+            "shortfall": 0,
+            "shortfall_share": 0.0,
+            "intervals_below_90_percent": 0
+          },
+          {
+            "edge_id": "790005551#1",
+            "counted": 23219,
+            "passed": 23219,
+            "inserted": 16603,
+            "removed": 50,
+            "cleared": 0,
+            "not_inserted": 0,
+            "shortfall": 0,
+            "shortfall_share": 0.0,
+            "intervals_below_90_percent": 0
+          },
+          {
+            "edge_id": "22964540",
+            "counted": 5541,
+            "passed": 5541,
+            "inserted": 2270,
+            "removed": 41,
+            "cleared": 0,
+            "not_inserted": 0,
+            "shortfall": 0,
+            "shortfall_share": 0.0,
+            "intervals_below_90_percent": 0
+          },
+          {
+            "edge_id": "143065638",
+            "counted": 14607,
+            "passed": 14607,
+            "inserted": 297,
+            "removed": 2245,
+            "cleared": 0,
+            "not_inserted": 0,
+            "shortfall": 0,
+            "shortfall_share": 0.0,
+            "intervals_below_90_percent": 0
+          },
+          {
+            "edge_id": "1377971929",
+            "counted": 15047,
+            "passed": 15047,
+            "inserted": 3668,
+            "removed": 1340,
+            "cleared": 0,
+            "not_inserted": 0,
+            "shortfall": 0,
+            "shortfall_share": 0.0,
+            "intervals_below_90_percent": 0
+          },
+          {
+            "edge_id": "1418250823",
+            "counted": 11141,
+            "passed": 11141,
+            "inserted": 997,
+            "removed": 1124,
+            "cleared": 0,
+            "not_inserted": 0,
+            "shortfall": 0,
+            "shortfall_share": 0.0,
+            "intervals_below_90_percent": 0
+          }
+        ],
+        "passed_share": 0.9669,
+        "cleared_share_of_inserted": 0.0
+      }
+    },
+    "comparison": {
+      "status": "measured",
+      "fit": {
+        "expected_total": 296445,
+        "measured_total": 286869,
+        "MAE": 5.21969696969697,
+        "RMSE": 23.05822669204677,
+        "max_abs_error": 219,
+        "signed_bias": -4.534090909090909,
+        "GEH_lt5_percent": 96.92234848484848,
+        "bins": 2112
+      },
+      "compare_only": {
+        "expected_total": 0,
+        "measured_total": null,
+        "MAE": null,
+        "RMSE": null,
+        "max_abs_error": null,
+        "signed_bias": null,
+        "GEH_lt5_percent": null,
+        "bins": 0
+      },
+      "holdout": {
+        "expected_total": 0,
+        "measured_total": null,
+        "MAE": null,
+        "RMSE": null,
+        "max_abs_error": null,
+        "signed_bias": null,
+        "GEH_lt5_percent": null,
+        "bins": 0
+      },
+      "scorecards": {
+        "fit": {
+          "scope": "enforced: a calibrator on the edge of each of these detectors holds the counted flow, so a small error here is not validation",
+          "per_interval": {
+            "bins": 2112,
+            "interval_s": 900,
+            "observed_total": 296445.0,
+            "simulated_total": 286869.0,
+            "observed_mean": 140.3622159090909,
+            "MAE": 5.21969696969697,
+            "RMSE": 23.05822669204677,
+            "max_abs_error": 219.0,
+            "WAPE": 0.03718733660544114,
+            "bias": -4.534090909090909,
+            "bias_percent": -3.23027880382533,
+            "GEH_lt5_percent": 96.02272727272727,
+            "GEH_lt10_percent": 96.92234848484848,
+            "GEH_median": 0.0,
+            "GEH_p95": 3.7868321459555814,
+            "theil_U": 0.06346479467443547,
+            "U_M": 0.038665945813611845,
+            "U_S": 0.006641102945127535,
+            "U_C": 0.9546929512412574,
+            "noise_floor_MAE": 8.458754410046035
+          },
+          "per_hour": {
+            "bins": 528,
+            "interval_s": 3600,
+            "observed_total": 296445.0,
+            "simulated_total": 286869.0,
+            "observed_mean": 561.4488636363636,
+            "MAE": 19.488636363636363,
+            "RMSE": 86.84992280312683,
+            "max_abs_error": 759.0,
+            "WAPE": 0.03471132925163184,
+            "bias": -18.136363636363637,
+            "bias_percent": -3.23027880382533,
+            "GEH_lt5_percent": 96.78030303030303,
+            "GEH_lt10_percent": 97.1590909090909,
+            "GEH_median": 0.0,
+            "GEH_p95": 2.6666042744755973,
+            "theil_U": 0.06001000437071124,
+            "U_M": 0.04360753682512825,
+            "U_S": 0.00830036634122137,
+            "U_C": 0.9480920968336444,
+            "noise_floor_MAE": 16.976939376143005
+          },
+          "per_window": {
+            "bins": 22,
+            "interval_s": 86400,
+            "observed_total": 296445.0,
+            "simulated_total": 286869.0,
+            "observed_mean": 13474.772727272728,
+            "MAE": 460.6363636363636,
+            "RMSE": 1417.7084582971468,
+            "max_abs_error": 6459.0,
+            "WAPE": 0.034185093356271824,
+            "bias": -435.27272727272725,
+            "bias_percent": -3.23027880382533,
+            "GEH_lt5_percent": 95.45454545454545,
+            "GEH_lt10_percent": 95.45454545454545,
+            "GEH_median": 0.0302776359209841,
+            "GEH_p95": 1.9294476424897455,
+            "theil_U": 0.04708874152069625,
+            "U_M": 0.09426469187171595,
+            "U_S": 0.0012982786217357162,
+            "U_C": 0.9044370295065437,
+            "noise_floor_MAE": 88.87535424238474
+          },
+          "per_detector": {
+            "hh_0259921": {
+              "bins": 96,
+              "observed_total": 10867.0,
+              "simulated_total": 10659.0,
+              "MAE": 2.2291666666666665,
+              "WAPE": 0.019692647464801694,
+              "bias": -2.1666666666666665,
+              "GEH_lt5_percent": 97.91666666666667
+            },
+            "hh_0259922": {
+              "bins": 96,
+              "observed_total": 13523.0,
+              "simulated_total": 13722.0,
+              "MAE": 2.09375,
+              "WAPE": 0.01486356577682467,
+              "bias": 2.0729166666666665,
+              "GEH_lt5_percent": 100.0
+            },
+            "hh_0264961": {
+              "bins": 96,
+              "observed_total": 18195.0,
+              "simulated_total": 16928.0,
+              "MAE": 15.010416666666666,
+              "WAPE": 0.07919758175322891,
+              "bias": -13.197916666666666,
+              "GEH_lt5_percent": 90.625
+            },
+            "hh_0264962": {
+              "bins": 96,
+              "observed_total": 15047.0,
+              "simulated_total": 15117.0,
+              "MAE": 0.7708333333333334,
+              "WAPE": 0.004917923838638931,
+              "bias": 0.7291666666666666,
+              "GEH_lt5_percent": 100.0
+            },
+            "hh_0272981": {
+              "bins": 96,
+              "observed_total": 5579.0,
+              "simulated_total": 5583.0,
+              "MAE": 0.041666666666666664,
+              "WAPE": 0.000716974368166338,
+              "bias": 0.041666666666666664,
+              "GEH_lt5_percent": 100.0
+            },
+            "hh_0272982": {
+              "bins": 96,
+              "observed_total": 9731.0,
+              "simulated_total": 9732.0,
+              "MAE": 0.010416666666666666,
+              "WAPE": 0.0001027643613194944,
+              "bias": 0.010416666666666666,
+              "GEH_lt5_percent": 100.0
+            },
+            "hh_0273981": {
+              "bins": 96,
+              "observed_total": 27331.0,
+              "simulated_total": 27309.0,
+              "MAE": 0.875,
+              "WAPE": 0.003073433097947386,
+              "bias": -0.22916666666666666,
+              "GEH_lt5_percent": 100.0
+            },
+            "hh_0273982": {
+              "bins": 96,
+              "observed_total": 23376.0,
+              "simulated_total": 23351.0,
+              "MAE": 0.8854166666666666,
+              "WAPE": 0.003636208076659822,
+              "bias": -0.2604166666666667,
+              "GEH_lt5_percent": 100.0
+            },
+            "hh_0274921": {
+              "bins": 96,
+              "observed_total": 5541.0,
+              "simulated_total": 5546.0,
+              "MAE": 0.052083333333333336,
+              "WAPE": 0.0009023641941887746,
+              "bias": 0.052083333333333336,
+              "GEH_lt5_percent": 100.0
+            },
+            "hh_0274922": {
+              "bins": 96,
+              "observed_total": 6231.0,
+              "simulated_total": 6231.0,
+              "MAE": 0.10416666666666667,
+              "WAPE": 0.0016048788316482105,
+              "bias": 0.0,
+              "GEH_lt5_percent": 100.0
+            },
+            "hh_0285941": {
+              "bins": 96,
+              "observed_total": 5230.0,
+              "simulated_total": 4709.0,
+              "MAE": 5.614583333333333,
+              "WAPE": 0.10305927342256214,
+              "bias": -5.427083333333333,
+              "GEH_lt5_percent": 88.54166666666667
+            },
+            "hh_0285942": {
+              "bins": 96,
+              "observed_total": 7494.0,
+              "simulated_total": 7193.0,
+              "MAE": 3.2604166666666665,
+              "WAPE": 0.04176674673071791,
+              "bias": -3.1354166666666665,
+              "GEH_lt5_percent": 95.83333333333333
+            },
+            "hh_0296911": {
+              "bins": 96,
+              "observed_total": 14515.0,
+              "simulated_total": 8056.0,
+              "MAE": 69.09375,
+              "WAPE": 0.45697554254219774,
+              "bias": -67.28125,
+              "GEH_lt5_percent": 47.916666666666664
+            },
+            "hh_0296912": {
+              "bins": 96,
+              "observed_total": 9190.0,
+              "simulated_total": 9190.0,
+              "MAE": 0.4166666666666667,
+              "WAPE": 0.004352557127312296,
+              "bias": 0.0,
+              "GEH_lt5_percent": 100.0
+            },
+            "hh_0296951": {
+              "bins": 96,
+              "observed_total": 14203.0,
+              "simulated_total": 13924.0,
+              "MAE": 4.15625,
+              "WAPE": 0.028092656481025137,
+              "bias": -2.90625,
+              "GEH_lt5_percent": 98.95833333333333
+            },
+            "hh_0296952": {
+              "bins": 96,
+              "observed_total": 23219.0,
+              "simulated_total": 23219.0,
+              "MAE": 0.2916666666666667,
+              "WAPE": 0.0012059089538739825,
+              "bias": 0.0,
+              "GEH_lt5_percent": 100.0
+            },
+            "hh_0296981": {
+              "bins": 96,
+              "observed_total": 14607.0,
+              "simulated_total": 14607.0,
+              "MAE": 0.041666666666666664,
+              "WAPE": 0.0002738413089614568,
+              "bias": 0.0,
+              "GEH_lt5_percent": 100.0
+            },
+            "hh_0296982": {
+              "bins": 96,
+              "observed_total": 1055.0,
+              "simulated_total": 852.0,
+              "MAE": 2.59375,
+              "WAPE": 0.23601895734597156,
+              "bias": -2.1145833333333335,
+              "GEH_lt5_percent": 92.70833333333333
+            },
+            "hh_0297981": {
+              "bins": 96,
+              "observed_total": 19028.0,
+              "simulated_total": 19028.0,
+              "MAE": 0.3958333333333333,
+              "WAPE": 0.001997056968677738,
+              "bias": 0.0,
+              "GEH_lt5_percent": 100.0
+            },
+            "hh_0297982": {
+              "bins": 96,
+              "observed_total": 27118.0,
+              "simulated_total": 26549.0,
+              "MAE": 6.260416666666667,
+              "WAPE": 0.02216240135703223,
+              "bias": -5.927083333333333,
+              "GEH_lt5_percent": 100.0
+            },
+            "hh_0300981": {
+              "bins": 96,
+              "observed_total": 11141.0,
+              "simulated_total": 11140.0,
+              "MAE": 0.23958333333333334,
+              "WAPE": 0.002064446638542321,
+              "bias": -0.010416666666666666,
+              "GEH_lt5_percent": 100.0
+            },
+            "hh_0300982": {
+              "bins": 96,
+              "observed_total": 14224.0,
+              "simulated_total": 14224.0,
+              "MAE": 0.3958333333333333,
+              "WAPE": 0.002671541057367829,
+              "bias": 0.0,
+              "GEH_lt5_percent": 100.0
+            }
+          }
+        }
+      }
+    }
+  },
+  "artifacts": {
+    "network": "/root/exp/repro/twin-M-like22-s3/network.net.xml",
+    "detector_mapping": "/root/exp/repro/twin-M-like22-s3/detector-mapping.csv",
+    "edge_counts": "/root/exp/repro/twin-M-like22-s3/edge-counts.xml",
+    "expected_counts": "/root/exp/repro/twin-M-like22-s3/expected-counts.csv",
+    "calibrators": "/root/exp/repro/twin-M-like22-s3/run/calibrators.add.xml",
+    "detector_loops": "/root/exp/repro/twin-M-like22-s3/run/e1.add.xml",
+    "signal_programs": "/root/exp/repro/twin-M-like22-s3/run/signal-programs-served.add.xml",
+    "sumo_config": "/root/exp/repro/twin-M-like22-s3/run/twin.sumocfg",
+    "comparison": "/root/exp/repro/twin-M-like22-s3/run/field-comparison.csv",
+    "manifest": "/root/exp/repro/twin-M-like22-s3/twin.manifest.json"
+  },
+  "warnings": [
+    "2 calibrated edges passed under 90 % of their count (worst: 861022765 with 8105 of 14515); not_inserted is flow that found the start of the edge occupied, look at the junction downstream",
+    "4 collisions and 1057 teleports: inspect collisions.xml and sumo.log of the run for the junctions"
+  ],
+  "window": {
+    "begin": 0,
+    "end": 86400,
+    "interval": 900,
+    "simulation_end": 88200,
+    "warmup_s": 0,
+    "simulation_begin": 0
+  },
+  "inputs_unchanged": true,
+  "claim_boundary": "Simulated detector counts under routes fitted to the observed counts. Origins and destinations, signal timing and network correctness are not established."
+}

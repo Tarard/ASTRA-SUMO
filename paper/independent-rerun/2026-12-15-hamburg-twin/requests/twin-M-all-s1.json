@@ -1,0 +1,1 @@
+{"net_file": "/root/exp/repro/build-multimodal/connected_core/sumo_osm_cleanup_connected_core.net.xml", "output_dir": "/root/exp/repro/twin-M-all-s1", "counts_csv": "/root/exp/repro/source-2026-12-01/counts.csv", "detectors_csv": "/root/exp/repro/source-2026-12-01/detectors.csv", "fit_method": "calibrators", "seed": 1}

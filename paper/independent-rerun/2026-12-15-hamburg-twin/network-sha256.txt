@@ -1,0 +1,2 @@
+1d962456a62d6ca305433931ef6cafbabef05c0b26d0c9d45f43a3cb3a98343a  build-multimodal/connected_core/sumo_osm_cleanup_connected_core.net.xml
+9f28d999e7716bf623cfa75df0821bc8533aff4b7f4130d020436af24af360ab  build-passenger/connected_core/sumo_osm_cleanup_connected_core.net.xml

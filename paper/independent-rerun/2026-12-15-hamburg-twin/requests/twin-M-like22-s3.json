@@ -1,0 +1,1 @@
+{"net_file": "/root/exp/repro/build-multimodal/connected_core/sumo_osm_cleanup_connected_core.net.xml", "output_dir": "/root/exp/repro/twin-M-like22-s3", "counts_csv": "/root/exp/cal/like-tables/counts.csv", "detectors_csv": "/root/exp/cal/like-tables/detectors.csv", "fit_method": "calibrators", "seed": 3}

@@ -1,0 +1,28 @@
+detector_id,edge_id,lane_indices,pos,full_cross_section,mapping_status,mapping_reason,distance_m,heading_error_deg,lon,lat,heading_deg
+hh_0269912,30265837#1,0 1 2,40.22,true,active,nearest_edge_with_heading,0.40,8.9,9.9693860,53.5679750,315
+hh_0285942,566711302,1 2,14.47,true,active,nearest_edge_with_heading,5.00,2.0,9.9675710,53.5572650,90
+hh_0285941,566711304#1,1,5.91,true,active,nearest_edge_with_heading,5.33,2.9,9.9675750,53.5574450,270
+hh_0273981,158325325,0 1 2,13.97,true,active,nearest_edge_with_heading,1.10,18.3,9.9837450,53.5484140,270
+hh_0274921,22964540,2 3,5.70,true,active,nearest_edge_with_heading,1.93,6.6,9.9857750,53.5506720,180
+hh_0273982,142944367,0 1 2,17.96,true,active,nearest_edge_with_heading,0.05,17.9,9.9837410,53.5482340,90
+hh_0296952,790005551#1,0 1 2 3,20.31,true,active,nearest_edge_with_heading,0.82,9.9,9.9695580,53.5510650,315
+hh_0296912,43664476#0,0 1,50.89,true,active,nearest_edge_with_heading,2.34,9.6,9.9682430,53.5516510,315
+hh_0296951,186239191#0,0 1 2,11.58,true,active,nearest_edge_with_heading,0.78,9.5,9.9693440,53.5509410,135
+hh_0296911,861022765,0 1,66.89,true,active,nearest_edge_with_heading,3.00,8.7,9.9680290,53.5515270,135
+hh_0284982,107609625#3,0 1,59.05,true,active,nearest_edge_with_heading,6.20,9.0,9.9680990,53.5460250,90
+hh_0272982,23925231,1 2,8.45,true,active,nearest_edge_with_heading,2.88,3.1,9.9808540,53.5441230,90
+hh_0269911,521056815#0,0 1 2,15.05,true,active,nearest_edge_with_heading,0.80,3.1,9.9691720,53.5678500,135
+hh_0300981,1418250823,0 1,65.33,true,active,nearest_edge_with_heading,2.50,4.4,9.9682380,53.5501140,270
+hh_0264961,415853624,0 1 2 3,45.28,true,active,nearest_edge_with_heading,1.34,6.9,9.9638930,53.5575100,180
+hh_0274922,45741811,2 3,11.54,true,active,nearest_edge_with_heading,7.95,7.1,9.9860770,53.5506690,0
+hh_0296982,33890764#0,2,21.50,true,active,nearest_edge_with_heading,5.17,1.0,9.9679560,53.5509700,90
+hh_0272981,23925229,1 2 3,2.80,true,active,nearest_edge_with_heading,1.62,3.8,9.9808580,53.5443030,270
+hh_0269951,220112331#1,0 1 2,47.83,true,active,nearest_edge_with_heading,0.26,10.2,9.9709800,53.5670360,135
+hh_0269952,362906070,0 1 2 3,28.28,true,active,nearest_edge_with_heading,1.48,7.6,9.9711940,53.5671600,315
+hh_0297982,142770547,0 1,42.07,true,active,nearest_edge_with_heading,5.64,23.1,9.9979240,53.5576360,90
+hh_0297981,-142770547,0 1,43.40,true,active,nearest_edge_with_heading,3.17,23.1,9.9979280,53.5578160,270
+hh_0264962,1377971929,1 2 3 4,6.46,true,active,nearest_edge_with_heading,0.78,6.0,9.9641950,53.5575100,0
+hh_0300982,704160492#0,0 1 2,21.25,true,active,nearest_edge_with_heading,2.65,4.1,9.9682340,53.5499340,90
+hh_0296981,143065638,2 3,27.54,true,active,nearest_edge_with_heading,5.74,1.1,9.9679600,53.5511500,270
+hh_0259921,521045495,0 1,1.20,true,active,nearest_edge_with_heading,3.89,19.1,9.9762630,53.5630290,180
+hh_0259922,-521045494,0 1 2,5.19,true,active,nearest_edge_with_heading,2.12,20.3,9.9765650,53.5630260,0
