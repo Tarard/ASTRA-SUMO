@@ -26,9 +26,12 @@ The request of `astra build` has eight fields: `output_dir`, `bbox`, `profile`, 
 `network_layers`, `timeout_seconds` and `traffic_side`. `standard` is the only profile. `traffic_side` is `auto` by
 default: bundled country boundaries give left- or right-hand traffic without a network request; `right` or `left`
 sets it. Next to a border between a left-hand and a right-hand country the build asks Overpass for the country, and
-a failed lookup builds right-hand and opens the `traffic_side` review gate. With `bicycle` or `pedestrian` in
-`traffic_layers` the build makes one `multimodal` master and, when a vehicle mode is requested too, cuts the
-`vehicle` layer from it by removing edges only; `network_layers` narrows the layers written. The result names the
+a failed lookup builds right-hand and opens the `traffic_side` review gate. Every build makes one `multimodal`
+master, because the junction and signal rules work on it, and cuts the `vehicle` layer from it by removing edges
+only when a vehicle mode is requested. `bicycle` or `pedestrian` in `traffic_layers` chooses the modes of the
+master and writes it as a layer; without them the master holds both and only the `vehicle` layer is written, so
+`passenger` and `passenger,bicycle,pedestrian` give the same vehicle network. `network_layers` narrows the layers
+written. The result names the
 returned `net_file`, the `master_net_file`, the `network_layers`, every gate in `gate_status`, the open gates with
 their reasons in `review_required_gates`, the review page and the one-screen record (`workflow.manifest.json`,
 `network-handoff.json`).
