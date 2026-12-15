@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any
 import xml.etree.ElementTree as ET
 
+from .point_grid import neighbours_within
+
 
 def audit_overlapping_junctions(
     *,
@@ -35,8 +37,9 @@ def audit_overlapping_junctions(
 
     reference_groups = _reference_groups(reference_join_audit_report)
     groups = _overlap_groups(net["junctions"], net["edges"], overlap_radius_m, short_edge_length_m, min_group_nodes)
+    edges_at = _edges_at_nodes(net["edges"])
     reports = [
-        _group_report(index, group, net["junctions"], net["edges"], reference_groups)
+        _group_report(index, group, net["junctions"], net["edges"], reference_groups, edges_at)
         for index, group in enumerate(groups, start=1)
     ]
     reports = [group for group in reports if _is_actionable_group(group)]
@@ -147,13 +150,12 @@ def _overlap_groups(
             short_neighbors[edge["from"]].add(edge["to"])
             short_neighbors[edge["to"]].add(edge["from"])
 
+    near = neighbours_within(
+        [(float(junctions[node_id]["x"]), float(junctions[node_id]["y"])) for node_id in ids], overlap_radius_m)
     groups: set[frozenset[str]] = set()
-    for seed in ids:
-        local = {
-            node_id
-            for node_id in ids
-            if node_id == seed or _distance(junctions[seed], junctions[node_id]) <= overlap_radius_m
-        }
+    for position, seed in enumerate(ids):
+        local = {seed}
+        local.update(ids[other] for other in near[position])
         local.update(short_neighbors[seed])
         if len(local) >= min_group_nodes:
             groups.add(frozenset(local))
@@ -166,9 +168,17 @@ def _group_report(
     junctions: dict[str, dict[str, Any]],
     edges: list[dict[str, Any]],
     reference_groups: dict[frozenset[str], list[str]],
+    edges_at: dict[str, list[int]] | None = None,
 ) -> dict[str, Any]:
-    group_edges = [edge for edge in edges if edge["from"] in node_ids and edge["to"] in node_ids]
-    incident_edges = [edge for edge in edges if edge["from"] in node_ids or edge["to"] in node_ids]
+    """``edges_at`` is _edges_at_nodes(edges); with it only the edges at the group's nodes are looked at."""
+    if edges_at is not None:
+        members = set(node_ids)
+        positions = sorted({position for node_id in members for position in edges_at.get(node_id, ())})
+        incident_edges = [edges[position] for position in positions]
+        group_edges = [edge for edge in incident_edges if edge["from"] in members and edge["to"] in members]
+    else:
+        group_edges = [edge for edge in edges if edge["from"] in node_ids and edge["to"] in node_ids]
+        incident_edges = [edge for edge in edges if edge["from"] in node_ids or edge["to"] in node_ids]
     reference_ids = _matching_reference_ids(node_ids, reference_groups)
     edge_types = Counter(edge["type"] for edge in incident_edges)
     has_vehicle_edges = any(_is_vehicle_edge(edge) for edge in incident_edges)
@@ -192,6 +202,16 @@ def _group_report(
         "reference_join_ids": reference_ids,
         "recommendation": recommendation,
     }
+
+
+def _edges_at_nodes(edges: list[dict[str, Any]]) -> dict[str, list[int]]:
+    """Node id -> positions in ``edges`` of the edges that start or end there, ascending."""
+    edges_at: dict[str, list[int]] = {}
+    for position, edge in enumerate(edges):
+        edges_at.setdefault(edge["from"], []).append(position)
+        if edge["to"] != edge["from"]:
+            edges_at.setdefault(edge["to"], []).append(position)
+    return edges_at
 
 
 def _is_actionable_group(group: dict[str, Any]) -> bool:

@@ -22,7 +22,9 @@ def reanchor_spatial_shape(shape, *, start, end, preserve_end_directions=False):
         for left, right in zip(values, values[1:]):
             parts = max(1, math.ceil(math.dist(left, right) / 0.5))
             sampled.extend(tuple(a + (b - a) * step / parts for a, b in zip(left, right))
-                           for step in range(1, parts + 1))
+                           for step in range(1, parts))
+            # The vertex itself: a rounded copy before a repeated end vertex would become the retained end segment.
+            sampled.append(right)
         values = sampled
         # Extra samples retain sparse source vertices while leaving an end segment on each side.
         for _ in range(2):

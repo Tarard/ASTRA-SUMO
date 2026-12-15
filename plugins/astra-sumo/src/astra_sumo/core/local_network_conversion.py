@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 
 from .candidate_contracts import file_sha256
 from .internal_ownership import resolve_internal_ownership
-from .xml_stream import DirectChildren, read_blocks
+from .xml_stream import DirectChildren, element_bytes, read_blocks
 
 
 DEFAULT_GEOMETRY_PRECISION = 6
@@ -387,7 +387,7 @@ def _write_permission_input(source, destination, rewrites, version):
                 if index in rewrites:
                     declare(element, rewrites[index])
                 index += 1
-            handle.write(ET.tostring(element, encoding="utf-8"))
+            handle.write(element_bytes(element))
         else:
             handle.write(tags[1])
             return changes

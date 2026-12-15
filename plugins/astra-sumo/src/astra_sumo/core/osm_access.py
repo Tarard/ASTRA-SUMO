@@ -24,7 +24,7 @@ from .candidate_contracts import file_sha256
 from .command_runner import run_command
 from .connection_mode_audit import _MOTORIZED_MODES
 from .sumo_commands import run_sumo_load_audit
-from .xml_stream import DirectChildren, binary_blocks, read_blocks
+from .xml_stream import DirectChildren, binary_blocks, element_bytes, read_blocks
 
 _MOTOR_MODES = set(_MOTORIZED_MODES) | {"evehicle", "custom1", "custom2"}
 _MODE_KEYS = {
@@ -399,7 +399,7 @@ def _streamed_non_permission_state(net_file: Path, changed_lanes: set[str], exte
                 if lane.get("id") in changed_lanes:
                     lane.attrib.pop("allow", None)
                     lane.attrib.pop("disallow", None)
-        digest.update(ET.tostring(element, encoding="utf-8"))
+        digest.update(element_bytes(element))
     head = ET.Element(network.root.tag, network.root.attrib)
     head.text, head.tail = network.root.text, network.root.tail
     return ET.tostring(head, encoding="utf-8"), digest.hexdigest()

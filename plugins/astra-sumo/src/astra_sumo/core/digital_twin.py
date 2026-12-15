@@ -1,14 +1,12 @@
 from __future__ import annotations
 
-import csv
 import math
 import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
-from zoneinfo import ZoneInfo
+from typing import Any, Sequence
 
 
 UTC = timezone.utc
@@ -34,33 +32,6 @@ class CountStream:
     def detector_id(self) -> str:
         asset = self.asset_id.replace(".", "_").replace(" ", "_")
         return f"hh_{self.node_id}_{asset}_{self.stream_id}"
-
-
-@dataclass(frozen=True)
-class CountObservation:
-    stream_id: int
-    observation_id: int | None
-    begin_utc: datetime
-    end_utc: datetime
-    count: int
-    result_time: str = ""
-
-
-@dataclass(frozen=True)
-class WindowSelection:
-    local_date: date
-    timezone_name: str
-    begin_utc: datetime
-    end_utc: datetime
-    duration_seconds: int
-    source_bin_seconds: int
-    score: int
-    complete: bool
-    completeness_ratio: float
-    expected_cells: int
-    present_cells: int
-    missing_cells: tuple[tuple[int, str], ...]
-    scoring_method: str = "sum_of_all_lane_field_counts"
 
 
 @dataclass(frozen=True)
@@ -144,29 +115,6 @@ class MapConnection:
     maneuver_bits: str
 
 
-@dataclass(frozen=True)
-class SignalStream:
-    stream_id: int
-    thing_id: int | None
-    node_id: str
-    connection_id: str
-    ingress_lane_id: str
-    egress_lane_id: str
-    lane_type: str
-    signal_group: str
-    layer_name: str
-    name: str
-
-
-@dataclass(frozen=True)
-class SignalObservation:
-    stream_id: int
-    observation_id: int | None
-    phenomenon_time_utc: datetime
-    result: str
-    result_time: str = ""
-
-
 def parse_iso_datetime(value: str) -> datetime:
     text = value.strip()
     if not text:
@@ -177,228 +125,6 @@ def parse_iso_datetime(value: str) -> datetime:
     if parsed.tzinfo is None:
         raise ValueError(f"timestamp must include a UTC offset: {value}")
     return parsed.astimezone(UTC)
-
-
-def parse_phenomenon_interval(value: str, *, default_seconds: int = 0) -> tuple[datetime, datetime]:
-    parts = value.split("/", maxsplit=1)
-    begin = parse_iso_datetime(parts[0])
-    if len(parts) == 2:
-        end_inclusive = parse_iso_datetime(parts[1])
-        # Hamburg count intervals are encoded to the last whole second.  Convert
-        # them to the half-open interval used by SUMO and this package.
-        end = end_inclusive + timedelta(seconds=1)
-    elif default_seconds > 0:
-        end = begin + timedelta(seconds=default_seconds)
-    else:
-        end = begin
-    if end < begin:
-        raise ValueError(f"phenomenonTime end precedes begin: {value}")
-    return begin, end
-
-
-def recent_completed_saturdays(
-    *,
-    now: datetime | None = None,
-    timezone_name: str = "Europe/Berlin",
-    limit: int = 8,
-) -> list[date]:
-    if limit < 1:
-        return []
-    zone = ZoneInfo(timezone_name)
-    current = (now or datetime.now(UTC)).astimezone(zone).date()
-    candidate = current - timedelta(days=1)
-    while candidate.weekday() != 5:
-        candidate -= timedelta(days=1)
-    return [candidate - timedelta(days=7 * index) for index in range(limit)]
-
-
-def select_busiest_complete_window(
-    streams: Sequence[CountStream],
-    observations: Mapping[int, Sequence[CountObservation]],
-    *,
-    local_date: date,
-    timezone_name: str = "Europe/Berlin",
-    duration_seconds: int = 7200,
-    source_bin_seconds: int = 300,
-    require_complete: bool = True,
-) -> WindowSelection | None:
-    if not streams:
-        raise ValueError("at least one count stream is required")
-    if duration_seconds <= 0 or source_bin_seconds <= 0 or duration_seconds % source_bin_seconds:
-        raise ValueError("duration_seconds must be a positive multiple of source_bin_seconds")
-    stream_ids = [stream.stream_id for stream in streams]
-    if len(set(stream_ids)) != len(stream_ids):
-        raise ValueError("count stream ids must be unique")
-
-    zone = ZoneInfo(timezone_name)
-    day_begin_local = datetime.combine(local_date, datetime.min.time(), tzinfo=zone)
-    day_end_local = day_begin_local + timedelta(days=1)
-    day_begin_utc = day_begin_local.astimezone(UTC)
-    day_end_utc = day_end_local.astimezone(UTC)
-    expected_bins = duration_seconds // source_bin_seconds
-
-    cells: dict[tuple[int, datetime], int] = {}
-    for stream_id in stream_ids:
-        for observation in observations.get(stream_id, ()):
-            begin = observation.begin_utc.astimezone(UTC)
-            if not (day_begin_utc <= begin < day_end_utc):
-                continue
-            if int((begin - day_begin_utc).total_seconds()) % source_bin_seconds:
-                continue
-            key = (stream_id, begin)
-            if key in cells:
-                raise ValueError(f"duplicate observation cell for stream {stream_id} at {begin.isoformat()}")
-            cells[key] = observation.count
-
-    best_complete: WindowSelection | None = None
-    best_any: WindowSelection | None = None
-    start = day_begin_utc
-    last_start = day_end_utc - timedelta(seconds=duration_seconds)
-    while start <= last_start:
-        missing: list[tuple[int, str]] = []
-        score = 0
-        present = 0
-        for stream_id in stream_ids:
-            for index in range(expected_bins):
-                timestamp = start + timedelta(seconds=index * source_bin_seconds)
-                value = cells.get((stream_id, timestamp))
-                if value is None:
-                    missing.append((stream_id, timestamp.isoformat().replace("+00:00", "Z")))
-                else:
-                    present += 1
-                    score += value
-        expected = len(stream_ids) * expected_bins
-        selection = WindowSelection(
-            local_date=local_date,
-            timezone_name=timezone_name,
-            begin_utc=start,
-            end_utc=start + timedelta(seconds=duration_seconds),
-            duration_seconds=duration_seconds,
-            source_bin_seconds=source_bin_seconds,
-            score=score,
-            complete=not missing,
-            completeness_ratio=(present / expected) if expected else 0.0,
-            expected_cells=expected,
-            present_cells=present,
-            missing_cells=tuple(missing),
-        )
-        if best_any is None or (selection.completeness_ratio, selection.score) > (
-            best_any.completeness_ratio,
-            best_any.score,
-        ):
-            best_any = selection
-        if selection.complete and (best_complete is None or selection.score > best_complete.score):
-            best_complete = selection
-        start += timedelta(seconds=source_bin_seconds)
-
-    return best_complete if require_complete else (best_complete or best_any)
-
-
-def aggregate_window_counts(
-    streams: Sequence[CountStream],
-    observations: Mapping[int, Sequence[CountObservation]],
-    selection: WindowSelection,
-    *,
-    output_bin_seconds: int = 900,
-) -> list[CanonicalCount]:
-    if output_bin_seconds <= 0 or output_bin_seconds % selection.source_bin_seconds:
-        raise ValueError("output_bin_seconds must be a positive multiple of the source bin")
-    if selection.duration_seconds % output_bin_seconds:
-        raise ValueError("selected duration must be divisible by output_bin_seconds")
-    expected_per_output = output_bin_seconds // selection.source_bin_seconds
-    indexed: dict[tuple[int, datetime], CountObservation] = {}
-    for stream in streams:
-        for observation in observations.get(stream.stream_id, ()):
-            indexed[(stream.stream_id, observation.begin_utc.astimezone(UTC))] = observation
-
-    rows: list[CanonicalCount] = []
-    for stream in sorted(streams, key=lambda item: (item.node_id, item.asset_id, item.stream_id)):
-        for relative_begin in range(0, selection.duration_seconds, output_bin_seconds):
-            absolute_begin = selection.begin_utc + timedelta(seconds=relative_begin)
-            absolute_end = absolute_begin + timedelta(seconds=output_bin_seconds)
-            source_rows = [
-                indexed.get(
-                    (
-                        stream.stream_id,
-                        absolute_begin + timedelta(seconds=index * selection.source_bin_seconds),
-                    )
-                )
-                for index in range(expected_per_output)
-            ]
-            present = [row for row in source_rows if row is not None]
-            rows.append(
-                CanonicalCount(
-                    detector_id=stream.detector_id,
-                    stream_id=stream.stream_id,
-                    node_id=stream.node_id,
-                    asset_id=stream.asset_id,
-                    direction=stream.direction,
-                    lane_use=stream.lane_use,
-                    longitude=stream.longitude,
-                    latitude=stream.latitude,
-                    source_begin_utc=absolute_begin,
-                    source_end_utc=absolute_end,
-                    begin=relative_begin,
-                    end=relative_begin + output_bin_seconds,
-                    count=sum(row.count for row in present),
-                    source_observation_count=len(present),
-                    expected_source_observation_count=expected_per_output,
-                    quality_status="complete" if len(present) == expected_per_output else "missing_source_bins",
-                )
-            )
-    return rows
-
-
-def write_canonical_counts(path: Path, rows: Iterable[CanonicalCount]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fieldnames = [
-        "detector_id",
-        "stream_id",
-        "node_id",
-        "asset_id",
-        "direction",
-        "lane_use",
-        "longitude",
-        "latitude",
-        "source_begin_utc",
-        "source_end_utc",
-        "begin",
-        "end",
-        "interval_seconds",
-        "expected_total",
-        "source_observation_count",
-        "expected_source_observation_count",
-        "quality_status",
-        "source_system",
-        "aggregation_method",
-    ]
-    with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fieldnames)
-        writer.writeheader()
-        for row in rows:
-            writer.writerow(
-                {
-                    "detector_id": row.detector_id,
-                    "stream_id": row.stream_id,
-                    "node_id": row.node_id,
-                    "asset_id": row.asset_id,
-                    "direction": row.direction,
-                    "lane_use": row.lane_use,
-                    "longitude": f"{row.longitude:.9f}",
-                    "latitude": f"{row.latitude:.9f}",
-                    "source_begin_utc": row.source_begin_utc.isoformat().replace("+00:00", "Z"),
-                    "source_end_utc": row.source_end_utc.isoformat().replace("+00:00", "Z"),
-                    "begin": row.begin,
-                    "end": row.end,
-                    "interval_seconds": row.end - row.begin,
-                    "expected_total": row.count,
-                    "source_observation_count": row.source_observation_count,
-                    "expected_source_observation_count": row.expected_source_observation_count,
-                    "quality_status": row.quality_status,
-                    "source_system": "hamburg_official_infrared_count_fields",
-                    "aggregation_method": "sum_complete_5_minute_source_bins",
-                }
-            )
 
 
 def parse_mapem(path: Path) -> tuple[list[MapLane], list[MapConnection]]:
@@ -476,39 +202,6 @@ def _mapem_node_id(geometry: ET.Element, identifier: ET.Element | None) -> str:
     name = _text(_child(geometry, "name"))
     match = re.search(r"MAP_ITS_\d+(?:[\\/_]|_)(\d+)(?:[\\/_]|_)", name, flags=re.IGNORECASE)
     return match.group(1) if match else explicit
-
-
-def write_map_connections(path: Path, connections: Iterable[MapConnection]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(
-            handle,
-            fieldnames=[
-                "node_id",
-                "connection_id",
-                "ingress_lane_id",
-                "egress_lane_id",
-                "signal_group",
-                "maneuver_bits",
-            ],
-        )
-        writer.writeheader()
-        for connection in connections:
-            writer.writerow(connection.__dict__)
-
-
-def map_signal_state_to_sumo(value: str | int) -> str:
-    mapping = {
-        "0": "o",  # dark/off
-        "1": "r",
-        "2": "y",
-        "3": "G",
-        "4": "u",  # red+yellow
-        "5": "o",  # flashing amber has no exact SUMO state
-        "6": "G",  # flashing green has no exact SUMO state
-        "9": "o",  # unknown; replay audit retains the source value
-    }
-    return mapping.get(str(value), "o")
 
 
 def lane_heading_degrees(points: Sequence[tuple[float, float]], *, ingress: bool) -> float | None:

@@ -25,7 +25,7 @@ import xml.etree.ElementTree as ET
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Iterable, Mapping
 
 import numpy as np
 
@@ -217,7 +217,8 @@ def sample_demand(model: RouteModel, targets: Mapping[tuple[str, int], int], win
         for edge_id, _offset in crossings:
             routes_of_edge[edge_id].append(index)
     masks: list[tuple[np.ndarray, np.ndarray]] = [room.usable(crossings) for crossings in model.crossings]
-    open_ = np.array([mask[0].any() for mask in masks]) & (weight > 0)
+    # dtype given: without a route the empty array would be of floats, which ``&`` refuses.
+    open_ = np.array([mask[0].any() for mask in masks], dtype=bool) & (weight > 0)
     vehicles: list[Vehicle] = []
     while open_.any() and len(vehicles) < max_vehicles:
         probability = weight * open_
@@ -415,9 +416,3 @@ def route_weights(model: RouteModel, *, lengths: Mapping[str, float], capacity: 
             weight *= math.exp(-sum(lengths.get(edge_id, 0.0) for edge_id in edges) / length_scale_m)
         result[index] = weight
     return result
-
-
-def describe(vehicles: list[Vehicle], room_left: int | None = None) -> dict[str, Any]:
-    return {"vehicles": len(vehicles), "routes_used": len({vehicle.route_id for vehicle in vehicles}),
-            "counted_crossings": sum(len(vehicle.offsets) for vehicle in vehicles),
-            **({} if room_left is None else {"count_room_left": room_left})}
