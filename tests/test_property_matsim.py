@@ -61,13 +61,22 @@ def _network(node_blocks: list[str], link_blocks: list[str], crs: str | None = C
 
 @st.composite
 def networks(draw, ids=clean_ids, node_attrs=attribute_lists, link_attrs=attribute_lists, extra=True):
-    """Nodes on distinct grid points and links between them; values are generated strings."""
+    """Nodes on distinct grid points and links between them; values are generated strings.
+
+    An attribute name keeps the class it was first given among the nodes, and among the links: the import blocks
+    a network that gives one name two classes (``attribute_class_conflict``).
+    """
+    classes: dict[tuple[str, str], str] = {}
+
+    def attributes(kind, strategy):
+        return [(name, classes.setdefault((kind, name), cls), value) for name, cls, value in draw(strategy)]
+
     node_ids = draw(st.lists(ids, min_size=1, max_size=5, unique=True))
     points = draw(st.lists(st.tuples(st.integers(0, 6), st.integers(0, 6)), min_size=len(node_ids), max_size=len(node_ids), unique=True))
     nodes = {}
     for node_id, (x, y) in zip(node_ids, points):
         xml = {"id": node_id, "x": repr(500000.0 + 100 * x), "y": repr(5600000.0 + 100 * y)}
-        nodes[node_id] = (xml, draw(node_attrs))
+        nodes[node_id] = (xml, attributes("node", node_attrs))
     link_ids = draw(st.lists(ids.filter(lambda value: value not in node_ids), max_size=6, unique=True))
     links = {}
     for link_id in link_ids:
@@ -79,7 +88,7 @@ def networks(draw, ids=clean_ids, node_attrs=attribute_lists, link_attrs=attribu
             xml["modes"] = draw(mode_sets)
         if extra and draw(st.booleans()):
             xml[draw(names.filter(lambda name: name not in xml))] = draw(values)
-        links[link_id] = (xml, draw(link_attrs))
+        links[link_id] = (xml, attributes("link", link_attrs))
     return nodes, links
 
 
@@ -285,6 +294,34 @@ def test_the_plain_xml_carries_every_matsim_value_and_exactly_the_shared_mode_tr
         assert list(sidecar["isolated_nodes"]) == [key for key in nodes if key not in used]
         assert (sidecar["node_ids"], sidecar["link_ids"]) == (list(nodes), list(links))
         assert sidecar["source_sha256"] == result["source_sha256"]
+
+
+@settings(max_examples=40)
+@given(network=networks(extra=False), kind=st.sampled_from(["node", "link"]), name=names, value=values, data=st.data())
+def test_an_attribute_name_with_two_classes_blocks_the_import_and_leaves_the_source(network, kind, name, value, data) -> None:
+    """c8e7e0cf: one attribute name has one class among the nodes and one among the links. A network that gives
+    a name a second class is blocked as ``attribute_class_conflict`` instead of being written with one of the
+    two; the source file is unchanged. The same name on a node and on a link may differ in class."""
+    nodes, links = network
+    elements = nodes if kind == "node" else links
+    assume(len(elements) >= 2)
+    first, second = data.draw(st.lists(st.sampled_from(sorted(elements)), min_size=2, max_size=2, unique=True))
+    for key, cls in ((first, "java.lang.String"), (second, "java.lang.Double")):
+        xml, attrs = elements[key]
+        elements[key] = (xml, [item for item in attrs if item[0] != name] + [(name, cls, value)])
+    for key, (xml, attrs) in elements.items():
+        if key not in (first, second):
+            elements[key] = (xml, [item for item in attrs if item[0] != name])
+    assume(links)
+    text = _text(nodes, links)
+    with tempfile.TemporaryDirectory() as directory:
+        source = Path(directory) / "network.xml"
+        source.write_bytes(text.encode("utf-8"))
+        with pytest.raises(MatsimImportBlocked) as blocked:
+            matsim_sumo.write_sumo_plain_xml(network_file=source, out_dir=Path(directory) / "sumo", name="n",
+                                             mode_map=dict(matsim_sumo.DEFAULT_MODE_MAP))
+        assert blocked.value.code == "attribute_class_conflict"
+        assert source.read_bytes() == text.encode("utf-8")
 
 
 @given(items=st.lists(st.sampled_from(MODES + ["", " ", " car ", "bike ", "x,y"]), max_size=6), shuffle=st.randoms(use_true_random=False))
