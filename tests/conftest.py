@@ -10,8 +10,10 @@ import pytest
 from hypothesis import HealthCheck, settings
 
 
-# Property tests draw the same examples on every run and on every machine: a red run can be repeated, and CI does
-# not fail on an example nobody else sees. ``HYPOTHESIS_PROFILE=search`` draws fresh examples and many more of them.
+# Property tests draw the same examples whenever the same test files run in the same order: a red run can be
+# repeated, and CI does not fail on an example nobody else sees. The draws do depend on the project modules already
+# imported (hypothesis seeds them with constants it finds there), so a test can draw other examples alone than in
+# the full suite. ``HYPOTHESIS_PROFILE=search`` draws fresh examples and many more of them.
 settings.register_profile(
     "astra", derandomize=True, deadline=None, max_examples=100, database=None,
     suppress_health_check=[HealthCheck.too_slow, HealthCheck.function_scoped_fixture],
