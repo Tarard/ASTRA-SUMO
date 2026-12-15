@@ -1,0 +1,19 @@
+{
+  "api_base": "https://iot.hamburg.de/v1.1/",
+  "bbox": "9.951371,53.542665,10.011227,53.569989",
+  "count_rows": 3744,
+  "counts_csv": "/root/exp/repro/source-2026-12-01/counts.csv",
+  "detectors": 50,
+  "detectors_csv": "/root/exp/repro/source-2026-12-01/detectors.csv",
+  "layer": "Anzahl_Kfz_Zaehlstelle_15-Min",
+  "retrieved_utc": "2026-12-15T21:01:35Z",
+  "service": "HH_STA_Verkehrsdaten_Kfz_Infrarotdetektoren",
+  "source": "Freie und Hansestadt Hamburg, Verkehrsdaten Kfz Infrarotdetektoren (dl-de/by-2-0)",
+  "source_json": "/root/exp/repro/source-2026-12-01/source.json",
+  "stations_of_the_service": 829,
+  "stations_without_direction_left_out": 25,
+  "status": "measured",
+  "unknown_intervals": 1056,
+  "window_begin": "2026-12-01T00:00",
+  "window_end": "2026-12-02T00:00"
+}
