@@ -267,3 +267,47 @@ def test_calibrators_hold_the_counted_flow_and_held_out_detectors_are_scored_apa
     with pytest.raises(ValueError, match="reroute_period_s"):
         run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "t4",
                           supply={"reroute_period_s": 60})
+
+
+@needs_sumo
+def test_calibrators_leave_a_red_light_queue_alone_unless_asked(tmp_path: Path) -> None:
+    """A counted edge of 100 m in front of a signal, with a flow below what the green passes."""
+    nodes = {"w": (8.5200, 47.37), "a": (8.5333, 47.37), "j": (8.53463, 47.37), "e": (8.5480, 47.37),
+             "s": (8.53463, 47.365), "n": (8.53463, 47.375)}
+    (tmp_path / "n.nod.xml").write_text("<nodes>" + "".join(
+        f'<node id="{name}" x="{lon}" y="{lat}" type="{"traffic_light" if name == "j" else "priority"}"/>'
+        for name, (lon, lat) in nodes.items()) + "</nodes>", encoding="utf-8")
+    (tmp_path / "e.edg.xml").write_text("<edges>" + "".join(
+        f'<edge id="{a}_{b}" from="{a}" to="{b}" numLanes="1" speed="13.9"/>'
+        for a, b in (("w", "a"), ("a", "j"), ("j", "e"), ("s", "j"), ("j", "n"))) + "</edges>", encoding="utf-8")
+    net = tmp_path / "net.net.xml"
+    subprocess.run(["netconvert", "--node-files", str(tmp_path / "n.nod.xml"), "--edge-files", str(tmp_path / "e.edg.xml"),
+                    "--proj.utm", "--no-turnarounds", "--output-file", str(net)], check=True, capture_output=True)
+    detectors = _write(tmp_path / "detectors.csv", ["detector_id", "edge_id"], [["approach", "a_j"]])
+    counts = _write(tmp_path / "counts.csv", ["detector_id", "begin", "end", "count"],
+                    [["approach", 900 * number, 900 * number + 900, 125] for number in range(4)])
+
+    def calibrators(name: str, supply: dict[str, object]) -> dict[str, object]:
+        report = run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / name,
+                                   completion_seconds=300, fit_method="calibrators", supply=supply)
+        assert report["status"] == "measured", report
+        assert f'jamThreshold="{report["stages"]["supply"]["calibrator_jam_threshold"]:g}"' in Path(
+            report["artifacts"]["calibrators"]).read_text(encoding="utf-8")
+        return report["stages"]["run"]["calibrators"]
+
+    # By default no vehicle is deleted out of the queue, and the edge carries its count.
+    default = calibrators("default", {})
+    assert default["cleared_in_jams"] == 0 and default["passed_share"] >= 0.9
+    assert default["not_inserted"] == default["counted"] - default["passed"]
+    # SUMO's own threshold takes vehicles out of the same queue and does not replace them.
+    sumo_default = calibrators("sumo-default", {"calibrator_jam_threshold": 0.5})
+    assert sumo_default["cleared_in_jams"] > 0.05 * sumo_default["counted"]
+    assert sumo_default["passed"] < default["passed"]
+    assert sumo_default["counted"] - sumo_default["passed"] == sumo_default["cleared_in_jams"] + sumo_default["not_inserted"]
+    for wrong in ({"calibrator_jam_threshold": 1.5}, {"calibrator_jam_threshold": -0.1}):
+        with pytest.raises(ValueError, match="calibrator_jam_threshold"):
+            run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "wrong",
+                              fit_method="calibrators", supply=wrong)
+    with pytest.raises(ValueError, match="calibrator_jam_threshold"):
+        run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "wrong",
+                          supply={"calibrator_jam_threshold": 0})
