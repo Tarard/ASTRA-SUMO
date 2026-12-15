@@ -6,6 +6,10 @@ It does not require NetEdit, a desktop session, or netconvert.
 For manual edits or a specific NetEdit display question, use NetEdit.
 Without georeferenced imagery, use `astra review create` for a schematic view.
 
+For a junction-by-junction comparison whose findings become typed edits, use `astra review junctions` and
+`astra network aerial-edits`; see the
+[aerial junction guide](../plugins/astra-sumo/skills/astra-build/references/aerial-junction-edits.md).
+
 ## Input
 
 Prepare a JSON request that follows the
