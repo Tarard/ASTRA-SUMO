@@ -32,10 +32,20 @@ steps in order and read the named outputs. Open a reference only when a step nee
 | Compare a source and a candidate | `astra network compare <source.net.xml> <candidate.net.xml> <new-dir> --json`; `astra network routeability` on the candidate | Connection Mode changes the candidate introduces |
 | Compare a built network with a reference network of the same area | `astra network compare-reference <built.net.xml> <reference.net.xml> <new-dir> --bbox=<west,south,east,north> --json` (write `--bbox=` with the equals sign: a negative longitude otherwise reads as an option) | `status`, `check_status` (road hierarchy, road scope, junction joins, topology, road connectivity), `review_required_checks`, `reference-comparison.json`; a difference is `review_required`, never a failed build |
 | One typed edit: junction join or shape, lane connection, lane count, width, permissions, speed, stop line, duplicate signal | ledger with one operation; `astra network verify-edit <ledger.json> <new-dir> --json` (`--facts-file <facts.json>` also measures road facts) | `status`, changes outside the declared scope, the candidate path |
+| A network cut to what the model is for | Ask what is studied, then for a corridor `astra network select-roads <net.xml> <new-dir> --scope corridor --json` (see "How much of the street network" below); repeat `--protect-edge-id` or `--protect-way-id` for study and detector roads | `scope` (km kept and left out, by reason), added approaches and boundaries (`boundaries.json`, used by `$astra-calibrate`) |
 | Main roads only | `astra network select-roads <net.xml> <new-dir> --keep-tier major --json`; repeat `--protect-edge-id` or `--protect-way-id` for study and detector roads | kept tiers, added approaches and boundaries (`boundaries.json`, used by `$astra-calibrate`) |
 | Measure against dated road facts | `astra network calibrate <net.xml> <facts.json> <out.json> --json` (`--parent-net-file` to compare a parent) | per-fact `measured`, `no_effect` or `blocked` |
 | Review images | `astra review render <request.json> <new-dir> --json` with a georeferenced image; `astra review create <new-dir> --net-file <net.xml> --json` without one | `render_status`, `review.html`; request in `references/review-images.md` |
 | Manual NetEdit edit or a NetEdit display question | `astra-netedit`, `astra netedit review`, the `astra.netedit.*` loop or `netedit_background_review.py` | `references/review-images.md` |
+
+## How much of the street network
+
+Ask what the user wants to study, and say which of the two you chose:
+
+- An area (a town, its centre, a district): choose the box of the build to be that area (`astra place resolve "<district, town>"` gives one) and cut nothing inside it. People who model an area keep nearly every public street in it, dead ends included; what they choose is the boundary.
+- A corridor (one road, one junction group, a route between counted points): build the box around it, then `--scope corridor` with `--protect-way-id` for every OSM way of the roads studied and of the roads with detectors. Only those roads stay, with the first piece of each street that meets them as an approach. Protect the whole route, not only the counted pieces: pieces that do not connect give a network no vehicle can cross, and `astra twin build` then finds no route over a counted edge.
+
+The rules come from sixteen published hand-made networks set against the OSM of their date; they say what such networks keep, not which choice is right for a question. A scope smaller than the traffic studied hides the queues that would form outside it.
 
 Every builder and variant writes a separate candidate. After a change, run `astra network compare`,
 `astra network audit` and `astra network routeability` on the candidate before calling it better. Count fitting on
