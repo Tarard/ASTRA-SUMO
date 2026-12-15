@@ -81,13 +81,14 @@ Ein ganzer Tag auf einem Netz, das ASTRA aus OpenStreetMap gebaut hat, vergliche
   <img src="../assets/hamburg-digital-twin/astra-day-counts-2026-12-01.png" alt="Gezählter und simulierter Verkehr über 24 Stunden an 15 Zählquerschnitten in der Hamburger Innenstadt" width="100%">
 </p>
 
-| | 15-Minuten-Intervalle | Stunden |
-|---|---|---|
-| Intervalle mit GEH < 5 | 89,7 % | 89,2 % |
-| Mittlerer absoluter Fehler | 12,3 Fahrzeuge (Mittel 144) | 48 Fahrzeuge (Mittel 577) |
-| Simulierte von gezählten Fahrzeugen | 91,7 % | |
+| | 15-Minuten-Intervalle |
+|---|---|
+| Gezählte Fahrzeuge, die ihren Querschnitt verlassen haben (Zählung der Calibrators) | 89,7 % |
+| Mittlerer absoluter Fehler an den Detektoren | 13,0 Fahrzeuge (Mittel 144) |
+| Eingesetzte Fahrzeuge, die die Calibrators aus Staus wieder entfernt haben | 15 % |
+| Querschnitte mit weniger als 90 % ihrer Zählung | 5 von 15 (der niedrigste 61 %) |
 
-`astra twin build` mit `fit_method: calibrators` hält jeden gezählten Fluss mit einem SUMO-Calibrator, die Querschnitte sind also kalibriert und nicht vorhergesagt: Die Abbildung zeigt, dass das Netz den gemessenen Tag trägt, und wo nicht (zwei Querschnitte lassen 45 % und 61 % ihrer Zählung durch). Eine übliche Abnahmeregel verlangt GEH < 5 bei 85 % der Stundenwerte. Zählstellen, die nicht kalibriert wurden, werden nicht reproduziert: Zählungen legen den Verkehr auf Straßen ohne Zählstelle nicht fest. Zähldaten: Freie und Hansestadt Hamburg, dl-de/by-2-0.
+`astra twin build` mit `fit_method: calibrators` setzt auf jeden Zählquerschnitt einen SUMO-Calibrator: Er setzt dort den gezählten Fluss ein und entfernt, was zu viel ist. Jedes Fahrzeug dieses Laufs stammt von einem Calibrator und fährt etwa einen Kilometer. Die Abbildung zeigt also, wo das Netz den gezählten Fluss aufnimmt und wo nicht; sie ist keine Vorhersage und keine Validierung. Zählstellen, die nicht kalibriert wurden, werden nicht reproduziert, und es gibt noch kein Ergebnis außerhalb der Stichprobe. Ein von Hand bereinigtes Netz lässt im größeren Gebiet um dieses herum 96,6 % derselben Art von Zählung durch; der Abstand liegt vor allem an den Fahrstreifen der Knoten. Zähldaten: Freie und Hansestadt Hamburg, dl-de/by-2-0.
 
 ASTRA wird verwendet, um einen realen Verkehrskorridor in der Hamburger Innenstadt zu rekonstruieren und zu validieren.
 

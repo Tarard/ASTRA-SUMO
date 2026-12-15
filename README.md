@@ -82,13 +82,14 @@ A whole day on a network ASTRA built from OpenStreetMap, against the city's open
   <img src="docs/assets/hamburg-digital-twin/astra-day-counts-2026-12-01.png" alt="Observed and simulated flow over 24 hours at 15 counted road sections in central Hamburg" width="100%">
 </p>
 
-| | 15-minute intervals | Hours |
-|---|---|---|
-| Intervals with GEH < 5 | 89.7 % | 89.2 % |
-| Mean absolute error | 12.3 vehicles (mean count 144) | 48 vehicles (mean count 577) |
-| Simulated of counted vehicles | 91.7 % | |
+| | 15-minute intervals |
+|---|---|
+| Counted vehicles that drove on from their section (the calibrators' own count) | 89.7 % |
+| Mean absolute error at the detectors | 13.0 vehicles (mean count 144) |
+| Inserted vehicles the calibrators took out of jams again | 15 % |
+| Sections that pass under 90 % of their count | 5 of 15 (the lowest 61 %) |
 
-`astra twin build` with `fit_method: calibrators` holds each counted flow with a SUMO calibrator, so these sections are calibrated, not predicted: the figure shows that the network carries the measured day, and where it does not (two sections pass 45 % and 61 % of their count). A common acceptance rule asks for GEH < 5 in 85 % of hourly counts. Counting stations left out of the calibration are not reproduced: counts do not determine traffic on roads without a counter. Counts: Freie und Hansestadt Hamburg, dl-de/by-2-0.
+`astra twin build` with `fit_method: calibrators` puts a SUMO calibrator on every counted section: it inserts the counted flow there and removes what is too much. Every vehicle of this run comes from a calibrator and drives about a kilometre. The figure therefore shows where the network can take the counted flow and where it cannot; it is not a prediction and not a validation. Stations left out of the calibration are not reproduced, and there is no out-of-sample result yet. A network a person cleaned by hand passes 96.6 % of the same kind of count on the larger area around this one; the gap is mostly lanes at junctions. Counts: Freie und Hansestadt Hamburg, dl-de/by-2-0.
 
 ASTRA V1 reconstructed a real traffic corridor in central Hamburg from official traffic data and aerial imagery.
 
