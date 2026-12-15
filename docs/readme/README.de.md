@@ -2,9 +2,7 @@
   <img src="../assets/banner.png" alt="ASTRA for SUMO" width="100%">
 </p>
 
-# ASTRA
-
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.22899011.svg)](https://doi.org/10.5281/zenodo.22899011)
+<h1 align="center">ASTRA</h1>
 
 <p align="center">
   <strong>Automated Simulation of TRAnsportation networks for SUMO</strong><br>
@@ -16,10 +14,19 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Tarard/ASTRA-SUMO/actions/workflows/full-suite.yml"><img src="https://github.com/Tarard/ASTRA-SUMO/actions/workflows/full-suite.yml/badge.svg?branch=main" alt="Full Python Suite"></a>
+  <a href="../../LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"></a>
+  <a href="https://doi.org/10.5281/zenodo.22899011"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.22899011.svg" alt="DOI"></a>
+  <img src="https://img.shields.io/badge/python-3.11%2B-blue.svg" alt="Python 3.11+">
+  <img src="https://img.shields.io/badge/CI-SUMO%201.27.1-blue.svg" alt="CI uses SUMO 1.27.1">
+</p>
+
+<p align="center">
+  <a href="#schnellstart">Schnellstart</a> ·
+  <a href="#hamburg-digital-twin">Hamburg Digital Twin</a> ·
   <a href="../codex-plugin-install.md">Installation</a> ·
   <a href="../README.md">Dokumentation</a> ·
-  <a href="../../examples/01_signal_control_audit/task.md">Beispiele</a> ·
-  <a href="../../LICENSE">MIT-Lizenz</a>
+  <a href="../../examples/01_signal_control_audit/task.md">Beispiele</a>
 </p>
 
 <p align="center">
@@ -29,8 +36,12 @@
 </p>
 
 <p align="center">
-  <img src="../assets/astra-framework.png" alt="Agent-gesteuerter ASTRA-Workflow zur Konstruktion von Verkehrsszenarien" width="100%">
+  <img src="../assets/hamburg-digital-twin/compare-site-0296-aerial.jpg" alt="Amtliches Luftbild eines Knotens in der Hamburger Innenstadt" width="32%">
+  <img src="../assets/hamburg-digital-twin/compare-site-0296-hand-built.png" alt="Derselbe Knoten in einem von Hand bereinigten SUMO-Netz, mit simuliertem Verkehr" width="32%">
+  <img src="../assets/hamburg-digital-twin/compare-site-0296-astra.png" alt="Derselbe Knoten im SUMO-Netz, das ASTRA aus OpenStreetMap gebaut hat, mit simuliertem Verkehr" width="32%">
 </p>
+
+<p align="center"><sub>Eine Knotengruppe in der Hamburger Innenstadt (53,5511° N, 9,9688° O), von links nach rechts: amtliches Luftbild, ein von Hand bereinigtes Netz (TAVF-Hamburg, DLR, 2020) und das Netz, das ASTRA aus OpenStreetMap gebaut hat. Beide Netze zeigen einen Augenblick (08:30 Uhr, ein Seed) eines Laufs mit <code>fit_method: calibrators</code> auf den Zählungen vom 1. Dezember 2026: eine Ähnlichkeit, kein Maß für Genauigkeit.<br>Luftbild: Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0. Von Hand bereinigtes Netz: TAVF-Hamburg scenario, DLR sumo-scenarios, EPL-2.0. Beide Netze: © OpenStreetMap contributors. Zähldaten: Freie und Hansestadt Hamburg, dl-de/by-2-0.</sub></p>
 
 ## Was ASTRA macht
 
@@ -51,20 +62,23 @@ Führt weitere SUMO-Experimente anhand natürlichsprachlicher Anweisungen aus.
 </tr>
 </table>
 
-## So funktioniert ASTRA in Codex
+## Was Sie bekommen
 
-<p align="center">
-  <img src="../assets/astra-codex-workflow.png" alt="Beispiel einer Interaktion mit ASTRA zum Erstellen und Prüfen einer SUMO-Simulation in Codex" width="100%">
-</p>
+- Vier Skills, die dem Agenten die Reihenfolge der Arbeit vorgeben: `astra-build`, `astra-calibrate`, `astra-simulate` und `astra-report`.
+- Die Kommandozeile `astra` und den lokalen MCP-Server `astra-sumo`; der [Katalog der Befehle und MCP-Tools](../mcp-tool-catalog.md) beschreibt jeden Befehl und jedes Tool.
+- Einen Build, der das Netz zusammen mit seinen Audits, einer Review-Seite und einem Projektprotokoll schreibt; Ablauf und bekannte Grenzen stehen in der [Architektur](../architecture.md).
+- 64-Bit-Windows und Linux (auf Ubuntu getestet); die NetEdit-Steuerung läuft nur unter Windows.
 
 ## Schnellstart
+
+**1. Plugin in Codex installieren**
 
 ```powershell
 codex plugin marketplace add Tarard/ASTRA-SUMO --ref main
 codex plugin add astra-sumo@astra-sumo
 ```
 
-Danach kann Codex zum Beispiel so angewiesen werden:
+**2. Codex anweisen, zum Beispiel**
 
 ```text
 Use ASTRA to build a SUMO network from this OSM area.
@@ -72,6 +86,20 @@ Check connectivity, traffic signals, and routeability.
 ```
 
 ASTRA benötigt Python 3.11+ und Eclipse SUMO.
+
+Details und andere Hosts: [Installation des Codex-Plugins](../codex-plugin-install.md) · [MCP-Host-Konfiguration](../mcp-host-config.md) · [Beispiel Ingolstadt](../../examples/02_one_prompt_osm_network/README.md)
+
+## So funktioniert ASTRA
+
+<p align="center">
+  <img src="../assets/astra-framework.png" alt="Agent-gesteuerter ASTRA-Workflow zur Konstruktion von Verkehrsszenarien" width="100%">
+</p>
+
+### In Codex
+
+<p align="center">
+  <img src="../assets/astra-codex-workflow.png" alt="Beispiel einer Interaktion mit ASTRA zum Erstellen und Prüfen einer SUMO-Simulation in Codex" width="100%">
+</p>
 
 ## Hamburg Digital Twin
 
@@ -110,16 +138,26 @@ Die Abbildungen zeigen den Fall Binnenalster / Ring1 um LSA118. Sie stammen aus 
 
 ## Dokumentation
 
-[Architektur](../architecture.md) ·
-[Installation](../codex-plugin-install.md) ·
-[Dokumentation](../README.md) ·
-[Beispiele](../../examples/01_signal_control_audit/task.md)
+| Ziel | Hier beginnen |
+|---|---|
+| ASTRA installieren | [Installation des Codex-Plugins](../codex-plugin-install.md), [MCP-Host-Konfiguration](../mcp-host-config.md) |
+| Das System und die Grenze seiner Aussagen verstehen | [Architektur](../architecture.md) |
+| Einen Befehl oder ein MCP-Tool finden | [Katalog der Befehle und MCP-Tools](../mcp-tool-catalog.md) |
+| Ein Beispiel ausprobieren | [Audit der Signalsteuerung](../../examples/01_signal_control_audit/task.md), [Netz von Ingolstadt aus einem Prompt](../../examples/02_one_prompt_osm_network/README.md) |
+| Herkunft der Hamburger Abbildungen | [Hamburg-README-Fall](../hamburg-readme-case.md) |
+| Alles Weitere | [Dokumentationsindex](../README.md) |
 
-## Lizenz
+## Zitieren
 
-ASTRA-SUMO steht unter der [MIT-Lizenz](../../LICENSE).
+Zum Zitieren von ASTRA die Metadaten in [`CITATION.cff`](../../CITATION.cff) verwenden.
 
 ASTRA 1.3.1 ist auf [Zenodo](https://doi.org/10.5281/zenodo.22899012) archiviert.
 Der [Projekt-DOI](https://doi.org/10.5281/zenodo.22899011) umfasst alle ASTRA-Versionen.
 
 Frühere Torii-Releases bleiben im [ursprünglichen Zenodo-Archiv](https://doi.org/10.5281/zenodo.20627975) verfügbar.
+
+ASTRA führt das Torii-Projekt in diesem Repository fort.
+
+## Lizenz
+
+ASTRA-SUMO steht unter der [MIT-Lizenz](../../LICENSE).
