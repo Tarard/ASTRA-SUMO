@@ -2,9 +2,7 @@
   <img src="../assets/banner.png" alt="ASTRA for SUMO" width="100%">
 </p>
 
-# ASTRA
-
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.22899011.svg)](https://doi.org/10.5281/zenodo.22899011)
+<h1 align="center">ASTRA</h1>
 
 <p align="center">
   <strong>Automated Simulation of TRAnsportation networks for SUMO</strong><br>
@@ -16,10 +14,19 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Tarard/ASTRA-SUMO/actions/workflows/full-suite.yml"><img src="https://github.com/Tarard/ASTRA-SUMO/actions/workflows/full-suite.yml/badge.svg?branch=main" alt="Full Python Suite"></a>
+  <a href="../../LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"></a>
+  <a href="https://doi.org/10.5281/zenodo.22899011"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.22899011.svg" alt="DOI"></a>
+  <img src="https://img.shields.io/badge/python-3.11%2B-blue.svg" alt="Python 3.11+">
+  <img src="https://img.shields.io/badge/CI-SUMO%201.27.1-blue.svg" alt="CI uses SUMO 1.27.1">
+</p>
+
+<p align="center">
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#汉堡数字孪生">汉堡数字孪生</a> ·
   <a href="../codex-plugin-install.md">安装</a> ·
   <a href="../README.md">文档</a> ·
-  <a href="../../examples/01_signal_control_audit/task.md">示例</a> ·
-  <a href="../../LICENSE">MIT 许可证</a>
+  <a href="../../examples/01_signal_control_audit/task.md">示例</a>
 </p>
 
 <p align="center">
@@ -29,8 +36,12 @@
 </p>
 
 <p align="center">
-  <img src="../assets/astra-framework.png" alt="ASTRA agent 驱动的交通场景构建工作流" width="100%">
+  <img src="../assets/hamburg-digital-twin/compare-site-0296-aerial.jpg" alt="汉堡市中心一个路口的官方航拍影像" width="32%">
+  <img src="../assets/hamburg-digital-twin/compare-site-0296-hand-built.png" alt="同一路口在人工清洗的 SUMO 路网中，带仿真车流" width="32%">
+  <img src="../assets/hamburg-digital-twin/compare-site-0296-astra.png" alt="同一路口在 ASTRA 从 OpenStreetMap 构建的 SUMO 路网中，带仿真车流" width="32%">
 </p>
+
+<p align="center"><sub>汉堡市中心的一组路口（北纬 53.5511°，东经 9.9688°），从左到右：官方航拍影像、人工清洗的路网（TAVF-Hamburg，DLR，2020 年）、ASTRA 从 OpenStreetMap 构建的路网。两个路网显示的都是用 <code>fit_method: calibrators</code> 按 2026 年 12 月 1 日计数运行时的一个时刻（08:30，一个随机种子）：只说明相似程度，不是精度的度量。<br>航拍影像：Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0。人工路网：TAVF-Hamburg scenario, DLR sumo-scenarios, EPL-2.0。两个路网：© OpenStreetMap contributors。计数数据：Freie und Hansestadt Hamburg，dl-de/by-2-0。</sub></p>
 
 ## ASTRA 能做什么
 
@@ -51,20 +62,23 @@
 </tr>
 </table>
 
-## ASTRA 如何在 Codex 中工作
+## 你会得到什么
 
-<p align="center">
-  <img src="../assets/astra-codex-workflow.png" alt="ASTRA 在 Codex 中构建与检查 SUMO 仿真的交互示意图" width="100%">
-</p>
+- 四个技能，告诉 agent 工作的先后顺序：`astra-build`、`astra-calibrate`、`astra-simulate` 和 `astra-report`。
+- 命令行 `astra` 和本地 MCP 服务器 `astra-sumo`；[命令与 MCP 工具目录](../mcp-tool-catalog.md)说明每一个命令和工具。
+- 一次构建同时写出路网及其审计结果、审阅页面和项目记录；流程和已知限制见[架构](../architecture.md)。
+- 支持 64 位 Windows 和 Linux（在 Ubuntu 上测试）；NetEdit 控制仅在 Windows 上运行。
 
 ## 快速开始
+
+**1. 在 Codex 中安装插件**
 
 ```powershell
 codex plugin marketplace add Tarard/ASTRA-SUMO --ref main
 codex plugin add astra-sumo@astra-sumo
 ```
 
-然后可以向 Codex 这样提问：
+**2. 向 Codex 提问，例如**
 
 ```text
 Use ASTRA to build a SUMO network from this OSM area.
@@ -73,7 +87,19 @@ Check connectivity, traffic signals, and routeability.
 
 ASTRA 需要 Python 3.11+ 和 Eclipse SUMO。
 
-ASTRA 在此仓库中延续 Torii 项目。
+细节和其他宿主：[Codex 插件安装](../codex-plugin-install.md) · [MCP 宿主配置](../mcp-host-config.md) · [Ingolstadt 示例](../../examples/02_one_prompt_osm_network/README.md)
+
+## ASTRA 如何工作
+
+<p align="center">
+  <img src="../assets/astra-framework.png" alt="ASTRA agent 驱动的交通场景构建工作流" width="100%">
+</p>
+
+### 在 Codex 中
+
+<p align="center">
+  <img src="../assets/astra-codex-workflow.png" alt="ASTRA 在 Codex 中构建与检查 SUMO 仿真的交互示意图" width="100%">
+</p>
 
 ## 汉堡数字孪生
 
@@ -112,16 +138,26 @@ ASTRA 在同一工作流中结合官方交通数据、航拍影像和 SUMO 路�
 
 ## 文档
 
-[架构](../architecture.md) ·
-[安装](../codex-plugin-install.md) ·
-[文档](../README.md) ·
-[示例](../../examples/01_signal_control_audit/task.md)
+| 目标 | 从这里开始 |
+|---|---|
+| 安装 ASTRA | [Codex 插件安装](../codex-plugin-install.md)、[MCP 宿主配置](../mcp-host-config.md) |
+| 了解系统及其声明边界 | [架构](../architecture.md) |
+| 查找命令或 MCP 工具 | [命令与 MCP 工具目录](../mcp-tool-catalog.md) |
+| 试一个示例 | [信号控制审计](../../examples/01_signal_control_audit/task.md)、[一句提示构建 Ingolstadt 路网](../../examples/02_one_prompt_osm_network/README.md) |
+| 查看汉堡图片的来源 | [汉堡 README 案例](../hamburg-readme-case.md) |
+| 其他全部内容 | [文档索引](../README.md) |
 
-## 许可证
+## 引用
 
-ASTRA-SUMO 使用 [MIT License](../../LICENSE) 许可。
+引用 ASTRA 时请使用 [`CITATION.cff`](../../CITATION.cff) 中的元数据。
 
 ASTRA 1.3.1 已归档至 [Zenodo](https://doi.org/10.5281/zenodo.22899012)。
 [项目总 DOI](https://doi.org/10.5281/zenodo.22899011) 涵盖 ASTRA 的所有版本。
 
 早期 Torii 版本保留在[原 Zenodo 归档](https://doi.org/10.5281/zenodo.20627975)中。
+
+ASTRA 在此仓库中延续 Torii 项目。
+
+## 许可证
+
+ASTRA-SUMO 使用 [MIT License](../../LICENSE) 许可。
