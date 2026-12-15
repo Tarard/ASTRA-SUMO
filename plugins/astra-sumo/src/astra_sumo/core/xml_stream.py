@@ -49,6 +49,97 @@ def _close(blocks: Iterator[object]) -> None:
         blocks.close()
 
 
+class _NotPlain(Exception):
+    """An element the direct serializer leaves to ElementTree: a namespace, a comment, a value that is no string."""
+
+
+_escape_text = getattr(ET, "_escape_cdata", None)
+_escape_attribute = getattr(ET, "_escape_attrib", None)
+
+
+def _append_plain(write: Callable[[str], object], element: ET.Element) -> None:
+    """What ElementTree's XML serializer writes for an element without namespaces, in the same order."""
+    tag = element.tag
+    if type(tag) is not str or tag[:1] == "{":
+        raise _NotPlain
+    write("<" + tag)
+    for key, value in element.items():
+        if type(key) is not str or key[:1] == "{" or type(value) is not str:
+            raise _NotPlain
+        write(' %s="%s"' % (key, _escape_attribute(value)))
+    text = element.text
+    if text or len(element):
+        write(">")
+        if text:
+            if type(text) is not str:
+                raise _NotPlain
+            write(_escape_text(text))
+        for child in element:
+            _append_plain(write, child)
+        write("</" + tag + ">")
+    else:
+        write(" />")
+    tail = element.tail
+    if tail:
+        if type(tail) is not str:
+            raise _NotPlain
+        write(_escape_text(tail))
+
+
+def _plain_text(element: ET.Element) -> str:
+    parts: list[str] = []
+    _append_plain(parts.append, element)
+    return "".join(parts)
+
+
+def _direct_serializer_matches() -> bool:
+    """Whether the direct serializer writes this interpreter's ``ET.tostring`` bytes for a sample of every case."""
+    if _escape_text is None or _escape_attribute is None:
+        return False
+    sample = ET.Element("edge", {"id": "a<b>&\"c'", "shape": "0,0\t1,1\r\n", "name": "Straße \ud83d"})
+    sample.text = "\n  <&> "
+    lane = ET.SubElement(sample, "lane", {"index": "0"})
+    lane.tail = " & €\n"
+    ET.SubElement(lane, "param", {"key": "k", "value": ""}).text = ""
+    ET.SubElement(sample, "empty").tail = "\n"
+    sample.tail = "\n    "
+    try:
+        text = _plain_text(sample)
+        return (text == ET.tostring(sample, encoding="unicode")
+                and text.encode("utf-8", "xmlcharrefreplace") == ET.tostring(sample, encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - any surprise leaves serialization to ElementTree.
+        return False
+
+
+_DIRECT_SERIALIZER = _direct_serializer_matches()
+
+
+def element_text(element: ET.Element) -> str:
+    """``ET.tostring(element, encoding="unicode")``, about three times faster for an element without namespaces.
+
+    ``ET.tostring`` builds a writer and a table of qualified names for every call, which costs more than writing a
+    lane or an OSM node. Stages that serialize each top-level element of a city file call this instead. An element
+    with a namespace, a comment or a value that is not a plain string goes to ``ET.tostring``, and so does every
+    element when the sample check at import found a difference.
+    """
+    if _DIRECT_SERIALIZER:
+        try:
+            return _plain_text(element)
+        except _NotPlain:
+            pass
+    return ET.tostring(element, encoding="unicode")
+
+
+def element_bytes(element: ET.Element) -> bytes:
+    """``ET.tostring(element, encoding="utf-8")``, as fast as ``element_text``."""
+    if _DIRECT_SERIALIZER:
+        try:
+            return _plain_text(element).encode("utf-8", "xmlcharrefreplace")
+        except _NotPlain:
+            pass
+    return ET.tostring(element, encoding="utf-8")
+
+
 def compact_tree(blocks: Iterable[str | bytes], *, without_params_of: Iterable[str] = ()) -> ET.Element:
     """Parse a whole document into a tree whose equal attribute values, texts and tails are one shared string.
 
@@ -180,7 +271,7 @@ def rewrite_indented(
                     child.tail = level_indent
                 if last and not child.tail.strip():
                     child.tail = "\n"
-                handle.write(ET.tostring(child, encoding="unicode"))
+                handle.write(element_text(child))
 
             for index, element in enumerate(stream):
                 kept = edit(index, element)

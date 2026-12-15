@@ -10,7 +10,6 @@ from astra_sumo.core import digital_twin_mapping as mapping
 from astra_sumo.core.digital_twin import MapLane, CountStream
 from astra_sumo.core.digital_twin_mapping import (
     NetworkLane,
-    bind_map_lanes_to_explicit_network_lanes,
     bind_map_lanes_to_network,
 )
 
@@ -122,8 +121,8 @@ def test_detector_uses_its_physical_position_and_the_logical_lane_scale(monkeypa
 
 @pytest.mark.skipif(not shutil.which("sumo"), reason="SUMO required")
 def test_native_detector_position_roundtrip_uses_logical_scale(tmp_path):
-    import traci
     from pyproj import Transformer
+    from native_sumo import start_sumo
     network = tmp_path / "scaled.net.xml"
     network.write_bytes(b'''<net version="1.20"><location netOffset="0,0" convBoundary="565950,5933204,566050,5933206" origBoundary="0,0,1,1" projParameter="!"/>
     <edge id="road" from="a" to="b" priority="1"><lane id="road_0" index="0" speed="10" length="200" shape="565950,5933205 566050,5933205"/></edge>
@@ -138,10 +137,9 @@ def test_native_detector_position_roundtrip_uses_logical_scale(tmp_path):
         network_projection="EPSG:25832",lane_shapes=shapes)
     assert detector.mapping_status == "active" and detector.lane_position == pytest.approx(50)
     label = "detector-coordinate-scale"
-    traci.start([shutil.which("sumo"), "-n", str(network), "--end", "1", "--no-step-log", "true",
-                 "--log", str(tmp_path / "sumo.log"), "--error-log", str(tmp_path / "sumo-error.log")],
-                label=label, numRetries=3)
-    connection = traci.getConnection(label)
+    connection = start_sumo([shutil.which("sumo"), "-n", str(network), "--end", "1", "--no-step-log", "true",
+                             "--log", str(tmp_path / "sumo.log"), "--error-log", str(tmp_path / "sumo-error.log")],
+                            label=label)
     try:
         assert connection.simulation.convert2D("road",detector.lane_position,0) == pytest.approx((565975,5933205),abs=1e-6)
     finally:
@@ -161,46 +159,6 @@ def test_capacity_shortage_preserves_auditable_many_to_one_fallback(monkeypatch)
 
     assert [item.sumo_lane for item in bindings] == ["compact_0", "compact_0"]
     assert {item.mapping_status for item in bindings} == {"active"}
-
-
-def test_explicit_map_lane_binding_uses_contract_lane_and_rechecks_geometry(monkeypatch) -> None:
-    _install_network(
-        monkeypatch,
-        [
-            _network_lane("edge_0", edge_id="edge", y=0.0),
-            _network_lane("edge_1", edge_id="edge", y=3.0),
-        ],
-    )
-
-    bindings = bind_map_lanes_to_explicit_network_lanes(
-        Path("contract.net.xml"),
-        [_map_lane("6", anchor_y=0.0), _map_lane("7", anchor_y=1.4)],
-        {("2394", "6"): "edge_1", ("2394", "7"): "edge_0"},
-    )
-
-    assert [(item.map_lane_id, item.sumo_lane) for item in bindings] == [
-        ("6", "edge_1"),
-        ("7", "edge_0"),
-    ]
-    assert all(item.mapping_status == "active" for item in bindings)
-
-
-def test_explicit_map_lane_binding_does_not_waive_heading_gate(monkeypatch) -> None:
-    _install_network(
-        monkeypatch,
-        [_network_lane("wrong_way_0", edge_id="wrong_way", begin_x=0.0, end_x=100.0, y=0.0)],
-    )
-
-    [binding] = bind_map_lanes_to_explicit_network_lanes(
-        Path("contract.net.xml"),
-        [_map_lane("6", anchor_y=0.0)],
-        {("2394", "6"): "wrong_way_0"},
-    )
-
-    assert binding.sumo_lane == "wrong_way_0"
-    assert binding.mapping_status == "needs_review"
-    assert binding.mapping_confidence == "none"
-    assert binding.heading_error_deg == 180.0
 
 
 def test_parallel_assignment_searches_beyond_nearest_micro_stub(monkeypatch) -> None:

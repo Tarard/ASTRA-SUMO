@@ -12,7 +12,7 @@ from xml.etree import ElementTree as ET
 
 from ..artifact_io import atomic_writer, write_json_atomic, write_text_atomic
 from ..candidate_contracts import file_sha256
-from ..xml_stream import DirectChildren, binary_blocks, read_blocks
+from ..xml_stream import DirectChildren, binary_blocks, element_bytes, read_blocks
 
 
 _IMPLICIT_TLS_JUNCTION_TYPES = frozenset({"rail_crossing", "rail_signal"})
@@ -716,7 +716,7 @@ def _connections_and_digest(elements: Iterable[ET.Element], digest: Any) -> Iter
         if element.tag == "connection":
             yield element.attrib
         else:
-            digest.update(ET.tostring(element, encoding="utf-8"))
+            digest.update(element_bytes(element))
             digest.update(b"\0")
 
 

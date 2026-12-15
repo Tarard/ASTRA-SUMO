@@ -17,7 +17,7 @@ from typing import Callable, Collection, Mapping
 import sumolib
 
 from .command_runner import CommandResult, run_command
-from .hamburg.hamburg_official import sha256_file
+from .digests import file_sha256 as sha256_file
 from .route_sensor_matrix import audit_route_sensor_incidence
 
 

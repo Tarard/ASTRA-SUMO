@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any
 import xml.etree.ElementTree as ET
 
+import numpy as np
+
 from ..osm_network import _parse_utm_zone, _utm_to_latlon, haversine_m
 
 
@@ -63,6 +65,7 @@ def audit_reference_hierarchy(
         min_extra_edges=min_extra_edges,
     )
     type_decisions = {row["edge_type"]: row["hierarchy_scope_decision"] for row in type_comparisons}
+    lookups = _ReferenceLookups(reference_edges, reference_high_edges)
     candidate_cases = [
         _classify_candidate_edge(
             edge,
@@ -72,6 +75,7 @@ def audit_reference_hierarchy(
             match_distance_m=match_distance_m,
             oversplit_length_ratio=oversplit_length_ratio,
             resolve_equivalent_fragmentation=resolve_equivalent_fragmentation,
+            lookups=lookups,
         )
         for edge in candidate_high_edges
     ]
@@ -329,26 +333,15 @@ def _classify_candidate_edge(
     match_distance_m: float,
     oversplit_length_ratio: float,
     resolve_equivalent_fragmentation: bool = False,
+    lookups: _ReferenceLookups | None = None,
 ) -> dict[str, Any]:
-    nearest_same = _nearest_edge(
-        edge,
-        [
-            item
-            for item in reference_high_edges
-            if _has_matching_high_hierarchy_type(str(edge["type"]), str(item["type"]))
-        ],
-    )
-    same_name_candidates = [
-        item
-        for item in reference_high_edges
-        if edge.get("normalized_name") and item.get("normalized_name") == edge.get("normalized_name")
-    ]
-    nearest_same_name = _nearest_edge(edge, same_name_candidates)
-    nearest_any = _nearest_edge(edge, reference_edges)
-    same_id_reference = next(
-        (item for item in reference_edges if str(item.get("id", "")) == str(edge.get("id", ""))),
-        None,
-    )
+    """``lookups`` answers the searches among the reference edges from tables built once for the audit."""
+    if lookups is None:
+        lookups = _ReferenceLookups(reference_edges, reference_high_edges)
+    nearest_same = _nearest_edge(edge, lookups.same_type(str(edge["type"])), lookups.boxes)
+    nearest_same_name = _nearest_edge(edge, lookups.same_name(edge.get("normalized_name")), lookups.boxes)
+    nearest_any = _nearest_edge(edge, reference_edges, lookups.boxes)
+    same_id_reference = lookups.first_by_id.get(str(edge.get("id", "")))
     same_id_reference_type = str(same_id_reference.get("type", "")) if same_id_reference else ""
     if (
         same_id_reference is not None
@@ -553,15 +546,186 @@ def _same_name_match_status(edge: dict[str, Any], same_name_edge: dict[str, Any]
     return "matched_by_name"
 
 
-def _nearest_edge(edge: dict[str, Any], candidates: list[dict[str, Any]]) -> dict[str, Any]:
+def _nearest_edge(
+    edge: dict[str, Any], candidates: list[dict[str, Any]], boxes: _EdgeBoxes | None = None,
+) -> dict[str, Any]:
+    """The first candidate at the least _edge_distance from ``edge``, and that distance.
+
+    With ``boxes`` (holding every candidate) the distance is computed only for candidates whose boxes allow them
+    to be nearest: a candidate is passed over when the least distance its box allows is above the distance of
+    the candidate with the closest box, or is not below the best distance found so far. Such a candidate cannot
+    replace the best one, so the result is that of measuring every candidate in order.
+    """
     best_edge = None
     best_distance = math.inf
-    for candidate in candidates:
-        distance = _edge_distance(edge, candidate)
+    least = boxes.least_distances(edge, candidates) if boxes is not None and candidates else None
+    if least is None:
+        for candidate in candidates:
+            distance = _edge_distance(edge, candidate)
+            if distance < best_distance:
+                best_distance = distance
+                best_edge = candidate
+        return {"edge": best_edge, "distance_m": best_distance}
+    closest_box = int(least.argmin())
+    limit = _edge_distance(edge, candidates[closest_box])
+    # A limit that is not a number passes over nothing.
+    for index in (range(len(candidates)) if limit != limit else np.flatnonzero(least <= limit).tolist()):
+        if least[index] >= best_distance:
+            continue
+        distance = limit if index == closest_box else _edge_distance(edge, candidates[index])
         if distance < best_distance:
             best_distance = distance
-            best_edge = candidate
+            best_edge = candidates[index]
     return {"edge": best_edge, "distance_m": best_distance}
+
+
+# Metres per degree of latitude that neither the local projection (111320) nor the great circle (earth radius
+# 6371000 m) of _latlon_shape_distance_m falls below, and twice that radius.
+_LEAST_M_PER_DEGREE_LAT = 6371000.0 * math.pi / 180.0
+_TWO_EARTH_RADII_M = 2 * 6371000.0
+# What rounding may take from a measured distance, so a bound is never above it: a share of the bound, and a
+# share of the largest coordinate (about 4500 times the spacing of floats of that size).
+_BOUND_SAFETY = 1.0 - 1e-9
+_COORDINATE_SLACK = 1e-12
+_M_PER_DEGREE = 111_320.0
+# What a box says about its edge: no shape in that metric, a usable box, or a shape whose box gives no bound.
+# An edge without a bound gets a negative one, below every distance, so it is measured whatever was found before.
+_NO_SHAPE, _BOX, _NO_BOUND = 0, 1, 2
+_UNBOUNDED = -1.0
+
+
+def _edge_bounds(edge: dict[str, Any]) -> tuple[Any, Any]:
+    """The boxes of an edge: (latitude/longitude box, x/y box).
+
+    The first is None when the edge has no ``geo_shape`` (it is then measured in x/y against every edge) and False
+    when the box gives no bound; with the box come the least cosine of its latitudes and its rounding allowance
+    in metres. The second is None for an empty ``shape`` and False when the box gives no bound; with the box comes
+    its rounding allowance. A box gives no bound where measuring the shape can raise an error or lose the distance
+    to rounding, so that such an edge is always measured: a coordinate that is not finite or beyond any map, a
+    latitude within a degree of a pole, or two points closer than a float can square.
+    """
+    geo: Any = None
+    geo_shape = edge.get("geo_shape")
+    if geo_shape:
+        lats = [point[0] for point in geo_shape]
+        lons = [point[1] for point in geo_shape]
+        if (_steps_can_be_squared(lats) and _steps_can_be_squared(lons) and min(lats) >= -89 and max(lats) <= 89
+                and min(lons) >= -1e6 and max(lons) <= 1e6):
+            largest = max(abs(min(lats)), abs(max(lats)), abs(min(lons)), abs(max(lons)))
+            geo = (min(lats), max(lats), min(lons), max(lons),
+                   min(math.cos(math.radians(min(lats))), math.cos(math.radians(max(lats)))),
+                   largest * _M_PER_DEGREE * _COORDINATE_SLACK)
+        else:
+            geo = False
+    plane: Any = None
+    shape = edge["shape"]
+    if shape:
+        xs = [point[0] for point in shape]
+        ys = [point[1] for point in shape]
+        largest = max(map(abs, xs + ys)) if _steps_can_be_squared(xs) and _steps_can_be_squared(ys) else math.inf
+        plane = (min(xs), max(xs), min(ys), max(ys), largest * _COORDINATE_SLACK) if largest <= 1e100 else False
+    return geo, plane
+
+
+def _steps_can_be_squared(values: list[float]) -> bool:
+    """Whether the values are finite and no two neighbours differ by less than 1e-140 without being equal."""
+    if not all(map(math.isfinite, values)):
+        return False
+    return all(first == second or abs(second - first) >= 1e-140 for first, second in zip(values, values[1:]))
+
+
+class _EdgeBoxes:
+    """The boxes of a list of edges as arrays, to bound the distance from one edge to all of them at once.
+
+    Every distance _latlon_shape_distance_m takes the least of is between a point of one shape and a point of the
+    other, so it is at least the gap between their boxes: in latitude at 111194.9 m per degree, in longitude on
+    the great circle at the latitude of the boxes nearest a pole. The local projection gives no less. Boxes that
+    together span more than 90 degrees of longitude give no bound. In x/y the gap between the boxes is the bound,
+    and an empty shape is at an infinite distance. Each bound is lowered by what rounding can take from the
+    measured distance.
+    """
+
+    def __init__(self, edges: list[dict[str, Any]]) -> None:
+        self._edges = edges
+        self._rows = {id(edge): row for row, edge in enumerate(edges)}
+        bounds = [_edge_bounds(edge) for edge in edges]
+        self._geo_kind = np.array([_NO_SHAPE if geo is None else _BOX if geo else _NO_BOUND for geo, _ in bounds],
+                                  dtype=int)
+        self._plane_kind = np.array([_NO_SHAPE if plane is None else _BOX if plane else _NO_BOUND
+                                     for _, plane in bounds], dtype=int)
+        self._geo = np.array([geo if geo else (0.0, 0.0, 0.0, 0.0, 1.0, 0.0) for geo, _ in bounds],
+                             dtype=float).reshape(-1, 6)
+        self._plane = np.array([plane if plane else (0.0, 0.0, 0.0, 0.0, 0.0) for _, plane in bounds],
+                               dtype=float).reshape(-1, 5)
+        # The bounds of the edge asked about last: each edge is asked about three times in a row.
+        self._last: tuple[dict[str, Any], Any] | None = None
+
+    def least_distances(self, edge: dict[str, Any], candidates: list[dict[str, Any]]) -> Any:
+        """For each candidate a distance that _edge_distance(edge, candidate) is not below, or None when a
+        candidate is not one of the edges of these boxes."""
+        if self._last is None or self._last[0] is not edge:
+            self._last = (edge, self._least_to_all(_edge_bounds(edge)))
+        least = self._last[1]
+        if candidates is self._edges:
+            return least
+        try:
+            return least[[self._rows[id(candidate)] for candidate in candidates]]
+        except KeyError:
+            return None
+
+    def _least_to_all(self, own: tuple[Any, Any]) -> Any:
+        geo, plane = own
+        if plane is None:
+            in_plane = np.full(len(self._edges), math.inf)
+        elif plane is False:
+            in_plane = np.where(self._plane_kind == _NO_SHAPE, math.inf, _UNBOUNDED)
+        else:
+            gap = np.maximum(np.maximum(plane[0] - self._plane[:, 1], self._plane[:, 0] - plane[1]),
+                             np.maximum(plane[2] - self._plane[:, 3], self._plane[:, 2] - plane[3]))
+            safe = np.maximum(gap * _BOUND_SAFETY - np.maximum(plane[4], self._plane[:, 4]), 0.0)
+            in_plane = np.where(self._plane_kind == _BOX, safe,
+                                np.where(self._plane_kind == _NO_SHAPE, math.inf, _UNBOUNDED))
+        if geo is None:
+            return in_plane
+        if geo is False:
+            return np.where(self._geo_kind == _NO_SHAPE, in_plane, _UNBOUNDED)
+        lat_gap = np.maximum(np.maximum(geo[0] - self._geo[:, 1], self._geo[:, 0] - geo[1]), 0.0)
+        lon_gap = np.maximum(np.maximum(geo[2] - self._geo[:, 3], self._geo[:, 2] - geo[3]), 0.0)
+        along = np.minimum(geo[4], self._geo[:, 4]) * _TWO_EARTH_RADII_M * np.sin(np.radians(lon_gap) / 2)
+        on_globe = np.maximum(lat_gap * _LEAST_M_PER_DEGREE_LAT, along) * _BOUND_SAFETY
+        on_globe = np.maximum(on_globe - np.maximum(geo[5], self._geo[:, 5]), 0.0)
+        span = np.maximum(geo[3], self._geo[:, 3]) - np.minimum(geo[2], self._geo[:, 2])
+        on_globe = np.where(span > 90.0, _UNBOUNDED, on_globe)
+        return np.where(self._geo_kind == _BOX, on_globe,
+                        np.where(self._geo_kind == _NO_SHAPE, in_plane, _UNBOUNDED))
+
+
+class _ReferenceLookups:
+    """What _classify_candidate_edge looks up among the reference edges, from tables built once for an audit:
+    the edges of a matching high-hierarchy type, those of a name, the first edge of an id, and the boxes."""
+
+    def __init__(self, reference_edges: list[dict[str, Any]], reference_high_edges: list[dict[str, Any]]) -> None:
+        self.boxes = _EdgeBoxes(reference_edges)
+        self.first_by_id: dict[str, dict[str, Any]] = {}
+        for item in reference_edges:
+            self.first_by_id.setdefault(str(item.get("id", "")), item)
+        self._high_edges = reference_high_edges
+        self._same_type: dict[str, list[dict[str, Any]]] = {}
+        self._by_name: dict[Any, list[dict[str, Any]]] = {}
+        for item in reference_high_edges:
+            self._by_name.setdefault(item.get("normalized_name"), []).append(item)
+
+    def same_type(self, edge_type: str) -> list[dict[str, Any]]:
+        """The high-hierarchy reference edges whose type matches ``edge_type``, in file order."""
+        found = self._same_type.get(edge_type)
+        if found is None:
+            found = self._same_type[edge_type] = [
+                item for item in self._high_edges if _has_matching_high_hierarchy_type(edge_type, str(item["type"]))]
+        return found
+
+    def same_name(self, normalized_name: Any) -> list[dict[str, Any]]:
+        """The high-hierarchy reference edges of this name, in file order; none for an edge without a name."""
+        return self._by_name.get(normalized_name, []) if normalized_name else []
 
 
 def _shape_distance(a: list[tuple[float, float]], b: list[tuple[float, float]]) -> float:

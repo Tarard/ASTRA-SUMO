@@ -1384,7 +1384,10 @@ def _geometry_conflict(
                     relation = _segment_relation(first_segment, second_segment)
                     distance = _segment_distance(first_segment, second_segment)
                     angle = _crossing_angle(first_segment, second_segment)
-                    if distance < minimum_distance:
+                    # Among segment pairs equally close the widest angle counts, whichever movement comes first.
+                    if distance < minimum_distance or (
+                        distance == minimum_distance and angle is not None and (best_angle is None or angle > best_angle)
+                    ):
                         minimum_distance = distance
                         best_angle = angle
                     proper_intersection |= relation == "proper"
@@ -1453,7 +1456,9 @@ def _segment_relation(
     if o1 * o2 < 0 and o3 * o4 < 0:
         return "proper"
     if all(abs(value) <= 1e-9 for value in (o1, o2, o3, o4)):
-        if _projection_overlap(a[0], b[0], c[0], d[0]) and _projection_overlap(a[1], b[1], c[1], d[1]):
+        # On one line the stretches overlap when their extents do along either axis: a vertical or horizontal
+        # line has no extent along the other one.
+        if _projection_overlap(a[0], b[0], c[0], d[0]) or _projection_overlap(a[1], b[1], c[1], d[1]):
             return "collinear-overlap"
     return "none"
 
@@ -1486,10 +1491,11 @@ def _crossing_angle(
     second_length = math.hypot(*second_vector)
     if not first_length or not second_length:
         return None
-    cosine = abs(
-        (first_vector[0] * second_vector[0] + first_vector[1] * second_vector[1]) / (first_length * second_length)
-    )
-    return math.degrees(math.acos(max(-1.0, min(1.0, cosine))))
+    # atan2 of cross and dot product: exactly 0 for parallel and 90 for perpendicular segments, where the
+    # arc cosine of a rounded quotient is off by a millionth of a degree.
+    cross = first_vector[0] * second_vector[1] - first_vector[1] * second_vector[0]
+    dot = first_vector[0] * second_vector[0] + first_vector[1] * second_vector[1]
+    return math.degrees(math.atan2(abs(cross), abs(dot)))
 
 
 def _segment_distance(

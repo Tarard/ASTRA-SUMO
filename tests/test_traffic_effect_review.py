@@ -131,14 +131,13 @@ def _native_network(folder):
 
 
 def _native_access(path, mode):
-    import traci
+    from native_sumo import start_sumo
     before = file_sha256(path)
     label = f"review-{path.parent.name}-{path.stem}"
     with path.with_suffix(".stdout.log").open("w", encoding="utf-8") as log:
-        traci.start([shutil.which("sumo"), "-n", str(path), "--no-step-log", "true",
+        connection = start_sumo([shutil.which("sumo"), "-n", str(path), "--no-step-log", "true",
             "--duration-log.disable", "true", "--error-log", str(path.with_suffix(".errors.log"))],
-            label=label, stdout=log, numRetries=3)
-        connection = traci.getConnection(label)
+            label=label, stdout=log)
         try:
             link = next(row for row in connection.lane.getLinks("in_0", extended=True) if row[0] == "out_0")
             via = link[4]

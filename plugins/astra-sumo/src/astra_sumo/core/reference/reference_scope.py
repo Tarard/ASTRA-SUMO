@@ -196,6 +196,7 @@ def audit_reference_scope(
     _write_prune_candidates_csv(prune_candidates_file, prune_candidates)
 
     status = "blocked" if prune_candidates else "pass"
+    reference_ids = {item.get("id") for item in reference_edges}
     report = {
         "status": status,
         "claim_status": "blocked" if prune_candidates else "diagnostic-demo",
@@ -216,7 +217,7 @@ def audit_reference_scope(
         "protected_controlled_edge_count": len(protected_controlled_edge_ids),
         "protected_controlled_edge_ids": sorted(protected_controlled_edge_ids),
         "candidate_edge_id_match_count": sum(
-            1 for edge in candidate_edges if str(edge.get("id", "")) in {item.get("id") for item in reference_edges}
+            1 for edge in candidate_edges if str(edge.get("id", "")) in reference_ids
         ),
         "modal_detail_identity_policy": "preserve_exact_osm_edge_ids_present_in_reference",
         "type_comparison_file": str(type_comparison_file),
