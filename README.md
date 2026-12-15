@@ -84,14 +84,14 @@ A whole day on a network ASTRA built from OpenStreetMap, against the city's open
 
 | | 15-minute intervals |
 |---|---|
-| Counted vehicles that came onto their section (the calibrators' own count) | 95.4 % (94.8 to 96.3 % over five seeds) |
-| Mean absolute error at the detectors | 7.9 vehicles (mean count 144) |
-| Intervals with GEH below 5 at the detectors | 93 % |
-| Counted vehicles that could not be put on their section | 4.6 % |
-| Sections that pass under 90 % of their count | 2 to 4 of 15 (the lowest 77 to 85 %) |
-| Teleports and collisions in the day | 218 (24 to 371) and 15 (6 to 32) |
+| Counted vehicles that came onto their section (the calibrators' own count) | 97.0 % (96.5 to 97.8 % over five seeds) |
+| Mean absolute error at the detectors | 5.4 vehicles (mean count 144) |
+| Intervals with GEH below 5 at the detectors | 95 % |
+| Counted vehicles that could not be put on their section | 3.0 % |
+| Sections that pass under 90 % of their count | 1 or 2 of 15 (the lowest 68 to 78 %) |
+| Teleports and collisions in the day | 79 (10 to 193) and 4 (0 to 9) |
 
-`astra twin build` with `fit_method: calibrators` puts a SUMO calibrator on every counted section: it inserts the counted flow there and removes what is too much. Every vehicle of this run comes from a calibrator and drives about a kilometre; no vehicle is deleted out of a queue. The figure (one of the five seeds) therefore shows where the network can take the counted flow and where it cannot; the stations are enforced, so it is not a prediction and not a validation. Stations left out of the calibration are not reproduced, and there is no out-of-sample result yet. On the larger area around this one (22 counted sections), the network ASTRA builds passes 83.6 % (82.7 to 84.4 %) and a network a person cleaned by hand 96.0 % (94.9 to 98.0 %), five seeds each. Counts: Freie und Hansestadt Hamburg, dl-de/by-2-0.
+`astra twin build` with `fit_method: calibrators` puts a SUMO calibrator on every counted section: it inserts the counted flow there and removes what is too much. Every vehicle of this run comes from a calibrator and drives about a kilometre; no vehicle is deleted out of a queue. The figure (one of the five seeds) therefore shows where the network can take the counted flow and where it cannot; the stations are enforced, so it is not a prediction and not a validation. Stations left out of the calibration are not reproduced, and there is no out-of-sample result yet. The signal programs are netconvert's, planned for this passenger network by the twin, not observed ones. On the larger area around this one (22 counted sections), the network ASTRA builds from the map of December 2026 passes 96.7 % (96.5 to 96.9 %) and a network a person cleaned by hand in 2020 96.0 % (94.9 to 98.0 %), five seeds each; built from the map of 2020 and with the signal programs of its multimodal master, ASTRA's network passed 83.6 %. Counts: Freie und Hansestadt Hamburg, dl-de/by-2-0.
 
 ASTRA V1 reconstructed a real traffic corridor in central Hamburg from official traffic data and aerial imagery.
 

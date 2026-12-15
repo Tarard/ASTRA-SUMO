@@ -336,3 +336,53 @@ def test_a_count_over_a_long_interval_reaches_the_calibrator_in_pieces(tmp_path:
     (tmp_path / "log.xml").write_text(f"<calibratorstats>{rows}</calibratorstats>", encoding="utf-8")
     (row,) = calibrator_shortfall(tmp_path / "log.xml", constraints)
     assert (row["counted"], row["passed"], row["not_inserted"], row["intervals_below_90_percent"]) == (132, 125, 7, 1)
+
+
+@needs_sumo
+def test_programs_with_phases_that_serve_no_link_are_planned_again_for_the_network_of_the_run(tmp_path: Path) -> None:
+    nodes = {"w": (8.5200, 47.37), "j": (8.5333, 47.37), "e": (8.5466, 47.37), "s": (8.5333, 47.365), "n": (8.5333, 47.375)}
+    (tmp_path / "n.nod.xml").write_text("<nodes>" + "".join(
+        f'<node id="{name}" x="{lon}" y="{lat}" type="{"traffic_light" if name == "j" else "priority"}"/>'
+        for name, (lon, lat) in nodes.items()) + "</nodes>", encoding="utf-8")
+    (tmp_path / "e.edg.xml").write_text("<edges>" + "".join(
+        f'<edge id="{a}_{b}" from="{a}" to="{b}" numLanes="1" speed="13.9"/>'
+        for a, b in (("w", "j"), ("j", "e"), ("s", "j"), ("j", "n"))) + "</edges>", encoding="utf-8")
+    built = tmp_path / "built.net.xml"
+    subprocess.run(["netconvert", "--node-files", str(tmp_path / "n.nod.xml"), "--edge-files", str(tmp_path / "e.edg.xml"),
+                    "--proj.utm", "--no-turnarounds", "--output-file", str(built)], check=True, capture_output=True)
+    # As after a layer cut: the program keeps the green of an approach the network no longer has, red for every link.
+    net = tmp_path / "cut.net.xml"
+    text = built.read_text(encoding="utf-8")
+    links = len(ET.parse(built).getroot().find("tlLogic/phase").get("state"))
+    net.write_text(text.replace("</tlLogic>", f'<phase duration="30" state="{"r" * links}"/></tlLogic>', 1), encoding="utf-8")
+    detectors = _write(tmp_path / "detectors.csv", ["detector_id", "edge_id"], [["approach", "w_j"]])
+    counts = _write(tmp_path / "counts.csv", ["detector_id", "begin", "end", "count"],
+                    [["approach", 900 * number, 900 * number + 900, 60] for number in range(2)])
+    before = net.read_bytes()
+
+    def cycle(net_file: Path) -> float:
+        return sum(float(phase.get("duration")) for phase in ET.parse(net_file).getroot().find("tlLogic"))
+
+    report = run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "twin",
+                               completion_seconds=300, fit_method="calibrators")
+    assert report["status"] == "measured", report
+    replan = report["stages"]["signal_replan"]
+    assert (replan["status"], replan["programs_with_unserved_phases"], replan["controllers"]) == ("measured", 1, 1)
+    copy = Path(report["artifacts"]["network"])
+    assert copy == tmp_path / "twin" / "network.net.xml" and cycle(copy) == cycle(net) - 30
+    assert f'<net-file value="{copy}"/>' in Path(report["artifacts"]["sumo_config"]).read_text(encoding="utf-8")
+    assert net.read_bytes() == before and report["inputs_unchanged"]
+    assert report["inputs"]["net_file"]["path"] == str(net)
+    # Asked to shorten instead, the run keeps the network and holds the phase at 5 s in a program file.
+    short = run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "short",
+                              completion_seconds=300, fit_method="calibrators", supply={"unserved_phases": "shorten"})
+    assert "signal_replan" not in short["stages"] and "network" not in short["artifacts"]
+    assert short["stages"]["supply"]["programs_without_unserved_phases"] == 1
+    # A network whose programs serve their links is left alone.
+    clean = run_detector_twin(net_file=built, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "clean",
+                              completion_seconds=300, fit_method="calibrators")
+    assert clean["stages"]["signal_replan"]["status"] == "no_effect" and "network" not in clean["artifacts"]
+    assert f'<net-file value="{built}"/>' in Path(clean["artifacts"]["sumo_config"]).read_text(encoding="utf-8")
+    with pytest.raises(ValueError, match="replan, shorten, skip or keep"):
+        run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "wrong",
+                          supply={"unserved_phases": "drop"})
