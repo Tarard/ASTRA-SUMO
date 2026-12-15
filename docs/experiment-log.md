@@ -16,6 +16,49 @@ How the numbers here were measured:
 
 ## Open
 
+### 2026-12-15 What the calibrators' passed share measured, and what it measures now
+
+Read from `MSCalibrator.cpp` (v1_27_1), then measured. Unless said otherwise: Hamburg, 1 Dec 2026, full day,
+calibrators' passed share; "5 seeds" is five seeds of fit and run, "5 runs" is five SUMO seeds on one fitted route set.
+
+- Jam clearing fires on an ordinary red-light queue. A calibrator deletes every vehicle that enters while a lane
+  holds at least four vehicles, is slower than `jamThreshold` times the limit and has its last vehicle within
+  about 21 m of the lane start; a deleted vehicle counts towards the target and is not replaced. One road, one
+  signal (42 s green in 90 s), 500 vehicles an hour arriving from upstream, all of which the signal passes: a
+  counted edge of 60 m has 19 % deleted, 100 m 11 %, 200 m 2 %, 400 m none; at 750 an hour 34, 24, 12, 3 %.
+  Thresholds from 0.05 to 0.9 only shift it; 0 turns it off. In the runs of the entries below, 75 to 97 % of the
+  shortfall was deleted vehicles. All 22 counted edges of ASTRA's network are 143 m or shorter; the human network
+  has eight of 128 m or longer and four that end at the border, so the old number fell with edge length.
+- The product default is now `jamThreshold` 0 (`supply.calibrator_jam_threshold`). 5 seeds: human network 96.0 %
+  (94.9 to 98.0), ASTRA's big box 83.6 % (82.7 to 84.4), small box 95.4 % (94.8 to 96.3); detector MAE 7.2, 23.7
+  and 7.9 per 15 minutes; teleports 4,696, 2,183, 218; collisions 3,805, 105, 15. With the old 0.5, 5 runs:
+  96.6 %, 79.3 %, 89.7 %. The gap between the two networks is 12 points, not 18.
+- Seeds: the SUMO seed moves a number by 0.3 points, the seed of the route fit by 1.5 (human network 98.6 % on
+  the routes of seed 42, 94.9 to 98.0 over five fits). Vary both.
+- Where to count does not matter: vehicles that leave the counted edge at its downstream end (edgeData `left`
+  plus `arrived` minus `vaporized` minus `teleported`; `left` includes vaporized vehicles) equal the
+  calibrators' own count within 0.3 points in every run. What mattered was the deleting.
+- A calibrator inserts late. It waits for upstream vehicles while it could still catch up at one vehicle per
+  three seconds: 500 an hour in a 15-minute interval comes as nothing for 6 minutes, then 850 to 900 an hour;
+  200 an hour as nothing for 10 minutes, then 720. Pieces of 60 s cure the single road (87.5 % to 99.2 % at 700
+  an hour on 100 m) and nothing in Hamburg (ASTRA 83.6 % to 83.4 %, human 98.6 % to 97.7 %, 3 runs) while
+  surplus removals rise from 2 % to 7 % of the count. Paris counts are hourly: there 5-minute pieces are worth
+  5 points with 300 m tails (83.9 % to 88.9 %) and with the old threshold (77.5 % to 82.9 %, one run). The
+  product now cuts a counted interval longer than 15 minutes into 5-minute flows.
+- Paris without deleting gridlocks: 52.7 % (3 runs), 28,200 teleports, against 77.5 % with the old threshold,
+  which deleted 17.6 % of the counted vehicles at the counters, one per block. Pieces do not help it (51 to 56 %).
+  Tails do: onward routes cut after 600 m 72.0 %, after 300 m 83.9 %, teleports 6,600 and 1,400 (2 to 3 runs).
+  The small Hamburg box does not need it (95.1 % uncut, 94.9 % at 600 m). A rule for where a route ends is the
+  open decision; the product has none yet, so its Paris default is the gridlock.
+- Where ASTRA's big box loses its vehicles (one seed, the worst hour of the ten stations under 95 %): at the
+  nine approaches where their queues end, queued lanes discharge at about 2 s per vehicle in both networks, so
+  the junction form is not it. Over the day four approaches pass less than their counterpart in the human
+  network (7,044 against 22,280 vehicles at the worst: three lanes and 36 s green against four lanes and 75 s;
+  the city's signal service has four lanes there), three pass the same (the fitted routes send more vehicles
+  into them) and two more. Two stations and 40 % of a third queue at places the human network does not contain.
+  Against the official ingress lanes ASTRA's network has fewer lanes on 19 % of 352 approaches, the human one
+  on 6 % of 142 and more on 15 %. Scripts and runs: `/root/exp/next/step1`, `/root/exp/next/learn`.
+
 ### 2026-12-15 Fitting ASTRA's Hamburg network to the human one, part by part
 
 Owner's idea: make ASTRA's network like the human one by code, measure what each kind of change is worth, then
@@ -44,9 +87,13 @@ counts, 1 Dec 2026, one seed, the calibrators' own passed share (human network 9
   because it stops there. The reference is not like for like at its biggest station.
 - Webster splits from the fitted routes, made fixed-time, for calibrated runs: worse everywhere (Hamburg big
   box 78.8 % to 73.2 %, small box 89.7 % to 84.1 %, Paris 79.0 % to 70.5 %). Not kept.
-- Next: compare only stations with a junction after them in both networks; and give the signal after a counted
-  edge at least the green its count needs (`stages.capacity` already finds those), which is a bound the
-  counts themselves give.
+- Giving the signal after a counted edge the green its counted peak needs (15 of 20 such controllers retimed
+  in the big box, 95 of 137 in Paris; a script, not kept): Hamburg big box 78.8 % to 79.6 %, small box 89.7 %
+  to 90.0 %, Paris 79.0 % to 76.9 %; with 600 m tails 89.3 % to 90.9 %, 89.9 % to 91.3 %, 80.0 % to 80.0 %.
+- Where this stands: the tail length is the one large factor. Lanes, connections, signal presence, signal
+  programs and count-driven greens are each worth one to three points and add nothing once the tails are
+  short. Before more experiments: a survey of how published count-driven twins handle the traffic between
+  and beyond their counters, and how they validate.
 
 ### 2026-12-14 An independent review: what the calibrated numbers measure
 
