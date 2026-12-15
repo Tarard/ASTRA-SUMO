@@ -46,7 +46,8 @@ def _photo(tmp_path: Path) -> dict[str, object]:
     image.paste((255, 255, 255), (400, 0, 800, 400))
     path = tmp_path / "photo.png"
     image.save(path)
-    return {"path": str(path), "crs": "EPSG:32632", "bbox": [x - 200, y - 200, x + 200, y + 200], **CREDIT}
+    return {"path": str(path), "crs": "EPSG:32632", "bbox": [x - 200, y - 200, x + 200, y + 200], "resolution_m": 0.5,
+            **CREDIT}
 
 
 def _sha(path: Path) -> str:
@@ -70,6 +71,7 @@ def test_a_junction_view_has_the_photo_the_network_and_a_table_at_one_extent(net
     centre = Transformer.from_crs(4326, 32632, always_xy=True).transform(*J)
     assert east - west == pytest.approx(north - south) and west < centre[0] < east and south < centre[1] < north
     assert view["metres_per_pixel"] == pytest.approx((east - west) / 600, abs=1e-3)
+    assert view["imagery_resolution_m"] == 0.5  # what the caller said the imagery has, not the pixels asked for
     # Every approach and exit has a label, its edge, its lanes and where each lane leads.
     approaches = {row["edge_id"]: row for row in view["approaches"]}
     exits = {row["label"]: row["edge_id"] for row in view["exits"]}

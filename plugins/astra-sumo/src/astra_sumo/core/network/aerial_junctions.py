@@ -175,6 +175,8 @@ def render_junction_views(*, net_file: str | Path, output_dir: str | Path, image
     Without ``junction_ids`` every signalised junction with car approaches is drawn, largest first. ``imagery`` is
     ``{"wms_url", "layer", "crs", optional "time" and "format"}`` or ``{"path", "crs", "bbox"}`` for an image file
     whose outer edges are ``bbox`` (west, south, east, north); both need ``attribution`` and ``licence``.
+    ``resolution_m``, the ground resolution the imagery really has, is passed on to every ``view.json``: a service
+    answers any request size, so the pixels of a view say nothing about what can be read in it.
     """
     import sumolib
 
@@ -224,7 +226,8 @@ def render_junction_views(*, net_file: str | Path, output_dir: str | Path, image
         _labels(panel, marks, bounds, size)
         panel.save(folder / "network.png")
         view.update(view=f"{number:03d}", crs=imagery["crs"], bounds=[round(value, 2) for value in bounds],
-                    metres_per_pixel=round(2 * half / size[0], 4), north_up=True, aerial="aerial.jpg",
+                    metres_per_pixel=round(2 * half / size[0], 4), imagery_resolution_m=imagery.get("resolution_m"),
+                    north_up=True, aerial="aerial.jpg",
                     network="network.png", imagery_source=source)
         write_json_atomic(folder / "view.json", view)
         views.append({"view": f"{number:03d}", "junction_id": junction.getID(), "approaches": len(view["approaches"]),
