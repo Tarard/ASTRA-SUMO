@@ -6,6 +6,7 @@ traffic light that is loaded last, so an additional file of ``tlLogic`` elements
 """
 from __future__ import annotations
 
+import math
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
@@ -58,6 +59,254 @@ def actuated_programs(net_file: Path, output: Path, *, min_green_s: float = MIN_
     tree.write(output, encoding="utf-8", xml_declaration=True)
     return {"programs": converted + kept, "made_actuated": converted, "copied": kept, "file": str(output),
             "min_green_s": min_green_s, "max_green_s": max_green_s}
+
+
+# The longest phase that is red for every link and still counts as the clearance between two greens.
+CLEARANCE_S = 5.0
+
+
+# How long a phase lasts that serves only links the network does not have, when it is shortened.
+UNSERVED_PHASE_S = 5.0
+
+
+def served_programs(net_file: Path, output: Path, *, programs_file: Path | None = None,
+                    program_id: str = "astra_served", mode: str = "shorten") -> dict[str, Any]:
+    """Write the programs with the phases shortened, or left out, that serve only links the network does not have.
+
+    A passenger network cut from a multimodal one keeps the signal programs of the whole junction: the green
+    phase of a bus lane, a tram track or a cycle path stays, and every car waits through it at a junction where
+    nothing drives. In the city those phases exist, but they run on demand and are short; netconvert gives each a
+    full share of the cycle. ``mode`` ``shorten`` holds such a phase at ``UNSERVED_PHASE_S`` with its yellow and
+    clearance, ``skip`` leaves it out with them. Measured on a Hamburg network of 300 programs against the
+    city's observed signals (best-served car group of an intersection: green for 0.49, 0.60, 0.69 of the time at
+    the quartiles): the programs as built give their best-served car link 0.37, 0.47, 0.86, shortened 0.40, 0.63,
+    0.91, skipped 0.41, 0.83, 0.93. Skipping makes many signals green for cars all the time; it passes more
+    counted vehicles and is further from the street.
+
+    Such a phase is one that is red for every link of the network and either green or yellow for an
+    index no link uses, or longer than a clearance (``CLEARANCE_S``) or an actuated phase: the cut also shortens the
+    states, so the green of a removed approach is left as a long phase that is red everywhere. The phases after
+    it that are red for every link (its yellow and clearance) go with it. A short phase that is red everywhere
+    after a phase that serves a link, the clearance between two greens, stays.
+
+    ``programs_file`` holds programs that replace the network's (an additional file of ``tlLogic``); all of them
+    are written again, changed or not, so that ``output`` is the one file the run loads. Returns ``file`` None
+    when nothing is to be written.
+    """
+    if mode not in {"shorten", "skip"}:
+        raise ValueError("mode is shorten or skip")
+    used: dict[str, set[int]] = {}
+    logics: dict[str, ET.Element] = {}
+    for _event, element in ET.iterparse(net_file, events=("end",)):
+        if element.tag == "connection":
+            if element.get("tl") and (element.get("linkIndex") or "").isdigit():
+                used.setdefault(element.get("tl", ""), set()).add(int(element.get("linkIndex", "0")))
+            element.clear()
+        elif element.tag == "tlLogic":
+            logics[element.get("id", "")] = element
+        elif element.tag in {"edge", "junction"}:
+            element.clear()
+    replaced: set[str] = set()
+    if programs_file is not None:
+        for element in ET.parse(programs_file).getroot().iter("tlLogic"):
+            logics[element.get("id", "")] = element
+            replaced.add(element.get("id", ""))
+    root = ET.Element("additional")
+    changed: list[dict[str, Any]] = []
+    for tls_id, element in sorted(logics.items()):
+        indices = used.get(tls_id, set())
+        phases = element.findall("phase")
+        kept = []
+        after_unserved = False
+        shortened = 0
+        for phase in phases:
+            state = phase.get("state", "")
+            if any(state[index] != "r" for index in indices if index < len(state)):
+                kept.append(phase)
+                after_unserved = False
+            elif (any(signal in "GgyY" for signal in state) or float(phase.get("duration", "0")) > CLEARANCE_S
+                  or "maxDur" in phase.attrib or after_unserved):
+                # and what follows it red for every link is its yellow and clearance
+                if mode == "shorten":
+                    green = not after_unserved and "y" not in state and "Y" not in state
+                    short = ET.Element("phase", {"duration": f"{min(float(phase.get('duration', '0')), UNSERVED_PHASE_S):g}",
+                                                 "state": state}) if green else phase
+                    kept.append(short)
+                    shortened += green and float(phase.get("duration", "0")) > UNSERVED_PHASE_S
+                after_unserved = True
+            else:
+                kept.append(phase)
+        if any(set(phase.attrib) & {"next", "name"} for phase in phases) or not any(
+                any(signal in "Gg" for signal in phase.get("state", "")) for phase in kept):
+            kept = phases  # a program that names its phase order, or would lose every green, stays as it is
+            shortened = 0
+        if len(kept) == len(phases) and not shortened and tls_id not in replaced:
+            continue
+        logic = ET.SubElement(root, "tlLogic", id=tls_id, programID=program_id, type=element.get("type", "static"),
+                              offset=element.get("offset", "0"))
+        for phase in kept:
+            ET.SubElement(logic, "phase", dict(phase.attrib))
+        for parameter in element.findall("param"):
+            ET.SubElement(logic, "param", dict(parameter.attrib))
+        if len(kept) < len(phases) or shortened:
+            changed.append({"tls_id": tls_id, "phases_before": len(phases), "phases_after": len(kept),
+                            "cycle_before_s": sum(float(phase.get("duration", "0")) for phase in phases),
+                            "cycle_after_s": sum(float(phase.get("duration", "0")) for phase in kept)})
+    if not len(root):
+        return {"file": None, "programs_without_unserved_phases": 0, "unserved_phases": []}
+    tree = ET.ElementTree(root)
+    ET.indent(tree, space="    ")
+    tree.write(output, encoding="utf-8", xml_declaration=True)
+    return {"file": str(output), "programs_without_unserved_phases": len(changed), "unserved_phases": changed[:20]}
+
+
+# Arms within this angle of each other arrive side by side; arms further than 180 minus it apart face each other.
+ARM_ANGLE_DEG = 45.0
+_TURNS_RIGHT = frozenset({"r", "R"})
+
+
+def _heading(shape: list[tuple[float, ...]]) -> float:
+    (x1, y1), (x2, y2) = shape[-2][:2], shape[-1][:2]
+    return math.degrees(math.atan2(x2 - x1, y2 - y1)) % 360.0
+
+
+def arm_programs(net_file: Path, output: Path, *, program_id: str = "astra_arms") -> dict[str, Any]:
+    """Write programs in which approaches that face each other, or arrive side by side, share a green.
+
+    netconvert pairs single incoming edges. A road that reaches a junction as two edges (two carriageways, a
+    slip lane) leaves an approach without a partner, and each such edge gets a green of its own: on the Hamburg
+    twin network a junction with five incoming edges had four green groups of 15-20 s where the hand-made
+    network has two of 33 s. Here two green groups of a program become one when
+
+    - every pair of their approaches faces each other or arrives side by side (right turns do not count: a right
+      turn often runs with another approach's green as well),
+    - no two through movements of approaches that face each other cross, and
+    - the groups have the same sequence of phases (green, extension, yellow, red), so that every yellow stays.
+
+    In the joined group a movement that conflicts with a movement of the other group yields (``g``) when it is
+    a turn, or when both are through movements of approaches side by side; the junction's right of way then
+    decides, as in netconvert's own groups. A link no car may use (a crossing, a cycle path) is green in the
+    joined group only where it was green in both. Only programs of a single junction are changed; the others
+    keep the network's program and are not written.
+    """
+    import sumolib
+
+    net = sumolib.net.readNet(str(net_file), withPrograms=True, withInternal=False)
+    logics = {element.get("id", ""): element for _event, element in ET.iterparse(net_file) if element.tag == "tlLogic"}
+    root = ET.Element("additional")
+    changed: list[dict[str, Any]] = []
+    for tls in net.getTrafficLights():
+        nodes = {connection[0].getEdge().getToNode() for connection in tls.getConnections()}
+        element = logics.get(tls.getID())
+        if len(nodes) != 1 or element is None:
+            continue
+        node = next(iter(nodes))
+        links: dict[int, list[Any]] = {}  # signal index -> car connections it controls
+        for connection in node.getConnections():
+            if (connection.getTLSID() == tls.getID() and connection.getJunctionIndex() >= 0
+                    and connection.getFromLane().allows("passenger")):
+                links.setdefault(connection.getTLLinkIndex(), []).append(connection)
+        phases = [dict(phase.attrib) for phase in element.findall("phase")]
+        if not links or any(len(phase["state"]) <= max(links) for phase in phases):
+            continue
+        heading = {connection.getFrom().getID(): _heading(connection.getFrom().getShape())
+                   for connections in links.values() for connection in connections}
+
+        def car_green(state: str) -> bool:
+            return "y" not in state and "Y" not in state and any(state[index] in "Gg" for index in links)
+
+        # A group: a phase that is green for cars and the phases after it up to the next such phase.
+        groups: list[list[dict[str, str]]] = []
+        for phase in phases:
+            if car_green(phase["state"]) or not groups:
+                groups.append([phase])
+            else:
+                groups[-1].append(phase)
+
+        def served(state: str) -> set[Any]:
+            return {connection for index, connections in links.items() if state[index] in "Gg"
+                    for connection in connections}
+
+        def apart(first: Any, second: Any) -> float:
+            return abs((heading[first.getFrom().getID()] - heading[second.getFrom().getID()] + 180.0) % 360.0 - 180.0)
+
+        def yielding(first: str, second: str) -> set[int] | None:
+            """Signal indices that yield when two groups run together, or None when they may not."""
+            only_first, only_second = served(first) - served(second), served(second) - served(first)
+            if not only_first or not only_second:
+                return None
+            for one in only_first:
+                for other in only_second:
+                    if (one.getDirection() not in _TURNS_RIGHT and other.getDirection() not in _TURNS_RIGHT
+                            and ARM_ANGLE_DEG < apart(one, other) < 180.0 - ARM_ANGLE_DEG):
+                        return None
+            minor: set[int] = set()
+            for one in only_first:
+                for other in only_second:
+                    if not node.areFoes(one.getJunctionIndex(), other.getJunctionIndex()):
+                        continue
+                    turning = [link for link in (one, other) if link.getDirection() != "s"]
+                    if turning:
+                        minor.update(link.getTLLinkIndex() for link in turning)
+                    elif apart(one, other) <= ARM_ANGLE_DEG:
+                        minor.update((one.getTLLinkIndex(), other.getTLLinkIndex()))
+                    else:
+                        return None
+            return minor
+
+        def kinds(group: list[dict[str, str]]) -> list[str]:
+            return ["green" if car_green(phase["state"]) else "yellow" if "y" in phase["state"] else "other"
+                    for phase in group]
+
+        def joined(first: str, second: str, minor: set[int]) -> str:
+            state = []
+            for index, (one, other) in enumerate(zip(first, second)):
+                if index in links:
+                    signal = next(value for value in "Ggyr" if value in (one, other) or value == "r")
+                    state.append("g" if signal == "G" and index in minor else signal)
+                else:
+                    state.append(one if one == other else "y" if {one, other} <= set("Ggy") else "r")
+            return "".join(state)
+
+        merges = 0
+        first = 0
+        while first < len(groups):
+            second = first + 1
+            while second < len(groups):
+                one, other = groups[first], groups[second]
+                minor = (yielding(one[0]["state"], other[0]["state"])
+                         if car_green(one[0]["state"]) and car_green(other[0]["state"]) and kinds(one) == kinds(other)
+                         else None)
+                if minor is None:
+                    second += 1
+                    continue
+                for phase, partner in zip(one, other):
+                    phase["state"] = joined(phase["state"], partner["state"], minor)
+                    for key in ("duration", "minDur", "maxDur"):
+                        if key in phase and key in partner:
+                            phase[key] = f"{max(float(phase[key]), float(partner[key])):g}"
+                del groups[second]
+                merges += 1
+            first += 1
+        if not merges:
+            continue
+        logic = ET.SubElement(root, "tlLogic", id=tls.getID(), programID=program_id, type=element.get("type", "static"),
+                              offset=element.get("offset", "0"))
+        for group in groups:
+            for phase in group:
+                ET.SubElement(logic, "phase", phase)
+        for parameter in element.findall("param"):
+            ET.SubElement(logic, "param", dict(parameter.attrib))
+        changed.append({"tls_id": tls.getID(), "green_groups_before": merges + len([g for g in groups if car_green(g[0]["state"])]),
+                        "green_groups_after": len([g for g in groups if car_green(g[0]["state"])]),
+                        "cycle_before_s": sum(float(phase.get("duration")) for phase in element.findall("phase")),
+                        "cycle_after_s": sum(float(phase["duration"]) for group in groups for phase in group)})
+    if not changed:
+        return {"programs": 0, "file": None, "changed": []}
+    tree = ET.ElementTree(root)
+    ET.indent(tree, space="    ")
+    tree.write(output, encoding="utf-8", xml_declaration=True)
+    return {"programs": len(changed), "file": str(output), "changed": changed[:20]}
 
 
 # Webster's method: saturation flow of one lane, and the cycle bounds of an urban signal.

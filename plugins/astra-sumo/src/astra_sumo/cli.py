@@ -142,6 +142,8 @@ _REQUEST_COMMANDS: dict[tuple[str, str | None], tuple[str, str, str]] = {
                       "Build a reviewable SUMO network of an area from OpenStreetMap."),
     ("source", "hamburg"): ("astra_sumo.tools.source_tools", "sumo_source_hamburg_tables",
                             "Fetch detector and count tables from Hamburg's open counting stations."),
+    ("source", "paris"): ("astra_sumo.tools.source_tools", "sumo_source_paris_tables",
+                          "Fetch detector and count tables from Paris's open permanent counting loops."),
     ("source", "zurich"): ("astra_sumo.tools.source_tools", "sumo_source_zurich_tables",
                            "Write detector and count tables from a Stadt Zürich hourly count file."),
     ("calibrate", "map-detectors"): ("astra_sumo.tools.digital_twin_tools", "sumo_detector_map",

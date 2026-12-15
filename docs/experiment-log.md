@@ -16,6 +16,181 @@ How the numbers here were measured:
 
 ## Open
 
+### 2026-12-15 Fitting ASTRA's Hamburg network to the human one, part by part
+
+Owner's idea: make ASTRA's network like the human one by code, measure what each kind of change is worth, then
+turn what matters into rules and test those on the other human networks. All numbers: same 22 stations with
+counts, 1 Dec 2026, one seed, the calibrators' own passed share (human network 96.6 %, ASTRA as built 78.8 %).
+
+- The human network's car lanes and their connections put on ASTRA's network through the observed-lane table
+  (62 of 290 approaches had fewer lanes): 82.0 %. Then the 42 signals on the corridor the human network does
+  not have made free for cars: 83.7 %. Then the human signal programs on 39 junctions, each car link taking
+  the states of the human link with the same headings: 84.0 %. Lanes, connections, signal presence and
+  programs together close 5 of 18 points.
+- ASTRA's network cut to the edges on the human corridor (30 km of 199): 90.5 %, teleports 1,233 to 16. Cut to
+  main roads by class instead (primary to tertiary, 77 km): 78.2 %. So it is not the side streets.
+- It is how far a vehicle drives after its counter. Same network as built, nothing changed but the onward
+  routes cut after a distance: uncut 78.8 %, 1,200 m 81.9 %, 600 m 89.3 %, 300 m 90.5 % (no teleport, no
+  collision). A calibrated vehicle sent on to the border of a 199 km network crosses junctions nobody has data
+  for, jams there, and the jam reaches back to the counter. The human corridor lets it leave after a few
+  hundred metres. The shorter the tail, the easier the number: at 0 m it is 100 % by construction, so a tail
+  length is a statement of what the twin covers and must be the same on both sides of any comparison.
+- With 600 m tails on both: human 97.2 %, ASTRA as built 89.3 %, with the lane-count rule 89.7 %, with the
+  city's lanes 86.2 %, with human lanes and signals 88.8 %; small box 89.9 %; Paris 80.0 % (300 m: 82.7 %).
+  The transplanted lanes and signals do not help once the tails are short.
+- What is left at 300 m sits at two stations. The larger (27,118 vehicles a day, half of ASTRA's shortfall):
+  in the human network it lies on a 1.4 km edge that ends at the border, with no junction after it; in ASTRA's
+  network the road goes on 250 m to a signal with 15 s of green in 90 s. The human network passes that count
+  because it stops there. The reference is not like for like at its biggest station.
+- Webster splits from the fitted routes, made fixed-time, for calibrated runs: worse everywhere (Hamburg big
+  box 78.8 % to 73.2 %, small box 89.7 % to 84.1 %, Paris 79.0 % to 70.5 %). Not kept.
+- Next: compare only stations with a junction after them in both networks; and give the signal after a counted
+  edge at least the green its count needs (`stages.capacity` already finds those), which is a bound the
+  counts themselves give.
+
+### 2026-12-14 An independent review: what the calibrated numbers measure
+
+A second agent recomputed every number below from the raw files and reran two runs (identical). The arithmetic
+held; the reading did not. Read this entry before quoting any number of the entry after it.
+
+- Every vehicle of a calibrated run comes from a calibrator; the fitted vehicles only give the routes onward.
+  In Hamburg 64-84 % of the counted vehicles were inserted on the counted edge itself, a few metres before the
+  loop, and a vehicle drives 1.1-1.6 km (Paris 0.4-0.5 km). The detector error is therefore not a fit quality.
+  It is the flow a calibrator could not push onto its edge because the edge was full: 99 % of it is undercount,
+  and three to five stations carry most of it. It says nothing about routes, travel times or uncounted roads.
+- Calibrators take jammed vehicles out again: 5 % of the inserted vehicles on the human network, 15-24 % on
+  ASTRA's Hamburg networks, 32-45 % in Paris. A loop near the start of an edge has counted them. The README
+  run reads MAE 12.3 and 91.7 % on the loops and 16.1 and 88.8 % on the calibrators' own count. The manifest
+  now reports `passed_share` and `cleared_share_of_inserted`; quote them with every error.
+- Leaving out the phases that serve no link of the network (the default for a day) was a gift to cars, not a
+  correction: on the changed programs the car green share rose from 0.48 to 0.71 and 72 of 300 programs kept
+  green and yellow only. The city's own signals give the best-served car group 0.49, 0.60, 0.69 (quartiles);
+  the programs as built give 0.37, 0.47, 0.86, with those phases held at 5 s 0.40, 0.63, 0.91, without them
+  0.41, 0.83, 0.93. The default is now `unserved_phases: shorten`; `skip` and `keep` are explicit. The counts
+  "241 of 300" and "330 of 379" below came from the experiment script; the product rule touched 119 and 241.
+- With that default the step disappears. Hamburg, same 22 stations with counts (27 mapped), 1 Dec 2026, one
+  seed, detector MAE / calibrators' passed share / cleared share of inserted:
+  human network 5.0 / 96.6 % / 5 %; ASTRA's network with the programs as built 28.1 / 79.1 % / 24 %; phases
+  shortened 28.5 / 78.8 % / 24 %; with the lane-count rule 25.5 / 81.3 % / 21 %; with the city's lanes and
+  connections (experiment) 19.5 / 86.0 % / 18 %. Small box 13.0 / 89.7 % / 15 %. Paris MAE 107.6 per hour,
+  79.0 %, 41 %. What moved the result is lanes. The 22.1, 17.7, 16.9, 14.8, 9.6 and 15.8 % further down were
+  measured with `skip` and are not the state of the product.
+- The human network's 5.0 has about 2,900 junction collisions a day at three junctions, where conflicting
+  streams pass through each other and the collider is teleported. It is a reference, not a clean one.
+- `signal_timing: arms` helped on the network as built and hurt on the network with the city's lanes, and it
+  multiplies collisions (22 to 129, 220 to 636). One seed cannot read differences of one or two vehicles.
+- There is no out-of-sample evidence for any of these twins: the one held-out test is worse than a constant.
+- Smaller things put right or still open: Bad Hersfeld's mean falls through the join merge and the lane rule
+  (99.1 %, 98.1 %, 97.2 %; the median stays near 99.7 %); two GEH conventions were in use (on counts scaled
+  to an hour, and on the 15-minute counts as they are); the big Hamburg box is built from a 2020 extract
+  against 2026 counts because the human network is from 2020; no number here has more than one seed.
+
+### 2026-12-13 The same stations on the human network and on ASTRA's; a second city
+
+- Like for like at last: Hamburg, the 27 stations the human corridor network holds, the day of 1 Dec 2026,
+  calibrators on both. Human network: MAE 5.0 per 15 minutes, 97 % of the counted vehicles. The network ASTRA
+  builds for the same box (6.6 x 2.9 km): MAE 28.8, 80 %, 12 of 22 counted edges under 90 %. The 12.3 of the
+  README is the 3 x 2 km box. The gap is the network, not the calibration: compare the two networks downstream
+  of the edges in `stages.run.calibrators.edges`, station by station.
+- Paris (`astra source paris`, 24 Nov 2026, 2.325,48.850,2.365,48.872): the whole chain runs without a manual
+  step: 260 of 277 counted arcs bind by heading, 174 edges get a calibrator. 73 % of 2.2 million counted
+  crossings pass (WAPE 27 %, GEH < 5 in 63 % of the hours); 107 of 174 edges are under 90 %; 7,850 teleports.
+  Consecutive arcs of one street are counted, so calibrators stand a block apart.
+- `supply.reroute_period_s: 60` helps a little everywhere and never solved a case: Paris 73 % to 75 % and half
+  the teleports, the small Hamburg box 88.8 % to 89.7 %.
+- Seen side by side with the human network: downstream of one counted section the human corridor has only the
+  main road, while ASTRA's network lets the fitted route turn into a one-lane street with a yielding green.
+  Candidate routes are now routed with duarouter's `--weights.priority-factor 5`, which keeps them on main
+  roads: Paris 73 % to 77.5 % and 7,850 teleports to 3,290; Hamburg big box 79.7 % to 80.1 %, teleports 2,645
+  to 1,765, collisions 582 to 72; small box 91.7 % to 90.6 %, teleports 160 to 16. Cleaner runs, no jump.
+- Where the big Hamburg box loses its vehicles: an `edgeData` output of the run, each short edge followed along
+  its most used onward route to the last slow edge. Twelve stations end at seven junctions; four of them at
+  Millerntorplatz (junction 16334344). There the human network has four approaches and two green groups of 33 s;
+  ASTRA's has five (two carriageways arrive side by side) and four groups of 15-20 s, because netconvert pairs
+  single edges. A run-time program that lets arms facing each other or arriving side by side share a green
+  (turns yield, right turns do not decide the arm) rewrote 35 programs: 80.1 % to 82.8 %, MAE 28.1 to 24.4,
+  the Millerntorplatz stations +15 to +20 points. In the product as `supply.signal_timing: arms`, a setting of
+  the run, not of the network: Hamburg big box 80.1 % to 82.2 % (MAE 28.1 to 25.1), small box 90.6 % to 90.3 %
+  with 231 teleports instead of 16, Paris 77.5 % to 78.3 % with 1,974 collisions instead of 1,180. It helps
+  where this pattern is the bottleneck and costs a little elsewhere, so it is not the default. Phases that
+  serve crossings only are not merged yet.
+- The largest step so far: the passenger network is cut from the multimodal master, and its signal programs keep
+  the green phases of approaches the cut removed (bus, tram and cycle edges). Cars wait through them at an empty
+  junction: 241 of 300 programs of the big Hamburg box and 330 of 379 in Paris hold such phases. A run-time
+  program without the phases that are red for every link the network still has (together with the arm
+  programs): Hamburg big box 82.2 % to 88.4 % (MAE 25.1 to 16.5), small box 90.3 % to 93.0 % (MAE 14.2 to 10.3,
+  GEH < 5 in 94 % of the intervals), Paris 78.3 % to 88.4 % (WAPE 21.8 % to 11.7 %, GEH < 5 in 82 % of the
+  hours). That script also dropped every clearance phase. In the product (`twin_supply.served_programs`, the
+  default of a twin run, `unserved_phases: keep` turns it off) the clearance after a phase that serves a link
+  stays: Hamburg small box MAE 13.8 to 9.6 (93.5 %), big box 28.1 to 22.1 and 17.7 with `signal_timing: arms`
+  (87.6 %), Paris WAPE 22.6 % to 15.8 % and 14.5 % with arms (85.6 %). Two tries were needed: the layer cut
+  also cuts the state columns of the removed links, so an unserved green shows as a long phase that is red
+  everywhere, and its yellow and clearance as short ones after it. The layer cut keeps the master's signal
+  timeline on purpose, so this belongs to the run.
+- What Hamburg's signals really do (`HH_STA_traffic_lights` on tld.iot.hamburg.de, 92 intersections of the big
+  box, 8 Dec 2026 07-08 UTC): 69 % of the car signal groups run a 90 s cycle; the green share of a car group
+  has quartiles 0.21, 0.33, 0.52; the best-served car group of an intersection has 0.49, 0.60, 0.69. In the
+  network ASTRA builds the same three numbers per car link are 0.00, 0.29, 0.47 and 0.38, 0.47, 0.86: a
+  quarter of the car links have no protected green at all. The box has 92 official intersections; ASTRA's
+  network has 300 signal programs there, the human corridor 43.
+- The service gives every connection a lane-level line and its signal group, so observed states can be put on
+  the network by geometry. A first matching (stop line within 25 m, headings within 40-50 degrees) finds the
+  official connection for 40 % of the signal-controlled car connections of ASTRA's network (55 programs
+  completely, 161 not at all) and for 66 % of the human network's. The server keeps about ten days, so the
+  twin's day must lie inside that window; Paris publishes no signal timing.
+- Correction to the count above: the service does not cover every signal of the box. Of ASTRA's 303 signal
+  nodes 194 lie inside the 93 official intersections, 2.1 per intersection (55 intersections hold one, 38 hold
+  two to nine); 109 of the 194 are crossing-like nodes the road passes straight through, each with a program of
+  its own where the city runs one controller. Letting cars pass them freely moved little (MAE 17.7 to 16.7
+  for those within 60 m of a signalised junction, 15.9 for all), and `_STOP_LINE_CROSSING_SIGNALS = "demote"`
+  touches only 12 of them (21.8 against 22.1).
+- Observed states replayed (8 Dec 2026, 1.5 million state changes of 324 car signal groups, static programs
+  for the junctions with 60 % of their car links matched and one official intersection): worse than the
+  inferred programs, twice. First try MAE 33.0 against 18.0: 21 car links never got green, and a dark signal
+  (code 0, a crossing signal at rest) was mapped to blinking instead of free. Second try, both put right and
+  57 junctions replayed: 28.0. What is left is the matching itself: a link without an official partner takes
+  the group of another link of its edge, and edges are matched, not lanes. Do not trust a replay before each
+  junction's green shares per approach have been compared with the official ones. The same day without
+  replay: human network MAE 5.6, ASTRA 21.9, with arms 18.0, as on 1 Dec.
+- After the two fixes above the big box loses most at two stations (47 % and 35 % pass). The first queues
+  780 m to junction 122354, which the human network has without a signal and with two through lanes where
+  ASTRA's approach edge has two lanes and one connection.
+- Lane counts, measured against the human network on the 319 ways (per direction) both hold: ASTRA's network had
+  fewer car lanes on 68, by one on 52, by two on 13, by three on 3. The largest queue of the box ended where
+  a two-lane primary runs into a one-way secondary without a `lanes` tag, which netconvert builds with one lane.
+  `osm_lanes` now gives a one-way main road without a lane count the count of the roads it continues (73 of 85
+  such ways in the box): MAE 22.1 to 20.0 and teleports 1,378 to 449 with the default programs, 17.7 to 16.9
+  with arms, the station behind that queue 47 % to 61 %. What is left of the difference is not in the OSM
+  tags: 19 ways the human widened by a lane over the last 5 to 70 m before a junction, 32 the human made wider
+  over their whole length (among them ways whose tags ASTRA follows exactly), 9 two-way ways without a tag.
+- The lane-count rule on the exam, same trips, 10 seeds: Dublin DCC 98.9 % to 99.9 %, Turin centre 96.4 % to
+  96.3 %, Luxembourg 99.9 % to 99.8 %, ten cases at 100 % before and after, Bad Hersfeld with 20 seeds a median
+  of 99.7 % before and after, Ingolstadt a median of 97.4 % against 98.8 % with three seeds under 90 % on both
+  sides; Brunswick 98.7 % before and 98.6 % after (8 full runs). A run stopped by a time limit still writes its statistics: three "collapsed"
+  seeds here were runs cut at 555-904 simulated seconds. Check the simulated duration before believing one.
+- Lane counts from the city's own data (`approach_lanes`, an experiment switch, not merged): Hamburg publishes
+  every lane of its signalised intersections. Against 850 official car lanes, ASTRA's network had fewer lanes
+  on 18 % of 352 approaches and the human network on 6 % of 142. Widening 60 approach edges to the official
+  count leaves 4 % short. With the default programs MAE 20.0 to 16.5 and the worst station 61 % to 94 %, but
+  another station falls from 66 % to 31 % and collisions rise from 22 to 387; with arm programs 16.9 to 18.1.
+  The widened edges get their connections from netconvert; the official data names the exit lane of every
+  lane and is the next thing to use.
+- Car lanes that end at a junction without a connection while a neighbour goes on: 6 % and 7 % of the
+  multi-lane approach edges of the two Hamburg networks, 15 % in Paris, 1 % in the human network. Connecting
+  them to the free target lane beside their neighbour's (branch `claude/dead-lanes`) reaches 10 edges in
+  Hamburg and none in Paris: the target edge has no lane to take them. It is the same lack of lanes seen from
+  the other side, so no rule was added.
+- Next junctions on the list: a crossing-only signal (junction 6181164355, one car approach, 24 s of 90 s green
+  for cars, the human network has no signal within 400 m) and an approach where one of three lanes continues.
+- Stations without a calibrator cannot be predicted from the others. Tried on the human network with 6 of 22
+  held out (MAE 84 with calibrators alone): the fitted vehicles driven in from the border as well give 73.5
+  and ruin the calibrated stations (5.3 to 45.7); with rerouting 61 and 17.7. The fitted routes alone, without
+  a simulation, give 76.5. Guessing a station from the others (leave one out, flow per lane times lanes) is
+  off by 54 at a mean of 140 in Hamburg and by 208 at a mean of 512 in Paris, about 40 % in both: that is
+  what counts say about a road without a counter. Traffic that crosses no counter is not in the data.
+- Car connections following OSM `turn:lanes` (branch `claude/arm-phases`, not merged): frees one stuck Hamburg
+  section (45 % to 73 %) and costs two others; MAE 12.3 to 13.5; exam so far Bad Hersfeld 99.2 % to 96.4 %,
+  Dublin DCC 98.9 % to 99.2 %, ten cases unchanged, four not run.
 ### 2026-12-15 The dynamic fit reads an interval nobody counted as full
 
 - Symptom: `fit_method: dynamic` gives a counted edge no room in an interval without a count. One route over the
@@ -100,10 +275,11 @@ How the numbers here were measured:
   was never built (26 such groups on this network). Now it becomes one join with the earlier joins
   (`_MERGE_LATER_JOINS`), checked against the network before any join, and falls back to the earlier joins when
   the guard drops it. Hamburg: signal junctions 190 to 171, calibrated day MAE 32.0 to 17.5, teleports 3,907 to 946.
-- Exam, same trips, arrived share: Turin centre 86.2 % to 96.4 % and Luxembourg 91.1 % to 99.9 % (10 seeds; the
-  baseline collapsed in 3 and 1 of them), Dublin DCC 98.0 % to 98.9 %, nine cases stay at 100 %. Not better
-  everywhere, 20 seeds each: Ingolstadt's median rises from 95.6 % to 98.8 % but 3 seeds instead of 1 end under
-  90 %; Brunswick's median falls from 99.7 % to 98.8 %, with one collapsed seed before and after.
+- Exam, same trips, arrived share, full runs only: Turin centre 93.5 % to 96.4 %, Luxembourg 99.4 % to 99.9 %,
+  Dublin DCC 98.0 % to 98.9 %, nine cases stay at 100 %. Not better everywhere, 20 seeds each: Ingolstadt's
+  median rises from 95.6 % to 98.8 % but 3 seeds instead of 1 end under 90 %; Brunswick falls from 99.6 % to
+  98.7 %. (Corrected on 2026-12-14: this entry first said 86.2 % and 91.1 % for the two baselines and a
+  collapsed seed on both sides of Brunswick. Those were runs a time limit had cut short, see above.)
 - Second cause, in the routes: fastest paths between random border edges turn around inside the network; 1,766
   of 28,641 random routes did. A turning vehicle waits in a lane and blocks it. Without them: MAE 17.5 to 12.3,
   teleports 946 to 160, collisions 398 to 22. Leaving out routes that come back on the other side of a road
