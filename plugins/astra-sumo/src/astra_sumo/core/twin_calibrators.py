@@ -27,6 +27,7 @@ from .route_sampler import resolve_route_sampler_script
 RANDOM_TRIPS = 30000  # candidate routes drawn; routeSampler picks among them
 SEVERAL_COUNTED_EDGES = 2  # the first routeSampler step uses routes that cross at least this many counted edges
 ROUTES_PER_CALIBRATOR = 60  # most used remainders kept per counted edge
+PRIORITY_FACTOR = 5.0  # duarouter --weights.priority-factor for the candidate routes
 JAM_THRESHOLD = 0.5
 TIME_TO_TELEPORT_S = 300.0
 
@@ -79,13 +80,22 @@ def sample_route_usage(*, net_file: Path, edge_data_file: Path, output_dir: Path
         return {"status": "blocked", "reason": "routeSampler.py or randomTrips.py was not found"}
     env = {**os.environ, "DUAROUTER_BINARY": resolve_sumo_program("duarouter")}
     random_routes = output_dir / "random.rou.xml"
+    trips = output_dir / "random.trips.xml"
     drawn = run_command(
         [sys.executable, str(trips_script), "-n", str(net_file), "-b", "0", "-e", str(RANDOM_TRIPS), "-p", "1",
          "--seed", str(seed), "--vehicle-class", "passenger", "--fringe-factor", "20", "--min-distance", "400", "-L",
-         "--random-routing-factor", "2", "--remove-loops", "-o", str(output_dir / "random.trips.xml"),
-         "-r", str(random_routes)], cwd=output_dir, timeout_seconds=timeout_seconds, env=env)
-    if drawn.status != "pass" or not random_routes.is_file():
+         "-o", str(trips)], cwd=output_dir, timeout_seconds=timeout_seconds, env=env)
+    if drawn.status != "pass" or not trips.is_file():
         return {"status": "blocked", "reason": "randomTrips failed", "error": (drawn.stderr or drawn.error)[-800:]}
+    # Fastest paths on an empty network cut through side streets; counted traffic keeps to the main roads.
+    # duarouter's priority factor makes an edge of a higher road class count as faster.
+    routed = run_command(
+        ["duarouter", "-n", str(net_file), "--route-files", str(trips), "-o", str(random_routes),
+         "--seed", str(seed), "--weights.random-factor", "2", "--weights.priority-factor", f"{PRIORITY_FACTOR:g}",
+         "--remove-loops", "true", "--ignore-errors", "true", "--no-warnings", "true", "--no-step-log", "true"],
+        cwd=output_dir, timeout_seconds=timeout_seconds)
+    if routed.status != "pass" or not random_routes.is_file():
+        return {"status": "blocked", "reason": "duarouter failed", "error": (routed.stderr or routed.error)[-800:]}
     counted = _counted_edges(edge_data_file)
     ends = _edge_ends(net_file)
     crossing: dict[tuple[str, ...], int] = {}
@@ -178,13 +188,16 @@ def write_calibrators(*, driven: list[tuple[str, ...]], constraints: dict[tuple[
 def calibrator_shortfall(log_file: Path, constraints: dict[tuple[int, int, str], int]) -> list[dict[str, Any]]:
     """Per calibrated edge: counted vehicles, vehicles that passed, inserted and removed ones; largest shortfall first.
 
-    An edge that passes clearly fewer vehicles than counted could not take them: its lanes were full, which points
-    at the junction downstream. Removed vehicles arrived from upstream beyond the count.
+    ``passed`` is the calibrator's own count of the vehicles that drove on from its edge. An edge that passes
+    clearly fewer than counted could not take them: its lanes were full, which points at the junction downstream.
+    ``removed`` vehicles arrived from upstream beyond the count; ``cleared`` vehicles stood in a jam on the edge
+    and were taken out by the calibrator. A loop near the start of the edge has counted a cleared vehicle
+    already, so where many are cleared the loops read more than passed on.
     """
     asked: dict[str, int] = defaultdict(int)
     for (_first, _last, edge_id), count in constraints.items():
         asked[edge_id] += count
-    seen: dict[str, dict[str, int]] = defaultdict(lambda: {"passed": 0, "inserted": 0, "removed": 0})
+    seen: dict[str, dict[str, int]] = defaultdict(lambda: {"passed": 0, "inserted": 0, "removed": 0, "cleared": 0})
     full: dict[str, int] = defaultdict(int)
     for _event, element in ET.iterparse(log_file, events=("end",)):
         if element.tag != "interval":
@@ -193,7 +206,8 @@ def calibrator_shortfall(log_file: Path, constraints: dict[tuple[int, int, str],
         row = seen[edge_id]
         row["passed"] += int(float(element.get("nVehContrib") or 0))
         row["inserted"] += int(float(element.get("inserted") or 0))
-        row["removed"] += int(float(element.get("removed") or 0)) + int(float(element.get("cleared") or 0))
+        row["removed"] += int(float(element.get("removed") or 0))
+        row["cleared"] += int(float(element.get("cleared") or 0))
         if float(element.get("flow") or 0) < 0.9 * float(element.get("aspiredFlow") or 0):
             full[edge_id] += 1
         element.clear()
@@ -207,9 +221,18 @@ def calibrator_shortfall(log_file: Path, constraints: dict[tuple[int, int, str],
 def run_calibrated(*, net_file: Path, run_dir: Path, additional_files: list[Path], begin: int, end: int,
                    step_length: float = 1.0, seed: int = 42, time_to_teleport_s: float = TIME_TO_TELEPORT_S,
                    sumo_binary: str = "sumo", sumo_options: tuple[str, ...] = (),
-                   timeout_seconds: float = 3600.0) -> dict[str, Any]:
-    """Run SUMO from a configuration in ``run_dir`` whose only vehicles come from the calibrators."""
+                   timeout_seconds: float = 3600.0, reroute_period_s: float | None = None) -> dict[str, Any]:
+    """Run SUMO from a configuration in ``run_dir`` whose only vehicles come from the calibrators.
+
+    ``reroute_period_s`` lets every vehicle look for the fastest path to its destination that often (SUMO's
+    rerouting device). The fitted routes follow fastest paths on an empty network and can send most vehicles of
+    a counted edge into one street; with a period shorter than a trip they leave a queue for another path.
+    """
     (run_dir / "demand.rou.xml").write_text('<?xml version="1.0" encoding="UTF-8"?>\n<routes/>\n', encoding="utf-8")
+    rerouting = "" if reroute_period_s is None else (
+        '    <routing>\n        <device.rerouting.probability value="1"/>\n'
+        f'        <device.rerouting.period value="{reroute_period_s:g}"/>\n'
+        f'        <device.rerouting.adaptation-interval value="{max(1.0, reroute_period_s / 2):g}"/>\n    </routing>\n')
     config = run_dir / "twin.sumocfg"
     config.write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n<configuration>\n    <input>\n'
@@ -224,7 +247,7 @@ def run_calibrated(*, net_file: Path, run_dir: Path, additional_files: list[Path
         '        <collision.check-junctions value="true"/>\n    </processing>\n    <report>\n'
         '        <duration-log.statistics value="true"/>\n        <no-step-log value="true"/>\n'
         '        <log value="sumo.log"/>\n    </report>\n'
-        f'    <random_number>\n        <seed value="{seed}"/>\n    </random_number>\n</configuration>\n',
+        f'    <random_number>\n        <seed value="{seed}"/>\n    </random_number>\n{rerouting}</configuration>\n',
         encoding="utf-8")
     result = run_command([sumo_binary, "-c", config.name, *sumo_options], cwd=run_dir, timeout_seconds=timeout_seconds)
     statistics = run_dir / "statistics.xml"

@@ -74,7 +74,7 @@ from .twin_calibration import (
 )
 from .twin_metrics import pairs_from, scorecard, skill
 from .twin_capacity import signal_capacity_check
-from .twin_supply import MAX_GREEN_S, MIN_GREEN_S, actuated_programs, webster_programs
+from .twin_supply import MAX_GREEN_S, MIN_GREEN_S, actuated_programs, arm_programs, served_programs, webster_programs
 
 SCHEMA = "astra.detector-twin/v1"
 MAPPING_FIELDS = ["detector_id", "edge_id", "lane_indices", "pos", "full_cross_section", "mapping_status",
@@ -940,8 +940,17 @@ def _run_with_calibrators(report: dict[str, Any], finish: Any, *, net_file: Path
                                           min_green_s=float(supply.get("min_green_s", MIN_GREEN_S)),
                                           max_green_s=float(supply.get("max_green_s", MAX_GREEN_S)))
         signal_program = Path(supply_report["file"]) if supply_report["file"] else None
+    elif supply.get("signal_timing") == "arms":
+        supply_report = arm_programs(net_file, run_dir / "signal-programs.add.xml")
+        signal_program = Path(supply_report["file"]) if supply_report["file"] else None
     elif signal_program is not None:
         signal_program = Path(shutil.copyfile(signal_program, run_dir / "signal-programs.add.xml"))
+    if supply.get("unserved_phases", "shorten") != "keep":
+        served = served_programs(net_file, run_dir / "signal-programs-served.add.xml", programs_file=signal_program,
+                                 mode=supply.get("unserved_phases", "shorten"))
+        supply_report.update({key: value for key, value in served.items() if key != "file"})
+        if served["file"]:
+            signal_program = Path(served["file"])
     if signal_program is not None:
         additional.insert(0, signal_program)
         report["artifacts"]["signal_programs"] = str(signal_program)
@@ -952,7 +961,10 @@ def _run_with_calibrators(report: dict[str, Any], finish: Any, *, net_file: Path
         "claim_boundary": "Run settings chosen to carry the counted flow; they are not observed signal timing."}
     simulation_end = window["end"] + completion_seconds
     report["window"].update(warmup_s=0, simulation_begin=window["begin"], simulation_end=simulation_end)
-    run = run_calibrated(net_file=net_file, run_dir=run_dir, additional_files=additional, begin=window["begin"],
+    reroute = supply.get("reroute_period_s")
+    report["stages"]["supply"]["reroute_period_s"] = None if reroute is None else float(reroute)
+    run = run_calibrated(reroute_period_s=None if reroute is None else float(reroute),
+                         net_file=net_file, run_dir=run_dir, additional_files=additional, begin=window["begin"],
                          end=simulation_end, step_length=step_length, seed=seed, time_to_teleport_s=teleport_s,
                          sumo_binary=sumo_binary, sumo_options=run_options, timeout_seconds=timeout_seconds)
     report["stages"]["run"] = run
@@ -964,8 +976,17 @@ def _run_with_calibrators(report: dict[str, Any], finish: Any, *, net_file: Path
     run["calibrators"] = {
         "counted": counted_total, "passed": sum(row["passed"] for row in shortfall),
         "inserted": sum(row["inserted"] for row in shortfall), "removed": sum(row["removed"] for row in shortfall),
+        "cleared_in_jams": sum(row["cleared"] for row in shortfall),
         "edges_passing_under_90_percent": sum(1 for row in shortfall if (row["shortfall_share"] or 0) > 0.1),
         "edges": shortfall}
+    totals = run["calibrators"]
+    totals["passed_share"] = round(totals["passed"] / counted_total, 4) if counted_total else None
+    totals["cleared_share_of_inserted"] = (round(totals["cleared_in_jams"] / totals["inserted"], 4)
+                                           if totals["inserted"] else None)
+    if (totals["cleared_share_of_inserted"] or 0) > 0.1:
+        report["warnings"].append(
+            f"the calibrators took {totals['cleared_in_jams']} of {totals['inserted']} inserted vehicles out of jams; "
+            "quote passed_share of the calibrators with the detector error")
     short = [row for row in shortfall if (row["shortfall_share"] or 0) > 0.1]
     if short:
         report["warnings"].append(
@@ -1018,10 +1039,14 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     scored on their counts; ``validation_counts_csv`` holds counts of the same detectors on another day or window,
     in the same clock as ``counts_csv``, scored against the simulated counts with the fit counts as the baseline.
     ``supply`` changes the run, not the network file: ``signal_timing`` ``network`` (default), ``actuated``
-    (every fixed-time program run as a gap-actuated one with greens between ``min_green_s`` and ``max_green_s``)
+    (every fixed-time program run as a gap-actuated one with greens between ``min_green_s`` and ``max_green_s``),
+    ``arms`` (approaches that face each other or arrive side by side share a green),
     or ``webster`` (fixed-time cycle and splits by Webster's method for the fitted demand), see ``twin_supply``; or
     a ``signal_program_file`` of your own; ``time_to_teleport_s`` (default -1, never);
     ``ignore_junction_blocker_s`` (a vehicle that waited that long ignores a vehicle blocking the junction);
+    ``unserved_phases`` ``shorten`` (default: a signal phase that serves only links the network does not have is
+    held at 5 s), ``skip`` (left out) or ``keep``, see ``twin_supply.served_programs``;
+    ``reroute_period_s`` (calibrators only: every vehicle looks for the fastest path to its destination that often);
     ``mesoscopic`` (queue-based edges, counted from the vehicles' crossing times).
     """
     net_file = Path(net_file).resolve(strict=True)
@@ -1048,17 +1073,21 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     signal_program = supply.get("signal_program_file")
     signal_program = None if signal_program is None else Path(signal_program).resolve(strict=True)
     if set(supply) - {"signal_timing", "signal_program_file", "time_to_teleport_s", "min_green_s", "max_green_s",
-                      "mesoscopic", "ignore_junction_blocker_s"}:
+                      "mesoscopic", "ignore_junction_blocker_s", "reroute_period_s", "unserved_phases"}:
         raise ValueError("supply takes signal_timing, signal_program_file, time_to_teleport_s, min_green_s, "
                          "max_green_s, mesoscopic and ignore_junction_blocker_s")
-    if supply.get("signal_timing", "network") not in {"network", "actuated", "webster"} or (
+    if supply.get("signal_timing", "network") not in {"network", "actuated", "arms", "webster"} or (
             signal_program is not None and supply.get("signal_timing", "network") != "network"):
-        raise ValueError("supply.signal_timing must be network, actuated or webster, and only network takes a "
+        raise ValueError("supply.signal_timing must be network, actuated, arms or webster, and only network takes a "
                          "signal_program_file")
     enforced = fit_method == "calibrators"
     # Calibrators keep inserting whatever happens downstream, so a deadlock must be able to dissolve.
     teleport_s = float(supply.get("time_to_teleport_s", TIME_TO_TELEPORT_S if enforced else -1))
     mesoscopic = bool(supply.get("mesoscopic", False))
+    if supply.get("unserved_phases", "shorten") not in {"shorten", "skip", "keep"}:
+        raise ValueError("supply.unserved_phases is shorten, skip or keep")
+    if supply.get("reroute_period_s") is not None and (not enforced or not float(supply["reroute_period_s"]) > 0):
+        raise ValueError("supply.reroute_period_s is a positive number of seconds and belongs to fit_method calibrators")
     if enforced and (mesoscopic or supply.get("signal_timing") == "webster"):
         raise ValueError("fit_method calibrators takes neither supply.mesoscopic nor signal_timing webster")
     blocker_s = supply.get("ignore_junction_blocker_s")
@@ -1299,12 +1328,23 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
                                           max_green_s=float(supply.get("max_green_s", MAX_GREEN_S)))
         signal_program = Path(supply_report["file"]) if supply_report["file"] else None
         report["artifacts"]["signal_programs"] = supply_report["file"]
+    elif supply.get("signal_timing") == "arms":
+        supply_report = arm_programs(net_file, output_dir / "fit" / "arm-signals.add.xml")
+        signal_program = Path(supply_report["file"]) if supply_report["file"] else None
+        report["artifacts"]["signal_programs"] = supply_report["file"]
     elif supply.get("signal_timing") == "webster":
         supply_report = webster_programs(net_file, first_demand, output_dir / "fit" / "webster-signals.add.xml",
                                          begin_s=0.0, end_s=float(window["end"] + warmup),
                                          min_green_s=float(supply.get("min_green_s", MIN_GREEN_S)))
         signal_program = Path(supply_report["file"]) if supply_report["file"] else None
         report["artifacts"]["signal_programs"] = supply_report["file"]
+    if supply.get("unserved_phases", "shorten") != "keep":
+        served = served_programs(net_file, output_dir / "fit" / "served-signals.add.xml", programs_file=signal_program,
+                                 mode=supply.get("unserved_phases", "shorten"))
+        supply_report.update({key: value for key, value in served.items() if key != "file"})
+        if served["file"]:
+            signal_program = Path(served["file"])
+            report["artifacts"]["signal_programs"] = served["file"]
     report["stages"]["supply"] = {
         "status": "measured", "signal_timing": supply.get("signal_timing", "network"), **supply_report,
         "signal_program_file": None if signal_program is None else str(signal_program),

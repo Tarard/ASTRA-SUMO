@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from astra_sumo.sources.hamburg import write_hamburg_tables
+from astra_sumo.sources.paris import write_paris_tables
 from astra_sumo.sources.zurich import write_zurich_tables
 
 
@@ -32,5 +33,19 @@ def sumo_source_hamburg_tables(
     try:
         return write_hamburg_tables(output_dir=Path(output_dir), bbox=bbox, window_begin=window_begin,
                                     window_end=window_end)
+    except (OSError, ValueError, KeyError) as exc:
+        return {"status": "blocked", "reason": f"invalid_request_or_service_error: {exc}"}
+
+
+def sumo_source_paris_tables(
+    output_dir: str,
+    bbox: str,
+    window_begin: str,
+    window_end: str,
+) -> dict[str, Any]:
+    """Write the detector and count tables of the twin from Paris's permanent counting loops (fetched online)."""
+    try:
+        return write_paris_tables(output_dir=Path(output_dir), bbox=bbox, window_begin=window_begin,
+                                  window_end=window_end)
     except (OSError, ValueError, KeyError) as exc:
         return {"status": "blocked", "reason": f"invalid_request_or_service_error: {exc}"}
