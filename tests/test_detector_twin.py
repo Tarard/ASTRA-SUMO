@@ -311,3 +311,28 @@ def test_calibrators_leave_a_red_light_queue_alone_unless_asked(tmp_path: Path) 
     with pytest.raises(ValueError, match="calibrator_jam_threshold"):
         run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "wrong",
                           supply={"calibrator_jam_threshold": 0})
+
+
+def test_a_count_over_a_long_interval_reaches_the_calibrator_in_pieces(tmp_path: Path) -> None:
+    from astra_sumo.core.twin_calibrators import calibrator_shortfall, flow_pieces, write_calibrators
+
+    # A quarter of an hour stays one flow; an hour becomes twelve whose vehicles add up to the count.
+    assert flow_pieces(0, 900, 125) == [(0, 900, 125)]
+    hour = flow_pieces(3600, 7200, 125)
+    assert [end - begin for begin, end, _ in hour] == [300] * 12 and hour[0][0] == 3600 and hour[-1][1] == 7200
+    assert sum(vehicles for _, _, vehicles in hour) == 125 and {vehicles for _, _, vehicles in hour} == {10, 11}
+    constraints = {(0, 3600, "a"): 125, (3600, 7200, "a"): 7}
+    written = write_calibrators(driven=[("a", "b")], constraints=constraints, output_file=tmp_path / "cal.add.xml")
+    assert written["calibrated_edges"] == ["a"]
+    flows = list(ET.parse(tmp_path / "cal.add.xml").getroot().iter("flow"))
+    assert len(flows) == 24
+    assert sum(float(flow.get("vehsPerHour")) * 300 / 3600 for flow in flows[:12]) == pytest.approx(125)
+    assert sum(float(flow.get("vehsPerHour")) * 300 / 3600 for flow in flows[12:]) == pytest.approx(7)
+    # The log has one row per piece; an edge is short in a counted interval, not in a piece.
+    rows = "".join(
+        f'<interval begin="{begin}" end="{end}" id="cal_a" nVehContrib="{vehicles if begin < 3600 else 0}" removed="0" '
+        f'inserted="{vehicles if begin < 3600 else 0}" cleared="0" flow="0" aspiredFlow="{vehicles * 12}"/>'
+        for first, last, count in ((0, 3600, 125), (3600, 7200, 7)) for begin, end, vehicles in flow_pieces(first, last, count))
+    (tmp_path / "log.xml").write_text(f"<calibratorstats>{rows}</calibratorstats>", encoding="utf-8")
+    (row,) = calibrator_shortfall(tmp_path / "log.xml", constraints)
+    assert (row["counted"], row["passed"], row["not_inserted"], row["intervals_below_90_percent"]) == (132, 125, 7, 1)

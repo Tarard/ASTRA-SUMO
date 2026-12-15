@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import sys
 import xml.etree.ElementTree as ET
+from bisect import bisect_right
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,14 @@ PRIORITY_FACTOR = 5.0  # duarouter --weights.priority-factor for the candidate r
 # a lane shorter than about 200 m, so the calibrator takes flow out that the signal would have passed. 0 turns
 # the deleting off: a counted flow then falls short only where it could not be put on the edge.
 JAM_THRESHOLD = 0.0
+# A calibrator does not spread its flow over an interval. It waits for vehicles from upstream as long as it could
+# still insert what is missing at one vehicle every three seconds (``MSCalibrator::execute``), and it removes
+# surplus only once the count of the whole interval is reached. A count of 500 in an hour that it must insert
+# itself comes as nothing for 25 minutes and then about 850 vehicles an hour. SUMO's documentation names both
+# sides: late insertion with long intervals, vehicles removed and inserted again with short ones. A counted
+# interval longer than ``LONG_INTERVAL_S`` is therefore given to the calibrator in pieces of ``FLOW_PIECE_S``.
+LONG_INTERVAL_S = 900
+FLOW_PIECE_S = 300
 TIME_TO_TELEPORT_S = 300.0
 
 
@@ -160,6 +169,13 @@ def sample_route_usage(*, net_file: Path, edge_data_file: Path, output_dir: Path
             "demand_files": [str(step["demand"]) for step in steps], "driven": driven}
 
 
+def flow_pieces(first: int, last: int, count: int) -> list[tuple[int, int, int]]:
+    """(begin, end, vehicles) of the flows of one counted interval: one, or pieces whose vehicles add up to ``count``."""
+    pieces = (last - first) // FLOW_PIECE_S if last - first > LONG_INTERVAL_S else 1
+    return [(first + (last - first) * number // pieces, first + (last - first) * (number + 1) // pieces,
+             count * (number + 1) // pieces - count * number // pieces) for number in range(pieces)]
+
+
 def write_calibrators(*, driven: list[tuple[str, ...]], constraints: dict[tuple[int, int, str], int],
                       output_file: Path, log_name: str = "calibrators.xml",
                       jam_threshold: float = JAM_THRESHOLD) -> dict[str, Any]:
@@ -167,6 +183,7 @@ def write_calibrators(*, driven: list[tuple[str, ...]], constraints: dict[tuple[
 
     ``constraints`` maps (begin, end, edge) to a count. An interval without a count gets no flow: the calibrator
     leaves the edge alone then. An edge no fitted route crosses gets no calibrator and is named in the result.
+    A long counted interval is written as several flows (``flow_pieces``).
     ``jam_threshold`` is the calibrators' ``jamThreshold``: 0 (default) never deletes a queued vehicle, a value
     up to 1 deletes the vehicles that enter while a lane is that much slower than its limit and full to its start.
     """
@@ -186,9 +203,10 @@ def write_calibrators(*, driven: list[tuple[str, ...]], constraints: dict[tuple[
                                    jamThreshold=f"{jam_threshold:g}")
         for (first, last, constrained), count in sorted(constraints.items()):
             if constrained == edge_id:
-                ET.SubElement(calibrator, "flow", begin=str(first), end=str(last),
-                              vehsPerHour=f"{count * 3600 / (last - first):.2f}", route=f"onward_{edge_id}",
-                              departSpeed="max", departLane="best")
+                for begin, end, vehicles in flow_pieces(first, last, count):
+                    ET.SubElement(calibrator, "flow", begin=str(begin), end=str(end),
+                                  vehsPerHour=f"{vehicles * 3600 / (end - begin):.2f}", route=f"onward_{edge_id}",
+                                  departSpeed="max", departLane="best")
     _write(root, output_file)
     return {"file": str(output_file), "calibrated_edges": sorted(onward),
             "counted_edges_without_route": sorted(counted - set(onward)),
@@ -206,8 +224,11 @@ def calibrator_shortfall(log_file: Path, constraints: dict[tuple[int, int, str],
     the start of its lanes was occupied, which points at the junction downstream.
     """
     asked: dict[str, int] = defaultdict(int)
-    for (_first, _last, edge_id), count in constraints.items():
+    begins: dict[str, list[int]] = defaultdict(list)
+    for (first, _last, edge_id), count in sorted(constraints.items()):
         asked[edge_id] += count
+        begins[edge_id].append(first)
+    passed_in: dict[tuple[str, int], int] = defaultdict(int)  # by counted interval, whatever its pieces
     seen: dict[str, dict[str, int]] = defaultdict(
         lambda: {"passed": 0, "inserted": 0, "removed": 0, "cleared": 0, "not_inserted": 0})
     full: dict[str, int] = defaultdict(int)
@@ -225,9 +246,13 @@ def calibrator_shortfall(log_file: Path, constraints: dict[tuple[int, int, str],
                      * (float(element.get("end") or 0) - float(element.get("begin") or 0)) / 3600 + 0.5)
         row["not_inserted"] += max(0, wished - int(float(element.get("nVehContrib") or 0))
                                    - int(float(element.get("cleared") or 0)))
-        if float(element.get("flow") or 0) < 0.9 * float(element.get("aspiredFlow") or 0):
-            full[edge_id] += 1
+        at = bisect_right(begins[edge_id], float(element.get("begin") or 0)) - 1
+        if at >= 0:
+            passed_in[(edge_id, begins[edge_id][at])] += int(float(element.get("nVehContrib") or 0))
         element.clear()
+    for (first, _last, edge_id), count in constraints.items():
+        if passed_in[(edge_id, first)] < 0.9 * count:
+            full[edge_id] += 1
     rows = [{"edge_id": edge_id, "counted": asked.get(edge_id, 0), **row,
              "shortfall": asked.get(edge_id, 0) - row["passed"],
              "shortfall_share": round(1 - row["passed"] / asked[edge_id], 4) if asked.get(edge_id) else None,
