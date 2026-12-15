@@ -52,6 +52,7 @@ from .digests import file_sha256
 from .route_sampler import run_route_sampler
 from .route_sensor_matrix import audit_route_sensor_incidence
 from .twin_calibrators import (
+    JAM_THRESHOLD,
     TIME_TO_TELEPORT_S,
     calibrator_shortfall,
     run_calibrated,
@@ -919,7 +920,9 @@ def _run_with_calibrators(report: dict[str, Any], finish: Any, *, net_file: Path
         return finish("blocked", str(usage.get("reason")).replace(" ", "_"))
     run_dir = output_dir / "run"
     run_dir.mkdir()
-    written = write_calibrators(driven=driven, constraints=constraints, output_file=run_dir / "calibrators.add.xml")
+    jam_threshold = float(supply.get("calibrator_jam_threshold", JAM_THRESHOLD))
+    written = write_calibrators(driven=driven, constraints=constraints, output_file=run_dir / "calibrators.add.xml",
+                                jam_threshold=jam_threshold)
     report["stages"]["fit"].update(
         calibrated_edges=len(written["calibrated_edges"]),
         counted_edges_without_route=written["counted_edges_without_route"], routes_onward=written["routes_onward"],
@@ -963,6 +966,7 @@ def _run_with_calibrators(report: dict[str, Any], finish: Any, *, net_file: Path
     report["window"].update(warmup_s=0, simulation_begin=window["begin"], simulation_end=simulation_end)
     reroute = supply.get("reroute_period_s")
     report["stages"]["supply"]["reroute_period_s"] = None if reroute is None else float(reroute)
+    report["stages"]["supply"]["calibrator_jam_threshold"] = jam_threshold
     run = run_calibrated(reroute_period_s=None if reroute is None else float(reroute),
                          net_file=net_file, run_dir=run_dir, additional_files=additional, begin=window["begin"],
                          end=simulation_end, step_length=step_length, seed=seed, time_to_teleport_s=teleport_s,
@@ -977,6 +981,7 @@ def _run_with_calibrators(report: dict[str, Any], finish: Any, *, net_file: Path
         "counted": counted_total, "passed": sum(row["passed"] for row in shortfall),
         "inserted": sum(row["inserted"] for row in shortfall), "removed": sum(row["removed"] for row in shortfall),
         "cleared_in_jams": sum(row["cleared"] for row in shortfall),
+        "not_inserted": sum(row["not_inserted"] for row in shortfall),
         "edges_passing_under_90_percent": sum(1 for row in shortfall if (row["shortfall_share"] or 0) > 0.1),
         "edges": shortfall}
     totals = run["calibrators"]
@@ -991,7 +996,8 @@ def _run_with_calibrators(report: dict[str, Any], finish: Any, *, net_file: Path
     if short:
         report["warnings"].append(
             f"{len(short)} calibrated edges passed under 90 % of their count (worst: {short[0]['edge_id']} with "
-            f"{short[0]['passed']} of {short[0]['counted']}); their lanes were full, look at the junction downstream")
+            f"{short[0]['passed']} of {short[0]['counted']}); not_inserted is flow that found the start of the edge "
+            "occupied, look at the junction downstream")
     if run["collisions"] or run["teleports"]:
         report["warnings"].append(f"{run['collisions']} collisions and {run['teleports']} teleports: inspect "
                                   "collisions.xml and sumo.log of the run for the junctions")
@@ -1047,6 +1053,9 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     ``unserved_phases`` ``shorten`` (default: a signal phase that serves only links the network does not have is
     held at 5 s), ``skip`` (left out) or ``keep``, see ``twin_supply.served_programs``;
     ``reroute_period_s`` (calibrators only: every vehicle looks for the fastest path to its destination that often);
+    ``calibrator_jam_threshold`` (calibrators only, default 0: the calibrators delete no queued vehicle; SUMO's own
+    default 0.5 deletes the vehicles entering an edge whose queue reaches back to its start, which an ordinary
+    red-light queue does on an edge shorter than about 200 m, see ``twin_calibrators.JAM_THRESHOLD``);
     ``mesoscopic`` (queue-based edges, counted from the vehicles' crossing times).
     """
     net_file = Path(net_file).resolve(strict=True)
@@ -1073,9 +1082,11 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     signal_program = supply.get("signal_program_file")
     signal_program = None if signal_program is None else Path(signal_program).resolve(strict=True)
     if set(supply) - {"signal_timing", "signal_program_file", "time_to_teleport_s", "min_green_s", "max_green_s",
-                      "mesoscopic", "ignore_junction_blocker_s", "reroute_period_s", "unserved_phases"}:
+                      "mesoscopic", "ignore_junction_blocker_s", "reroute_period_s", "unserved_phases",
+                      "calibrator_jam_threshold"}:
         raise ValueError("supply takes signal_timing, signal_program_file, time_to_teleport_s, min_green_s, "
-                         "max_green_s, mesoscopic and ignore_junction_blocker_s")
+                         "max_green_s, mesoscopic, ignore_junction_blocker_s, reroute_period_s, unserved_phases "
+                         "and calibrator_jam_threshold")
     if supply.get("signal_timing", "network") not in {"network", "actuated", "arms", "webster"} or (
             signal_program is not None and supply.get("signal_timing", "network") != "network"):
         raise ValueError("supply.signal_timing must be network, actuated, arms or webster, and only network takes a "
@@ -1088,6 +1099,9 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
         raise ValueError("supply.unserved_phases is shorten, skip or keep")
     if supply.get("reroute_period_s") is not None and (not enforced or not float(supply["reroute_period_s"]) > 0):
         raise ValueError("supply.reroute_period_s is a positive number of seconds and belongs to fit_method calibrators")
+    jam_threshold = supply.get("calibrator_jam_threshold")
+    if jam_threshold is not None and (not enforced or not 0 <= float(jam_threshold) <= 1):
+        raise ValueError("supply.calibrator_jam_threshold is between 0 and 1 and belongs to fit_method calibrators")
     if enforced and (mesoscopic or supply.get("signal_timing") == "webster"):
         raise ValueError("fit_method calibrators takes neither supply.mesoscopic nor signal_timing webster")
     blocker_s = supply.get("ignore_junction_blocker_s")
