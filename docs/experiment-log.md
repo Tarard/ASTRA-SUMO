@@ -16,6 +16,16 @@ How the numbers here were measured:
 
 ## Open
 
+### 2026-12-15 The dynamic fit reads an interval nobody counted as full
+
+- Symptom: `fit_method: dynamic` gives a counted edge no room in an interval without a count. One route over the
+  edges a and b, two intervals of 300 s: the count 3 on b in the first interval alone fits 3 vehicles; with a
+  count of 1 on a in the second interval added it fits none, because the first interval of a is unknown.
+- This is the rule "a missing interval is unknown, not zero" broken inside the fit (`twin_calibration._Room`).
+  Not fixed: it needs a rule for how many vehicles may pass a counted edge in an interval nobody counted.
+  `tests/test_invariant_twin_sampling.py` holds the case as an expected failure. `fit_method: calibrators` does
+  not use this code.
+
 ### 2026-12-12 Counts are met by calibrators, not by fitted vehicles
 
 - Fitting vehicles and departure times to counts failed in the peak for two reasons that no tuning removed: counts
@@ -63,6 +73,23 @@ How the numbers here were measured:
 - What is left are mostly crossing signals away from junctions. Not addressed.
 
 ## Settled
+
+### 2026-12-15 Hours and windows were scored from incomplete blocks
+
+- `twin_metrics.aggregate` took the fullest block it found for a complete one. Where no detector had one complete
+  hour (or the window had a gap at every detector), partial sums were scored as hours and windows: three known
+  quarter hours of four counted as an hour. It now takes the interval length and keeps a block only with all its
+  intervals. Found by two property tests written independently.
+- `per_hour` and `per_window` of a scorecard written before this can be wrong for counts with a gap in every
+  hour; `per_interval` is not affected.
+
+### 2026-12-15 Every SUMO start through TraCI waited a second
+
+- `traci.connect` sleeps one second after a refused connection, and the first try is always refused because SUMO
+  opens its port some tens of milliseconds after it starts. The loaded link observation of an edit check (three
+  networks) and the stall monitor paid it per SUMO process; so did every test that used `traci.start`.
+- `core/traci_connect.connect_when_listening` tries every 20 ms; tests start SUMO through `tests/native_sumo.py`.
+  Full suite on one machine: 482 s to 184 s. Use these two instead of `traci.connect` and `traci.start`.
 
 ### 2026-12-12 Half of an intersection stayed outside its junction; random routes turned around
 
