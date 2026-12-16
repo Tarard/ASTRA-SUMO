@@ -91,7 +91,28 @@ A whole day on a network ASTRA built from OpenStreetMap, against the city's open
 | Sections that pass under 90 % of their count | 1 or 2 of 15 (the lowest 68 to 78 %) |
 | Teleports and collisions in the day | 79 (10 to 193) and 4 (0 to 9) |
 
-`astra twin build` with `fit_method: calibrators` puts a SUMO calibrator on every counted section: it inserts the counted flow there and removes what is too much. Every vehicle of this run comes from a calibrator and drives about a kilometre; no vehicle is deleted out of a queue. The figure (one of the five seeds) therefore shows where the network can take the counted flow and where it cannot; the stations are enforced, so it is not a prediction and not a validation. Stations left out of the calibration are not reproduced, and there is no out-of-sample result yet. The signal programs are netconvert's, planned for this passenger network by the twin, not observed ones. On the larger area around this one (22 counted sections), the network ASTRA builds from the map of December 2026 passes 96.7 % (96.5 to 96.9 %) and a network a person cleaned by hand in 2020 96.0 % (94.9 to 98.0 %), five seeds each; built from the map of 2020 and with the signal programs of its multimodal master, ASTRA's network passed 83.6 %. Counts: Freie und Hansestadt Hamburg, dl-de/by-2-0.
+`astra twin build` with `fit_method: calibrators` puts a SUMO calibrator on every counted section: it inserts the counted flow there and removes what is too much. Every vehicle of this run comes from a calibrator and drives about a kilometre; no vehicle is deleted out of a queue. The figure (one of the five seeds) therefore shows where the network can take the counted flow and where it cannot; the stations are enforced, so it is not a prediction and not a validation. Stations left out of the calibration are not reproduced, and there is no out-of-sample result yet. The signal programs are netconvert's, planned for this passenger network by the twin, not observed ones. On the larger area around this one the city counts 39 sections. With all of them, the network ASTRA builds from the map of December 2026 passes 92.6 % (86.1 to 94.9 % over five seeds; detector error 9.8 vehicles at a mean count of 118, GEH below 5 in 92 % of the intervals, 4 to 15 sections under 90 %). On the 22 of them that also lie on a network a person cleaned by hand in 2020, ASTRA's network passes 96.7 % (96.5 to 96.9 %) and the hand-cleaned one 96.0 % (94.9 to 98.0 %), five seeds each; built from the map of 2020 and with the signal programs of its multimodal master, ASTRA's network passed 83.6 % there. Counts: Freie und Hansestadt Hamburg, dl-de/by-2-0.
+
+<details>
+<summary>Reproduce these numbers</summary>
+
+Three commands, each with a JSON request file; `astra --help` and the [command catalog](docs/mcp-tool-catalog.md) describe them.
+
+```text
+astra source hamburg source.json --json   # {"output_dir": "outputs/hh/counts", "bbox": "9.975,53.545,10.015,53.565",
+                                          #  "window_begin": "2026-12-01T00:00", "window_end": "2026-12-02T00:00"}
+astra build build.json --json             # {"output_dir": "outputs/hh/net", "bbox": "9.975,53.545,10.015,53.565",
+                                          #  "profile": "standard", "traffic_layers": "passenger", "timeout_seconds": 1800}
+astra twin build twin.json --json         # {"net_file": "<networks.passenger.path in outputs/hh/net/network-handoff.json>",
+                                          #  "detectors_csv": "outputs/hh/counts/detectors.csv", "counts_csv": "outputs/hh/counts/counts.csv",
+                                          #  "output_dir": "outputs/hh/twin-s1", "fit_method": "calibrators", "seed": 1, "timeout_seconds": 7000}
+```
+
+- The table is the mean of `seed` 1 to 5, every station the source command returns for the box (15 with counts), all defaults otherwise. `twin.manifest.json` records the seed and the settings of each run.
+- The larger area is the box `9.951371,53.542665,10.011227,53.569989` (39 stations with counts). The 22 stations of the comparison with the hand-cleaned network are those that lie on that network; keep their rows of both tables: `hh_0259921`, `hh_0264961`, `hh_0272981`, `hh_0273981`, `hh_0274921`, `hh_0285941`, `hh_0296911`, `hh_0296951`, `hh_0296981`, `hh_0297981`, `hh_0300981`, and the same ids ending in `2` (the other direction).
+- The map is OpenStreetMap as downloaded in December 2026, and the build ends `review_required`; a build from a later map differs. The city's count service serves about the last two weeks, so for a later day change the window: the numbers of another day differ.
+
+</details>
 
 ASTRA V1 reconstructed a real traffic corridor in central Hamburg from official traffic data and aerial imagery.
 
