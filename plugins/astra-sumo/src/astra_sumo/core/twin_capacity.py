@@ -44,7 +44,9 @@ def _programs(net_file: Path) -> dict[str, list[dict[str, Any]]]:
 def green_shares(phases: list[dict[str, Any]], links: set[int]) -> tuple[float, float]:
     """The green share of a set of links as the program is written, and the largest an actuated program allows."""
     def green(phase: dict[str, Any]) -> bool:
-        return any(index < len(phase["state"]) and phase["state"][index] in "Gg" for index in links)
+        state = phase["state"]
+        state_len = len(state)
+        return any(0 <= index < state_len and state[index] in "Gg" for index in links)
 
     cycle = sum(phase["duration"] for phase in phases)
     written = sum(phase["duration"] for phase in phases if green(phase)) / cycle if cycle > 0 else 0.0
@@ -108,10 +110,16 @@ def _car_lanes(edge: Any) -> list[int]:
     return [lane.getIndex() for lane in edge.getLanes() if lane.allows("passenger")]
 
 
-def _reached(edge: Any, lanes: set[int], following: Any) -> set[int]:
-    """The car lanes of ``following`` that connections from ``lanes`` of ``edge`` lead into."""
-    return {connection.getToLane().getIndex() for connection in edge.getOutgoing().get(following, ())
-            if connection.getFromLane().getIndex() in lanes and connection.getToLane().allows("passenger")}
+def _step_lanes(edge: Any, lanes: set[int], following: Any) -> tuple[set[int], set[int]]:
+    """Return (source lanes in ``lanes`` that have an onward car link, target car lanes reached on ``following``)."""
+    feeders: set[int] = set()
+    reached: set[int] = set()
+    for connection in edge.getOutgoing().get(following, ()):
+        from_idx = connection.getFromLane().getIndex()
+        if from_idx in lanes and connection.getToLane().allows("passenger"):
+            feeders.add(from_idx)
+            reached.add(connection.getToLane().getIndex())
+    return feeders, reached
 
 
 def lane_continuity(net: Any, driven: list[tuple[str, ...]], counted_edges: set[str], *,
@@ -136,29 +144,29 @@ def lane_continuity(net: Any, driven: list[tuple[str, ...]], counted_edges: set[
     has two, held a station at 53 % and two more behind it; one connection added there took 39 stations from 97.1 %
     to 99.0 %.
     """
-    onward: dict[str, Counter[str]] = {edge_id: Counter() for edge_id in counted_edges}
+    totals: Counter[str] = Counter()
     share: dict[str, Counter[str]] = {edge_id: Counter() for edge_id in counted_edges}
     for edges in driven:
         for index, edge_id in enumerate(edges):
-            if edge_id in onward:
-                onward[edge_id][edges[index:]] += 1  # type: ignore[index]
+            if edge_id in share:
+                totals[edge_id] += 1
+                counts = share[edge_id]
+                for step in set(edges[index:]):
+                    counts[step] += 1
     rows: list[dict[str, Any]] = []
     checked = 0
     for edge_id in sorted(counted_edges):
-        routes = onward[edge_id]
-        total = sum(routes.values())
+        total = totals[edge_id]
         if not total or not net.hasEdge(edge_id):
             continue
         checked += 1
-        for route, vehicles in routes.items():
-            for step in route:
-                share[edge_id][step] += vehicles
+        edge_share = share[edge_id]
         path, length = [net.getEdge(edge_id)], 0.0
         while length < reach_m:
-            following = [other for other in path[-1].getOutgoing() if share[edge_id][other.getID()] and other not in path]
+            following = [other for other in path[-1].getOutgoing() if edge_share[other.getID()] and other not in path]
             if not following:
                 break
-            path.append(max(following, key=lambda other: (share[edge_id][other.getID()], other.getID())))
+            path.append(max(following, key=lambda other: (edge_share[other.getID()], other.getID())))
             length += path[-1].getLength()
         start = 0
         while start < len(path) - 1:
@@ -168,12 +176,14 @@ def lane_continuity(net: Any, driven: list[tuple[str, ...]], counted_edges: set[
             chain = path[start:end + 1]
             lanes, fewest, after = set(_car_lanes(chain[0])), None, None
             for edge, following in zip(chain, chain[1:]):
-                lanes = _reached(edge, lanes, following)
-                if fewest is None or len(lanes) < fewest:
-                    fewest, after = len(lanes), edge
+                feeders, next_lanes = _step_lanes(edge, lanes, following)
+                through = min(len(feeders), len(next_lanes))
+                lanes = next_lanes
+                if fewest is None or through < fewest:
+                    fewest, after = through, edge
             road = min(len(_car_lanes(edge)) for edge in chain)
             if fewest is not None and fewest < road and len(chain) > 2:
-                part = share[edge_id][chain[-1].getID()] / total
+                part = edge_share[chain[-1].getID()] / total
                 flow = (peak_flow_per_hour or {}).get(edge_id)
                 rows.append({"counted_edge": edge_id, "share_of_its_vehicles": round(part, 2),
                              "counted_peak_per_hour_per_lane_through": None if flow is None else round(flow * part / max(fewest, 1)),

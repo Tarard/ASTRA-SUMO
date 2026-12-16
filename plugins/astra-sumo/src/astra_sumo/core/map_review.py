@@ -492,20 +492,37 @@ def validate_map_review_decisions(
     }
 
 
+def _read_location_attrib(net_file: Path) -> dict[str, str] | None:
+    """Stream only until the top-level ``<location>`` element (or the first ``<edge>``/``<junction>``)."""
+    for _event, element in ET.iterparse(net_file, events=("end",)):
+        tag = element.tag
+        if tag == "location":
+            return dict(element.attrib)
+        if tag in ("edge", "junction"):
+            return None
+        element.clear()
+    return None
+
+
 def _coordinate_converter(net_file: Path) -> tuple[Callable[[float, float], tuple[float, float]] | None, str]:
     try:
-        root = ET.parse(net_file).getroot()
+        location = _read_location_attrib(net_file)
     except (OSError, ET.ParseError) as exc:
         return None, f"source_net_invalid:{type(exc).__name__}"
-    location = root.find("location")
-    proj_parameter = str(location.attrib.get("projParameter", "")).strip() if location is not None else ""
+    proj_parameter = str((location or {}).get("projParameter", "")).strip()
     if proj_parameter in {"", "!", "-"}:
         return None, "unavailable_no_geo_projection"
     try:
         import sumolib.net  # type: ignore
 
-        net = sumolib.net.readNet(str(net_file))
-    except (ImportError, OSError, RuntimeError, ValueError) as exc:
+        net = sumolib.net.Net()
+        net.setLocation(
+            location["netOffset"],  # type: ignore[index]
+            location["convBoundary"],  # type: ignore[index]
+            location["origBoundary"],  # type: ignore[index]
+            location["projParameter"],  # type: ignore[index]
+        )
+    except (ImportError, KeyError, OSError, RuntimeError, ValueError) as exc:
         return None, f"unavailable_projection_loader:{type(exc).__name__}"
     return lambda x, y: _net_xy_to_latlon(net, x, y), "wgs84_from_sumo_projection"
 

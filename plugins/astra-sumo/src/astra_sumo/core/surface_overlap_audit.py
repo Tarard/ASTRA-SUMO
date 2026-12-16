@@ -68,19 +68,26 @@ def audit_sumo_lane_junction_surface_overlaps(
     report["source_sha256"] = source_sha256
 
     try:
-        root = ET.parse(source).getroot()
-        junctions, junction_errors, non_area_junctions = _read_junction_polygons(root)
-        lanes, lane_errors = _read_external_lanes(root, default_lane_width_m)
+        junctions, junction_triangles, junction_bboxes, junction_errors, non_area_junctions, lanes, lane_errors = (
+            _read_network_geometry(source, default_lane_width_m)
+        )
         geometry_errors = junction_errors + lane_errors
+        junction_grid = _BBoxGrid(junction_bboxes)
 
         junction_findings = _junction_overlap_findings(
             junctions,
             minimum_overlap_area_m2=minimum_overlap_area_m2,
+            junction_triangles=junction_triangles,
+            junction_bboxes=junction_bboxes,
+            junction_grid=junction_grid,
         )
         lane_findings = _lane_non_owner_junction_findings(
             lanes,
             junctions,
             minimum_overlap_area_m2=minimum_overlap_area_m2,
+            junction_triangles=junction_triangles,
+            junction_bboxes=junction_bboxes,
+            junction_grid=junction_grid,
         )
         report.update(
             {
@@ -308,114 +315,246 @@ def _base_report(
     }
 
 
-def _read_junction_polygons(
-    root: ET.Element,
-) -> tuple[dict[str, Polygon], list[dict[str, str]], list[dict[str, str]]]:
-    junctions: dict[str, Polygon] = {}
-    errors: list[dict[str, str]] = []
-    non_area: list[dict[str, str]] = []
-    for element in root.findall("junction"):
-        junction_id = element.get("id", "").strip()
-        junction_type = element.get("type", "").strip()
-        if not junction_id or junction_id.startswith(":") or junction_type == "internal":
-            continue
+BBox = tuple[float, float, float, float]
+TriBox = tuple[Polygon, BBox]
+
+_GRID_CELL_M = 30.0
+_GRID_MAX_CELLS_PER_ITEM = 64
+_GRID_MAX_COORD = 2**45
+
+
+class _BBoxGrid:
+    """Exact 2D spatial index over axis-aligned bounding boxes.
+
+    Every box spanning at most ``_GRID_MAX_CELLS_PER_ITEM`` cells is placed in each
+    cell it touches; larger or extreme-coordinate boxes go into ``_oversized`` and
+    are returned for every query.  Therefore ``query(box)`` is guaranteed to return
+    a superset of all indexed ids whose bbox overlaps ``box``.
+    """
+
+    def __init__(self, bboxes: Mapping[str, BBox], cell_size: float = _GRID_CELL_M) -> None:
+        self._cell_size = cell_size
+        self._cells: dict[tuple[int, int], list[str]] = {}
+        self._oversized: list[str] = []
+        inv = 1.0 / cell_size
+        floor = math.floor
+        for identifier, box in bboxes.items():
+            x0, y0, x1, y1 = box
+            if (
+                abs(x0) > _GRID_MAX_COORD
+                or abs(y0) > _GRID_MAX_COORD
+                or abs(x1) > _GRID_MAX_COORD
+                or abs(y1) > _GRID_MAX_COORD
+            ):
+                self._oversized.append(identifier)
+                continue
+            cx0, cy0 = floor(x0 * inv), floor(y0 * inv)
+            cx1, cy1 = floor(x1 * inv), floor(y1 * inv)
+            if (cx1 - cx0 + 1) * (cy1 - cy0 + 1) > _GRID_MAX_CELLS_PER_ITEM:
+                self._oversized.append(identifier)
+                continue
+            cells = self._cells
+            for cx in range(cx0, cx1 + 1):
+                for cy in range(cy0, cy1 + 1):
+                    bucket = cells.get((cx, cy))
+                    if bucket is None:
+                        cells[(cx, cy)] = [identifier]
+                    else:
+                        bucket.append(identifier)
+        self._all_ids = sorted(bboxes)
+
+    def query(self, box: BBox) -> set[str]:
+        x0, y0, x1, y1 = box
+        if (
+            abs(x0) > _GRID_MAX_COORD
+            or abs(y0) > _GRID_MAX_COORD
+            or abs(x1) > _GRID_MAX_COORD
+            or abs(y1) > _GRID_MAX_COORD
+        ):
+            return set(self._all_ids)
+        inv = 1.0 / self._cell_size
+        floor = math.floor
+        cx0, cy0 = floor(x0 * inv), floor(y0 * inv)
+        cx1, cy1 = floor(x1 * inv), floor(y1 * inv)
+        if (cx1 - cx0 + 1) * (cy1 - cy0 + 1) > _GRID_MAX_CELLS_PER_ITEM * 4:
+            return set(self._all_ids)
+        hits: set[str] = set(self._oversized)
+        cells = self._cells
+        for cx in range(cx0, cx1 + 1):
+            for cy in range(cy0, cy1 + 1):
+                bucket = cells.get((cx, cy))
+                if bucket is not None:
+                    hits.update(bucket)
+        return hits
+
+
+def _parse_junction_element(
+    element: ET.Element,
+    junctions: dict[str, Polygon],
+    junction_triangles: dict[str, list[TriBox]],
+    junction_bboxes: dict[str, BBox],
+    errors: list[dict[str, str]],
+    non_area: list[dict[str, str]],
+) -> None:
+    junction_id = element.get("id", "").strip()
+    junction_type = element.get("type", "").strip()
+    if not junction_id or junction_id.startswith(":") or junction_type == "internal":
+        return
+    try:
+        polygon = _normalize_polygon(_parse_shape(element.get("shape", "")))
+        if len(polygon) < 3:
+            non_area.append(
+                {
+                    "junction_id": junction_id,
+                    "reason": "fewer_than_three_distinct_shape_points",
+                }
+            )
+            return
+        self_crossings = polygon_self_intersection_count(polygon)
+        if self_crossings:
+            raise ValueError(
+                f"junction polygon is self-intersecting ({self_crossings} proper segment crossings)"
+            )
+        if abs(_signed_area(polygon)) <= _GEOMETRY_EPSILON:
+            non_area.append(
+                {
+                    "junction_id": junction_id,
+                    "reason": "zero_area_shape",
+                }
+            )
+            return
+        tris = _triangulate_polygon(polygon)
+        junctions[junction_id] = polygon
+        junction_triangles[junction_id] = [(tri, _bbox(tri)) for tri in tris]
+        junction_bboxes[junction_id] = _bbox(polygon)
+    except ValueError as exc:
+        errors.append(
+            {
+                "kind": "invalid_junction_polygon",
+                "junction_id": junction_id,
+                "error": str(exc),
+            }
+        )
+
+
+def _parse_edge_element(
+    edge: ET.Element,
+    default_lane_width_m: float,
+    lanes: list[dict[str, Any]],
+    errors: list[dict[str, str]],
+) -> None:
+    if edge.get("function", "").strip() == "internal" or edge.get("id", "").startswith(":"):
+        return
+    edge_id = edge.get("id", "").strip()
+    from_junction = edge.get("from", "").strip()
+    to_junction = edge.get("to", "").strip()
+    if not edge_id or not from_junction or not to_junction:
+        return
+    for lane in edge.findall("lane"):
+        lane_id = lane.get("id", "").strip()
         try:
-            polygon = _normalize_polygon(_parse_shape(element.get("shape", "")))
-            if len(polygon) < 3:
-                non_area.append(
-                    {
-                        "junction_id": junction_id,
-                        "reason": "fewer_than_three_distinct_shape_points",
-                    }
-                )
-                continue
-            self_crossings = polygon_self_intersection_count(polygon)
-            if self_crossings:
-                raise ValueError(
-                    f"junction polygon is self-intersecting ({self_crossings} proper segment crossings)"
-                )
-            if abs(_signed_area(polygon)) <= _GEOMETRY_EPSILON:
-                non_area.append(
-                    {
-                        "junction_id": junction_id,
-                        "reason": "zero_area_shape",
-                    }
-                )
-                continue
-            _triangulate_polygon(polygon)
-            junctions[junction_id] = polygon
+            shape = _deduplicate_polyline(_parse_shape(lane.get("shape", "")))
+            if len(shape) < 2:
+                raise ValueError("lane shape needs at least two distinct points")
+            width_text = lane.get("width")
+            width = default_lane_width_m if width_text is None else float(width_text)
+            if not math.isfinite(width) or width <= 0:
+                raise ValueError("lane width must be finite and greater than zero")
+            radius = width * 0.5
+            xs = [point[0] for point in shape]
+            ys = [point[1] for point in shape]
+            lanes.append(
+                {
+                    "lane_id": lane_id,
+                    "edge_id": edge_id,
+                    "from_junction_id": from_junction,
+                    "to_junction_id": to_junction,
+                    "width_m": width,
+                    "shape": shape,
+                    "bbox": (min(xs) - radius, min(ys) - radius, max(xs) + radius, max(ys) + radius),
+                }
+            )
         except ValueError as exc:
             errors.append(
                 {
-                    "kind": "invalid_junction_polygon",
-                    "junction_id": junction_id,
+                    "kind": "invalid_external_lane_geometry",
+                    "edge_id": edge_id,
+                    "lane_id": lane_id,
                     "error": str(exc),
                 }
             )
-    return junctions, errors, non_area
 
 
-def _read_external_lanes(
-    root: ET.Element,
+def _read_network_geometry(
+    source: Path,
     default_lane_width_m: float,
-) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+) -> tuple[
+    dict[str, Polygon],
+    dict[str, list[TriBox]],
+    dict[str, BBox],
+    list[dict[str, str]],
+    list[dict[str, str]],
+    list[dict[str, Any]],
+    list[dict[str, str]],
+]:
+    junctions: dict[str, Polygon] = {}
+    junction_triangles: dict[str, list[TriBox]] = {}
+    junction_bboxes: dict[str, BBox] = {}
+    junction_errors: list[dict[str, str]] = []
+    non_area: list[dict[str, str]] = []
     lanes: list[dict[str, Any]] = []
-    errors: list[dict[str, str]] = []
-    for edge in root.findall("edge"):
-        if edge.get("function", "").strip() == "internal" or edge.get("id", "").startswith(":"):
-            continue
-        edge_id = edge.get("id", "").strip()
-        from_junction = edge.get("from", "").strip()
-        to_junction = edge.get("to", "").strip()
-        if not edge_id or not from_junction or not to_junction:
-            continue
-        for lane in edge.findall("lane"):
-            lane_id = lane.get("id", "").strip()
-            try:
-                shape = _deduplicate_polyline(_parse_shape(lane.get("shape", "")))
-                if len(shape) < 2:
-                    raise ValueError("lane shape needs at least two distinct points")
-                width_text = lane.get("width")
-                width = default_lane_width_m if width_text is None else float(width_text)
-                if not math.isfinite(width) or width <= 0:
-                    raise ValueError("lane width must be finite and greater than zero")
-                primitives = _lane_face_primitives(shape, width)
-                lanes.append(
-                    {
-                        "lane_id": lane_id,
-                        "edge_id": edge_id,
-                        "from_junction_id": from_junction,
-                        "to_junction_id": to_junction,
-                        "width_m": width,
-                        "primitives": primitives,
-                    }
-                )
-            except ValueError as exc:
-                errors.append(
-                    {
-                        "kind": "invalid_external_lane_geometry",
-                        "edge_id": edge_id,
-                        "lane_id": lane_id,
-                        "error": str(exc),
-                    }
-                )
-    return lanes, errors
+    lane_errors: list[dict[str, str]] = []
+    for _event, element in ET.iterparse(source, events=("end",)):
+        tag = element.tag
+        if tag == "junction":
+            _parse_junction_element(
+                element, junctions, junction_triangles, junction_bboxes, junction_errors, non_area
+            )
+            element.clear()
+        elif tag == "edge":
+            _parse_edge_element(element, default_lane_width_m, lanes, lane_errors)
+            element.clear()
+        elif tag in ("connection", "tlLogic", "roundabout", "taz", "location", "type"):
+            element.clear()
+    return junctions, junction_triangles, junction_bboxes, junction_errors, non_area, lanes, lane_errors
 
 
 def _junction_overlap_findings(
     junctions: dict[str, Polygon],
     *,
     minimum_overlap_area_m2: float,
+    junction_triangles: Mapping[str, list[TriBox]] | None = None,
+    junction_bboxes: Mapping[str, BBox] | None = None,
+    junction_grid: _BBoxGrid | None = None,
 ) -> list[dict[str, Any]]:
     identifiers = sorted(junctions)
-    triangles = {identifier: _triangulate_polygon(junctions[identifier]) for identifier in identifiers}
-    bboxes = {identifier: _bbox(junctions[identifier]) for identifier in identifiers}
+    triangles = (
+        junction_triangles
+        if junction_triangles is not None
+        else {
+            identifier: [(tri, _bbox(tri)) for tri in _triangulate_polygon(junctions[identifier])]
+            for identifier in identifiers
+        }
+    )
+    bboxes = (
+        junction_bboxes
+        if junction_bboxes is not None
+        else {identifier: _bbox(junctions[identifier]) for identifier in identifiers}
+    )
+    grid = junction_grid if junction_grid is not None else _BBoxGrid(bboxes)
     findings: list[dict[str, Any]] = []
-    for index, first_id in enumerate(identifiers):
-        for second_id in identifiers[index + 1 :]:
-            if not _bboxes_overlap(bboxes[first_id], bboxes[second_id]):
-                continue
-            area = _triangle_sets_intersection_area(triangles[first_id], triangles[second_id])
+    for first_id in identifiers:
+        first_bbox = bboxes[first_id]
+        candidates = sorted(
+            other_id
+            for other_id in grid.query(first_bbox)
+            if other_id > first_id and _bboxes_overlap(first_bbox, bboxes[other_id])
+        )
+        if not candidates:
+            continue
+        first_tris = triangles[first_id]
+        for second_id in candidates:
+            area = _tribox_sets_intersection_area(first_tris, triangles[second_id])
             if area > minimum_overlap_area_m2:
                 findings.append(
                     {
@@ -432,37 +571,61 @@ def _lane_non_owner_junction_findings(
     junctions: dict[str, Polygon],
     *,
     minimum_overlap_area_m2: float,
+    junction_triangles: Mapping[str, list[TriBox]] | None = None,
+    junction_bboxes: Mapping[str, BBox] | None = None,
+    junction_grid: _BBoxGrid | None = None,
 ) -> list[dict[str, Any]]:
-    junction_triangles = {
-        junction_id: _triangulate_polygon(polygon) for junction_id, polygon in junctions.items()
-    }
-    junction_bboxes = {junction_id: _bbox(polygon) for junction_id, polygon in junctions.items()}
+    triangles = (
+        junction_triangles
+        if junction_triangles is not None
+        else {
+            junction_id: [(tri, _bbox(tri)) for tri in _triangulate_polygon(polygon)]
+            for junction_id, polygon in junctions.items()
+        }
+    )
+    bboxes = (
+        junction_bboxes
+        if junction_bboxes is not None
+        else {junction_id: _bbox(polygon) for junction_id, polygon in junctions.items()}
+    )
+    grid = junction_grid if junction_grid is not None else _BBoxGrid(bboxes)
     findings: list[dict[str, Any]] = []
     for lane in lanes:
-        owner_ids = {lane["from_junction_id"], lane["to_junction_id"]}
-        primitives: list[Polygon] = lane["primitives"]
-        primitive_bboxes = [_bbox(primitive) for primitive in primitives]
-        for junction_id in sorted(junctions):
-            if junction_id in owner_ids:
-                continue
-            relevant = [
-                primitive
-                for primitive, primitive_bbox in zip(primitives, primitive_bboxes, strict=True)
-                if _bboxes_overlap(primitive_bbox, junction_bboxes[junction_id])
-            ]
+        from_id = lane["from_junction_id"]
+        to_id = lane["to_junction_id"]
+        lane_bbox = lane.get("bbox")
+        if lane_bbox is None:
+            primitive_boxes = [(primitive, _bbox(primitive)) for primitive in lane["primitives"]]
+            lane_bbox = _union_bboxes([box for _, box in primitive_boxes])
+        else:
+            primitive_boxes = lane.get("primitive_boxes")
+        candidate_ids = sorted(
+            junction_id
+            for junction_id in grid.query(lane_bbox)
+            if junction_id != from_id
+            and junction_id != to_id
+            and _bboxes_overlap(lane_bbox, bboxes[junction_id])
+        )
+        if not candidate_ids:
+            continue
+        if primitive_boxes is None:
+            primitives = lane.get("primitives")
+            if primitives is None:
+                primitives = _lane_face_primitives(lane["shape"], lane["width_m"])
+            primitive_boxes = [(primitive, _bbox(primitive)) for primitive in primitives]
+        for junction_id in candidate_ids:
+            j_bbox = bboxes[junction_id]
+            relevant = [item for item in primitive_boxes if _bboxes_overlap(item[1], j_bbox)]
             if not relevant:
                 continue
-            area = sum(
-                _triangle_sets_intersection_area([primitive], junction_triangles[junction_id])
-                for primitive in relevant
-            )
+            area = _tribox_sets_intersection_area(relevant, triangles[junction_id])
             if area > minimum_overlap_area_m2:
                 findings.append(
                     {
                         "lane_id": lane["lane_id"],
                         "edge_id": lane["edge_id"],
-                        "from_junction_id": lane["from_junction_id"],
-                        "to_junction_id": lane["to_junction_id"],
+                        "from_junction_id": from_id,
+                        "to_junction_id": to_id,
                         "non_owner_junction_id": junction_id,
                         "lane_width_m": round(float(lane["width_m"]), 6),
                         "overlap_area_m2": round(area, 6),
@@ -517,18 +680,15 @@ def _lane_face_primitives(shape: Sequence[Point], width_m: float) -> list[Polygo
     return primitives
 
 
-def _triangle_sets_intersection_area(
-    first_triangles: Iterable[Polygon],
-    second_triangles: Iterable[Polygon],
+def _tribox_sets_intersection_area(
+    first_boxes: Sequence[TriBox],
+    second_boxes: Sequence[TriBox],
 ) -> float:
-    first = list(first_triangles)
-    second = list(second_triangles)
-    second_with_boxes = [(triangle, _bbox(triangle)) for triangle in second]
     area = 0.0
-    for first_triangle in first:
-        first_bbox = _bbox(first_triangle)
-        for second_triangle, second_bbox in second_with_boxes:
-            if not _bboxes_overlap(first_bbox, second_bbox):
+    for first_triangle, first_bbox in first_boxes:
+        fx0, fy0, fx1, fy1 = first_bbox
+        for second_triangle, (sx0, sy0, sx1, sy1) in second_boxes:
+            if fx1 < sx0 or sx1 < fx0 or fy1 < sy0 or sy1 < fy0:
                 continue
             intersection = _convex_polygon_intersection(first_triangle, second_triangle)
             if len(intersection) >= 3:
@@ -538,56 +698,107 @@ def _triangle_sets_intersection_area(
 
 def _triangulate_polygon(polygon: Sequence[Point]) -> list[Polygon]:
     vertices = _ensure_counter_clockwise(_normalize_polygon(list(polygon)))
-    if len(vertices) < 3:
+    n = len(vertices)
+    if n < 3:
         raise ValueError("polygon needs at least three distinct points")
-    if len(vertices) == 3:
+    if n == 3:
         return [vertices]
 
-    remaining = list(range(len(vertices)))
+    eps = _GEOMETRY_EPSILON
+    remaining = list(range(n))
     triangles: list[Polygon] = []
     guard = 0
+    max_guard = n * n
     while len(remaining) > 3:
         ear_found = False
-        for position, current_index in enumerate(remaining):
+        rem_len = len(remaining)
+        for position in range(rem_len):
             previous_index = remaining[position - 1]
-            next_index = remaining[(position + 1) % len(remaining)]
-            previous = vertices[previous_index]
-            current = vertices[current_index]
-            following = vertices[next_index]
-            if _cross_points(previous, current, following) <= _GEOMETRY_EPSILON:
+            current_index = remaining[position]
+            next_index = remaining[(position + 1) % rem_len]
+            ax, ay = vertices[previous_index]
+            bx, by = vertices[current_index]
+            cx, cy = vertices[next_index]
+            if (bx - ax) * (cy - ay) - (by - ay) * (cx - ax) <= eps:
                 continue
-            triangle = [previous, current, following]
-            if any(
-                _point_strictly_inside_triangle(vertices[index], triangle)
-                for index in remaining
-                if index not in {previous_index, current_index, next_index}
-            ):
+            min_x = ax if ax < bx else bx
+            if cx < min_x:
+                min_x = cx
+            max_x = ax if ax > bx else bx
+            if cx > max_x:
+                max_x = cx
+            min_y = ay if ay < by else by
+            if cy < min_y:
+                min_y = cy
+            max_y = ay if ay > by else by
+            if cy > max_y:
+                max_y = cy
+            abx, aby = bx - ax, by - ay
+            bcx, bcy = cx - bx, cy - by
+            cax, cay = ax - cx, ay - cy
+            blocked = False
+            for idx in remaining:
+                if idx == previous_index or idx == current_index or idx == next_index:
+                    continue
+                px, py = vertices[idx]
+                if px <= min_x or px >= max_x or py <= min_y or py >= max_y:
+                    continue
+                if (
+                    abx * (py - ay) - aby * (px - ax) > eps
+                    and bcx * (py - by) - bcy * (px - bx) > eps
+                    and cax * (py - cy) - cay * (px - cx) > eps
+                ):
+                    blocked = True
+                    break
+            if blocked:
                 continue
-            triangles.append(triangle)
+            triangles.append([(ax, ay), (bx, by), (cx, cy)])
             del remaining[position]
             ear_found = True
             break
         guard += 1
-        if not ear_found or guard > len(vertices) * len(vertices):
+        if not ear_found or guard > max_guard:
             raise ValueError("junction polygon is not a simple triangulable polygon")
     triangles.append([vertices[index] for index in remaining])
     return triangles
 
 
 def polygon_self_intersection_count(polygon: Sequence[Point]) -> int:
-    segments = list(zip(polygon, polygon[1:] + polygon[:1], strict=True))
+    n = len(polygon)
+    if n < 4:
+        return 0
+    eps = -_GEOMETRY_EPSILON
+    segs = [
+        (
+            polygon[i][0],
+            polygon[i][1],
+            polygon[(i + 1) % n][0],
+            polygon[(i + 1) % n][1],
+            min(polygon[i][0], polygon[(i + 1) % n][0]),
+            max(polygon[i][0], polygon[(i + 1) % n][0]),
+            min(polygon[i][1], polygon[(i + 1) % n][1]),
+            max(polygon[i][1], polygon[(i + 1) % n][1]),
+        )
+        for i in range(n)
+    ]
     count = 0
-    for left_index, (left_start, left_end) in enumerate(segments):
-        for right_index in range(left_index + 1, len(segments)):
-            if right_index == left_index + 1 or (left_index == 0 and right_index == len(segments) - 1):
+    last = n - 1
+    for i in range(n):
+        ax, ay, bx, by, ax0, ax1, ay0, ay1 = segs[i]
+        abx, aby = bx - ax, by - ay
+        j_end = last if i == 0 else n
+        for j in range(i + 2, j_end):
+            cx, cy, dx, dy, cx0, cx1, cy0, cy1 = segs[j]
+            if ax1 < cx0 or cx1 < ax0 or ay1 < cy0 or cy1 < ay0:
                 continue
-            right_start, right_end = segments[right_index]
-            left_a = _cross_points(left_start, left_end, right_start)
-            left_b = _cross_points(left_start, left_end, right_end)
-            right_a = _cross_points(right_start, right_end, left_start)
-            right_b = _cross_points(right_start, right_end, left_end)
-            if left_a * left_b < -_GEOMETRY_EPSILON and right_a * right_b < -_GEOMETRY_EPSILON:
-                count += 1
+            la = abx * (cy - ay) - aby * (cx - ax)
+            lb = abx * (dy - ay) - aby * (dx - ax)
+            if la * lb < eps:
+                cdx, cdy = dx - cx, dy - cy
+                ra = cdx * (ay - cy) - cdy * (ax - cx)
+                rb = cdx * (by - cy) - cdy * (bx - cx)
+                if ra * rb < eps:
+                    count += 1
     return count
 
 
@@ -610,14 +821,6 @@ def _convex_polygon_intersection(subject: Sequence[Point], clip: Sequence[Point]
             previous = current
             previous_inside = current_inside
     return _normalize_polygon(output)
-
-
-def _point_strictly_inside_triangle(point: Point, triangle: Sequence[Point]) -> bool:
-    signs = [
-        _cross_points(triangle[index], triangle[(index + 1) % 3], point)
-        for index in range(3)
-    ]
-    return all(value > _GEOMETRY_EPSILON for value in signs)
 
 
 def _line_intersection(first_start: Point, first_end: Point, second_start: Point, second_end: Point) -> Point:
@@ -688,12 +891,18 @@ def _signed_area(polygon: Sequence[Point]) -> float:
     )
 
 
-def _bbox(polygon: Sequence[Point]) -> tuple[float, float, float, float]:
+def _bbox(polygon: Sequence[Point]) -> BBox:
+    xs = [point[0] for point in polygon]
+    ys = [point[1] for point in polygon]
+    return (min(xs), min(ys), max(xs), max(ys))
+
+
+def _union_bboxes(bboxes: Sequence[BBox]) -> BBox:
     return (
-        min(point[0] for point in polygon),
-        min(point[1] for point in polygon),
-        max(point[0] for point in polygon),
-        max(point[1] for point in polygon),
+        min(box[0] for box in bboxes),
+        min(box[1] for box in bboxes),
+        max(box[2] for box in bboxes),
+        max(box[3] for box in bboxes),
     )
 
 
