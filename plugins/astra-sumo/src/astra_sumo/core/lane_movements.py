@@ -339,6 +339,10 @@ def restate_connections(*, net_file: Path, movements_csv: Path, output_dir: Path
 # 5 m: those are fields of a neighbouring lane the table does not hold, or fields on exit lanes (median 11 m).
 FIELD_M = 2.0
 FIELD_RIVAL_M = 1.0
+# A detector further than FIELD_M from every observed lane but within this distance lies beside them: on a lane the
+# table, or the network, does not have. One Hamburg station is the sum of four fields where the lane table and the
+# network have three lanes; the fourth field lies 6.5 m beside them, and the three bound ones count 94 % of the road.
+BESIDE_M = 8.0
 LANE_DETECTOR_FIELDS = ("edge_id", "lane_index", "pos")
 
 
@@ -358,7 +362,9 @@ def bind_lane_detectors(*, net_file: Path, detectors_csv: Path, movements_csv: P
     at the stop line and a heading, and bind to approach edges (``bind_lanes``). A detector takes the observed lane
     nearest to it, of its own intersection when the table names one, within ``FIELD_M``; the lane of the network is
     the one at the same place across the road. That needs the edge to have as many car lanes as were observed;
-    otherwise only the edge is known and the detector is listed, not bound.
+    otherwise only the edge is known and the detector is listed, not bound. Where a detector without a lane of its
+    own lies beside the observed lanes of an edge (within ``BESIDE_M``), the road has a lane there that the table or
+    the network lacks: the detectors of that edge would not add up to its flow, so they are listed and not bound.
 
     Writes ``detectors.csv`` (the bound rows with ``edge_id``, ``lane_index`` and ``pos``, as ``astra twin build``
     reads them), ``lane-detectors.csv`` (every detector with its state) and ``lane-detectors.json``. With
@@ -418,10 +424,12 @@ def bind_lane_detectors(*, net_file: Path, detectors_csv: Path, movements_csv: P
         distance, key = near[0]
         row.update(intersection=key[0], observed_lane=key[1], distance_m=f"{distance:.1f}")
         leaving = exits.get(_intersection_id(key[0]), ())
-        if distance > FIELD_M:
+        if distance > BESIDE_M:
             row["state"] = "no_observed_lane_within_reach"
         elif any(math.dist(point, other) < distance for other in leaving):
             row["state"] = "nearer_to_where_a_movement_leaves"
+        elif distance > FIELD_M:
+            row["state"] = "beside_the_observed_lanes"
         elif len(near) > 1 and near[1][0] - distance < FIELD_RIVAL_M:
             row["state"] = "between_two_observed_lanes"
         elif edge_of.get(key) is None:
@@ -439,6 +447,12 @@ def bind_lane_detectors(*, net_file: Path, detectors_csv: Path, movements_csv: P
                 row.update(state="lane", lane_index=lane.getIndex(),
                            pos=f"{min(max(offset, 0.1), max(lane.getLength() - 0.1, 0.1)):.2f}")
 
+    edge_of_observed = {(row["intersection"], row["observed_lane"]): row["edge_id"] for row in rows if row["state"] == "lane"}
+    with_a_detector_beside = {edge_of_observed.get((row["intersection"], row["observed_lane"]))
+                              for row in rows if row["state"] == "beside_the_observed_lanes"} - {None}
+    for row in rows:
+        if row["state"] == "lane" and row["edge_id"] in with_a_detector_beside:
+            row.update(state="edge_with_a_detector_beside_its_lanes", lane_index="", pos="")
     taken: dict[tuple[str, int], list[str]] = defaultdict(list)
     for row in rows:
         if row["state"] == "lane":
@@ -461,7 +475,7 @@ def bind_lane_detectors(*, net_file: Path, detectors_csv: Path, movements_csv: P
         "schema": "astra.lane-detectors/v1", "net_file": str(net_file), "net_sha256": file_sha256(net_file),
         "detectors_csv": str(detectors_csv), "detectors_sha256": file_sha256(detectors_csv),
         "movements_csv": str(movements_csv), "movements_sha256": file_sha256(movements_csv),
-        "bind_within_m": FIELD_M, "nearer_than_the_next_lane_by_m": FIELD_RIVAL_M,
+        "bind_within_m": FIELD_M, "nearer_than_the_next_lane_by_m": FIELD_RIVAL_M, "beside_within_m": BESIDE_M,
         "intersection_column": named, "detectors": len(rows), "detector_states": states,
         "bound_detectors": len(kept), "edges_with_a_bound_detector": len(by_edge),
         "edges_with_every_car_lane_counted": len(whole), "report_file": str(report_file),

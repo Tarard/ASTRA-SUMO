@@ -25,12 +25,17 @@ How the numbers here were measured:
   Of the 458 fields at intersections of that table, 388 lie within 2.0 m of a lane point (median 1.0 m) and 26
   between 2 and 5 m; fields on exit lanes lie 11 m away (median).
 - `astra calibrate lane-detectors` gives a field the observed lane within 2 m and that lane's place across its
-  approach edge: 258 fields on 112 edges, on 92 of them every car lane counted (the stations cover 39 edges). Left
-  out and listed: 92 on an approach with another number of car lanes than the city's, 70 further than 2 m, 57 at
-  intersections the table does not hold, 27 between two lanes, 9 on lanes that bind to no edge, 2 second on a lane.
-- Check without a simulation: a station is the sum of fields. 12 stations reach a wholly counted field edge without
-  a branch; at 9 the sum of the bound fields equals the station in each of the 96 quarter hours of 1 Dec. The other
-  three (sum 1.32, 1.03 and 0.94 of the station) are open: another cross-section, or a field too many or too few.
+  approach edge: 227 fields on 98 edges, on 79 of them every car lane counted (the stations cover 39 edges). Left
+  out and listed: 92 on an approach with another number of car lanes than the city's, 57 at intersections the
+  table does not hold, 37 beside the observed lanes (2 to 8 m) and the 31 fields of the edges they lie beside, 28
+  further away, 27 between two lanes, 9 on lanes that bind to no edge, 5 nearer to where a movement leaves, 2
+  second on a lane.
+- Check without a simulation: a station is the sum of fields. 11 stations reach a wholly counted field edge without
+  a branch; at 9 the sum of the bound fields equals the station in each of the 96 quarter hours of 1 Dec. Of the
+  other two, one is a single field of another edge (sum 1.32 of the station) and one is open (1.03).
+- Why a field beside the lanes takes its edge out: station hh_0296911 is the sum of four fields where the lane
+  table and the network have three lanes. The fourth lies 6.5 m beside them; the three bound ones gave 94 % of the
+  station and would have been fitted as the whole road.
 - The check sees the edge, not the order of the lanes on it. The field's `lane_use` does not settle that: SUMO
   calls the lanes of a split carriageway straight where the city says left or right (19 of 133 labelled fields).
 - Next: run the twin with the fields as held-out sensors, and read fields on an edge that also carries a fitted
