@@ -3,7 +3,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from astra_sumo.core.lane_movements import restate_connections
 from astra_sumo.sources.hamburg import write_hamburg_lane_tables, write_hamburg_tables
+from astra_sumo.sources.hamburg_lanes import write_hamburg_movements
 from astra_sumo.sources.paris import write_paris_tables
 from astra_sumo.sources.zurich import write_zurich_tables
 
@@ -63,3 +65,25 @@ def sumo_source_hamburg_lane_tables(
                                          window_end=window_end)
     except (OSError, ValueError, KeyError) as exc:
         return {"status": "blocked", "reason": f"invalid_request_or_service_error: {exc}"}
+
+
+def sumo_source_hamburg_movements(output_dir: str, bbox: str) -> dict[str, Any]:
+    """Write the movement table of the car lanes of Hamburg's signalised intersections (fetched online)."""
+    try:
+        return write_hamburg_movements(output_dir=Path(output_dir), bbox=bbox)
+    except (OSError, ValueError, KeyError) as exc:
+        return {"status": "blocked", "reason": f"invalid_request_or_service_error: {exc}"}
+
+
+def sumo_network_lane_movements(
+    net_file: str,
+    movements_csv: str,
+    output_dir: str,
+    timeout_seconds: float = 900.0,
+) -> dict[str, Any]:
+    """Write a candidate network whose approaches with the observed number of lanes have the observed connections."""
+    try:
+        return restate_connections(net_file=Path(net_file), movements_csv=Path(movements_csv),
+                                   output_dir=Path(output_dir), timeout_seconds=timeout_seconds)
+    except (OSError, ValueError, KeyError) as exc:
+        return {"status": "blocked", "reason": f"invalid_request: {exc}"}

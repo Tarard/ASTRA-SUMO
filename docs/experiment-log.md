@@ -16,6 +16,33 @@ How the numbers here were measured:
 
 ## Open
 
+### 2026-12-16 The city's lane-to-road connections as a command: five points on all stations of the big box
+
+- `astra source hamburg-lanes` and `astra network lane-movements` put the connections of Hamburg's signal service
+  on the approaches that have the official number of car lanes: 79 of 371 bound approaches restated, 148 already
+  as observed, 55 with fewer lanes than the city's data and 42 with more (left alone), 47 whose movements are
+  not whole on the network. One connection changed outside them (a sidewalk into a walking area).
+- netconvert keeps the signal programs of a network it reads. Where a restated approach has one connection more,
+  the kept program has no state for the new link and SUMO refuses the network ("Invalid linkIndex"); on this network
+  one controller. The twin had hidden it, because it plans the programs of a cut network again anyway. The command
+  now checks every controller and has netconvert plan the programs again when one falls short
+  (`signal_programs.planned_again`). The candidate it then writes is the network the runs below used, line for line.
+- Hamburg big box, 1 Dec 2026, calibrators, seeds 1 to 5 of fit and run, every station enforced:
+
+  | stations | network | passed | detector MAE | GEH < 5 | teleports | collisions | lowest station |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | all 39 | product | 92.6 % (86.1 to 94.9) | 9.8 | 92 % | 3,374 | 100 | 29 % |
+  | all 39 | with the city's connections | 97.1 % (96.2 to 97.8) | 4.4 | 97 % | 913 | 97 | 53 % |
+  | the 22 of the hand-cleaned network | product | 96.7 % (96.5 to 96.9) | 5.2 | 96 % | 1,140 | 17 | 56 % |
+  | the 22 of the hand-cleaned network | with the city's connections | 98.1 % (95.0 to 99.2) | 3.3 | 97 % | 441 | 3 | 81 % |
+
+- The largest single step: station hh_0264921 passes 29 % and then 95 %. Its three lanes led into lanes 1 to 3 of
+  a four-lane exit, the city's data has them in lanes 0 to 2.
+- What is left on the 39: hh_0276921 passes 53 % (counted peak 1,228 an hour against 880 an hour of green as
+  written, and the city has four lanes on that approach where the network has three). The binding takes the
+  approach edge that ends nearest to a lane; where two approach edges end side by side it gave one of them a lane
+  of the other, so both read as a wrong lane count and stayed untouched. Bind such edges by the order of the lanes
+  across the road next.
 ### 2026-12-16 The big Hamburg box on all 39 stations, not the 22 of the hand-cleaned network
 
 - The 22 stations of the entry below are those a hand-cleaned corridor network holds; no command yields that
