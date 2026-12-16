@@ -21,6 +21,7 @@ Exit code 0 means `pass`, `measured` or `no_effect`; 1 means review is needed; 3
 | `astra network select-roads <net.xml> <new-dir>` | Keep main roads with the approaches and traffic boundaries they need, by tier (`--keep-tier`) or by what the model is for (`--scope town` or `corridor`: what hand-made networks of that kind keep) |
 | `astra source hamburg-lanes <request.json>` | Fetch `movements.csv`, the lane movements of Hamburg's signalised intersections (which car lane at a stop line leads where; dl-de/by-2-0) for a bbox; needs network access |
 | `astra network lane-movements <request.json>` | Write a candidate network whose approaches with the observed number of car lanes have the lane-to-road connections of a movement table, and report every other connection that changed |
+| `astra network aerial-edits <request.json>` | Optional: apply edits read off the junction views (each with its image and a confidence) one after the other through `verify-edit`; writes a new candidate and a report per edit |
 | `astra network verify-edit <ledger.json> <new-dir>` | Build and check one typed road edit in explore or release mode |
 | `astra network calibrate <net.xml> <facts.json> <out.json>` | Measure a network against dated road facts |
 
@@ -53,6 +54,7 @@ whichever version is first on `PATH`.
 |---|---|
 | `astra review create <new-dir> --net-file <net.xml>` | Network review HTML page |
 | `astra review render <request.json> <new-dir>` | Fixed before/after views over bounded imagery or a registered screenshot |
+| `astra review junctions <request.json>` | Optional: for each junction the aerial photo and the built network at the same extent, with labels and a table of lanes and connections; imagery from a WMS or an image file |
 | `astra review motion ...` | One or two SUMO runs side by side from their FCD output, as a GIF |
 | `astra review replay-motion ...` | A window of one or two networks of a load replay, side by side |
 | `astra netedit review|open|observe|act|close` | A hash-bound NetEdit diagnostic session on a copy; the source is never modified |

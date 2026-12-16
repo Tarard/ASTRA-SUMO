@@ -16,6 +16,39 @@ How the numbers here were measured:
 
 ## Open
 
+### 2026-12-16 Junctions against aerial photos: five edits read by the model, and what 0.2 m imagery can show
+
+- `astra review junctions` draws each junction's orthophoto and the network at one extent with labels and a table;
+  the reader writes typed edits with image and confidence; `astra network aerial-edits` applies them through
+  `verify-edit`. First reading, by the model that drives ASTRA, on Hamburg's 2026 leaf-off orthophoto (0.2 m): the
+  7 signal junctions downstream of the 8 weakest stations and 14 approaches near stations where a car lane leads
+  nowhere (45 such approaches at signals in the box).
+- What 0.2 m shows: lane lines, stop lines, islands, queues per lane, the extent of a junction. Turn arrows are
+  blobs of 3 to 6 pixels and were not readable; most lanes that lead nowhere stayed undecided for that reason. No
+  open imagery of central Hamburg is finer. Give `resolution_m` with the imagery; arrows need 0.05 to 0.08 m.
+- Five edits were applied (540 s; each report: no lane outside the edit changed shape, no movement lost, no new
+  green conflict), two were left out below confidence 0.6. Four are at one approach (edge 861022766, station
+  hh_0296911): three queues at the stop line and three exit lanes ahead, the middle lane led nowhere. The city's
+  lane data agrees on the two lanes the reading was sure of and also removes a hairpin right turn the photo could
+  not decide.
+- Hamburg big box, 1 Dec 2026, calibrators, seeds 1 to 5 of fit and run, every station enforced; a vehicle
+  drives 1.7 km on average and 47 % (22 stations) or 57 % (39) of the network's edges lie on a route:
+
+  | stations | network | passed | detector MAE | GEH < 5 | teleports | collisions |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | 22 | product | 96.7 % (96.5 to 96.9) | 5.2 | 96 % | 1,140 | 17 |
+  | 22 | 5 edits from photos | 98.5 % (98.3 to 98.7) | 2.7 | 98 % | 136 | 22 |
+  | 22 | the city's connections, 79 approaches | 98.1 % (95.0 to 99.2) | 3.3 | 97 % | 441 | 3 |
+  | 39 | product | 92.6 % (86.1 to 94.9) | 9.8 | 92 % | 3,374 | 100 |
+  | 39 | 5 edits from photos | 96.5 % (95.3 to 97.2) | 5.1 | 95 % | 542 | 93 |
+  | 39 | the city's connections | 97.1 % (96.2 to 97.8) | 4.4 | 97 % | 913 | 97 |
+
+- The photos reach what the city's data reaches where the defect shows in the picture (hh_0296911: 48 %, then 82 %
+  and 90 %). They do not where it is which lane feeds which exit lane (hh_0264921: 29 %, 55 % with the photo
+  edits, 95 % with the city's data).
+- No edit of junction shape was made yet (joins, stop lines, lane counts): a turn pocket over the last metres needs
+  an edge split, which the edit path does not have. That is the next thing to add.
+
 ### 2026-12-16 The city's lane-to-road connections as a command: five points on all stations of the big box
 
 - `astra source hamburg-lanes` and `astra network lane-movements` put the connections of Hamburg's signal service
