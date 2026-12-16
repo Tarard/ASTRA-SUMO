@@ -211,6 +211,28 @@ def test_lane_detector_counts_are_summed_to_whole_blocks_and_a_second_detector_o
 
 
 @needs_sumo
+def test_a_detector_beside_the_observed_lanes_keeps_the_detectors_of_that_edge_unbound(net: Path, tmp_path: Path) -> None:
+    movements = _movements(tmp_path / "in/movements.csv")
+    # A third field five metres to the right of the right lane: the road has a lane there that the table lacks,
+    # so the two fields on the observed lanes do not add up to the flow of the edge.
+    detectors = _detectors(tmp_path / "in/detectors.csv", [
+        ("right", WEST_RIGHT[0] - M_LON, WEST_RIGHT[1], "7"), ("left", WEST_LEFT[0] - M_LON, WEST_LEFT[1], "7"),
+        ("third", WEST_RIGHT[0] - M_LON, WEST_RIGHT[1] - 5 * M_LAT, "7"), ("south", J[0], J[1] - 0.0001 + M_LAT, "7")])
+    table = _table(tmp_path / "in/with-south.csv", [
+        *csv.reader(movements.read_text(encoding="utf-8").splitlines()[1:]), ["7", "s", J[0], J[1] - 0.0001, 0, *NORTH]])
+
+    report = sumo_calibrate_lane_detectors(net_file=str(net), detectors_csv=str(detectors), movements_csv=str(table),
+                                           output_dir=str(tmp_path / "out"))
+
+    assert {name: row["state"] for name, row in _states(report).items()} == {
+        "right": "edge_with_a_detector_beside_its_lanes", "left": "edge_with_a_detector_beside_its_lanes",
+        "third": "beside_the_observed_lanes", "south": "lane"}
+    assert (report["status"], report["bound_detectors"], report["beside_within_m"]) == ("measured", 1, 8.0)
+    with Path(report["bound_detectors_csv"]).open(encoding="utf-8", newline="") as handle:
+        assert [(row["detector_id"], row["edge_id"], row["lane_index"]) for row in csv.DictReader(handle)] == [("south", "s_j", "0")]
+
+
+@needs_sumo
 def test_a_detector_where_a_movement_leaves_the_junction_is_not_taken_for_one_on_an_arriving_lane(net: Path, tmp_path: Path) -> None:
     # A movement of another lane leaves right beside the stop-line point of the lane from the south.
     south = (J[0] + 0.00002, J[1] - 0.0001)
