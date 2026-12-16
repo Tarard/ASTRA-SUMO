@@ -84,6 +84,7 @@ def count_metrics(pairs: Iterable[Pair], *, interval_s: int) -> dict[str, Any]:
         "WAPE": sum(abs(error) for error in errors) / observed_total if observed_total > 0 else None,
         "bias": sum(errors) / count,
         "bias_percent": 100.0 * (simulated_total - observed_total) / observed_total if observed_total > 0 else None,
+        "GEH_basis": "hourly_flow",
         "GEH_lt5_percent": 100.0 * sum(value < 5 for value in gehs) / count,
         "GEH_lt10_percent": 100.0 * sum(value < 10 for value in gehs) / count,
         "GEH_median": _quantile(gehs, 0.5), "GEH_p95": _quantile(gehs, 0.95),

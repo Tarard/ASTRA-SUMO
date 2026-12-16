@@ -49,6 +49,12 @@ def _stage_status(name: str, value: str, review_reasons: Mapping[str, str], repo
         return "review_required", "variant_created_for_review"
     if value == "review_required":
         return "review_required", "review_required"
+    if name == "tls_aggregation":
+        # The optional signal-aggregation variant was not written. netconvert ending on a signal (a negative return
+        # code) is its crash, which the build retried; the networks of the handoff do not come from this variant.
+        returncode = ((report.get("tls_aggregation") or {}).get("tls_aggregation_netconvert") or {}).get("returncode")
+        crashed = isinstance(returncode, int) and returncode < 0
+        return "blocked", "netconvert_crashed_variant_not_written" if crashed else "variant_not_written"
     return "blocked", str(value)
 
 

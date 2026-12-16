@@ -92,7 +92,7 @@ def test_count_metrics_cover_error_bias_geh_theil_and_the_noise_floor() -> None:
     assert metrics["WAPE"] == pytest.approx(7 / 100) and metrics["bias"] == pytest.approx(0.75)
     assert metrics["bias_percent"] == pytest.approx(3.0)
     # GEH uses hourly flows: 10 against 12 per quarter hour is 40 against 48 vehicles per hour.
-    assert metrics["GEH_median"] > 0 and metrics["GEH_lt5_percent"] == 100.0
+    assert metrics["GEH_median"] > 0 and metrics["GEH_lt5_percent"] == 100.0 and metrics["GEH_basis"] == "hourly_flow"
     assert metrics["U_M"] + metrics["U_S"] + metrics["U_C"] == pytest.approx(1.0)
     assert poisson_mean_absolute_deviation(1.0) == pytest.approx(2 * math.exp(-1))
     assert count_metrics(pairs[:1], interval_s=900)["noise_floor_MAE"] == pytest.approx(
@@ -278,3 +278,16 @@ def test_phases_that_serve_only_links_the_network_lacks_are_left_out(tmp_path: P
                      .replace('state="rrryy"', 'state="rryrr"').replace('<phase duration="15" state="rrrrr"/><phase duration="3" state="rrrrr"/>', ""),
                      encoding="utf-8")
     assert served_programs(clean, tmp_path / "none.add.xml")["file"] is None and not (tmp_path / "none.add.xml").exists()
+
+
+def test_the_two_geh_figures_of_a_twin_say_what_they_are_computed_on() -> None:
+    from astra_sumo.core.detector_demand import summarize_comparison
+
+    # 60 counted against 45 in a quarter hour: GEH 2.1 on the counts, 4.1 on hourly flows; 60 against 40 is 2.8 and 5.7.
+    rows = [{"expected_total": 60, "measured_nVehEntered": 45}, {"expected_total": 60, "measured_nVehEntered": 40}]
+    raw = summarize_comparison(rows)
+    hourly = count_metrics([("d", 0, 60.0, 45.0), ("d", 900, 60.0, 40.0)], interval_s=900)
+
+    assert (raw["GEH_basis"], raw["GEH_lt5_percent"]) == ("interval_count", 100.0)
+    assert (hourly["GEH_basis"], hourly["GEH_lt5_percent"]) == ("hourly_flow", 50.0)
+    assert summarize_comparison([])["GEH_basis"] == "interval_count"
