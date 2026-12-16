@@ -40,6 +40,15 @@
 
 <p align="center"><sub>Central Hamburg, 4.4 km across, and one junction group, 320 m across: sumo-gui screenshots of the network ASTRA built from OpenStreetMap, half transparent over the official aerial photo. In the first picture the photo is darkened and the screenshot shown inverted, so its black roads read as white; the second has sumo-gui's own colours. Vehicles: one instant (08:30, one seed) of a run on the counts of 1 December 2026; a likeness, not a measure of accuracy. <a href="https://tarard.github.io/ASTRA-SUMO/">More pictures and the numbers</a> beside a plain OSM import and a hand-built network.<br>Aerial photo: Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0. Network: © OpenStreetMap contributors. Counts: Freie und Hansestadt Hamburg, dl-de/by-2-0.</sub></p>
 
+<p align="center">
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="docs/site/img/approach-r1-1600.webp" alt="The approach of counting station 0296911 in the network of tier 1, sumo-gui view over the aerial photo" width="24%"></a>
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="docs/site/img/approach-r2a-1600.webp" alt="The approach of counting station 0296911 in the network of tier 2, sumo-gui view over the aerial photo" width="24%"></a>
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="docs/site/img/approach-r2b-1600.webp" alt="The approach of counting station 0296911 in the network of tier 2, sumo-gui view over the aerial photo" width="24%"></a>
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="docs/site/img/approach-r3-1600.webp" alt="The approach of counting station 0296911 in the network of tier 3, sumo-gui view over the aerial photo" width="24%"></a>
+</p>
+
+<p align="center"><sub>One counting station, more open data each time. The approach of station 0296911 in four networks, with the share of its counted vehicles that came onto its section (1 December 2026, all 39 stations of the area in the run, mean of five seeds): from OpenStreetMap alone 48.2 %; with five lane connections read off the aerial photo 82.1 %; with the city's lane table instead 89.6 %; with the lane table and one connection that the twin's diagnosis found 92.3 %. The second and third are alternatives for the same defect (the middle lane of the approach led nowhere). Every station is enforced by a calibrator, so this is no validation: it says whether the network can carry the counted flow here. <a href="https://tarard.github.io/ASTRA-SUMO/">The day curves and the pictures at full size</a>.<br>Aerial photo, counts and lane table: Freie und Hansestadt Hamburg (aerial photo: Landesbetrieb Geoinformation und Vermessung), dl-de/by-2-0. Network: © OpenStreetMap contributors.</sub></p>
+
 ## What ASTRA Does
 
 <table>
