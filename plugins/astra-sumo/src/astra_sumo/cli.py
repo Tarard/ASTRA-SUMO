@@ -241,6 +241,9 @@ def _build_parser() -> argparse.ArgumentParser:
     road_selection.add_argument("net_file")
     road_selection.add_argument("output_dir")
     road_selection.add_argument("--keep-tier", choices=("major", "collector", "local"), default="major")
+    road_selection.add_argument("--scope", choices=("town", "corridor"), default=None,
+                                help="What the model is for: keep what hand-made networks of that kind keep "
+                                     "(replaces --keep-tier; a corridor needs --protect-way-id or --protect-edge-id).")
     road_selection.add_argument("--protect-edge-id", action="append", default=[])
     road_selection.add_argument("--protect-way-id", action="append", default=[])
     road_selection.add_argument("--vehicle-class", default="passenger")
@@ -511,7 +514,7 @@ def _dispatch(args: argparse.Namespace) -> int:
         return _emit(build_road_hierarchy_variant(net_file=args.net_file, output_dir=args.output_dir,
             keep_tier=args.keep_tier, protected_edge_ids=args.protect_edge_id, protected_way_ids=args.protect_way_id,
             vehicle_class=args.vehicle_class, netconvert_binary=args.netconvert_binary, sumo_binary=args.sumo_binary,
-            entry_min_lane_length_m=args.entry_min_lane_length),
+            entry_min_lane_length_m=args.entry_min_lane_length, scope=args.scope),
             json_output=json_output)
     if args.command == "network" and args.network_command == "calibrate":
         from .core.network_calibration import evaluate_network_calibration
