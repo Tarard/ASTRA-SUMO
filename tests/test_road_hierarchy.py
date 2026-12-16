@@ -331,3 +331,50 @@ def test_native_hierarchy_scope_keeps_protected_turns_and_removes_local_tail(tmp
     assert driven.returncode == 0, driven.stderr
     assert {row.get("id") for row in ET.parse(trips).getroot()} == {"through","side"}
     assert file_sha256(source) == digest
+
+
+def _town():
+    """A main road, a loop of local streets off it, a dead-end street of two pieces and a street further away."""
+    root = ET.Element("net", version="1.20")
+    places = {"w": (0, 500), "a": (400, 500), "b": (800, 500), "e": (1200, 500), "l1": (400, 700), "l2": (800, 700),
+              "d1": (600, 400), "d2": (600, 300), "f1": (400, 1300), "f2": (530, 1300), "f3": (670, 1300),
+              "f4": (800, 1300), "n": (0, 0), "x": (1200, 1500)}
+    for node, (x, y) in places.items():
+        ET.SubElement(root, "junction", id=node, x=str(x), y=str(y))
+    roads = [("main-1", "w", "a", "primary", 400), ("main-2", "a", "b", "primary", 400), ("main-3", "b", "e", "primary", 400),
+             ("loop-1", "a", "l1", "residential", 200), ("loop-2", "l1", "l2", "residential", 400),
+             ("loop-3", "l2", "b", "residential", 200), ("dead-1", "a", "d1", "residential", 220),
+             ("dead-2", "d1", "d2", "residential", 100), ("far-1", "l1", "f1", "residential", 600),
+             ("far-2", "f1", "f2", "residential", 200), ("far-3", "f2", "f3", "residential", 200),
+             ("far-4", "f3", "f4", "residential", 200), ("far-5", "f4", "l2", "residential", 600)]
+    for identity, first, last, kind, length in roads:
+        edge = ET.SubElement(root, "edge", id=identity, **{"from": first, "to": last}, type=f"highway.{kind}")
+        ET.SubElement(edge, "lane", id=identity + "_0", index="0", allow="passenger", length=str(length), shape="0,0 1,0")
+    for first, last in [("main-1", "main-2"), ("main-2", "main-3"), ("main-1", "loop-1"), ("loop-1", "loop-2"),
+                        ("loop-2", "loop-3"), ("loop-3", "main-3"), ("main-1", "dead-1"), ("dead-1", "dead-2"),
+                        ("loop-1", "far-1"), ("far-1", "far-2"), ("far-2", "far-3"), ("far-3", "far-4"),
+                        ("far-4", "far-5"), ("far-5", "loop-3")]:
+        ET.SubElement(root, "connection", **{"from": first, "to": last}, fromLane="0", toLane="0")
+    return root
+
+
+def test_the_scope_of_the_model_decides_which_streets_stay():
+    root = _town()
+    before = ET.tostring(root)
+    town = select_road_hierarchy(root, scope="town")
+    assert town["excluded_edge_ids"] == [] and town["scope"]["left_out_km"] == 0
+
+    corridor = select_road_hierarchy(root, scope="corridor", protected_edge_ids=["main-1", "main-2", "main-3"])
+    kept = {row["edge_id"]: row["reasons"] for row in corridor["roads"] if row["selected"]}
+    # Only the roads named stay, with the first piece of every street that meets them.
+    assert {key for key, reasons in kept.items() if "protected_road" in reasons} == {"main-1", "main-2", "main-3"}
+    assert {key for key, reasons in kept.items() if reasons == ["boundary_approach"]} == {"loop-1", "loop-3", "dead-1"}
+    assert corridor["scope"]["left_out_km_by_reason"] == {"outside_the_corridor": 2.3}
+    assert ET.tostring(root) == before
+
+    with pytest.raises(ValueError, match="corridor needs its roads"):
+        select_road_hierarchy(root, scope="corridor")
+    with pytest.raises(ValueError, match="town or corridor"):
+        select_road_hierarchy(root, scope="village")
+    # Without a scope the selection is by tier as before, and says so.
+    assert select_road_hierarchy(root)["scope"] is None
