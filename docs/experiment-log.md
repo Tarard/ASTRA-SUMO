@@ -16,62 +16,78 @@ How the numbers here were measured:
 
 ## Open
 
-### 2026-12-16 Recorded signals pass less than the built programs
+### 2026-12-16 Recorded signals match the counts worse than built, actuated programs
 
 - `astra source hamburg-signals` and `astra network observed-signals` turn what the city's signal groups showed
   into the program of a junction, one state line per interval between two switches, for the whole day. A junction
-  takes part only when every signal-controlled car connection finds its group lane by lane. Hamburg, 8 Dec 2026, on
-  the network with the city's lane connections: 36 of 281 controllers, 173 car links. Left with their programs: 156
+  takes part only when every signal-controlled car connection finds its group lane by lane, no two links that
+  block each other are ever green together, and no two crossing straight-on streams are green together for more
+  than two seconds. SUMO checks neither of the last two when it loads a program. Hamburg, 8 Dec 2026, on the
+  network with the city's lane connections: 33 of 281 controllers, 143 car links. Left with their programs: 156
   without an observed lane on an approach, 48 with another lane count on an approach, 19 with a connection that
-  finds no single group, 17 whose group has no states, 5 where the recorded greens of two links that block each
-  other in the built junction overlap.
-- Green share of the replayed car links, recorded against built as written: quartiles 0.26, 0.47, 0.69 against
-  0.44, 0.47, 0.91. The built programs are also actuated: in a run they follow the simulated demand.
-- 8 Dec 2026, calibrators, seeds 1 to 5 of fit and run, every station enforced; a vehicle drives 1.7 km:
+  finds no single group, 17 whose group has no states, 5 and 3 by the two checks.
+- 8 Dec 2026, calibrators, seeds 1 to 5 of fit and run, every station enforced; a vehicle drives 1.7 km and 48 %
+  (22 stations) or 57 % (39) of the network's edges lie on a route:
 
   | stations | signals | passed | detector MAE | GEH < 5 | teleports | collisions |
   | --- | --- | --- | --- | --- | --- | --- |
-  | 22 | built | 99.2 % (98.9 to 99.6) | 1.8 | 99 % | 82 | 2 |
-  | 22 | recorded at 36 controllers | 98.0 % (97.4 to 98.6) | 3.6 | 97 % | 720 | 4 |
+  | 22 | built (planned by netconvert, actuated) | 99.2 % (98.9 to 99.6) | 1.8 | 99 % | 82 | 2 |
+  | 22 | recorded at 33 controllers | 97.9 % (97.3 to 98.5) | 3.6 | 97 % | 671 | 4 |
   | 39 | built | 96.0 % (93.1 to 97.6) | 5.9 | 96 % | 2,247 | 117 |
-  | 39 | recorded at 36 controllers | 90.5 % (82.9 to 97.3) | 12.6 | 89 % | 10,552 | 213 |
+  | 39 | recorded at 33 controllers | 92.0 % (84.6 to 97.4) | 10.8 | 91 % | 7,837 | 219 |
 
-- With the green the city gave, less passes. On the 22 stations the 10 with a replayed junction on their main route
-  within 500 m lose 2.3 points and the other 12 gain 0.1. On the 39 the loss spreads (7.4 points with a replayed
-  junction on the route, 5.1 without) and one seed gridlocks. Part of the agreement of every earlier entry is owed
-  to programs that are more generous and more obliging than the real ones.
-- Lanes do not explain the three stations that lose most on the 22. hh_0297982 (96.1 % to 86.6 %): network and city
-  agree on two lanes at the replayed approach; at its recorded green share of 0.37 it passes 1,318 an hour and the
-  fitted routes send 1,401 of the station's vehicles there. The onward routes are an assumption, and a built green
-  share of 0.91 hid it. hh_0285941 and hh_0259921 have two to three times the capacity they need under the
-  recorded green and still lose 5 to 6 points: timing against actuated neighbours, not measured further.
-- Tried and not kept: for junctions that cannot be replayed, the built phases with hourly durations fitted to the
-  recorded green share of each approach (87 controllers; their mean green-share error fell from 0.32 to 0.25).
-  With it 77.5 % passed on the 39 stations (75.8 and 79.2, two seeds): a fixed-time program in the built phase order
-  cannot give approaches the green they have together in reality, and it loses the actuation.
-- `by_movement: true` replays an approach with another lane count where each exit road has one group among its
-  observed lanes: 53 controllers, 260 links. Its runs were not complete when this was written.
+- The record does not give less green. From the signal states of a baseline run (06 to 20 h, the 143 links): built
+  as run, quartiles 0.33, 0.41, 0.53, mean 0.43; recorded 0.30, 0.53, 0.67, mean 0.50; less green as run than
+  recorded on 81 links, more on 43. Built "as written" reads 0.46, 0.50, 0.91: do not compare an actuated program
+  by its phase durations as written (one approach read 0.09 as written and 0.30 as run).
+- So the record gives more green and less passes. The actuated program gives its green to the vehicles the
+  simulation has; the record gives it where the traffic of that day was. The vehicles follow fitted routes, and
+  counts do not fix routes. At the station that loses most on the 22 (hh_0297982, 96.1 % to 86.6 %) network and
+  city agree on two lanes at the replayed approach; its recorded green share of 0.37 passes 1,318 an hour and the
+  fitted routes send 1,401 of the station's vehicles there. Recorded control shows the route assumption; built,
+  actuated control hides it. On the 22 stations the 10 with a replayed junction on their main route within 500 m
+  lose 2.4 points and the other 12 gain 0.1; on the 39 it is 5.9 and 2.8, and one seed of five gridlocks.
+- Before the crossing check the replay had 36 controllers and read 98.0 % and 90.5 %: three junctions with two
+  crossing through streams green together cost 1.5 points on the 39.
+- Tried and not kept, both on the 39 stations: the built phase order with hourly durations fitted to the recorded
+  green share of each approach, for 87 junctions that cannot be replayed (78.5 %, 75.8 to 80.2, four seeds: a
+  fixed-time program, and approaches that run together in reality run one after the other); and a looser binding
+  that lets an approach with another lane count take part when each exit road has one group (53 controllers,
+  79.7 %, 75.3 to 82.1). Binding by lane with the same lane count is the line below which the replay does harm.
 
-### 2026-12-16 Capacity first: one approach is short of green, the rest of the shortfall is a queue from downstream
+### 2026-12-16 Capacity first, then follow the queue: one wrong lane connection held three stations
 
-- The FHWA order, on the network with the city's connections, 1 Dec 2026, one seed run again with a loop one metre
-  before every stop line `stages.capacity` names and the signal states as run; no parameter changed.
-- Discharge headway of queued vehicles (from the fourth of a platoon on): median 2.16 s over 65 lanes, quartiles
-  2.00, 2.16, 2.55; loaded lanes 1.9 to 2.1 s. That is 1,800 vehicles an hour per lane: nothing for the driver
-  model to correct.
-- Capacity (3600 / headway x green share in the counted peak hour, summed over lanes) against the counted peak:
-  only hh_0276921 is over (711 an hour against 1,162, green share 0.20); every other approach is under 0.75.
-- An area detector on the first 12 m of the counted edges of the seven stations that fall short: the lane start is
-  blocked as much while the next signal is green as while it is red (hh_0276921 81 to 87 % of the time, hh_0296911
-  26 to 46 %, the live lane of hh_0274922 45 to 51 %). So it is a queue from downstream, not storage in front of
-  the point of insertion; moving the calibrator upstream would not help.
-- Fifteen-minute edge data along the main onward route names the head of the queue. hh_0276921: the queue stands
-  from 06 to 22 h at 0.5 m/s for about 480 m, through the Dammtor junction and on east to a signal of seven
-  approaches (`cluster_11835922294_...`, the city's intersection 200). netconvert serves the seven one after the
-  other: the eastbound approach has 8 s of 90, a green share of 0.09; the city gave its group 0.32 in the morning
-  peak and 0.39 in the afternoon of 8 Dec. `stages.capacity` looks at the first signal only: follow the route.
-- hh_0274921 and hh_0274922 stand on a 20 m piece with two car lanes between pieces with one; one of the two leads
-  nowhere. The orthophoto does not settle the lane count there.
+- The FHWA order on the network with the city's connections, 1 Dec 2026, one seed run again with detectors and no
+  parameter changed. It took five steps, and only the last named the cause.
+- 1, what kind of shortfall: all of it is `not_inserted`, the calibrator found the start of its edge occupied.
+- 2, a loop one metre before every stop line `stages.capacity` names and the signal states as run. Discharge
+  headway of queued vehicles from the fourth of a platoon on: median 2.16 s over 65 lanes, quartiles 2.00, 2.16,
+  2.55, loaded lanes 1.9 to 2.1 s. That is 1,800 vehicles an hour per lane: nothing for the driver model. Capacity
+  (3600 / headway x green share in the counted peak hour, per lane) against the counted peak: only hh_0276921 is
+  over (711 an hour against 1,162); every other approach is under 0.75.
+- 3, an area detector on the first 12 m of the counted edges of the seven stations that fall short: the lane start
+  is blocked as much while the next signal is green as while it is red. A queue from downstream, not storage in
+  front of the point of insertion: moving the calibrator would not help.
+- 4, fifteen-minute edge data along the main onward route: the queue of hh_0276921 stands from 06 to 22 h at
+  0.5 m/s for about 480 m, through the Dammtor junction and on east; edges with four lanes are a quarter full.
+  The signal at its head gives the approach a green share of 0.30 as run (the city recorded 0.32), so not green.
+- 5, which lanes can be driven through that chain of short edges without a lane change: one. At an unsignalised
+  node where a 13 m piece with five car lanes meets one with four, the second car lane led nowhere and the right
+  exit lane had no car feeder. Vehicles sort into the one lane that goes on as far back as they can see, and the
+  short edges allow no change later: 1 lane x 1,800 x 0.30 = 540 an hour, the 480 to 530 measured there all day.
+- The orthophoto shows the lane lines running on past the side street. One connection added through
+  `astra network aerial-edits` (second car lane to the right exit lane), five seeds, all 39 stations:
+
+  | network | passed | detector MAE | GEH < 5 | teleports | collisions | lowest station |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | with the city's connections | 97.1 % (96.2 to 97.8) | 4.4 | 97 % | 913 | 97 | 53 % |
+  | and that one connection | 99.0 % (98.9 to 99.2) | 2.2 | 99 % | 116 | 78 | 83 % |
+
+  hh_0276921 passes 53 % and then 87 %, hh_0274922 84 % and 100 %, hh_0274921 96.5 % and 100 %: the same queue
+  held the two stations of the next road as well.
+- `stages.capacity` looks at the first signal only, and no audit of the build counts the lanes that continue
+  through a chain of short edges. Follow the route and count them before touching signals or drivers.
+- `supply.signal_timing: arms` on this network: 84.0 % (80.3 to 86.3), MAE 20.2. Not a remedy here.
 
 ### 2026-12-16 The city's lane-to-road connections as a command: five points on all stations of the big box
 
