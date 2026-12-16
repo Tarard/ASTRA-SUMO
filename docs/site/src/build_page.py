@@ -31,6 +31,7 @@ CASE_CSS = r'''
 .curve .lg{display:flex;gap:16px;font-size:11.5px;color:rgba(255,255,255,.7);margin-bottom:6px}.curve .lg i{display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle}
 .curve .tip{transform:translate(-50%,-115%);background:#fff;color:#111}
 .case small{display:block;color:rgba(255,255,255,.5);font-size:11.5px;margin-top:12px}
+.case details.more{margin-top:14px;color:rgba(255,255,255,.6);font-size:13px;max-width:60em}.case details.more summary{cursor:pointer;color:#7fe3b4;font-weight:600}.case details.more p{font-size:13px;color:rgba(255,255,255,.62);margin:10px 0 0;max-width:60em}
 .case .note{color:rgba(255,255,255,.66)!important;max-width:60em;margin-top:40px}
 @media (max-width:900px){.ladder{grid-template-columns:1fr 1fr}.seen,.rung{grid-template-columns:1fr}}
 '''
@@ -165,4 +166,15 @@ document.getElementById('lang').onclick=function(){zh=!zh;document.documentEleme
 </html>
 '''
 head = old[:old.index('<style>') + 7] + style + css + CASE_CSS + '</style>\n</head>\n<body>\n'
-pathlib.Path('/var/tmp/site3/page/index.html').write_text(head + top + '\n' + foot + '\n\n' + js + CURVE_JS.replace('__CASE__', open('/var/tmp/site4/showcase.json').read()) + chartjs + tail, encoding='utf-8'); print('ok')
+# the shorter copy: Gemini's edit of the top part, checked and corrected by hand (copy-final.json holds old and new text)
+import json as _j, html as _h
+page = head + top + '\n' + foot + '\n\n' + js + CURVE_JS.replace('__CASE__', open('/var/tmp/site4/showcase.json').read()) + chartjs + tail
+_more = []
+for it in _j.load(open('/var/tmp/site3/copy-final.json', encoding='utf-8')):
+    assert it['old_en'] in page and it['old_zh'] in page, it['id']
+    page = page.replace(it['old_en'], it['en']).replace(it['old_zh'], it['zh'])
+    if it['id'] in (11, 16): _more.append(it)
+_d = '<details class="more"><summary data-zh="更多细节">More detail</summary>' + ''.join(f'<p data-zh="{it["old_zh"]}">{it["old_en"]}</p>' for it in _more) + '</details>'
+_k = page.index('</section>', page.index('class="note"', page.index('<section class="case">')))
+page = page[:_k] + _d + '\n' + page[_k:]
+pathlib.Path('/var/tmp/site3/page/index.html').write_text(page, encoding='utf-8'); print('ok')
