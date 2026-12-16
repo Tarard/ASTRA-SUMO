@@ -21,6 +21,8 @@ Exit code 0 means `pass`, `measured` or `no_effect`; 1 means review is needed; 3
 | `astra network select-roads <net.xml> <new-dir>` | Keep main roads with the approaches and traffic boundaries they need |
 | `astra source hamburg-lanes <request.json>` | Fetch `movements.csv`, the lane movements of Hamburg's signalised intersections (which car lane at a stop line leads where; dl-de/by-2-0) for a bbox; needs network access |
 | `astra network lane-movements <request.json>` | Write a candidate network whose approaches with the observed number of car lanes have the lane-to-road connections of a movement table, and report every other connection that changed |
+| `astra source hamburg-signals <request.json>` | Fetch `signal-states.csv`, every switch of Hamburg's car signal groups (dl-de/by-2-0) for a bbox and a time window of about the last week; needs network access |
+| `astra network observed-signals <request.json>` | Write the recorded signal program of every junction whose car links all find their signal group in a movement table and a state table, for `supply.signal_program_file` of a twin run |
 | `astra network verify-edit <ledger.json> <new-dir>` | Build and check one typed road edit in explore or release mode |
 | `astra network calibrate <net.xml> <facts.json> <out.json>` | Measure a network against dated road facts |
 
