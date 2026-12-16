@@ -22,6 +22,11 @@ How the numbers here were measured:
   on the approaches that have the official number of car lanes: 79 of 371 bound approaches restated, 148 already
   as observed, 55 with fewer lanes than the city's data and 42 with more (left alone), 47 whose movements are
   not whole on the network. One connection changed outside them (a sidewalk into a walking area).
+- netconvert keeps the signal programs of a network it reads. Where a restated approach has one connection more,
+  the kept program has no state for the new link and SUMO refuses the network ("Invalid linkIndex"); on this network
+  one controller. The twin had hidden it, because it plans the programs of a cut network again anyway. The command
+  now checks every controller and has netconvert plan the programs again when one falls short
+  (`signal_programs.planned_again`). The candidate it then writes is the network the runs below used, line for line.
 - Hamburg big box, 1 Dec 2026, calibrators, seeds 1 to 5 of fit and run, every station enforced:
 
   | stations | network | passed | detector MAE | GEH < 5 | teleports | collisions | lowest station |
