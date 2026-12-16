@@ -84,3 +84,20 @@ def test_record_names_a_blocked_stage_and_a_complete_run(tmp_path: Path) -> None
     summary = write_osm_workflow_record(_report(done, status="pass", review_required_gates=[],
                                                 gate_status={"network_build": "pass", "sumo_gui": "blocked"}), output_dir=done)
     assert summary["first_incomplete_stage"] is None and summary["next_action"] == "hand_the_network_on"
+
+
+def test_a_signal_aggregation_variant_that_was_not_written_names_netconverts_crash(tmp_path: Path) -> None:
+    def stage(folder: str, returncode: int) -> dict:
+        target = tmp_path / folder
+        target.mkdir()
+        write_osm_workflow_record(_report(
+            target, review_required_gates=[], gate_status={"network_build": "pass", "tls_aggregation": "fail"},
+            tls_aggregation_status="failed",
+            tls_aggregation={"status": "fail", "tls_aggregation_netconvert": {"returncode": returncode}}), output_dir=target)
+        stages = json.loads((target / "workflow.manifest.json").read_text(encoding="utf-8"))["stages"]
+        return next(row for row in stages if row["stage"] == "tls_aggregation")
+
+    # netconvert ended on a signal (segmentation fault) in every retry.
+    assert stage("crash", -11) == {"stage": "tls_aggregation", "status": "blocked",
+                                   "reason": "netconvert_crashed_variant_not_written"}
+    assert stage("error", 1)["reason"] == "variant_not_written"

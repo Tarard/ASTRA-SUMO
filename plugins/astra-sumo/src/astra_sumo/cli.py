@@ -162,6 +162,8 @@ _REQUEST_COMMANDS: dict[tuple[str, str | None], tuple[str, str, str]] = {
                                       "Write signal programs from observed signal-group states, lane by lane."),
     ("calibrate", "map-detectors"): ("astra_sumo.tools.digital_twin_tools", "sumo_detector_map",
                                      "Bind detectors to edges of a network and write the mapping for review."),
+    ("calibrate", "lane-detectors"): ("astra_sumo.tools.source_tools", "sumo_calibrate_lane_detectors",
+                                      "Bind detectors that count one lane each to lanes, through a movement table."),
     ("calibrate", "route-support"): ("astra_sumo.tools.demand_tools", "sumo_detector_route_support",
                                      "Check that every active detector lies on a candidate route."),
     ("calibrate", "count-constraints"): ("astra_sumo.tools.demand_tools", "sumo_detector_count_constraints",

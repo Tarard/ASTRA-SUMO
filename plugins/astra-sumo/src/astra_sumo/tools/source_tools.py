@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from astra_sumo.core.lane_movements import restate_connections
+from astra_sumo.core.lane_movements import bind_lane_detectors, restate_connections
 from astra_sumo.core.observed_signals import observed_programs
 from astra_sumo.sources.hamburg import write_hamburg_lane_tables, write_hamburg_tables
 from astra_sumo.sources.hamburg_lanes import write_hamburg_movements
@@ -87,6 +87,23 @@ def sumo_network_lane_movements(
     try:
         return restate_connections(net_file=Path(net_file), movements_csv=Path(movements_csv),
                                    output_dir=Path(output_dir), timeout_seconds=timeout_seconds)
+    except (OSError, ValueError, KeyError) as exc:
+        return {"status": "blocked", "reason": f"invalid_request: {exc}"}
+
+
+def sumo_calibrate_lane_detectors(
+    net_file: str,
+    detectors_csv: str,
+    movements_csv: str,
+    output_dir: str,
+    counts_csv: str | None = None,
+    interval_s: int | None = None,
+) -> dict[str, Any]:
+    """Give detectors that count one lane each their edge and lane of the network, through a movement table."""
+    try:
+        return bind_lane_detectors(net_file=Path(net_file), detectors_csv=Path(detectors_csv),
+                                   movements_csv=Path(movements_csv), output_dir=Path(output_dir),
+                                   counts_csv=None if counts_csv is None else Path(counts_csv), interval_s=interval_s)
     except (OSError, ValueError, KeyError) as exc:
         return {"status": "blocked", "reason": f"invalid_request: {exc}"}
 
