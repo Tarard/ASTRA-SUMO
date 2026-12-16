@@ -105,14 +105,14 @@ footer{border-top:1px solid var(--line);padding:34px 24px 60px;color:var(--sub);
 <h3 data-zh="数字孪生">The digital twin</h3>
 <div class="tw"><table>
 <tr><th data-zh="15 分钟区间，22 个断面">15-minute intervals, 22 sections</th><th>ASTRA</th><th data-zh="直接导入 OSM">Plain OSM import</th><th data-zh="人工建模">Built by hand</th></tr>
-<!--rows--><tr><td data-zh="驶上其计数断面的计数车辆占比">Counted vehicles that came onto their section</td><td>96.7 %</td><td><span data-zh="仿真还没跑完">run not finished</span></td><td>95.2 %</td></tr>
-<tr><td data-zh="检测器处的平均绝对误差，单位：辆（平均计数 140）">Mean absolute error at the detectors, in vehicles (mean count 140)</td><td>5.2</td><td><span data-zh="仿真还没跑完">run not finished</span></td><td>8.4</td></tr>
-<tr><td data-zh="GEH 小于 5 的区间占比">Intervals with GEH below 5</td><td>96.0 %</td><td><span data-zh="仿真还没跑完">run not finished</span></td><td>93.7 %</td></tr>
-<tr><td data-zh="通过量低于计数 90 % 的断面数（共 22 个）">Sections that pass under 90 % of their count, of 22</td><td>2</td><td><span data-zh="仿真还没跑完">run not finished</span></td><td>3</td></tr>
-<tr><td data-zh="全天的瞬移次数">Teleports in the day</td><td>1,166</td><td><span data-zh="仿真还没跑完">run not finished</span></td><td>4,985</td></tr>
-<tr><td data-zh="全天的碰撞次数">Collisions in the day</td><td>36</td><td><span data-zh="仿真还没跑完">run not finished</span></td><td>3,824</td></tr>
-<tr><td data-zh="车辆的平均路径长度">Mean route length of a vehicle</td><td>1.81 km</td><td><span data-zh="仿真还没跑完">run not finished</span></td><td>1.66 km</td></tr>
-<tr><td data-zh="平均行程时间">Mean trip duration</td><td>5.6 min</td><td><span data-zh="仿真还没跑完">run not finished</span></td><td>7.7 min</td></tr><!--/rows-->
+<!--rows--><tr><td data-zh="驶上其计数断面的计数车辆占比">Counted vehicles that came onto their section</td><td>96.7 %</td><td>57.6 %</td><td>95.2 %</td></tr>
+<tr><td data-zh="检测器处的平均绝对误差，单位：辆（平均计数 140）">Mean absolute error at the detectors, in vehicles (mean count 140)</td><td>5.2</td><td>61.8</td><td>8.4</td></tr>
+<tr><td data-zh="GEH 小于 5 的区间占比">Intervals with GEH below 5</td><td>96.0 %</td><td>61.5 %</td><td>93.7 %</td></tr>
+<tr><td data-zh="通过量低于计数 90 % 的断面数（共 22 个）">Sections that pass under 90 % of their count, of 22</td><td>2</td><td>14</td><td>3</td></tr>
+<tr><td data-zh="全天的瞬移次数">Teleports in the day</td><td>1,166</td><td>19,922</td><td>4,985</td></tr>
+<tr><td data-zh="全天的碰撞次数">Collisions in the day</td><td>36</td><td>1,296</td><td>3,824</td></tr>
+<tr><td data-zh="车辆的平均路径长度">Mean route length of a vehicle</td><td>1.81 km</td><td>1.13 km</td><td>1.66 km</td></tr>
+<tr><td data-zh="平均行程时间">Mean trip duration</td><td>5.6 min</td><td>20.0 min</td><td>7.7 min</td></tr><!--/rows-->
 </table></div>
 <p class="note" data-zh="计数断面是由校准器强制的输入，所以这里的小误差不是验证，也不是预测；没有参与校准的断面不会被复现。三列使用 astra twin build 的同一套路径生成方式，路径会继续穿过路网；不同的只有路网。这是一个随机种子的结果；五个种子的范围见 README。">The counted sections are enforced by calibrators, so a small error here is neither a validation nor a prediction, and sections left out of the calibration are not reproduced. The three columns use the same route generation of <code>astra twin build</code>, with routes that go on through the network; only the network differs. This is one seed; the ranges over five seeds are in the <a href="https://github.com/Tarard/ASTRA-SUMO#hamburg-digital-twin">README</a>.</p>
 <pre>netconvert --osm-files bbox.osm.xml.gz --type-files osmNetconvert.typ.xml \
