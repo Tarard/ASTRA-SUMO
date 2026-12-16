@@ -1,15 +1,12 @@
 <p align="center">
-  <img src="../assets/banner.png" alt="ASTRA for SUMO" width="100%">
-</p>
-
-<h1 align="center">ASTRA</h1>
-
-<p align="center">
-  <strong>Automated Simulation of TRAnsportation networks for SUMO</strong><br>
-  面向 SUMO 的交通网络自动化仿真
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/theme/astra-banner-dark.png">
+    <img src="../assets/theme/astra-banner-light.png" alt="ASTRA for SUMO" width="100%">
+  </picture>
 </p>
 
 <p align="center">
+  面向 SUMO 的交通网络自动化仿真<br>
   ASTRA 将真实交通数据和自然语言任务转换为 SUMO 仿真。
 </p>
 
@@ -35,26 +32,27 @@
 </p>
 
 <p align="center">
-  <img src="../assets/hamburg-digital-twin/compare-site-0296-aerial.jpg" alt="汉堡市中心一个路口的官方航拍影像" width="32%">
-  <img src="../assets/hamburg-digital-twin/compare-site-0296-hand-built.png" alt="同一路口在人工清洗的 SUMO 路网中，带仿真车流" width="32%">
-  <img src="../assets/hamburg-digital-twin/compare-site-0296-astra.png" alt="同一路口在 ASTRA 从 OpenStreetMap 构建的 SUMO 路网中，带仿真车流" width="32%">
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="../assets/hamburg-digital-twin/hamburg-zoom.webp" alt="从 ASTRA 构建的汉堡市中心整片路网一直拉近到带车流的单个路口" width="100%"></a>
 </p>
 
-<p align="center"><sub>汉堡市中心的一组路口（北纬 53.5511°，东经 9.9688°），从左到右：官方航拍影像、人工清洗的路网（TAVF-Hamburg，DLR，2020 年）、ASTRA 从 OpenStreetMap 构建的路网。两个路网显示的都是用 <code>fit_method: calibrators</code> 按 2026 年 12 月 1 日计数运行时的一个时刻（08:30，一个随机种子）：只说明相似程度，不是精度的度量。<br>航拍影像：Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0。人工路网：TAVF-Hamburg scenario, DLR sumo-scenarios, EPL-2.0。两个路网：© OpenStreetMap contributors。计数数据：Freie und Hansestadt Hamburg，dl-de/by-2-0。</sub></p>
+<p align="center"><sub>从横向 4.4 公里的汉堡市中心一直拉近到一组路口：ASTRA 从 OpenStreetMap 构建的路网的 sumo-gui 截图，半透明地叠在官方航拍影像上；随后是同一次运行的另外三个路口。车流是按 2026 年 12 月 1 日计数运行的一个时刻（08:30，一个随机种子）：只说明相似程度，不是精度的度量。<a href="https://tarard.github.io/ASTRA-SUMO/">滚动网页</a>上有与直接导入 OSM 和人工路网并列的数字。<br>航拍影像：Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0。路网：© OpenStreetMap contributors。计数数据：Freie und Hansestadt Hamburg，dl-de/by-2-0。</sub></p>
 
 ## ASTRA 能做什么
 
 <table>
 <tr>
 <td width="33%" valign="top">
+<img src="../assets/theme/icon-build.svg" alt="" width="56">
 <h3>构建</h3>
 从 OpenStreetMap、车辆轨迹数据和道路施工图构建 SUMO 路网。
 </td>
 <td width="33%" valign="top">
+<img src="../assets/theme/icon-calibrate.svg" alt="" width="56">
 <h3>校准</h3>
 使用真实传感器观测重建交通需求并校准仿真。
 </td>
 <td width="33%" valign="top">
+<img src="../assets/theme/icon-simulate.svg" alt="" width="56">
 <h3>仿真</h3>
 根据自然语言指令继续运行 SUMO 实验。
 </td>
@@ -91,7 +89,10 @@ ASTRA 需要 Python 3.11+ 和 Eclipse SUMO。
 ## ASTRA 如何工作
 
 <p align="center">
-  <img src="../assets/astra-framework.png" alt="ASTRA agent 驱动的交通场景构建工作流" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/theme/astra-framework-dark.png">
+    <img src="../assets/theme/astra-framework-light.png" alt="ASTRA agent 驱动的交通场景构建工作流" width="100%">
+  </picture>
 </p>
 
 ### 在 Codex 中
