@@ -14,12 +14,16 @@ different program or more lanes than the network.
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
 # Vehicles one lane discharges per hour of green.
 SATURATION_FLOW_PER_LANE_H = 1800.0
 MAX_EDGES_DOWNSTREAM = 6
+# An edge at least this long lets a vehicle change lane; on a chain of shorter edges it keeps the lane it has.
+LANE_CHANGE_M = 50.0
+ROUTE_REACH_M = 800.0
 
 
 def _programs(net_file: Path) -> dict[str, list[dict[str, Any]]]:
@@ -98,3 +102,87 @@ def signal_capacity_check(net: Any, net_file: Path, peak_flow_per_hour: dict[str
             "above_capacity_as_written": sum(ratio(row, "ratio_as_written") > 1.0 for row in rows),
             "above_capacity_at_most": sum(ratio(row, "ratio_at_most") > 1.0 for row in rows),
             "approaches": rows}
+
+
+def _car_lanes(edge: Any) -> list[int]:
+    return [lane.getIndex() for lane in edge.getLanes() if lane.allows("passenger")]
+
+
+def _reached(edge: Any, lanes: set[int], following: Any) -> set[int]:
+    """The car lanes of ``following`` that connections from ``lanes`` of ``edge`` lead into."""
+    return {connection.getToLane().getIndex() for connection in edge.getOutgoing().get(following, ())
+            if connection.getFromLane().getIndex() in lanes and connection.getToLane().allows("passenger")}
+
+
+def lane_continuity(net: Any, driven: list[tuple[str, ...]], counted_edges: set[str], *,
+                    peak_flow_per_hour: dict[str, float] | None = None, reach_m: float = ROUTE_REACH_M,
+                    change_m: float = LANE_CHANGE_M) -> dict[str, Any]:
+    """Where fewer lanes carry through a chain of short edges than the road has, on the way on from a counted edge.
+
+    A vehicle picks the lane that leads on along its route as far back as it can see, and on edges too short to
+    change lane it stays there. Where the connections of a chain of short edges let only one lane through, a road
+    of several lanes passes one lane's flow and its queue reaches back to the counted edge, whatever the signals
+    do. Nothing in a signal-capacity check shows it.
+
+    For every counted edge the road most of its fitted vehicles take is followed for ``reach_m``. The path is cut
+    into chains: from an edge of at least ``change_m`` (or the counted edge) over the shorter edges after it to the
+    next long one. A chain is reported when fewer of its first edge's car lanes reach its last edge without a lane
+    change than its narrowest edge has car lanes. The node named is the one after which the fewest lanes go on.
+
+    This is a fact about the network, not a verdict: vehicles do change lane on short edges while traffic is light,
+    and on one Hamburg network most reported chains passed their flow. It names where to look when a station passes
+    less than its count and no signal on its way is short of green: the long chains with much flow per lane that
+    carries through first. On that network one such chain, 240 m of short edges with one lane through where the road
+    has two, held a station at 53 % and two more behind it; one connection added there took 39 stations from 97.1 %
+    to 99.0 %.
+    """
+    onward: dict[str, Counter[str]] = {edge_id: Counter() for edge_id in counted_edges}
+    share: dict[str, Counter[str]] = {edge_id: Counter() for edge_id in counted_edges}
+    for edges in driven:
+        for index, edge_id in enumerate(edges):
+            if edge_id in onward:
+                onward[edge_id][edges[index:]] += 1  # type: ignore[index]
+    rows: list[dict[str, Any]] = []
+    checked = 0
+    for edge_id in sorted(counted_edges):
+        routes = onward[edge_id]
+        total = sum(routes.values())
+        if not total or not net.hasEdge(edge_id):
+            continue
+        checked += 1
+        for route, vehicles in routes.items():
+            for step in route:
+                share[edge_id][step] += vehicles
+        path, length = [net.getEdge(edge_id)], 0.0
+        while length < reach_m:
+            following = [other for other in path[-1].getOutgoing() if share[edge_id][other.getID()] and other not in path]
+            if not following:
+                break
+            path.append(max(following, key=lambda other: (share[edge_id][other.getID()], other.getID())))
+            length += path[-1].getLength()
+        start = 0
+        while start < len(path) - 1:
+            end = start + 1
+            while end < len(path) - 1 and path[end].getLength() < change_m:
+                end += 1
+            chain = path[start:end + 1]
+            lanes, fewest, after = set(_car_lanes(chain[0])), None, None
+            for edge, following in zip(chain, chain[1:]):
+                lanes = _reached(edge, lanes, following)
+                if fewest is None or len(lanes) < fewest:
+                    fewest, after = len(lanes), edge
+            road = min(len(_car_lanes(edge)) for edge in chain)
+            if fewest is not None and fewest < road and len(chain) > 2:
+                part = share[edge_id][chain[-1].getID()] / total
+                flow = (peak_flow_per_hour or {}).get(edge_id)
+                rows.append({"counted_edge": edge_id, "share_of_its_vehicles": round(part, 2),
+                             "counted_peak_per_hour_per_lane_through": None if flow is None else round(flow * part / max(fewest, 1)),
+                             "from_edge": chain[0].getID(), "to_edge": chain[-1].getID(),
+                             "chain_m": round(sum(edge.getLength() for edge in chain[1:-1]), 1), "edges_in_chain": len(chain),
+                             "lanes_of_the_narrowest_edge": road, "lanes_that_carry_through": fewest,
+                             "fewest_after_edge": after.getID(), "at_junction": after.getToNode().getID()})
+            start = end
+    rows.sort(key=lambda row: (-row["chain_m"], row["counted_edge"]))
+    return {"status": "measured" if checked else "no_effect", "counted_edges_checked": checked, "reach_m": reach_m,
+            "lane_change_needs_m": change_m, "chains_with_fewer_lanes_through": len(rows),
+            "junctions": sorted({row["at_junction"] for row in rows}), "chains": rows}
