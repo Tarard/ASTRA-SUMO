@@ -61,10 +61,15 @@ nav.dark{background:rgba(10,14,12,.5);border-bottom-color:rgba(255,255,255,.1)}n
 import json as _json
 CASE = _json.load(open('/var/tmp/site4/showcase.json'))
 RT = [
- ('OpenStreetMap only', '只用 OpenStreetMap', 'Tier 1: OpenStreetMap and station counts', '第 1 层：OpenStreetMap 和计数站计数', 'The approach has three lanes. In the network built from OpenStreetMap one goes straight on, one turns right only, and the middle one leads nowhere: it stays empty, and the flow of three lanes has to pass on one.', '这条进口道有三条车道。在只用 OpenStreetMap 建出的路网里，一条直行，一条只能右转，中间那条没有任何去向：它一直空着，三条车道的流量只能从一条车道通过。', 'OpenStreetMap and the city\'s counts', 'OpenStreetMap 和城市的计数'),
- ('Read the aerial photo', '读航拍图', 'Tier 1 + aerial review (no city lane data)', '第 1 层 + 航拍复核（不用城市车道数据）', 'ASTRA draws the junction over the 20 cm aerial photo, and what is seen there becomes edits: three queues at the stop line, three exit lanes ahead. Five connections in all, four of them at this approach. The right lane keeps its right turn besides going straight on.', 'ASTRA 把路口画在 20 厘米分辨率的航拍图上，看到的内容变成修改：停车线前三列排队，前方三条出口车道。一共五处连接，其中四处在这条进口道。最右侧车道在直行之外保留了右转。', 'tier 1 and five lane connections read off the aerial photo', '第 1 层，加上按航拍图读出的五处车道连接'),
- ('Or take the city\'s lane table', '或者使用城市的车道表', 'Tier 3: the city\'s lane connections', '第 3 层：城市的车道连接数据', 'Hamburg publishes which lane at a stop line leads to which road. With it all three lanes go straight on. This is another way to mend the same defect as the photo, not a step on top of it.', '汉堡市公开了每条停车线车道通向哪条路。用上它之后，三条车道全部直行。这是修同一个缺陷的另一种办法，和读航拍图是二选一，不是叠加。', 'tier 1 and the city\'s lane-to-road connections on 79 approaches', '第 1 层，加上 79 个进口道上的官方车道连接'),
- ('Follow a queue downstream', '顺着排队往下游找', 'Tier 3 + one connection found by the twin\'s diagnosis', '第 3 层 + 孪生诊断找到的一处连接', 'The twin\'s lane-continuity diagnosis followed a queue to a node where a lane ends, 600 m downstream of another station; the photo confirmed one missing connection there. This station gains 2.7 points from it.', '孪生的车道连续性诊断顺着一段排队找到了一个车道减少的节点，在另一个计数站下游 600 米处；航拍图确认那里缺一处连接。这个站因此提高了 2.7 个百分点。', 'the lane table and one connection found by the diagnosis', '车道表，加上诊断找到的一处连接'),
+ ('OpenStreetMap only', '只用 OpenStreetMap', 'Before', '之前',
+  'OpenStreetMap does not record where each lane leads, so the import had to guess. Of the three lanes of this approach it let one turn right only, one go straight on, and the middle one lead nowhere: click it in NetEdit and no lane lights up green. The counted peak here is 292 vehicles in 15 minutes; one lane under a signal cannot take that, and about half of the counted flow gets through.',
+  'OpenStreetMap 不记录每条车道通向哪里，所以导入时只能猜。这条进口道的三条车道里，一条只能右转，一条直行，中间那条没有任何去向：在 NetEdit 里点它，没有任何车道亮起绿色。这里的计数高峰是 15 分钟 292 辆；信号灯下的一条车道承载不了，实测流量只有大约一半能通过。',
+  'OpenStreetMap and the city\'s station counts', 'OpenStreetMap 和城市的计数站计数'),
+ None, None,
+ ('ASTRA with the city\'s open data', 'ASTRA 用上城市的开放数据', 'After', '之后',
+  'Hamburg publishes, as open data from its signal service, which lane at each stop line leads to which road. ASTRA reads that table and restates the connections: all three lanes now go straight on, as they do on the street, and the queue stands on three lanes instead of one. One more connection, which the twin\'s diagnosis found by following a queue further downstream, is in this network as well.',
+  '汉堡市把信号服务里“每条停车线车道通向哪条路”的数据作为开放数据公开。ASTRA 读入这张表并据此重写车道连接：三条车道现在全部直行，和街上的实际情况一致，排队从一条车道变成三条车道。这个路网里还包含孪生的诊断顺着排队在更下游找到的一处连接。',
+  'OpenStreetMap, the station counts, and the city\'s lane table (dl-de/by-2-0)', 'OpenStreetMap、计数站计数，以及城市的车道表（dl-de/by-2-0）'),
 ]
 def rung(i):
     c = CASE[i]; t, tz, eb, ebz, p, pz, du, duz = RT[i]
@@ -75,20 +80,17 @@ def rung(i):
             f'<h3 data-zh="{tz}">{t}</h3><p data-zh="{pz}">{p}</p>'
             f'<div class="curve" data-i="{i}"></div>'
             f'<dl><dt data-zh="用到的数据">Data used</dt><dd data-zh="{duz}">{du}</dd><dt data-zh="这个站的平均绝对误差">Mean absolute error here</dt><dd>{c["mae"]:.1f} <span data-zh="辆 / 15 分钟">vehicles per 15 minutes</span></dd><dt data-zh="全部 39 个站">All 39 stations</dt><dd>{c["all"]:.1f} %</dd></dl></div></div>')
-ladder = '<div class="ladder">' + ''.join(f'<div><em data-zh="{RT[i][3]}">{RT[i][2]}</em><b>{c["share"]:.1f} %</b><span data-zh="{RT[i][1]}">{RT[i][0]}</span><i style="width:{c["share"]}%"></i></div>' for i, c in enumerate(CASE)) + '</div>'
 case = f'''<section class="case">
-<div class="eyebrow" data-zh="一个计数站，数据一层层加上去">One counting station, more data each time</div>
-<h2 data-zh="同一条进口道，四次">The same approach, four times</h2>
-<p data-zh="计数站 0296911 数的是从西北方向进入这个路口的车流：2026 年 12 月 1 日共 {CASE[0]["counted"]:,} 辆。下面是同一条进口道在四个路网里的样子，每一次多用一层开放数据。">Station 0296911 counts the traffic that comes to this junction from the north-west: {CASE[0]["counted"]:,} vehicles on 1 December 2026. Below is the same approach in four networks, each made with more open data than the one before.</p>
-{{ladder}}
-<small data-zh="这个站的计数车辆中驶上其断面的比例；2026 年 12 月 1 日，全部 39 个计数站一起运行，五个种子的平均值。航拍复核和城市车道连接是二选一。">Share of this station's counted vehicles that came onto its section; 1 December 2026, all 39 stations of the area in the run, mean of five seeds. The aerial review and the city's lane connections are alternatives.</small>
+<div class="eyebrow" data-zh="一个计数站，用开放数据之前和之后">One counting station, before and after open data</div>
+<h2 data-zh="同一条进口道：只用 OpenStreetMap，和 ASTRA 用上城市数据之后">The same approach: from OpenStreetMap alone, and with the city's data</h2>
+<p data-zh="计数站 0296911 数的是从西北方向进入这个路口的车流：2026 年 12 月 1 日共 {CASE[0]["counted"]:,} 辆。下面是同一条进口道在两个路网里的样子。">Station 0296911 counts the traffic that comes to this junction from the north-west: {CASE[0]["counted"]:,} vehicles on 1 December 2026. Below is the same approach in two networks.</p>
 <div class="seen"><img src="img/approach-photo.webp" loading="lazy" alt="Aerial photo of the stop line of the approach with three queues of vehicles side by side">
-<div><h3 data-zh="航拍图上看到的">What the aerial photo shows</h3><p data-zh="停车线前并排三列排队的车，路口对面是三条出口车道。汉堡市的车道表也是同样的记录：三条车道全部直行。下面的 NetEdit 截图逐车道显示了这一点：只用 OpenStreetMap 时，在连接模式里点选中间车道，没有任何亮绿色的目标车道。">Three queues side by side at the stop line, and three exit lanes on the far side of the junction. The city's lane table records the same: all three lanes go straight on. The NetEdit pictures below show it lane by lane: with OpenStreetMap alone the middle lane, clicked in connection mode, has no green lane to go to.</p>
+<div><h3 data-zh="航拍图上看到的">What the aerial photo shows</h3><p data-zh="停车线前并排三列排队的车，路口对面是三条出口车道。汉堡市的车道表也是同样的记录：三条车道全部直行。">Three queues side by side at the stop line, and three exit lanes on the far side of the junction. The city's lane table records the same: all three lanes go straight on.</p>
 <small data-zh="航拍影像：Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, dl-de/by-2-0">Aerial photo: Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, dl-de/by-2-0</small></div></div>
 {{rungs}}
 <small data-zh="{CRED[1]} · 计数：Freie und Hansestadt Hamburg，dl-de/by-2-0。NetEdit 图片是 NetEdit 1.27.1 未经修饰的截图，在路网的副本上截取；为了让 NetEdit 画出连接，在内存里计算了路口，没有保存任何东西。sumo-gui 图片是种子 1 在 08:30 的一个时刻；曲线和数字是五个种子。">{CRED[0]} · Counts: Freie und Hansestadt Hamburg, dl-de/by-2-0. The NetEdit pictures are unretouched screenshots of NetEdit 1.27.1 on copies of the networks; the junctions were computed in memory so that NetEdit draws the connections, and nothing was saved. The sumo-gui pictures are one instant (08:30) of seed 1; the curves and numbers are of five seeds.</small>
-<p class="note" data-zh="怎么读：每个计数站都由校准器强制，这个站也是，所以这个比例说的是实测流量有多少能进入被计数的路段，不是验证，也不是预测。它衡量的是路网在这里能不能承载实测流量。第 4 层（城市记录的信号配时，另一天，12 月 8 日）没有让这个站变好：用构建出的配时是 90.8 %，用记录的配时是 77.4 %；这个路口本身的记录无法回放。">How to read it: every station is enforced by a calibrator, this one too, so the share says how much of the counted flow got onto the counted road. It is no validation and no prediction; it measures whether the network can carry the counted flow here. Tier 4, the signal programs the city recorded (another day, 8 December), did not improve this station: 90.8 % with the built programs, 77.4 % with the recorded ones; the record of this junction itself cannot be replayed.</p>
-</section>'''.replace('{ladder}', ladder).replace('{rungs}', chr(10).join(rung(i) for i in range(4)))
+<p class="note" data-zh="小字：每个计数站都由校准器强制，这个站也是，所以这个比例说的是实测流量有多少能进入被计数的路段，不是验证，也不是预测。数字是 2026 年 12 月 1 日、区域内全部 39 个计数站一起运行、五个种子的平均值和范围。更多细节：不用城市的车道表、只按航拍图读出五处连接，这个站是 82.1 %；只用车道表、不加诊断找到的那处连接，是 89.6 %；换成城市记录的信号配时（另一天，12 月 8 日）没有让这个站变好（构建的配时 90.8 %，记录的配时 77.4 %）。">Small print: every station is enforced by a calibrator, this one too, so the share says how much of the counted flow got onto the counted road; it is no validation and no prediction. The numbers are the mean and range of five seeds on 1 December 2026, with all 39 stations of the area in the run. More detail: without the city's lane table, with five connections read off the aerial photo instead, this station reaches 82.1 %; with the lane table alone, without the connection the diagnosis found, 89.6 %; the signal programs the city recorded (another day, 8 December) did not improve it (90.8 % with the built programs, 77.4 % with the recorded ones).</p>
+</section>'''.replace('{rungs}', chr(10).join(rung(i) for i in (0, 3)))
 
 def shot(img, eb, ebz, big, unit, unitz, h, hz, p, pz, alt):
     return (f'<figure class="shot"><a href="img/{img}.webp"><img src="img/{img}-1600.webp" srcset="img/{img}-1600.webp 1600w, img/{img}.webp 2560w" sizes="(max-width:1680px) 100vw, 1680px" loading="lazy" alt="{alt}"></a>'
@@ -131,10 +133,10 @@ foot = tables.replace('Screenshots are sumo-gui\'s "real world" scheme; the gree
 assert 'shown inverted' in foot
 _n1 = 'and sections left out of the calibration are not reproduced.</p>'
 assert _n1 in foot
-foot = foot.replace(_n1, 'and sections left out of the calibration are not reproduced. Where the green line stays under the blue one, the network could not take the counted flow: at station 0296911 this run, on the network from OpenStreetMap alone, let 8,624 of 14,515 counted vehicles onto the section, because the middle lane of its approach leads nowhere. The section "The same approach, four times" above shows that place with more data.</p>')
+foot = foot.replace(_n1, 'and sections left out of the calibration are not reproduced. Where the green line stays under the blue one, the network could not take the counted flow: at station 0296911 this run, on the network from OpenStreetMap alone, let 8,624 of 14,515 counted vehicles onto the section, because the middle lane of its approach leads nowhere. The section on that approach above shows that place with more data.</p>')
 _z1 = '没有参与校准的断面不会被复现。">Each panel'
 assert _z1 in foot
-foot = foot.replace(_z1, '没有参与校准的断面不会被复现。绿线低于蓝线的地方，说明路网承载不了实测流量：在计数站 0296911，这次运行用的是只靠 OpenStreetMap 建出的路网，14,515 辆计数车辆里只有 8,624 辆驶上了断面，因为它进口道的中间车道没有去向。上面“同一条进口道，四次”一节展示了这个地方用上更多数据之后的样子。">Each panel')
+foot = foot.replace(_z1, '没有参与校准的断面不会被复现。绿线低于蓝线的地方，说明路网承载不了实测流量：在计数站 0296911，这次运行用的是只靠 OpenStreetMap 建出的路网，14,515 辆计数车辆里只有 8,624 辆驶上了断面，因为它进口道的中间车道没有去向。上面关于这条进口道的一节展示了这个地方用上更多数据之后的样子。">Each panel')
 
 CURVE_JS = r'''
 // the day at station 0296911 on each tier: counted, simulated mean and the range of the five seeds

@@ -42,13 +42,11 @@
 <p align="center"><sub>汉堡市中心（横向 4.4 公里）和一组路口（横向 320 米）：ASTRA 从 OpenStreetMap 构建的路网的 sumo-gui 截图，半透明地叠在官方航拍影像上。第一张图里航拍被压暗、截图以反色显示，所以黑色道路呈白色；第二张是 sumo-gui 的原始配色。车流是按 2026 年 12 月 1 日计数运行的一个时刻（08:30，一个随机种子）：只说明相似程度，不是精度的度量。<a href="https://tarard.github.io/ASTRA-SUMO/">更多图片和数字</a>，与直接导入 OSM 和人工路网并列。<br>航拍影像：Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0。路网：© OpenStreetMap contributors。计数数据：Freie und Hansestadt Hamburg，dl-de/by-2-0。</sub></p>
 
 <p align="center">
-  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="../site/img/ne-conn-r1-1200.webp" alt="NetEdit 连接模式下点选计数站 0296911 进口道的中间车道，四个路网之一" width="24%"></a>
-  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="../site/img/ne-conn-r2a-1200.webp" alt="NetEdit 连接模式下点选计数站 0296911 进口道的中间车道，四个路网之一" width="24%"></a>
-  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="../site/img/ne-conn-r2b-1200.webp" alt="NetEdit 连接模式下点选计数站 0296911 进口道的中间车道，四个路网之一" width="24%"></a>
-  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="../site/img/ne-conn-r3-1200.webp" alt="NetEdit 连接模式下点选计数站 0296911 进口道的中间车道，四个路网之一" width="24%"></a>
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="../site/img/ne-conn-r1-1200.webp" alt="NetEdit 连接模式下点选计数站 0296911 进口道的中间车道，只用 OpenStreetMap 建出的路网：没有任何车道亮起绿色" width="49%"></a>
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="../site/img/ne-conn-r3-1200.webp" alt="同样的操作，ASTRA 用上城市车道表之后的路网：前方车道亮起绿色" width="49%"></a>
 </p>
 
-<p align="center"><sub>一个计数站，开放数据一层层加上去。计数站 0296911 的进口道在四个路网里的样子：NetEdit 连接模式，点选它的中间车道（青色是这条车道，亮绿色是它连到的车道；第一个路网里没有），以及它的计数车辆中驶上其断面的比例（2026 年 12 月 1 日，区域内全部 39 个计数站一起运行，五个种子的平均值）：第 1 层（OpenStreetMap 和计数站计数）是 48.2 %；第 1 层加上按航拍图读出的五处车道连接（不用城市车道数据）是 82.1 %；第 3 层（改用城市的车道连接数据）是 89.6 %；第 3 层再加上孪生诊断找到的一处连接是 92.3 %。第二和第三种是修同一个缺陷（进口道的中间车道没有去向）的两种办法，二选一。每个计数站都由校准器强制，所以这不是验证：它说明的是路网在这里能不能承载实测流量。<a href="https://tarard.github.io/ASTRA-SUMO/">全天曲线和原尺寸图片</a>。<br>航拍影像、计数和车道表：Freie und Hansestadt Hamburg（航拍：Landesbetrieb Geoinformation und Vermessung），dl-de/by-2-0。路网：© OpenStreetMap contributors。NetEdit 1.27.1 未经修饰的截图。</sub></p>
+<p align="center"><sub>一个计数站，用上城市开放数据之前和之后。计数站 0296911 的进口道：NetEdit 连接模式，点选它的中间车道（青色是这条车道，亮绿色是它连到的车道）。左：只用 OpenStreetMap。OpenStreetMap 不记录每条车道通向哪里，导入时中间车道没有任何去向，这个站的计数车辆只有 48.2 % 驶上了它的断面。右：ASTRA 用上汉堡市公开的车道表（每条停车线车道通向哪条路），加上诊断在下游找到的一处连接：三条车道全部直行，和街上一致，比例是 92.3 %。2026 年 12 月 1 日，区域内全部 39 个计数站一起运行，五个种子的平均值；每个计数站都由校准器强制，所以这不是验证：它说明的是路网在这里能不能承载实测流量。<a href="https://tarard.github.io/ASTRA-SUMO/">全天曲线和更多图片</a>。<br>计数和车道表：Freie und Hansestadt Hamburg，dl-de/by-2-0。路网：© OpenStreetMap contributors。NetEdit 1.27.1 未经修饰的截图。</sub></p>
 
 ## ASTRA 能做什么
 
