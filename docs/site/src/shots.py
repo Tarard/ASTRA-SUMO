@@ -14,7 +14,7 @@ net = sumolib.net.readNet(netf)
 open(tmp + '/view.xml', 'w').write('<viewsettings><scheme name="real world"/><delay value="0"/></viewsettings>')
 traci.start(['/root/ASTRA-build/.venv/bin/sumo-gui', *args, '--start', '--window-size', f'{W},{H}', '--gui-settings-file', tmp + '/view.xml', '--no-warnings', 'true'])
 def shoot(tag):
-    for view, (lon, lat, width) in json.load(open('/var/tmp/site/views.json')).items():
+    for view, (lon, lat, width) in json.load(open(os.environ.get('VIEWS','/var/tmp/site/views.json'))).items():
         x, y = net.convertLonLat2XY(lon, lat); h = width * H / W
         traci.gui.setBoundary('View #0', x - width / 2, y - h / 2, x + width / 2, y + h / 2)
         traci.gui.screenshot('View #0', f'/var/tmp/site/raw/{view}--{name}--{tag}.png', W, H)

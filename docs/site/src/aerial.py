@@ -1,7 +1,7 @@
-import json, pyproj, urllib.request
+import json, os, pyproj, urllib.request
 T = pyproj.Transformer.from_crs(4326, 25832, always_xy=True)
 W, H = 1600, 1000
-for view, (lon, lat, width) in json.load(open('/var/tmp/site/views.json')).items():
+for view, (lon, lat, width) in json.load(open(os.environ.get('VIEWS','/var/tmp/site/views.json'))).items():
     x, y = T.transform(lon, lat); h = width * H / W
     u = ('https://geodienste.hamburg.de/wms_dop_zeitreihe_unbelaubt?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=dop_zeitreihe_unbelaubt'
          f'&STYLES=&CRS=EPSG:25832&BBOX={x-width/2:.1f},{y-h/2:.1f},{x+width/2:.1f},{y+h/2:.1f}&WIDTH={W}&HEIGHT={H}&FORMAT=image/jpeg')
