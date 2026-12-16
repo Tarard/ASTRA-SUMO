@@ -61,6 +61,8 @@ def read_movements(path: Path) -> list[dict[str, Any]]:
             if row["exit_lon"] and row["exit_lat"] and row["exit_heading_deg"]:
                 item.update(exit_lon=float(row["exit_lon"]), exit_lat=float(row["exit_lat"]),
                             exit_heading_deg=float(row["exit_heading_deg"]))
+            if row.get("signal_group"):
+                item["signal_group"] = row["signal_group"]
             rows.append(item)
     return rows
 
@@ -71,6 +73,29 @@ def _car_connections(edge: Any) -> list[Connection]:
                    for connection in connections if connection.getFromLane().allows("passenger")})
 
 
+def lanes_across(edge: Any, lanes: set[tuple[str, str]], place: dict[tuple[str, str], tuple[float, float]]) -> list[tuple[str, str]]:
+    """Observed lanes of an approach edge from the right edge of the road to the left, as SUMO numbers lanes."""
+    end, before = edge.getShape()[-1][:2], edge.getShape()[-2][:2]
+    heading = math.radians(_heading(before, end))
+    right = (math.cos(heading), -math.sin(heading))
+    return sorted(lanes, key=lambda key: -((place[key][0] - end[0]) * right[0] + (place[key][1] - end[1]) * right[1]))
+
+
+def exit_edge(net: Any, edge: Any, row: dict[str, Any]) -> Any | None:
+    """The car edge on which a movement leaves the junction of ``edge``: the nearest start with its heading."""
+    point = net.convertLonLat2XY(row["exit_lon"], row["exit_lat"])
+    best = None
+    for other in edge.getToNode().getOutgoing():
+        if not other.allows("passenger") or len(other.getShape()) < 2:
+            continue
+        start = other.getShape()[0][:2]
+        distance = math.dist(start, point)
+        if distance <= EXIT_M and _apart(_heading(start, other.getShape()[1][:2]), row["exit_heading_deg"]) <= EXIT_HEADING_DEG and (
+                best is None or distance < best[0]):
+            best = (distance, other)
+    return None if best is None else best[1]
+
+
 def _stated_connections(net: Any, edge: Any, lanes: set[tuple[str, str]], place: dict[tuple[str, str], tuple[float, float]],
                         movements: dict[tuple[str, str], list[dict[str, Any]]]) -> list[Connection]:
     """(from lane, to edge, to lane) for the car lanes of an edge from the movements of its observed lanes.
@@ -78,26 +103,15 @@ def _stated_connections(net: Any, edge: Any, lanes: set[tuple[str, str]], place:
     Empty when the movements are not whole on this network: a lane without an exit edge, or two lanes that would
     share a target lane.
     """
-    end, before = edge.getShape()[-1][:2], edge.getShape()[-2][:2]
-    heading = math.radians(_heading(before, end))
-    right = (math.cos(heading), -math.sin(heading))
-    # Observed lanes from the right edge of the road to the left, as SUMO numbers lanes.
-    ordered = sorted(lanes, key=lambda key: -((place[key][0] - end[0]) * right[0] + (place[key][1] - end[1]) * right[1]))
+    heading = math.radians(_heading(edge.getShape()[-2][:2], edge.getShape()[-1][:2]))
+    ordered = lanes_across(edge, lanes, place)
     car_lanes = [lane.getIndex() for lane in edge.getLanes() if lane.allows("passenger")]
-    exits = [(other, other.getShape()[0][:2], _heading(other.getShape()[0][:2], other.getShape()[1][:2]))
-             for other in edge.getToNode().getOutgoing() if other.allows("passenger") and len(other.getShape()) >= 2]
     into: dict[str, list[int]] = defaultdict(list)
     for position, key in enumerate(ordered):
         for row in movements.get(key, ()):
-            point = net.convertLonLat2XY(row["exit_lon"], row["exit_lat"])
-            best = None
-            for other, start, other_heading in exits:
-                distance = math.dist(start, point)
-                if distance <= EXIT_M and _apart(other_heading, row["exit_heading_deg"]) <= EXIT_HEADING_DEG and (
-                        best is None or distance < best[0]):
-                    best = (distance, other)
-            if best is not None and position not in into[best[1].getID()]:
-                into[best[1].getID()].append(position)
+            target = exit_edge(net, edge, row)
+            if target is not None and position not in into[target.getID()]:
+                into[target.getID()].append(position)
     rows: list[Connection] = []
     for target_id, positions in sorted(into.items()):
         target = net.getEdge(target_id)
@@ -119,11 +133,13 @@ def _stated_connections(net: Any, edge: Any, lanes: set[tuple[str, str]], place:
     return sorted(rows)
 
 
-def compare_with_movements(net_file: Path, movements: list[dict[str, Any]]) -> dict[str, Any]:
-    """Bind the observed lanes to approach edges and say, per approach, how the network differs from them."""
-    import sumolib
+def bind_lanes(net: Any, movements: list[dict[str, Any]]) -> tuple[dict[str, set[tuple[str, str]]], dict[tuple[str, str], tuple[float, float]],
+                                                               dict[tuple[str, str], list[dict[str, Any]]], dict[tuple[str, str], str | None]]:
+    """Observed lanes by the approach edge that ends nearest to them with their heading.
 
-    net = sumolib.net.readNet(str(net_file), withInternal=False)
+    Returns the lanes of each edge, the place of each lane in network coordinates, the movements of each lane and
+    the edge of each lane (``None`` when no approach edge ends within reach).
+    """
     approaches = [edge for edge in net.getEdges() if edge.allows("passenger") and len(edge.getShape()) >= 2 and (
         edge.getToNode().getType().startswith("traffic_light") or len(edge.getToNode().getIncoming()) > 1)]
     ends = [(edge, edge.getShape()[-1][:2], _heading(edge.getShape()[-2][:2], edge.getShape()[-1][:2]))
@@ -149,6 +165,15 @@ def compare_with_movements(net_file: Path, movements: list[dict[str, Any]]) -> d
         seen[key] = None if best is None else best[1]
         if best is not None:
             bound[best[1]].add(key)
+    return bound, place, of_lane, seen
+
+
+def compare_with_movements(net_file: Path, movements: list[dict[str, Any]]) -> dict[str, Any]:
+    """Bind the observed lanes to approach edges and say, per approach, how the network differs from them."""
+    import sumolib
+
+    net = sumolib.net.readNet(str(net_file), withInternal=False)
+    bound, place, of_lane, seen = bind_lanes(net, movements)
     rows: list[dict[str, Any]] = []
     restate: dict[str, dict[str, list[Connection]]] = {}
     for edge_id, lanes in sorted(bound.items()):

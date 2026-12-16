@@ -4,8 +4,10 @@ from pathlib import Path
 from typing import Any
 
 from astra_sumo.core.lane_movements import restate_connections
+from astra_sumo.core.observed_signals import observed_programs
 from astra_sumo.sources.hamburg import write_hamburg_lane_tables, write_hamburg_tables
 from astra_sumo.sources.hamburg_lanes import write_hamburg_movements
+from astra_sumo.sources.hamburg_signals import write_hamburg_signal_states
 from astra_sumo.sources.paris import write_paris_tables
 from astra_sumo.sources.zurich import write_zurich_tables
 
@@ -85,5 +87,30 @@ def sumo_network_lane_movements(
     try:
         return restate_connections(net_file=Path(net_file), movements_csv=Path(movements_csv),
                                    output_dir=Path(output_dir), timeout_seconds=timeout_seconds)
+    except (OSError, ValueError, KeyError) as exc:
+        return {"status": "blocked", "reason": f"invalid_request: {exc}"}
+
+
+def sumo_source_hamburg_signal_states(output_dir: str, bbox: str, window_begin: str, window_end: str) -> dict[str, Any]:
+    """Write the switches of Hamburg's car signal groups in a bbox and a time window (fetched online)."""
+    try:
+        return write_hamburg_signal_states(output_dir=Path(output_dir), bbox=bbox, window_begin=window_begin,
+                                           window_end=window_end)
+    except (OSError, ValueError, KeyError) as exc:
+        return {"status": "blocked", "reason": f"invalid_request_or_service_error: {exc}"}
+
+
+def sumo_network_observed_signals(
+    net_file: str,
+    movements_csv: str,
+    states_csv: str,
+    output_dir: str,
+    begin: float = 0.0,
+    end: float = 86400.0,
+) -> dict[str, Any]:
+    """Write the recorded signal programs of the junctions whose car links all find their signal group."""
+    try:
+        return observed_programs(net_file=Path(net_file), movements_csv=Path(movements_csv), states_csv=Path(states_csv),
+                                 output_dir=Path(output_dir), begin=begin, end=end)
     except (OSError, ValueError, KeyError) as exc:
         return {"status": "blocked", "reason": f"invalid_request: {exc}"}
