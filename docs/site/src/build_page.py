@@ -19,6 +19,7 @@ CASE_CSS = r'''
 .seen img{width:100%;height:auto;border-radius:22px;display:block}
 .seen h3{font-size:clamp(22px,2.4vw,34px);letter-spacing:-.02em;margin:0 0 12px}.seen p{color:rgba(255,255,255,.8);font-size:clamp(15px,1.25vw,17.5px);margin:0 0 10px;max-width:38em}
 .rung{display:grid;grid-template-columns:minmax(0,8fr) minmax(0,5fr);gap:clamp(16px,2.4vw,40px);align-items:start;margin:64px 0 0}
+.rung .pics{display:grid;gap:14px}.rung figure{margin:0}.rung figcaption{font-size:12.5px;color:rgba(255,255,255,.62);padding:8px 4px 0}.rung figcaption code{color:#7fe3b4}
 .rung img{display:block;width:100%;height:auto;aspect-ratio:16/10;border-radius:clamp(10px,1.4vw,24px);background:#111;box-shadow:0 30px 80px rgba(0,0,0,.55)}
 .rung .big{font-size:clamp(56px,7.4vw,116px);line-height:.95;letter-spacing:-.04em;font-weight:680;font-variant-numeric:tabular-nums;margin:8px 0 6px}
 .rung .unit{font-size:15px;font-weight:600;color:#7fe3b4}
@@ -67,7 +68,8 @@ RT = [
 ]
 def rung(i):
     c = CASE[i]; t, tz, eb, ebz, p, pz, du, duz = RT[i]
-    return (f'<div class="rung"><figure style="margin:0"><a href="img/approach-{c["name"]}.webp"><img src="img/approach-{c["name"]}-1600.webp" loading="lazy" alt="The approach of station 0296911 in the network of this tier, sumo-gui view over the aerial photo"></a></figure>'
+    return (f'<div class="rung"><div class="pics"><figure><a href="img/links-{c["name"]}.webp"><img src="img/links-{c["name"]}-1600.webp" loading="lazy" alt="The lanes and lane-to-lane connections of the junction in the network of this tier, drawn over the aerial photo"></a><figcaption data-zh="车道（青色）和路口内的车道连接（粉色），由 astra review junctions 画在航拍图上">Lanes (cyan) and the connections between them inside the junction (pink), drawn over the aerial photo by <code>astra review junctions</code></figcaption></figure>'
+            f'<figure><a href="img/approach-{c["name"]}.webp"><img src="img/approach-{c["name"]}-1600.webp" loading="lazy" alt="The approach of station 0296911 in the network of this tier, sumo-gui view with traffic over the aerial photo"></a><figcaption data-zh="同一个地方的 sumo-gui 视图，种子 1 的 08:30">The same place in sumo-gui, 08:30 of seed 1</figcaption></figure></div>'
             f'<div><div class="eyebrow" data-zh="{ebz}">{eb}</div><div class="big">{c["share"]:.1f} %</div><div class="unit" data-zh="的计数车辆驶上了这个断面（五个种子的范围 {c["lo"]:.1f} 到 {c["hi"]:.1f} %）">of the counted vehicles came onto the section ({c["lo"]:.1f} to {c["hi"]:.1f} % over five seeds)</div>'
             f'<h3 data-zh="{tz}">{t}</h3><p data-zh="{pz}">{p}</p>'
             f'<div class="curve" data-i="{i}"></div>'
@@ -80,7 +82,7 @@ case = f'''<section class="case">
 {{ladder}}
 <small data-zh="这个站的计数车辆中驶上其断面的比例；2026 年 12 月 1 日，全部 39 个计数站一起运行，五个种子的平均值。航拍复核和城市车道连接是二选一。">Share of this station's counted vehicles that came onto its section; 1 December 2026, all 39 stations of the area in the run, mean of five seeds. The aerial review and the city's lane connections are alternatives.</small>
 <div class="seen"><img src="img/approach-photo.webp" loading="lazy" alt="Aerial photo of the stop line of the approach with three queues of vehicles side by side">
-<div><h3 data-zh="航拍图上看到的">What the aerial photo shows</h3><p data-zh="停车线前并排三列排队的车，路口对面是三条出口车道。汉堡市的车道表也是同样的记录：三条车道全部直行。">Three queues side by side at the stop line, and three exit lanes on the far side of the junction. The city's lane table records the same: all three lanes go straight on.</p>
+<div><h3 data-zh="航拍图上看到的">What the aerial photo shows</h3><p data-zh="停车线前并排三列排队的车，路口对面是三条出口车道。汉堡市的车道表也是同样的记录：三条车道全部直行。在下面的图里，请看从左上方进口道出发的粉色线：一开始是一条直行线和一条右转线，后面变成三条直行线。">Three queues side by side at the stop line, and three exit lanes on the far side of the junction. The city's lane table records the same: all three lanes go straight on. In the pictures below, look at the pink lines that leave the approach at the upper left: one straight line and a right turn at first, three straight lines later.</p>
 <small data-zh="航拍影像：Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, dl-de/by-2-0">Aerial photo: Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, dl-de/by-2-0</small></div></div>
 {{rungs}}
 <small data-zh="{CRED[1]} · 计数：Freie und Hansestadt Hamburg，dl-de/by-2-0。画面是种子 1 在 08:30 的一个时刻；曲线和数字是五个种子。">{CRED[0]} · Counts: Freie und Hansestadt Hamburg, dl-de/by-2-0. The pictures are one instant (08:30) of seed 1; the curves and numbers are of five seeds.</small>

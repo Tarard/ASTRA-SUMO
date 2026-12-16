@@ -21,3 +21,12 @@ for (k, name) in RUNGS:
                      o=f('counted'), m=f('simulated_mean'), a=f('simulated_min'), b=f('simulated_max')))
 json.dump(data, open('/var/tmp/site4/showcase.json', 'w'), separators=(',', ':'))
 for x in data: print(x['name'], x['share'], x['lo'], x['hi'], x['mae'], x['all'], x['counted'])
+
+# the lane-to-lane connections of each rung, as `astra review junctions` draws them over the aerial photo
+# (request: the junction of the approach, margin_m 12, width_px 2400; cropped to 16:10)
+import glob
+for (k, name) in RUNGS:
+    g = glob.glob(f'/var/tmp/site5/rev/{name}/**/network.png', recursive=True)
+    if g:
+        im = Image.open(g[0]).convert('RGB').crop((0, 290, 2400, 1790))
+        im.save(O + f'links-{name}.webp', quality=74, method=6); im.resize((1600, 1000), Image.LANCZOS).save(O + f'links-{name}-1600.webp', quality=72, method=6)
