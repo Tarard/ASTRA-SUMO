@@ -107,25 +107,31 @@ def _highways_for_layers(layers: set[str]) -> set[str]:
         highways |= set(DRIVE_HIGHWAYS) | {"unclassified", "service"}
     if layers & {"service", "access", "passenger_plus_service"}:
         highways |= set(DRIVE_HIGHWAYS) | {"unclassified", "service"}
-    if layers & _BICYCLE_LAYER_TOKENS:
+    # The master is multimodal even when only vehicles are requested (see _standard_network_layers), so it needs
+    # the ways of the modes it is built with.
+    modes = _standard_network_layers(layers)["multimodal_modes"]
+    if "bicycle" in modes:
         highways |= _BICYCLE_HIGHWAYS
-    if layers & _PEDESTRIAN_LAYER_TOKENS:
+    if "pedestrian" in modes:
         highways |= _PEDESTRIAN_HIGHWAYS
     return highways
 
 
 def _standard_network_layers(layers: set[str]) -> dict[str, Any]:
-    # Bicycle or pedestrian layers build one multimodal master. A vehicle layer is cut from it only when a vehicle
-    # mode is requested too, and is then the primary layer. Without bicycle or pedestrian the master is the vehicle
-    # layer.
-    modes = [mode for mode, tokens in (("bicycle", _BICYCLE_LAYER_TOKENS), ("pedestrian", _PEDESTRIAN_LAYER_TOKENS))
-             if layers & tokens]
-    vehicle = bool(layers & _VEHICLE_LAYER_TOKENS) or not modes
+    # Every standard build makes one multimodal master, because the junction joins, the signal groups and the cycle
+    # guard of the build work on that master only: a vehicle-road build alone leaves netconvert's own signal joins
+    # (Hamburg, 6.6 x 2.9 km: 869 signal controllers against 281, and a day of counts passes 79 % against 97 %).
+    # Bicycle or pedestrian in the request chooses the modes of the master and writes it as a layer. Without them
+    # the master holds both and only the vehicle layer cut from it is written. A vehicle layer is cut when a
+    # vehicle mode is requested, and is then the primary layer.
+    requested = [mode for mode, tokens in (("bicycle", _BICYCLE_LAYER_TOKENS), ("pedestrian", _PEDESTRIAN_LAYER_TOKENS))
+                 if layers & tokens]
+    vehicle = bool(layers & _VEHICLE_LAYER_TOKENS) or not requested
     return {
-        "netconvert_profile": "multimodal" if modes else "vehicle_core",
-        "multimodal_modes": modes,
+        "netconvert_profile": "multimodal",
+        "multimodal_modes": requested or ["bicycle", "pedestrian"],
         "primary_network_layer": "vehicle" if vehicle else "multimodal",
-        "network_layers": ["multimodal"] * bool(modes) + ["vehicle"] * vehicle,
+        "network_layers": ["multimodal"] * bool(requested) + ["vehicle"] * vehicle,
     }
 
 
