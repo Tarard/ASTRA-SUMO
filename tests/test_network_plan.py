@@ -79,13 +79,16 @@ def test_network_plan_blocks_named_reference_without_reference_artifact() -> Non
     assert "reference SUMO .net.xml" in plan["next_question"]
 
 
-def test_standard_plan_selects_multimodal_profile_only_for_bicycle_or_pedestrian_layers() -> None:
+def test_standard_plan_builds_a_multimodal_master_for_every_request() -> None:
     vehicle = derive_network_plan(traffic_layers="passenger")
     multimodal = derive_network_plan(traffic_layers="passenger,bicycle,pedestrian")
     walking = derive_network_plan(traffic_layers=["passenger", "walk"])
 
+    # A vehicle-only request gets the master of the full request and writes only the vehicle layer cut from it.
     assert (vehicle["netconvert_profile"], vehicle["multimodal_modes"], vehicle["network_layers"]) == (
-        "vehicle_core", [], ["vehicle"])
+        "multimodal", ["bicycle", "pedestrian"], ["vehicle"])
+    assert vehicle["highway_classes"] == multimodal["highway_classes"]
+    assert resolve_network_layers(None, "passenger") == ["vehicle"]
     assert (multimodal["netconvert_profile"], multimodal["multimodal_modes"], multimodal["network_layers"]) == (
         "multimodal", ["bicycle", "pedestrian"], ["multimodal", "vehicle"])
     assert (walking["netconvert_profile"], walking["multimodal_modes"]) == ("multimodal", ["pedestrian"])

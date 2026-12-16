@@ -21,6 +21,22 @@ from ..tls.tls_reference_cleanup import build_tls_reference_cleanup_variant
 from ..xml_stream import DirectChildren, read_blocks
 
 
+# What a model is for decides how much of the street network it holds. Sixteen published hand-made SUMO networks,
+# each set against the OSM of its date, are of two kinds. A network of an area (a town, a centre, a district) keeps
+# nearly every public street inside the area it covers: 75-95 % of the length of the residential and unclassified
+# streets, dead ends and streets far from a main road included (measured inside a 200 m outline of the network;
+# with a wider outline the share looks lower, because the area is not a rectangle). What its makers choose is the
+# boundary. A network of a corridor or of one facility keeps the roads studied and little else: 0-30 % of the
+# residential length around it, mostly the first piece of the streets that meet those roads. ``scope`` applies
+# the matching rule:
+#   town      every classified road stays (the area is chosen with the box of the build);
+#   corridor  only the protected roads stay (the roads studied and the roads with detectors).
+# In a corridor the first edge of a street cut off stays as an approach, as people keep stubs of side streets.
+# A rule that also cut dead-end branches and streets further than 500 m from a main road was tried for districts
+# and is not here: against the four district networks it agreed no better than keeping everything.
+STUDY_SCOPES = ("town", "corridor")
+
+
 def _network(root, vehicle_class):
     edges = {row.get("id"): row for row in root.findall("edge") if not row.get("function") and not row.get("id", "").startswith(":")}
     if not edges or None in edges or len(edges) != sum(not row.get("function") and not row.get("id", "").startswith(":") for row in root.findall("edge")):
@@ -156,9 +172,15 @@ def _signal_scope_changes(source, candidate, comparison):
 
 def select_road_hierarchy(root, *, keep_tier="major", protected_edge_ids=(), protected_way_ids=(),
                           vehicle_class="passenger", required_movements=None, protected_edge_evidence=None,
-                          entry_min_lane_length_m=None):
+                          entry_min_lane_length_m=None, scope=None):
     if keep_tier not in ROAD_HIERARCHY_TIERS:
         raise ValueError("Choose major, collector, or local roads.")
+    if scope is not None and scope not in STUDY_SCOPES:
+        raise ValueError("The scope is town or corridor.")
+    if scope == "corridor" and not (list(protected_edge_ids) or list(protected_way_ids)):
+        raise ValueError("A corridor needs its roads: protect the roads studied and the roads with detectors.")
+    if scope is not None:
+        keep_tier = {"town": "local", "corridor": "major"}[scope]
     if not isinstance(vehicle_class, str) or _permission_set({"allow": vehicle_class}) != {vehicle_class}:
         raise ValueError("Choose one supported vehicle class.")
     if entry_min_lane_length_m is not None and (not math.isfinite(entry_min_lane_length_m) or entry_min_lane_length_m <= 0):
@@ -176,9 +198,14 @@ def select_road_hierarchy(root, *, keep_tier="major", protected_edge_ids=(), pro
     ways = set(map(str, protected_way_ids))
     matched_ways = set()
     reasons, tiers, protection = {}, {}, {}
+    tiers = {key: road_hierarchy_tier(edge.get("type", "")) for key, edge in edges.items()}
+    left_out = {}
     for key, edge in edges.items():
-        tier = tiers[key] = road_hierarchy_tier(edge.get("type", ""))
+        tier = tiers[key]
         keep = ["class_threshold"] if tier in ROAD_HIERARCHY_TIERS[:ROAD_HIERARCHY_TIERS.index(keep_tier) + 1] else []
+        if scope == "corridor":
+            keep = []
+            left_out[key] = "outside_the_corridor"
         if tier == "unknown":
             keep.append("unclassified_source_type_review")
         match = re.fullmatch(r"-?(\d+)(?:#\d+)?", key)
@@ -190,6 +217,7 @@ def select_road_hierarchy(root, *, keep_tier="major", protected_edge_ids=(), pro
             protection.setdefault(key, []).append(evidence.get(key, {"basis": "declared_edge"}))
         if key in protected:
             keep.append("protected_road")
+            left_out.pop(key, None)
         if keep:
             reasons[key] = keep
     if ways - matched_ways:
@@ -276,12 +304,23 @@ def select_road_hierarchy(root, *, keep_tier="major", protected_edge_ids=(), pro
                 "source_has_turnaround": any(pair in turnarounds for pair in zip(source_path, source_path[1:])),
                 "selected_has_turnaround": any(pair in turnarounds for pair in zip(selected_path, selected_path[1:]))})
     worst = max(movements, key=lambda row: row["detour_ratio"] or 0, default=None)
-    return {"schema": "astra.road-hierarchy-selection/v1", "keep_tier": keep_tier, "vehicle_class": vehicle_class,
+    def length_km(keys):
+        return round(sum(lengths[key] for key in keys) / 1000.0, 3)
+
+    scope_report = None if scope is None else {
+        "scope": scope,
+        "kept_km": length_km(selected), "left_out_km": length_km(edges.keys() - selected),
+        "left_out_km_by_reason": {reason: length_km(key for key, why in left_out.items() if why == reason and key not in selected)
+                                  for reason in sorted(set(left_out.values()))},
+        "kept_as_approach_km": length_km(key for key in selected if reasons.get(key) == ["boundary_approach"]),
+        "basis": "what sixteen published hand-made networks keep of the OSM of their date, by kind of model"}
+    return {"schema": "astra.road-hierarchy-selection/v1", "keep_tier": keep_tier, "scope": scope_report,
+        "vehicle_class": vehicle_class,
         "source_road_count": len(edges), "selected_road_count": len(selected),
         "source_tier_counts": dict(Counter(tiers.values())), "protected_edge_ids": sorted(protected),
         "selected_edge_ids": sorted(selected), "excluded_edge_ids": sorted(edges.keys() - selected),
         "roads": [{"edge_id": key, "type": edge.get("type"), "name": edge.get("name"), "tier": tiers[key],
-                   "selected": key in selected, "reasons": reasons.get(key, ["below_selected_tier"]),
+                   "selected": key in selected, "reasons": reasons.get(key, [left_out.get(key, "below_selected_tier")]),
                    **({"protection_evidence": protection[key]} if key in protection else {})} for key, edge in sorted(edges.items())],
         "boundaries": boundaries, "final_cut_attachments": _boundaries(root, edges, graph, selected),
         "entry_insertion_context": entry_context,
@@ -293,7 +332,7 @@ def select_road_hierarchy(root, *, keep_tier="major", protected_edge_ids=(), pro
 
 def build_road_hierarchy_variant(*, net_file, output_dir, keep_tier="major", protected_edge_ids=(), protected_way_ids=(),
                                  vehicle_class="passenger", netconvert_binary="netconvert", sumo_binary="sumo", protected_edge_evidence=None,
-                                 entry_min_lane_length_m=None):
+                                 entry_min_lane_length_m=None, scope=None):
     source = Path(net_file).resolve(strict=True)
     output = Path(output_dir).resolve()
     if output.exists() or source.is_relative_to(output):
@@ -301,7 +340,7 @@ def build_road_hierarchy_variant(*, net_file, output_dir, keep_tier="major", pro
     root = ET.parse(source).getroot()
     plan = select_road_hierarchy(root, keep_tier=keep_tier, protected_edge_ids=protected_edge_ids,
         protected_way_ids=protected_way_ids, vehicle_class=vehicle_class, protected_edge_evidence=protected_edge_evidence,
-        entry_min_lane_length_m=entry_min_lane_length_m)
+        entry_min_lane_length_m=entry_min_lane_length_m, scope=scope)
     return materialize_road_selection(net_file=source, output_dir=output, selection=plan,
         vehicle_class=vehicle_class, netconvert_binary=netconvert_binary, sumo_binary=sumo_binary,
         entry_min_lane_length_m=entry_min_lane_length_m)
@@ -385,6 +424,7 @@ def materialize_road_selection(*, net_file, output_dir, selection, vehicle_class
             "source": {"path": str(source), "sha256": before_hash}, "source_unchanged": file_sha256(source) == before_hash,
             "selection_file": str(output / "selection.json"), "boundaries_file": str(output / "boundaries.json"),
             "source_road_count": plan["source_road_count"], "selected_road_count": plan["selected_road_count"],
+            "scope": plan.get("scope"),
             "native_conversion_count": 0, "reason": "no_roads_selected" if not plan["selected_edge_ids"] else "all_roads_retained",
             "report_file": str(output / "report.json"), "claim_boundary": plan["claim_boundary"]}
         write_json_atomic(output / "report.json", report)
@@ -396,6 +436,7 @@ def materialize_road_selection(*, net_file, output_dir, selection, vehicle_class
             "source": {"path": str(source), "sha256": before_hash}, "source_unchanged": file_sha256(source) == before_hash,
             "selection_file": str(output / "selection.json"), "boundaries_file": str(output / "boundaries.json"),
             "source_road_count": plan["source_road_count"], "selected_road_count": plan["selected_road_count"],
+            "scope": plan.get("scope"),
             "source_signal_cleanup": cleanup, "native_conversion_count": 0,
             "reason": "source_has_unresolved_signal_references", "report_file": str(output / "report.json")}
         write_json_atomic(output / "report.json", report)
@@ -404,6 +445,7 @@ def materialize_road_selection(*, net_file, output_dir, selection, vehicle_class
     report = {"schema": "astra.road-hierarchy-variant/v1", "status": "blocked",
         "source": {"path": str(source), "sha256": before_hash}, "selection_file": str(output / "selection.json"),
         "source_road_count": plan["source_road_count"], "selected_road_count": plan["selected_road_count"],
+            "scope": plan.get("scope"),
         "boundaries_file": str(output / "boundaries.json"), "permission_input": prepared, "command": native.to_dict(),
         "native_attempts": attempts, "native_conversion_count": len(attempts),
         "source_signal_cleanup": cleanup,
