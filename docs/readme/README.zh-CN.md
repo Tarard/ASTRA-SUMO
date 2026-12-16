@@ -32,10 +32,14 @@
 </p>
 
 <p align="center">
-  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="../assets/hamburg-digital-twin/hamburg-zoom.webp" alt="从 ASTRA 构建的汉堡市中心整片路网一直拉近到带车流的单个路口" width="100%"></a>
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="../site/img/city-1600.webp" alt="ASTRA 构建的汉堡市中心路网，以白色叠加在压暗的航拍影像上" width="100%"></a>
 </p>
 
-<p align="center"><sub>从横向 4.4 公里的汉堡市中心一直拉近到一组路口：ASTRA 从 OpenStreetMap 构建的路网的 sumo-gui 截图，半透明地叠在官方航拍影像上（城市尺度下以反色显示，街道尺度下是原始配色）；随后是同一次运行的另外三个路口。车流是按 2026 年 12 月 1 日计数运行的一个时刻（08:30，一个随机种子）：只说明相似程度，不是精度的度量。<a href="https://tarard.github.io/ASTRA-SUMO/">滚动网页</a>上有与直接导入 OSM 和人工路网并列的数字。<br>航拍影像：Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0。路网：© OpenStreetMap contributors。计数数据：Freie und Hansestadt Hamburg，dl-de/by-2-0。</sub></p>
+<p align="center">
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="../site/img/junction-1-1600.webp" alt="一组路口：sumo-gui 视图中的车道、车辆和校准器叠加在航拍影像上" width="100%"></a>
+</p>
+
+<p align="center"><sub>汉堡市中心（横向 4.4 公里）和一组路口（横向 320 米）：ASTRA 从 OpenStreetMap 构建的路网的 sumo-gui 截图，半透明地叠在官方航拍影像上。第一张图里航拍被压暗、截图以反色显示，所以黑色道路呈白色；第二张是 sumo-gui 的原始配色。车流是按 2026 年 12 月 1 日计数运行的一个时刻（08:30，一个随机种子）：只说明相似程度，不是精度的度量。<a href="https://tarard.github.io/ASTRA-SUMO/">更多图片和数字</a>，与直接导入 OSM 和人工路网并列。<br>航拍影像：Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0。路网：© OpenStreetMap contributors。计数数据：Freie und Hansestadt Hamburg，dl-de/by-2-0。</sub></p>
 
 ## ASTRA 能做什么
 

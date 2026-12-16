@@ -31,10 +31,14 @@
 </p>
 
 <p align="center">
-  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="docs/assets/hamburg-digital-twin/hamburg-zoom.webp" alt="A scroll from the whole network ASTRA built of central Hamburg down to single junctions with traffic" width="100%"></a>
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="docs/site/img/city-1600.webp" alt="The network ASTRA built of central Hamburg, drawn in white over the darkened aerial photo" width="100%"></a>
 </p>
 
-<p align="center"><sub>From 4.4 km of central Hamburg down to one junction group: sumo-gui screenshots of the network ASTRA built from OpenStreetMap, half transparent over the official aerial photo (shown inverted at city scale, in their own colours at street scale), then three more junctions of the same run. Vehicles: one instant (08:30, one seed) of a run on the counts of 1 December 2026; a likeness, not a measure of accuracy. <a href="https://tarard.github.io/ASTRA-SUMO/">The scrolling page</a> has the numbers beside a plain OSM import and a hand-built network.<br>Aerial photo: Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0. Network: © OpenStreetMap contributors. Counts: Freie und Hansestadt Hamburg, dl-de/by-2-0.</sub></p>
+<p align="center">
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="docs/site/img/junction-1-1600.webp" alt="One junction group with lanes, vehicles and calibrators of the sumo-gui view over the aerial photo" width="100%"></a>
+</p>
+
+<p align="center"><sub>Central Hamburg, 4.4 km across, and one junction group, 320 m across: sumo-gui screenshots of the network ASTRA built from OpenStreetMap, half transparent over the official aerial photo. In the first picture the photo is darkened and the screenshot shown inverted, so its black roads read as white; the second has sumo-gui's own colours. Vehicles: one instant (08:30, one seed) of a run on the counts of 1 December 2026; a likeness, not a measure of accuracy. <a href="https://tarard.github.io/ASTRA-SUMO/">More pictures and the numbers</a> beside a plain OSM import and a hand-built network.<br>Aerial photo: Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0. Network: © OpenStreetMap contributors. Counts: Freie und Hansestadt Hamburg, dl-de/by-2-0.</sub></p>
 
 ## What ASTRA Does
 
