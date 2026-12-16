@@ -20,15 +20,20 @@
 ```
 
 - `passenger` or `bus` imports every drivable class, including residential, unclassified and service roads. For a
-  one-line request use `passenger` and say so. Add `bicycle` or `pedestrian` only when the study needs them.
-- `bicycle` or `pedestrian` adds cycleways, footways, paths and steps and builds one `multimodal` master:
-  `--osm.bike-access` for bicycles; `--osm.sidewalks`, `--osm.crossings`, `--crossings.guess` and `--walkingareas` for
-  pedestrians; no signal guessing, and the signal groups of a vehicle-road build of the same input. Sidewalks appear
-  only where OSM tags them on the road; `sidewalk=separate` roads
-  rely on the mapped footways. Bike lanes come only from `cycleway:left`, `cycleway:right` or `cycleway:both`; a plain
-  `cycleway=lane` or `cycleway=track` gets none. With a vehicle mode in `traffic_layers`, the `vehicle` layer is cut
-  from the master by removing edges, so both layers share edge, lane, junction and signal ids. Crossings at signals
-  change the programs netconvert generates.
+  one-line request use `passenger` and say so. Add `bicycle` or `pedestrian` only when the study needs those
+  networks; the vehicle network is the same with and without them.
+- Every build makes one `multimodal` master from the roads plus cycleways, footways, paths and steps, because the
+  junction joins, the signal groups and the cycle check work on it: `--osm.bike-access` for bicycles;
+  `--osm.sidewalks`, `--osm.crossings`, `--crossings.guess` and `--walkingareas` for pedestrians; no signal
+  guessing, and the signal groups of a vehicle-road build of the same input. With a vehicle mode in
+  `traffic_layers`, the `vehicle` layer is cut from the master by removing edges, so both layers share edge, lane,
+  junction and signal ids. `bicycle` or `pedestrian` in the request chooses the modes of the master and writes it
+  as the `multimodal` layer; a request without them builds the master with both and writes only the `vehicle`
+  layer. Sidewalks appear only where OSM tags them on the road; `sidewalk=separate` roads rely on the mapped
+  footways. Bike lanes come only from `cycleway:left`, `cycleway:right` or `cycleway:both`; a plain
+  `cycleway=lane` or `cycleway=track` gets none. Crossings at signals change the programs netconvert generates;
+  the vehicle layer keeps those programs, and a twin run plans them again for the network it runs
+  (`supply.unserved_phases`).
 - A city-wide bbox from `astra place resolve` is usually far larger than the study area. Narrow it first. When the
   study area really is the whole city, a multimodal master can reach about 1 GB and its SUMO load check can need
   about 7 GiB of memory: leave that much free and run nothing else heavy alongside. Keep `timeout_seconds` at a few
