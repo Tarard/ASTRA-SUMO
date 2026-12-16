@@ -19,7 +19,11 @@ for (k, name) in RUNGS:
     # GEH on flows scaled to vehicles per hour, as astra_sumo.core.twin_metrics does; share of the 96 intervals below 5, mean of the seeds
     geh = lambda o, m: 0.0 if o + m == 0 else math.sqrt(2 * (o - m) ** 2 / (o + m))
     g5 = sum(100 * sum(geh(float(r['counted']) * 4, float(r[f'simulated_seed{q}']) * 4) < 5 for r in rows) / 96 for q in range(1, 6)) / 5
-    data.append(dict(geh5=round(g5, 1), mean=round(sum(float(r['counted']) for r in rows) / 96), name=name, share=round(d['station_passed_share_mean'] * 100, 1), lo=round(d['station_passed_share_min'] * 100, 1), hi=round(d['station_passed_share_max'] * 100, 1),
+    # agreement of the simulated loop with the city's count, interval by interval: 1 - sum|counted - simulated| / sum counted, per seed
+    tot = sum(float(r['counted']) for r in rows)
+    ag = [100 * (1 - sum(abs(float(r['counted']) - float(r[f'simulated_seed{q}'])) for r in rows) / tot) for q in range(1, 6)]
+    rd = [100 * sum(float(r[f'simulated_seed{q}']) for r in rows) / tot for q in range(1, 6)]
+    data.append(dict(agree=round(sum(ag) / 5, 1), agree_lo=round(min(ag), 1), agree_hi=round(max(ag), 1), read=round(sum(rd) / 5, 1), geh5=round(g5, 1), mean=round(sum(float(r['counted']) for r in rows) / 96), name=name, share=round(d['station_passed_share_mean'] * 100, 1), lo=round(d['station_passed_share_min'] * 100, 1), hi=round(d['station_passed_share_max'] * 100, 1),
                      mae=d['station_MAE_per_15min'], all=round(d['all_39_stations_passed_share_mean'] * 100, 1), counted=d['station_counted_vehicles'],
                      o=f('counted'), m=f('simulated_mean'), a=f('simulated_min'), b=f('simulated_max')))
 json.dump(data, open('/var/tmp/site4/showcase.json', 'w'), separators=(',', ':'))
