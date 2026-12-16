@@ -32,10 +32,10 @@
 </p>
 
 <p align="center">
-  <a href="../site/index.html"><img src="../assets/hamburg-digital-twin/hamburg-zoom.webp" alt="从 ASTRA 构建的汉堡市中心整片路网一直拉近到带车流的单个路口" width="100%"></a>
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="../assets/hamburg-digital-twin/hamburg-zoom.webp" alt="从 ASTRA 构建的汉堡市中心整片路网一直拉近到带车流的单个路口" width="100%"></a>
 </p>
 
-<p align="center"><sub>从横向 4.4 公里的汉堡市中心一直拉近到一组路口：ASTRA 从 OpenStreetMap 构建的路网的 sumo-gui 截图，半透明地叠在官方航拍影像上；随后是同一次运行的另外三个路口。车流是按 2026 年 12 月 1 日计数运行的一个时刻（08:30，一个随机种子）：只说明相似程度，不是精度的度量。<a href="../site/index.html">滚动网页</a>上有与直接导入 OSM 和人工路网并列的数字。<br>航拍影像：Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0。路网：© OpenStreetMap contributors。计数数据：Freie und Hansestadt Hamburg，dl-de/by-2-0。</sub></p>
+<p align="center"><sub>从横向 4.4 公里的汉堡市中心一直拉近到一组路口：ASTRA 从 OpenStreetMap 构建的路网的 sumo-gui 截图，半透明地叠在官方航拍影像上；随后是同一次运行的另外三个路口。车流是按 2026 年 12 月 1 日计数运行的一个时刻（08:30，一个随机种子）：只说明相似程度，不是精度的度量。<a href="https://tarard.github.io/ASTRA-SUMO/">滚动网页</a>上有与直接导入 OSM 和人工路网并列的数字。<br>航拍影像：Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0。路网：© OpenStreetMap contributors。计数数据：Freie und Hansestadt Hamburg，dl-de/by-2-0。</sub></p>
 
 ## ASTRA 能做什么
 
