@@ -31,10 +31,10 @@
 </p>
 
 <p align="center">
-  <a href="docs/site/index.html"><img src="docs/assets/hamburg-digital-twin/hamburg-zoom.webp" alt="A scroll from the whole network of central Hamburg down to one junction group, then the same junction as ASTRA, a plain OSM import and a hand-built network model it" width="100%"></a>
+  <a href="docs/site/index.html"><img src="docs/assets/hamburg-digital-twin/hamburg-zoom.webp" alt="A scroll from the whole network ASTRA built of central Hamburg down to single junctions with traffic" width="100%"></a>
 </p>
 
-<p align="center"><sub>From 4.4 km of central Hamburg down to one junction group: sumo-gui screenshots of the network ASTRA built from OpenStreetMap, half transparent over the official aerial photo, then the same junction as ASTRA, a plain netconvert import of the same OSM extract and a hand-built network (TAVF-Hamburg, DLR, 2020) model it. Vehicles: one instant (08:30, one seed) of a run on the counts of 1 December 2026; a likeness, not a measure of accuracy. <a href="docs/site/index.html">The scrolling page</a>.<br>Aerial photo: Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0. Networks: © OpenStreetMap contributors. Hand-built network: TAVF-Hamburg scenario, DLR sumo-scenarios, EPL-2.0. Counts: Freie und Hansestadt Hamburg, dl-de/by-2-0.</sub></p>
+<p align="center"><sub>From 4.4 km of central Hamburg down to one junction group: sumo-gui screenshots of the network ASTRA built from OpenStreetMap, half transparent over the official aerial photo, then three more junctions of the same run. Vehicles: one instant (08:30, one seed) of a run on the counts of 1 December 2026; a likeness, not a measure of accuracy. <a href="docs/site/index.html">The scrolling page</a> has the numbers beside a plain OSM import and a hand-built network.<br>Aerial photo: Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0. Network: © OpenStreetMap contributors. Counts: Freie und Hansestadt Hamburg, dl-de/by-2-0.</sub></p>
 
 ## What ASTRA Does
 
