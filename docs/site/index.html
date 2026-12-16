@@ -44,7 +44,7 @@ h1{font-size:clamp(38px,6.4vw,76px);line-height:1.05;letter-spacing:-.025em;font
 section.text{max-width:860px;margin:0 auto;padding:90px 24px}
 section.text h2{font-size:clamp(28px,3.4vw,44px);letter-spacing:-.02em;line-height:1.1;margin:10px 0 18px}
 section.text p{color:var(--sub);font-size:17px}
-section.text h3{font-size:20px;margin:34px 0 12px}.tw{overflow:auto;border:1px solid var(--line);border-radius:18px;background:var(--card);box-shadow:0 8px 24px rgba(11,61,42,.06)}table{border-collapse:collapse;width:100%;font-size:14.5px}th,td{text-align:left;padding:13px 16px;border-bottom:1px solid var(--line);vertical-align:top}tr:last-child td{border-bottom:0}th{font-size:12.5px;letter-spacing:.04em;color:var(--sub);font-weight:600}td:first-child{color:var(--sub)}th:nth-child(2),td:nth-child(2){background:var(--tint);color:var(--ink);font-weight:600}.note{font-size:13.5px!important;margin-top:12px}
+section.text h3{font-size:20px;margin:34px 0 12px}.tw{overflow:auto;border:1px solid var(--line);border-radius:18px;background:var(--card);box-shadow:0 8px 24px rgba(11,61,42,.06)}table{border-collapse:collapse;width:100%;font-size:14.5px}th,td{text-align:left;padding:13px 16px;border-bottom:1px solid var(--line);vertical-align:top}tr:last-child td{border-bottom:0}th{font-size:12.5px;letter-spacing:.04em;color:var(--sub);font-weight:600}td:first-child{color:var(--sub)}table{min-width:760px}th:nth-child(2),td:nth-child(2){background:var(--tint);color:var(--ink);font-weight:600}.note{font-size:13.5px!important;margin-top:12px}
 .jl{position:absolute;inset:0;opacity:0;will-change:opacity,transform}.jl img{position:absolute;inset:0;width:100%;height:100%}
 .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:30px 0}
 .card{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:22px;box-shadow:0 8px 24px rgba(11,61,42,.06)}
@@ -90,35 +90,38 @@ footer{border-top:1px solid var(--line);padding:34px 24px 60px;color:var(--sub);
 
 <section class="text">
 <div class="eyebrow" data-zh="数字">Numbers</div>
-<h2 data-zh="三种建模方式，同一天的计数">Three ways to model it, one day of counts</h2>
-<p data-zh="从画面上看不出三种路网的差别，所以放在表里。三个路网都用 astra twin build（fit_method: calibrators）按 2026 年 12 月 1 日的计数运行，同样的 22 个计数断面、296,445 辆、随机种子 1。">The eye cannot tell the three networks apart in a picture, so they are in a table. All three ran through <code>astra twin build</code> (<code>fit_method: calibrators</code>) on the counts of 1 December 2026: the same 22 counted road sections, 296,445 counted vehicles, seed 1.</p>
+<h2 data-zh="四个路网，同一天的计数">Four networks, one day of counts</h2>
+<p data-zh="从画面上看不出这些路网的差别，所以放在表里。四个路网都用 astra twin build（fit_method: calibrators）按 2026 年 12 月 1 日的计数运行，同样的 22 个计数断面、296,445 辆、随机种子 1。">The eye cannot tell the networks apart in a picture, so they are in a table. All four ran through <code>astra twin build</code> (<code>fit_method: calibrators</code>) on the counts of 1 December 2026: the same 22 counted road sections, 296,445 counted vehicles, seed 1.</p>
 <h3 data-zh="路网">The network</h3>
 <div class="tw"><table>
-<tr><th></th><th>ASTRA</th><th data-zh="直接导入 OSM">Plain OSM import</th><th data-zh="人工建模">Built by hand</th></tr>
-<tr><td data-zh="怎么建的">How it was built</td><td data-zh="astra build，输入 2026 年 12 月的 OpenStreetMap"><code>astra build</code> on OpenStreetMap of December 2026</td><td data-zh="同一份 OSM 数据，netconvert 1.27.1，SUMO 文档推荐的选项">the same OSM extract, netconvert 1.27.1, the options SUMO's documentation recommends</td><td data-zh="TAVF-Hamburg，DLR sumo-scenarios，2020 年用 netedit 保存">TAVF-Hamburg, DLR sumo-scenarios, saved with netedit in 2020</td></tr>
-<tr><td data-zh="建网用时">Time to build</td><td data-zh="约 8 到 9 分钟">about 8 to 9 minutes</td><td data-zh="6 秒">6 seconds</td><td data-zh="未知">not known</td></tr>
-<tr><td data-zh="小汽车可用的路段">Edges open to cars</td><td>5,525</td><td>5,045</td><td>607</td></tr>
-<tr><td data-zh="小汽车车道总长">Car lanes, total length</td><td>251 km</td><td>243 km</td><td>98 km</td></tr>
-<tr><td data-zh="信号控制器">Signal controllers</td><td>281</td><td>220</td><td>43</td></tr>
+<tr><th></th><th>ASTRA</th><th data-zh="直接导入 OSM（全部道路）">Plain OSM import, all ways</th><th data-zh="直接导入 OSM（仅小汽车）">Plain OSM import, cars only</th><th data-zh="人工建模">Built by hand</th></tr>
+<tr><td data-zh="怎么建的">How it was built</td><td data-zh="astra build，输入 2026 年 12 月的 OpenStreetMap"><code>astra build</code> on OpenStreetMap of December 2026</td><td data-zh="同一份 OSM 数据，netconvert 1.27.1，SUMO 文档推荐的选项">the same OSM extract, netconvert 1.27.1, the options SUMO's documentation recommends</td><td data-zh="同上，另加只保留小汽车可用道路并去掉孤立路段的选项">the same, plus the options that keep only ways open to cars and drop isolated edges</td><td data-zh="TAVF-Hamburg，DLR sumo-scenarios，2020 年用 netedit 保存">TAVF-Hamburg, DLR sumo-scenarios, saved with netedit in 2020</td></tr>
+<tr><td data-zh="建网用时">Time to build</td><td data-zh="约 8 到 9 分钟">about 8 to 9 minutes</td><td data-zh="6 秒">6 seconds</td><td data-zh="4 秒">4 seconds</td><td data-zh="未知">not known</td></tr>
+<tr><td data-zh="小汽车可用的路段">Edges open to cars</td><td>5,525</td><td>5,045</td><td>2,753</td><td>607</td></tr>
+<tr><td data-zh="小汽车车道总长">Car lanes, total length</td><td>251 km</td><td>243 km</td><td>274 km</td><td>98 km</td></tr>
+<tr><td data-zh="信号控制器">Signal controllers</td><td>281</td><td>220</td><td>115</td><td>43</td></tr>
 </table></div>
-<p class="note" data-zh="三个路网覆盖的范围不同：人工路网只包含主干道，所以路段数不能直接比较。">The three networks do not cover the same streets: the hand-built one holds the main roads only, so the counts of edges are not like for like.</p>
+<p class="note" data-zh="这些路网覆盖的范围不同：人工路网只包含主干道，所以路段数不能直接比较。直接导入没有任何人工步骤，路口合并距离用的是 netconvert 的默认值。">The networks do not cover the same streets: the hand-built one holds the main roads only, so the counts of edges are not like for like. A plain import has no manual step and no junction-join distance beyond netconvert's default.</p>
 <h3 data-zh="数字孪生">The digital twin</h3>
 <div class="tw"><table>
-<tr><th data-zh="15 分钟区间，22 个断面">15-minute intervals, 22 sections</th><th>ASTRA</th><th data-zh="直接导入 OSM">Plain OSM import</th><th data-zh="人工建模">Built by hand</th></tr>
-<!--rows--><tr><td data-zh="驶上其计数断面的计数车辆占比">Counted vehicles that came onto their section</td><td>96.7 %</td><td>57.6 %</td><td>95.2 %</td></tr>
-<tr><td data-zh="检测器处的平均绝对误差，单位：辆（平均计数 140）">Mean absolute error at the detectors, in vehicles (mean count 140)</td><td>5.2</td><td>61.8</td><td>8.4</td></tr>
-<tr><td data-zh="GEH 小于 5 的区间占比">Intervals with GEH below 5</td><td>96.0 %</td><td>61.5 %</td><td>93.7 %</td></tr>
-<tr><td data-zh="通过量低于计数 90 % 的断面数（共 22 个）">Sections that pass under 90 % of their count, of 22</td><td>2</td><td>14</td><td>3</td></tr>
-<tr><td data-zh="全天的瞬移次数">Teleports in the day</td><td>1,166</td><td>19,922</td><td>4,985</td></tr>
-<tr><td data-zh="全天的碰撞次数">Collisions in the day</td><td>36</td><td>1,296</td><td>3,824</td></tr>
-<tr><td data-zh="车辆的平均路径长度">Mean route length of a vehicle</td><td>1.81 km</td><td>1.13 km</td><td>1.66 km</td></tr>
-<tr><td data-zh="平均行程时间">Mean trip duration</td><td>5.6 min</td><td>20.0 min</td><td>7.7 min</td></tr><!--/rows-->
+<tr><th data-zh="15 分钟区间，22 个断面">15-minute intervals, 22 sections</th><th>ASTRA</th><th data-zh="直接导入 OSM（全部道路）">Plain OSM import, all ways</th><th data-zh="直接导入 OSM（仅小汽车）">Plain OSM import, cars only</th><th data-zh="人工建模">Built by hand</th></tr>
+<!--rows--><tr><td data-zh="驶上其计数断面的计数车辆占比">Counted vehicles that came onto their section</td><td>96.7 %</td><td>57.6 %</td><td>96.3 %</td><td>95.2 %</td></tr>
+<tr><td data-zh="检测器处的平均绝对误差，单位：辆（平均计数 140）">Mean absolute error at the detectors, in vehicles (mean count 140)</td><td>5.2</td><td>61.8</td><td>5.8</td><td>8.4</td></tr>
+<tr><td data-zh="GEH 小于 5 的区间占比">Intervals with GEH below 5</td><td>96.0 %</td><td>61.5 %</td><td>93.6 %</td><td>93.7 %</td></tr>
+<tr><td data-zh="通过量低于计数 90 % 的断面数（共 22 个）">Sections that pass under 90 % of their count, of 22</td><td>2</td><td>14</td><td>3</td><td>3</td></tr>
+<tr><td data-zh="全天的瞬移次数">Teleports in the day</td><td>1,166</td><td>19,922</td><td>3,473</td><td>4,985</td></tr>
+<tr><td data-zh="全天的碰撞次数">Collisions in the day</td><td>36</td><td>1,296</td><td>191</td><td>3,824</td></tr>
+<tr><td data-zh="车辆的平均路径长度">Mean route length of a vehicle</td><td>1.81 km</td><td>1.13 km</td><td>1.74 km</td><td>1.66 km</td></tr>
+<tr><td data-zh="平均行程时间">Mean trip duration</td><td>5.6 min</td><td>20.0 min</td><td>6.0 min</td><td>7.7 min</td></tr><!--/rows-->
 </table></div>
-<p class="note" data-zh="计数断面是由校准器强制的输入，所以这里的小误差不是验证，也不是预测；没有参与校准的断面不会被复现。三列使用 astra twin build 的同一套路径生成方式，路径会继续穿过路网；不同的只有路网。这是一个随机种子的结果；五个种子的范围见 README。">The counted sections are enforced by calibrators, so a small error here is neither a validation nor a prediction, and sections left out of the calibration are not reproduced. The three columns use the same route generation of <code>astra twin build</code>, with routes that go on through the network; only the network differs. This is one seed; the ranges over five seeds are in the <a href="https://github.com/Tarard/ASTRA-SUMO#hamburg-digital-twin">README</a>.</p>
+<p class="note" data-zh="计数断面是由校准器强制的输入，所以这里的小误差不是验证，也不是预测；没有参与校准的断面不会被复现。四列使用 astra twin build 的同一套路径生成方式，路径会继续穿过路网；孪生阶段也同样为每个路网（包括直接导入的）重新规划信号配时；不同的只有路网。每一列都只是一个随机种子的结果；ASTRA 和人工路网五个种子的范围见 README。">The counted sections are enforced by calibrators, so a small error here is neither a validation nor a prediction, and sections left out of the calibration are not reproduced. The four columns use the same route generation of <code>astra twin build</code>, with routes that go on through the network, and the twin plans the signal programs again for each of them, the plain imports included; only the network differs. Every column is one seed. For ASTRA and the hand-built network the ranges over five seeds are in the <a href="https://github.com/Tarard/ASTRA-SUMO#hamburg-digital-twin">README</a>.</p>
 <pre>netconvert --osm-files bbox.osm.xml.gz --type-files osmNetconvert.typ.xml \
   --geometry.remove --ramps.guess --junctions.join \
   --tls.guess-signals --tls.discard-simple --tls.join \
-  --tls.default-type actuated -o plain.net.xml</pre>
+  --tls.default-type actuated -o plain.net.xml
+
+# cars only: the same, plus
+  --keep-edges.by-vclass passenger --remove-edges.isolated</pre>
 </section>
 
 <footer>
