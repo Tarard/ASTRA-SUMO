@@ -16,6 +16,20 @@ How the numbers here were measured:
 
 ## Open
 
+### 2026-12-16 A queue with no signal short of green: count the lanes that carry through
+
+- Symptom: on the big Hamburg box with the city's lane connections one station passed 53 % of its count (39
+  stations 97.1 %). The next signal had capacity for it; the queue stood all day for 480 m through two junctions.
+- Cause: 600 m downstream, where a 13 m piece with five car lanes meets one with four, one lane led nowhere and
+  the right exit lane had no car feeder. Along a chain of 240 m of short edges only one lane could be driven
+  through without a lane change; vehicles sort into it early and cannot change on short, full edges. One lane's
+  flow on a road of two to four lanes.
+- `stages.lane_continuity` of a calibrated twin now lists such chains per counted edge (lanes of the narrowest
+  edge, lanes that carry through, the junction after which the fewest go on). It is a list of places to look, not
+  a verdict: of 17 chains on that network most pass their flow, because vehicles do change lane on short edges
+  while traffic is light. The one that mattered was the long one with much flow.
+- Decided by: one connection added at that node, five seeds, 39 stations: 97.1 % to 99.0 % passed (98.9 to 99.2),
+  detector MAE 4.4 to 2.2, the station 53 % to 87 %, and two stations on the next road 84 % and 96.5 % to 100 %.
 ### 2026-12-16 Recorded signals match the counts worse than built, actuated programs
 
 - `astra source hamburg-signals` and `astra network observed-signals` turn what the city's signal groups showed

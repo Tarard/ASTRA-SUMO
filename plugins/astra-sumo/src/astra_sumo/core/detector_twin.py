@@ -74,7 +74,7 @@ from .twin_calibration import (
     write_vehicles,
 )
 from .twin_metrics import pairs_from, scorecard, skill
-from .twin_capacity import signal_capacity_check
+from .twin_capacity import lane_continuity, signal_capacity_check
 from .twin_supply import (
     MAX_GREEN_S,
     MIN_GREEN_S,
@@ -939,6 +939,15 @@ def _run_with_calibrators(report: dict[str, Any], finish: Any, *, net_file: Path
     report["artifacts"]["calibrators"] = written["file"]
     if not written["calibrated_edges"]:
         return finish("blocked", "no_fitted_route_crosses_a_counted_edge")
+    # Where the road on from a counted edge lets fewer lanes through a chain of short edges than it has.
+    peak_of_edge: dict[str, float] = {}
+    for (row_begin, row_end, edge_id), value in constraints.items():
+        peak_of_edge[edge_id] = max(peak_of_edge.get(edge_id, 0.0), value * 3600.0 / (row_end - row_begin))
+    import sumolib
+
+    report["stages"]["lane_continuity"] = lane_continuity(
+        sumolib.net.readNet(str(net_file), withInternal=False), driven, set(written["calibrated_edges"]),
+        peak_flow_per_hour=peak_of_edge)
     if written["counted_edges_without_route"]:
         report["warnings"].append(f"{len(written['counted_edges_without_route'])} counted edges lie on no fitted "
                                   "route and have no calibrator; their counts are not met")
