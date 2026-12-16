@@ -1,0 +1,52 @@
+{
+ "run": "b",
+ "loops_max_dist_m": 12.2,
+ "loops_over_30m": [],
+ "seeds": [
+  {
+   "seed": 1,
+   "MAE": 0.78,
+   "GEH_lt5": 100.0,
+   "obs": 296445,
+   "sim": 296440,
+   "teleports": 0,
+   "collisions": 0,
+   "sim_end": 87300.0,
+   "vehicles_inserted": 296445,
+   "waiting_at_end": 0,
+   "route_len_m": 94.82,
+   "trip_s": 7.83
+  },
+  {
+   "seed": 2,
+   "MAE": 0.78,
+   "GEH_lt5": 100.0,
+   "obs": 296445,
+   "sim": 296440,
+   "teleports": 0,
+   "collisions": 0,
+   "sim_end": 87300.0,
+   "vehicles_inserted": 296445,
+   "waiting_at_end": 0,
+   "route_len_m": 94.82,
+   "trip_s": 7.84
+  },
+  {
+   "seed": 3,
+   "MAE": 0.79,
+   "GEH_lt5": 100.0,
+   "obs": 296445,
+   "sim": 296440,
+   "teleports": 0,
+   "collisions": 0,
+   "sim_end": 87300.0,
+   "vehicles_inserted": 296445,
+   "waiting_at_end": 0,
+   "route_len_m": 94.82,
+   "trip_s": 7.83
+  }
+ ],
+ "edges_with_traffic": 25,
+ "car_edges": 2738,
+ "tls": 162
+}
