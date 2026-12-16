@@ -1999,6 +1999,7 @@ def _finish_master_on_plain(
     *, net_file: Path, plain_prefix: Path, edited_connections: Path, staged_net: Path, turns: Iterable[tuple[str, str]],
     netconvert_binary: str, options: Iterable[str], edge_patches: Iterable[Path] = (), cwd: Path | None = None,
     timeout_seconds: float = 600.0, command_runner: Callable[..., Any] = run_command,
+    lane_join_nodes: Path | None = None,
 ) -> dict[str, Any]:
     """Compile the final master from the plain files of the last import, without the forbidden ``turns``.
 
@@ -2007,7 +2008,13 @@ def _finish_master_on_plain(
     ``edge_patches`` (the lane widths: the plain export leaves widths set per lane out). The signal programs are
     not loaded: netconvert makes them for the connections that are left, as it did for the import. The net is
     compiled next to the master and replaces it only when the compile passes.
+
+    With ``lane_join_nodes`` (the path of a node file to write) the compile also states the connections of the car
+    lanes that lead nowhere, end or begin in the import master, and the type and shape of the nodes concerned
+    (lane_joins.lane_joins). They are read from the import master, never for a forbidden turn. When netconvert
+    does not compile the plain files with them, the master is compiled without them and the report says so.
     """
+    from .lane_joins import add_connection_rows, lane_joins, missing_connections, write_node_patch
     from .plain_network import compile_plain, plain_files, remove_passenger_turns
 
     turns = sorted(set(turns))
@@ -2022,14 +2029,41 @@ def _finish_master_on_plain(
     except FileNotFoundError as error:
         return {**report, "reason": "plain_files_missing", "detail": str(error)}
     removal = remove_passenger_turns(plain["connections"], edited_connections, turns)
-    compiled = compile_plain(
-        netconvert=netconvert_binary, net_file=staged_net, cwd=cwd, timeout_seconds=timeout_seconds,
-        plain={**{kind: path for kind, path in plain.items() if kind != "signals"}, "connections": edited_connections},
-        edge_patches=[path for path in edge_patches if path.is_file()], options=list(options), command_runner=command_runner)
+
+    def compile_with(node_patches: list[Path]) -> dict[str, Any]:
+        return compile_plain(
+            netconvert=netconvert_binary, net_file=staged_net, cwd=cwd, timeout_seconds=timeout_seconds,
+            plain={**{kind: path for kind, path in plain.items() if kind != "signals"}, "connections": edited_connections},
+            edge_patches=[path for path in edge_patches if path.is_file()], node_patches=node_patches,
+            options=list(options), command_runner=command_runner)
+
+    joins: dict[str, Any] = {"status": "not_run"}
+    stated: list[dict[str, str]] = []
+    nodes: list[dict[str, str]] = []
+    if lane_join_nodes is not None:
+        lane_join_nodes = Path(lane_join_nodes).resolve()
+        joins = lane_joins(net_file, banned_turns=turns)
+        stated, nodes = joins.pop("connections"), joins.pop("nodes")
+    if stated or nodes:
+        add_connection_rows(edited_connections, stated)
+        write_node_patch(lane_join_nodes, nodes)
+        compiled = compile_with([lane_join_nodes] if nodes else [])
+        if compiled["status"] == "pass":
+            left = missing_connections(staged_net, stated)
+            joins.update(node_file=str(lane_join_nodes), node_file_sha256=_file_sha256(lane_join_nodes),
+                         connections_not_in_the_master=len(left), connections_not_in_the_master_rows=left[:_STOP_LINE_CENTRE_LIMIT])
+        else:
+            # The master must not be lost to a rule: compile it as it was imported.
+            joins = {**joins, "status": "blocked", "reason": "netconvert_did_not_compile_the_lane_joins",
+                     "stderr_tail": compiled["stderr_tail"]}
+            removal = remove_passenger_turns(plain["connections"], edited_connections, turns)
+            compiled = compile_with([])
+    else:
+        compiled = compile_with([])
     report.update(removed_row_count=removal["removed_row_count"], removed_turns=removal["removed_turns"][:_STOP_LINE_CENTRE_LIMIT],
                   turns_without_a_row=removal["turns_without_a_row"][:_STOP_LINE_CENTRE_LIMIT],
                   edited_connections=removal["output"], plain_inputs=compiled["inputs"], command=compiled["command"],
-                  returncode=compiled["returncode"])
+                  returncode=compiled["returncode"], lane_joins=joins)
     if compiled["status"] != "pass":
         return {**report, "reason": compiled["reason"], "stderr_tail": compiled["stderr_tail"]}
     os.replace(staged_net, net_file)
@@ -2836,6 +2870,7 @@ def build_osm_network(
                     net_file=net_file, plain_prefix=plain_prefix, turns=turns, netconvert_binary=netconvert_binary,
                     edited_connections=logs_dir / f"{prefix}_plain_finished.con.xml",
                     staged_net=logs_dir / f"{prefix}_plain_finished.net.xml",
+                    lane_join_nodes=logs_dir / f"{prefix}_lane_joins.nod.xml",
                     edge_patches=[lane_width_patch] if lane_width_patch is not None else [],
                     options=["--precision", str(effective_precision), "--junctions.internal-link-detail", "25",
                              *traffic_side_options, *turnaround_options, OSM_ORIGINAL_NAME_OUTPUT_OPTION,

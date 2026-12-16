@@ -82,11 +82,14 @@ def remove_passenger_turns(connection_file: str | Path, output_file: str | Path,
 
 
 def compile_command(netconvert: str, plain: dict[str, Path], net_file: str | Path, *,
-                    edge_patches: Iterable[str | Path] = (), options: Iterable[str] = ()) -> list[str]:
+                    edge_patches: Iterable[str | Path] = (), node_patches: Iterable[str | Path] = (),
+                    options: Iterable[str] = ()) -> list[str]:
     """The netconvert call that compiles plain files into ``net_file``; ``options`` are the output and junction
-    options of the import that wrote them (precision, internal link detail, walking areas and the like)."""
+    options of the import that wrote them (precision, internal link detail, walking areas and the like).
+    ``node_patches`` are node files that change attributes of nodes the plain node file holds."""
     edges = ",".join(str(path) for path in (plain["edges"], *edge_patches))
-    command = [netconvert, "--node-files", str(plain["nodes"]), "--edge-files", edges,
+    nodes = ",".join(str(path) for path in (plain["nodes"], *node_patches))
+    command = [netconvert, "--node-files", nodes, "--edge-files", edges,
                "--connection-files", str(plain["connections"])]
     # Without the signal file netconvert makes the programs for the connections it is given. That is the way to
     # compile after connections changed: the exported programs name link indices that no longer fit.
@@ -98,13 +101,16 @@ def compile_command(netconvert: str, plain: dict[str, Path], net_file: str | Pat
 
 
 def compile_plain(*, netconvert: str, plain: dict[str, Path], net_file: str | Path,
-                  edge_patches: Iterable[str | Path] = (), options: Iterable[str] = (), cwd: Path | None = None,
+                  edge_patches: Iterable[str | Path] = (), node_patches: Iterable[str | Path] = (),
+                  options: Iterable[str] = (), cwd: Path | None = None,
                   timeout_seconds: float = 600.0, command_runner: Callable[..., Any] = run_command) -> dict[str, Any]:
     """Compile plain files and report the command, its result and the hashes of the inputs and of the net."""
     net_path = Path(net_file)
-    if any(net_path.resolve() == Path(path).resolve() for path in (*plain.values(), *edge_patches)):
+    edge_patches, node_patches = list(edge_patches), list(node_patches)
+    if any(net_path.resolve() == Path(path).resolve() for path in (*plain.values(), *edge_patches, *node_patches)):
         raise ValueError("The net file must not be one of the plain files.")
-    command = compile_command(netconvert, plain, net_path, edge_patches=edge_patches, options=options)
+    command = compile_command(netconvert, plain, net_path, edge_patches=edge_patches, node_patches=node_patches,
+                              options=options)
     done = command_runner(command, cwd=cwd, timeout_seconds=timeout_seconds)
     done = done.to_dict() if hasattr(done, "to_dict") else dict(done)
     passed = done.get("returncode") == 0 and net_path.is_file()
@@ -112,5 +118,7 @@ def compile_plain(*, netconvert: str, plain: dict[str, Path], net_file: str | Pa
             "command": command, "returncode": done.get("returncode"),
             "stderr_tail": str(done.get("stderr") or done.get("error") or "")[-800:],
             "inputs": {**{kind: {"path": str(path), "sha256": file_sha256(path)} for kind, path in plain.items()},
-                       "edge_patches": [{"path": str(path), "sha256": file_sha256(Path(path))} for path in edge_patches]},
+                       "edge_patches": [{"path": str(path), "sha256": file_sha256(Path(path))} for path in edge_patches],
+                       **({"node_patches": [{"path": str(path), "sha256": file_sha256(Path(path))}
+                                            for path in node_patches]} if node_patches else {})},
             "net_file": {"path": str(net_path), "sha256": file_sha256(net_path)} if passed else None}
