@@ -17,6 +17,12 @@ and for every hour the durations of its green phases are chosen so that each app
 lanes' groups had in that hour, at the cycle the program has. That is observed green on a built phase order, not a
 recorded program; the report says so per junction and gives the shares before, observed and after.
 
+With ``by_movement`` an approach whose lane count differs from the observed one still takes part when its
+connections find their group by the road they lead into: every connection into an exit road takes the one group the
+observed lanes of that approach have for that exit. Which lane holds which movement is then the network's, so a
+turn with a phase of its own on some lanes only is left out (two groups for one exit), and the report marks the
+junction ``by_movement``.
+
 A state table has one row per switch: ``intersection``, ``signal_group``, ``time_s`` (seconds from the start of the
 window, the clock of the count table) and ``state`` (``r`` red, ``u`` red-amber, ``G`` green, ``y`` amber,
 ``o`` flashing amber, ``O`` dark: a signal that rests dark and stops traffic on demand; dark counts as green in
@@ -66,15 +72,19 @@ def read_states(path: Path) -> dict[Group, list[tuple[float, str]]]:
     return result
 
 
-def link_groups(net: Any, movements: list[dict[str, Any]]) -> tuple[dict[str, dict[int, Group]], dict[str, str]]:
+def link_groups(net: Any, movements: list[dict[str, Any]], *, by_movement: bool = False,
+                ) -> tuple[dict[str, dict[int, Group]], dict[str, str], set[str]]:
     """The signal group of every controlled car link, per signal controller, and why a controller has no full set.
 
-    Returns ``groups[controller][link index]`` for the controllers whose car links all found a group, and a reason
-    for every other controller that controls a car link.
+    Returns ``groups[controller][link index]`` for the controllers whose car links all found a group, a reason for
+    every other controller that controls a car link, and the controllers that needed ``by_movement``: there an
+    approach whose lane count differs from the observed one gives every connection into an exit road the one group
+    its observed lanes have for that exit (or the one group the whole approach has).
     """
     bound, place, of_lane, _seen = bind_lanes(net, movements)
     groups: dict[str, dict[int, Group]] = defaultdict(dict)
     reasons: dict[str, str] = {}
+    loose: set[str] = set()
     for edge in net.getEdges():
         car_lanes = [lane.getIndex() for lane in edge.getLanes() if lane.allows("passenger")]
         links = [(connection, other) for other, connections in edge.getOutgoing().items() if other.allows("passenger")
@@ -85,30 +95,42 @@ def link_groups(net: Any, movements: list[dict[str, Any]]) -> tuple[dict[str, di
         problem = ""
         if not lanes:
             problem = "an_approach_without_observed_lanes"
-        elif len({intersection for intersection, _lane in lanes}) != 1 or len(lanes) != len(car_lanes):
+        elif len({intersection for intersection, _lane in lanes}) != 1:
+            problem = "an_approach_with_lanes_of_several_intersections"
+        counts_differ = not problem and len(lanes) != len(car_lanes)
+        if counts_differ and not by_movement:
             problem = "an_approach_with_another_lane_count"
         by_lane: dict[int, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+        by_exit: dict[str, set[str]] = defaultdict(set)
         intersection = next(iter(lanes))[0] if lanes else ""
         if not problem:
             for position, key in enumerate(lanes_across(edge, lanes, place)):
                 for row in of_lane.get(key, ()):
                     target = exit_edge(net, edge, row)
-                    if target is not None and row.get("signal_group"):
-                        by_lane[car_lanes[position]][target.getID()].add(row["signal_group"])
+                    if row.get("signal_group"):
+                        by_exit[target.getID() if target is not None else ""].add(row["signal_group"])
+                        if target is not None and not counts_differ:
+                            by_lane[car_lanes[position]][target.getID()].add(row["signal_group"])
         for connection, other in links:
             controller = connection.getTLSID()
             if problem:
                 reasons.setdefault(controller, problem)
                 continue
-            of_this_lane = by_lane.get(connection.getFromLane().getIndex(), {})
-            named = of_this_lane.get(other.getID(), set())
-            if len(named) != 1:  # no movement into this edge: the lane's only group, if it has just one
-                named = {group for found in of_this_lane.values() for group in found}
+            if counts_differ:
+                named = by_exit.get(other.getID(), set())
+                if len(named) != 1:  # no movement into this edge: the approach's only group, if it has just one
+                    named = {group for found in by_exit.values() for group in found}
+                loose.add(controller)
+            else:
+                of_this_lane = by_lane.get(connection.getFromLane().getIndex(), {})
+                named = of_this_lane.get(other.getID(), set())
+                if len(named) != 1:  # no movement into this edge: the lane's only group, if it has just one
+                    named = {group for found in of_this_lane.values() for group in found}
             if len(named) != 1:
                 reasons.setdefault(controller, "a_connection_without_one_signal_group")
                 continue
             groups[controller][connection.getTLLinkIndex()] = (intersection, next(iter(named)))
-    return {controller: links for controller, links in groups.items() if controller not in reasons}, reasons
+    return {controller: links for controller, links in groups.items() if controller not in reasons}, reasons, loose - set(reasons)
 
 
 def _right_of_way(net: Any) -> dict[tuple[str, int], set[int]]:
@@ -232,7 +254,7 @@ def _split_program(tls: Any, edges_of: dict[str, set[int]], observed: dict[str, 
 
 
 def observed_programs(*, net_file: Path, movements_csv: Path, states_csv: Path, output_dir: Path, begin: float = 0.0,
-                      end: float = 86400.0, splits: bool = False) -> dict[str, Any]:
+                      end: float = 86400.0, splits: bool = False, by_movement: bool = False) -> dict[str, Any]:
     """Write ``observed-signals.add.xml`` with the recorded program of every junction whose car links all find
     their signal group, and ``observed-signals.json`` with what was replayed and what the built programs gave.
 
@@ -251,7 +273,7 @@ def observed_programs(*, net_file: Path, movements_csv: Path, states_csv: Path, 
     states = read_states(Path(states_csv))
     movements = read_movements(Path(movements_csv))
     net = sumolib.net.readNet(str(net_file), withInternal=False, withPrograms=True)
-    groups, reasons = link_groups(net, movements)
+    groups, reasons, loose = link_groups(net, movements, by_movement=by_movement)
     yields = _right_of_way(net)
     root = ET.Element("additional")
     junctions: list[dict[str, Any]] = []
@@ -302,6 +324,7 @@ def observed_programs(*, net_file: Path, movements_csv: Path, states_csv: Path, 
         first_state = min(states[group][0][0] for group in used)
         last_state = max(states[group][-1][0] for group in used)
         junctions.append({"controller": controller, "intersection": used[0][0], "car_links": len(links), "signal_groups": len(used),
+                          "matched": "by_movement" if controller in loose else "by_lane",
                           "phases": phases, "first_switch_s": first_state, "last_switch_s": last_state,
                           "mean_green_share_difference_to_built": round(sum(known) / len(known), 3) if known else None,
                           "links": shares})
@@ -344,6 +367,7 @@ def observed_programs(*, net_file: Path, movements_csv: Path, states_csv: Path, 
         "begin": begin, "end": end, "controllers_replayed": len(junctions),
         "controllers_left_with_their_programs": dict(sorted(counts.items())),
         "car_links_replayed": sum(row["car_links"] for row in junctions),
+        "controllers_replayed_by_movement": sum(row["matched"] == "by_movement" for row in junctions),
         "controllers_with_observed_splits": len(fitted), "report_file": str(report_file)}
     if fitted:
         report["mean_green_share_error_of_split_controllers"] = {

@@ -203,3 +203,30 @@ def test_a_junction_that_cannot_be_replayed_can_take_the_observed_green_shares_o
     done = subprocess.run(["sumo", "-n", str(net), "-a", report["signal_program_file"], "--end", "5", "--no-step-log"],
                           capture_output=True, text=True)
     assert done.returncode == 0 and "Error" not in done.stderr
+
+
+@needs_sumo
+def test_an_approach_with_another_lane_count_is_replayed_by_movement_when_each_exit_has_one_group(
+        net: Path, tmp_path: Path) -> None:
+    # Two observed lanes from the west on one network lane, both of group K1 into the same road.
+    two = [["7", "1", J[0] - 0.0001, J[1] - 0.00002, 90, *EAST, "K1"], ["7", "1b", J[0] - 0.0001, J[1] + 0.00002, 90, *EAST, "K1"]]
+    south = [["7", "2", J[0], J[1] - 0.0001, 0, *NORTH, "K2"], ["7", "2", J[0], J[1] - 0.0001, 0, *WEST, "K2"]]
+    _movements, states = _tables(tmp_path / "in")
+    movements = _write(tmp_path / "in/two.csv", MOVEMENTS, two + south)
+    request = {"net_file": str(net), "movements_csv": str(movements), "states_csv": str(states), "begin": 0, "end": 100}
+    strict = sumo_network_observed_signals(**request, output_dir=str(tmp_path / "strict"))
+    assert strict["controllers_left_with_their_programs"] == {"an_approach_with_another_lane_count": 1}
+    loose = sumo_network_observed_signals(**request, output_dir=str(tmp_path / "loose"), by_movement=True)
+    assert (loose["status"], loose["controllers_replayed"], loose["controllers_replayed_by_movement"]) == ("measured", 1, 1)
+    row = json.loads(Path(loose["report_file"]).read_text(encoding="utf-8"))["controllers"][0]
+    assert row["matched"] == "by_movement"
+    east = _links(net)[("w_j", "j_e")]
+    states_of_east = [phase.get("state")[east] for phase in ET.parse(loose["signal_program_file"]).getroot().iter("phase")]
+    assert states_of_east == ["r", "G", "y", "r", "r", "r", "r"]
+
+    # Two groups for the one exit (a lane with a phase of its own): the network cannot say which lane is which.
+    two[1][-1] = "K3"
+    mixed = _write(tmp_path / "in/mixed.csv", MOVEMENTS, two + south)
+    unsure = sumo_network_observed_signals(**{**request, "movements_csv": str(mixed)}, output_dir=str(tmp_path / "unsure"),
+                                           by_movement=True)
+    assert unsure["controllers_left_with_their_programs"] == {"a_connection_without_one_signal_group": 1}
