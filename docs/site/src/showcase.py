@@ -28,5 +28,5 @@ import glob
 for (k, name) in RUNGS:
     g = glob.glob(f'/var/tmp/site5/rev/{name}/**/network.png', recursive=True)
     if g:
-        im = Image.open(g[0]).convert('RGB').crop((0, 290, 2400, 1790))
-        im.save(O + f'links-{name}.webp', quality=74, method=6); im.resize((1600, 1000), Image.LANCZOS).save(O + f'links-{name}-1600.webp', quality=72, method=6)
+        im = Image.open(g[0]).convert('RGB').crop((0, 250, 1920, 1450))   # the approach and the inside of the junction
+        im.resize((2560, 1600), Image.LANCZOS).save(O + f'links-{name}.webp', quality=74, method=6); im.resize((1600, 1000), Image.LANCZOS).save(O + f'links-{name}-1600.webp', quality=72, method=6)
