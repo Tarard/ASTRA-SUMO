@@ -30,6 +30,33 @@ How the numbers here were measured:
   plus or minus four points.
 - The small box read the same from the documented commands alone (all 15 stations, five seeds: 97.0 %, 96.5 to
   97.8, MAE 5.4) as with the reviewed mapping.
+### 2026-12-15 What hand-made networks keep of the street network, and a scope for `select-roads`
+
+Sixteen hand-made networks of the exam, each against the OSM extract of its date: OSM car roads cut at their
+junctions, a segment kept when a car edge of the network runs within about 15 m of half of it.
+
+- There are two kinds, not three. Inside a 200 m outline of its own area a network of an area keeps nearly every
+  public street: residential and unclassified streets 95 % (InTAS), 91 % (Doerpfeldstrasse, later edit), 88 %
+  (LuST), 86 % (Dublin centre), 80 % (MoST), 75 % (HaTS); main roads 92-98 %. Dead-end branches are kept less in
+  two of them (Doerpfeldstrasse 47 % against 94 %, LuST 77 % against 91 %) and as much in the others. A network of
+  a corridor keeps the roads studied and 0-30 % of the residential length around them.
+- A first reading with a wider outline (400 m cells and their neighbours) had "district" networks keep 55-60 %
+  and gave a rule: cut dead-end branches and streets more than 500 m from a main road. Tested on the four
+  district cases against ASTRA's network of the same area, the rule agreed with the hand-made network on 63, 59,
+  57 and 58 % of the minor-road length; keeping everything agrees on 56, 58, 58 and 62 %. The low share was the
+  outline, not a choice of streets. The rule is not in the product.
+- `astra network select-roads --scope corridor` keeps only the protected roads and the first edge of each street
+  that meets them. Given the main roads the hand-made network holds, agreement on minor roads goes from 1-33 %
+  (network as built) to 63-70 % (three Bologna cases), 84 % (Doerpfeldstrasse), 90 % (TAVF Hamburg), 98-100 %
+  (two Dublin roads); the Bologna networks keep more side streets than a first piece. `--scope town` keeps all:
+  79-100 % agreement on the five town cases.
+- A corridor of only the counted ways does not carry a twin: on the big Hamburg box it leaves 129 edges in pieces,
+  and `astra twin build` finds no route across a counted edge. Protect the whole route.
+- What makers say (research note `2026-12-15-network-scope-statements.md`): almost nobody states a road-selection
+  rule; extent follows demand zones or counters; inside it "all public road categories" stay and roads go by use
+  (private, parking, pedestrian, cycle, rail).
+- Scripts and tables: `/root/exp/next/detail` (`keepdrop.py`, `keepdrop_tight.py`, `eval_scope.py`, `kd-*.json`,
+  `kt-*.json`, `es-*.json`).
 
 ### 2026-12-15 The big Hamburg box at the level of the human network: the map of the day and programs planned for the network
 
