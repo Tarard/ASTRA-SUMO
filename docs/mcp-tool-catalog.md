@@ -19,6 +19,8 @@ Exit code 0 means `pass`, `measured` or `no_effect`; 1 means review is needed; 3
 | `astra network routeability <net.xml> <new-dir>` | Long completion-aware routeability audit |
 | `astra network boundary-completeness <net.xml> <new-dir>` | Classify every entry and exit and load every boundary endpoint |
 | `astra network select-roads <net.xml> <new-dir>` | Keep main roads with the approaches and traffic boundaries they need, by tier (`--keep-tier`) or by what the model is for (`--scope town` or `corridor`: what hand-made networks of that kind keep) |
+| `astra source hamburg-lanes <request.json>` | Fetch `movements.csv`, the lane movements of Hamburg's signalised intersections (which car lane at a stop line leads where; dl-de/by-2-0) for a bbox; needs network access |
+| `astra network lane-movements <request.json>` | Write a candidate network whose approaches with the observed number of car lanes have the lane-to-road connections of a movement table, and report every other connection that changed |
 | `astra network verify-edit <ledger.json> <new-dir>` | Build and check one typed road edit in explore or release mode |
 | `astra network calibrate <net.xml> <facts.json> <out.json>` | Measure a network against dated road facts |
 
