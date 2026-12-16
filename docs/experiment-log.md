@@ -30,6 +30,179 @@ How the numbers here were measured:
   while traffic is light. The one that mattered was the long one with much flow.
 - Decided by: one connection added at that node, five seeds, 39 stations: 97.1 % to 99.0 % passed (98.9 to 99.2),
   detector MAE 4.4 to 2.2, the station 53 % to 87 %, and two stations on the next road 84 % and 96.5 % to 100 %.
+### 2026-12-16 Recorded signals match the counts worse than built, actuated programs
+
+- `astra source hamburg-signals` and `astra network observed-signals` turn what the city's signal groups showed
+  into the program of a junction, one state line per interval between two switches, for the whole day. A junction
+  takes part only when every signal-controlled car connection finds its group lane by lane, no two links that
+  block each other are ever green together, and no two crossing straight-on streams are green together for more
+  than two seconds. SUMO checks neither of the last two when it loads a program. Hamburg, 8 Dec 2026, on the
+  network with the city's lane connections: 33 of 281 controllers, 143 car links. Left with their programs: 156
+  without an observed lane on an approach, 48 with another lane count on an approach, 19 with a connection that
+  finds no single group, 17 whose group has no states, 5 and 3 by the two checks.
+- 8 Dec 2026, calibrators, seeds 1 to 5 of fit and run, every station enforced; a vehicle drives 1.7 km and 48 %
+  (22 stations) or 57 % (39) of the network's edges lie on a route:
+
+  | stations | signals | passed | detector MAE | GEH < 5 | teleports | collisions |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | 22 | built (planned by netconvert, actuated) | 99.2 % (98.9 to 99.6) | 1.8 | 99 % | 82 | 2 |
+  | 22 | recorded at 33 controllers | 97.9 % (97.3 to 98.5) | 3.6 | 97 % | 671 | 4 |
+  | 39 | built | 96.0 % (93.1 to 97.6) | 5.9 | 96 % | 2,247 | 117 |
+  | 39 | recorded at 33 controllers | 92.0 % (84.6 to 97.4) | 10.8 | 91 % | 7,837 | 219 |
+
+- The record does not give less green. From the signal states of a baseline run (06 to 20 h, the 143 links): built
+  as run, quartiles 0.33, 0.41, 0.53, mean 0.43; recorded 0.30, 0.53, 0.67, mean 0.50; less green as run than
+  recorded on 81 links, more on 43. Built "as written" reads 0.46, 0.50, 0.91: do not compare an actuated program
+  by its phase durations as written (one approach read 0.09 as written and 0.30 as run).
+- So the record gives more green and less passes. The actuated program gives its green to the vehicles the
+  simulation has; the record gives it where the traffic of that day was. The vehicles follow fitted routes, and
+  counts do not fix routes. At the station that loses most on the 22 (hh_0297982, 96.1 % to 86.6 %) network and
+  city agree on two lanes at the replayed approach; its recorded green share of 0.37 passes 1,318 an hour and the
+  fitted routes send 1,401 of the station's vehicles there. Recorded control shows the route assumption; built,
+  actuated control hides it. On the 22 stations the 10 with a replayed junction on their main route within 500 m
+  lose 2.4 points and the other 12 gain 0.1; on the 39 it is 5.9 and 2.8, and one seed of five gridlocks.
+- Before the crossing check the replay had 36 controllers and read 98.0 % and 90.5 %: three junctions with two
+  crossing through streams green together cost 1.5 points on the 39.
+- Tried and not kept, both on the 39 stations: the built phase order with hourly durations fitted to the recorded
+  green share of each approach, for 87 junctions that cannot be replayed (78.6 %, 75.8 to 80.2: a
+  fixed-time program, and approaches that run together in reality run one after the other); and a looser binding
+  that lets an approach with another lane count take part when each exit road has one group (53 controllers,
+  79.7 %, 75.3 to 82.1). Binding by lane with the same lane count is the line below which the replay does harm.
+
+### 2026-12-16 Capacity first, then follow the queue: one wrong lane connection held three stations
+
+- The FHWA order on the network with the city's connections, 1 Dec 2026, one seed run again with detectors and no
+  parameter changed. It took five steps, and only the last named the cause.
+- 1, what kind of shortfall: all of it is `not_inserted`, the calibrator found the start of its edge occupied.
+- 2, a loop one metre before every stop line `stages.capacity` names and the signal states as run. Discharge
+  headway of queued vehicles from the fourth of a platoon on: median 2.16 s over 65 lanes, quartiles 2.00, 2.16,
+  2.55, loaded lanes 1.9 to 2.1 s. That is 1,800 vehicles an hour per lane: nothing for the driver model. Capacity
+  (3600 / headway x green share in the counted peak hour, per lane) against the counted peak: only hh_0276921 is
+  over (711 an hour against 1,162); every other approach is under 0.75.
+- 3, an area detector on the first 12 m of the counted edges of the seven stations that fall short: the lane start
+  is blocked as much while the next signal is green as while it is red. A queue from downstream, not storage in
+  front of the point of insertion: moving the calibrator would not help.
+- 4, fifteen-minute edge data along the main onward route: the queue of hh_0276921 stands from 06 to 22 h at
+  0.5 m/s for about 480 m, through the Dammtor junction and on east; edges with four lanes are a quarter full.
+  The signal at its head gives the approach a green share of 0.30 as run (the city recorded 0.32), so not green.
+- 5, which lanes can be driven through that chain of short edges without a lane change: one. At an unsignalised
+  node where a 13 m piece with five car lanes meets one with four, the second car lane led nowhere and the right
+  exit lane had no car feeder. Vehicles sort into the one lane that goes on as far back as they can see, and the
+  short edges allow no change later: 1 lane x 1,800 x 0.30 = 540 an hour, the 480 to 530 measured there all day.
+- The orthophoto shows the lane lines running on past the side street. One connection added through
+  `astra network aerial-edits` (second car lane to the right exit lane), five seeds, all 39 stations:
+
+  | network | passed | detector MAE | GEH < 5 | teleports | collisions | lowest station |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | with the city's connections | 97.1 % (96.2 to 97.8) | 4.4 | 97 % | 913 | 97 | 53 % |
+  | and that one connection | 99.0 % (98.9 to 99.2) | 2.2 | 99 % | 116 | 78 | 83 % |
+
+  hh_0276921 passes 53 % and then 87 %, hh_0274922 84 % and 100 %, hh_0274921 96.5 % and 100 %: the same queue
+  held the two stations of the next road as well.
+- `stages.capacity` looks at the first signal only, and no audit of the build counts the lanes that continue
+  through a chain of short edges. Follow the route and count them before touching signals or drivers.
+- `supply.signal_timing: arms` on this network: 84.0 % (80.3 to 86.3), MAE 20.2. Not a remedy here.
+### 2026-12-16 Junctions against aerial photos: five edits read by the model, and what 0.2 m imagery can show
+
+- `astra review junctions` draws each junction's orthophoto and the network at one extent with labels and a table;
+  the reader writes typed edits with image and confidence; `astra network aerial-edits` applies them through
+  `verify-edit`. First reading, by the model that drives ASTRA, on Hamburg's 2026 leaf-off orthophoto (0.2 m): the
+  7 signal junctions downstream of the 8 weakest stations and 14 approaches near stations where a car lane leads
+  nowhere (45 such approaches at signals in the box).
+- What 0.2 m shows: lane lines, stop lines, islands, queues per lane, the extent of a junction. Turn arrows are
+  blobs of 3 to 6 pixels and were not readable; most lanes that lead nowhere stayed undecided for that reason. No
+  open imagery of central Hamburg is finer. Give `resolution_m` with the imagery; arrows need 0.05 to 0.08 m.
+- Five edits were applied (540 s; each report: no lane outside the edit changed shape, no movement lost, no new
+  green conflict), two were left out below confidence 0.6. Four are at one approach (edge 861022766, station
+  hh_0296911): three queues at the stop line and three exit lanes ahead, the middle lane led nowhere. The city's
+  lane data agrees on the two lanes the reading was sure of and also removes a hairpin right turn the photo could
+  not decide.
+- Hamburg big box, 1 Dec 2026, calibrators, seeds 1 to 5 of fit and run, every station enforced; a vehicle
+  drives 1.7 km on average and 47 % (22 stations) or 57 % (39) of the network's edges lie on a route:
+
+  | stations | network | passed | detector MAE | GEH < 5 | teleports | collisions |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | 22 | product | 96.7 % (96.5 to 96.9) | 5.2 | 96 % | 1,140 | 17 |
+  | 22 | 5 edits from photos | 98.5 % (98.3 to 98.7) | 2.7 | 98 % | 136 | 22 |
+  | 22 | the city's connections, 79 approaches | 98.1 % (95.0 to 99.2) | 3.3 | 97 % | 441 | 3 |
+  | 39 | product | 92.6 % (86.1 to 94.9) | 9.8 | 92 % | 3,374 | 100 |
+  | 39 | 5 edits from photos | 96.5 % (95.3 to 97.2) | 5.1 | 95 % | 542 | 93 |
+  | 39 | the city's connections | 97.1 % (96.2 to 97.8) | 4.4 | 97 % | 913 | 97 |
+
+- The photos reach what the city's data reaches where the defect shows in the picture (hh_0296911: 48 %, then 82 %
+  and 90 %). They do not where it is which lane feeds which exit lane (hh_0264921: 29 %, 55 % with the photo
+  edits, 95 % with the city's data).
+- No edit of junction shape was made yet (joins, stop lines, lane counts): a turn pocket over the last metres needs
+  an edge split, which the edit path does not have. That is the next thing to add.
+
+### 2026-12-16 The city's lane-to-road connections as a command: five points on all stations of the big box
+
+- `astra source hamburg-lanes` and `astra network lane-movements` put the connections of Hamburg's signal service
+  on the approaches that have the official number of car lanes: 79 of 371 bound approaches restated, 148 already
+  as observed, 55 with fewer lanes than the city's data and 42 with more (left alone), 47 whose movements are
+  not whole on the network. One connection changed outside them (a sidewalk into a walking area).
+- netconvert keeps the signal programs of a network it reads. Where a restated approach has one connection more,
+  the kept program has no state for the new link and SUMO refuses the network ("Invalid linkIndex"); on this network
+  one controller. The twin had hidden it, because it plans the programs of a cut network again anyway. The command
+  now checks every controller and has netconvert plan the programs again when one falls short
+  (`signal_programs.planned_again`). The candidate it then writes is the network the runs below used, line for line.
+- Hamburg big box, 1 Dec 2026, calibrators, seeds 1 to 5 of fit and run, every station enforced:
+
+  | stations | network | passed | detector MAE | GEH < 5 | teleports | collisions | lowest station |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | all 39 | product | 92.6 % (86.1 to 94.9) | 9.8 | 92 % | 3,374 | 100 | 29 % |
+  | all 39 | with the city's connections | 97.1 % (96.2 to 97.8) | 4.4 | 97 % | 913 | 97 | 53 % |
+  | the 22 of the hand-cleaned network | product | 96.7 % (96.5 to 96.9) | 5.2 | 96 % | 1,140 | 17 | 56 % |
+  | the 22 of the hand-cleaned network | with the city's connections | 98.1 % (95.0 to 99.2) | 3.3 | 97 % | 441 | 3 | 81 % |
+
+- The largest single step: station hh_0264921 passes 29 % and then 95 %. Its three lanes led into lanes 1 to 3 of
+  a four-lane exit, the city's data has them in lanes 0 to 2.
+- What is left on the 39: hh_0276921 passes 53 % (counted peak 1,228 an hour against 880 an hour of green as
+  written, and the city has four lanes on that approach where the network has three). The binding takes the
+  approach edge that ends nearest to a lane; where two approach edges end side by side it gave one of them a lane
+  of the other, so both read as a wrong lane count and stayed untouched. Bind such edges by the order of the lanes
+  across the road next.
+### 2026-12-16 The big Hamburg box on all 39 stations, not the 22 of the hand-cleaned network
+
+- The 22 stations of the entry below are those a hand-cleaned corridor network holds; no command yields that
+  subset. `astra source hamburg` returns 39 stations with counts for the box. Product default, 1 Dec 2026, five
+  seeds of fit and run: 92.6 % passed (86.1 to 94.9), detector MAE 9.8 at a mean count of 118, GEH < 5 in 92 % of
+  the intervals, teleports 3,374 (1,648 to 9,350), collisions 100; 4 to 15 edges under 90 %, the lowest 24 to
+  38 %. On the 22: 96.7 %, MAE 5.2. Quote a result on every station the source command returns, and a subset
+  only next to it with the rule that chose it.
+- The three lowest stations (two seeds): hh_0264921 27 % (counted edge of 18 m, 40 m before a stop line, not above
+  capacity in `stages.capacity`), hh_0296911 52 %, hh_0276921 54 % (counted peak 1,228 an hour against 880 an hour
+  of green as written). One seed of five fell to 86.1 % with 9,350 teleports: read a single seed of this box as
+  plus or minus four points.
+- The small box read the same from the documented commands alone (all 15 stations, five seeds: 97.0 %, 96.5 to
+  97.8, MAE 5.4) as with the reviewed mapping.
+### 2026-12-15 What hand-made networks keep of the street network, and a scope for `select-roads`
+
+Sixteen hand-made networks of the exam, each against the OSM extract of its date: OSM car roads cut at their
+junctions, a segment kept when a car edge of the network runs within about 15 m of half of it.
+
+- There are two kinds, not three. Inside a 200 m outline of its own area a network of an area keeps nearly every
+  public street: residential and unclassified streets 95 % (InTAS), 91 % (Doerpfeldstrasse, later edit), 88 %
+  (LuST), 86 % (Dublin centre), 80 % (MoST), 75 % (HaTS); main roads 92-98 %. Dead-end branches are kept less in
+  two of them (Doerpfeldstrasse 47 % against 94 %, LuST 77 % against 91 %) and as much in the others. A network of
+  a corridor keeps the roads studied and 0-30 % of the residential length around them.
+- A first reading with a wider outline (400 m cells and their neighbours) had "district" networks keep 55-60 %
+  and gave a rule: cut dead-end branches and streets more than 500 m from a main road. Tested on the four
+  district cases against ASTRA's network of the same area, the rule agreed with the hand-made network on 63, 59,
+  57 and 58 % of the minor-road length; keeping everything agrees on 56, 58, 58 and 62 %. The low share was the
+  outline, not a choice of streets. The rule is not in the product.
+- `astra network select-roads --scope corridor` keeps only the protected roads and the first edge of each street
+  that meets them. Given the main roads the hand-made network holds, agreement on minor roads goes from 1-33 %
+  (network as built) to 63-70 % (three Bologna cases), 84 % (Doerpfeldstrasse), 90 % (TAVF Hamburg), 98-100 %
+  (two Dublin roads); the Bologna networks keep more side streets than a first piece. `--scope town` keeps all:
+  79-100 % agreement on the five town cases.
+- A corridor of only the counted ways does not carry a twin: on the big Hamburg box it leaves 129 edges in pieces,
+  and `astra twin build` finds no route across a counted edge. Protect the whole route.
+- What makers say (research note `2026-12-15-network-scope-statements.md`): almost nobody states a road-selection
+  rule; extent follows demand zones or counters; inside it "all public road categories" stay and roads go by use
+  (private, parking, pedestrian, cycle, rail).
+- Scripts and tables: `/root/exp/next/detail` (`keepdrop.py`, `keepdrop_tight.py`, `eval_scope.py`, `kd-*.json`,
+  `kt-*.json`, `es-*.json`).
 
 ### 2026-12-15 The big Hamburg box at the level of the human network: the map of the day and programs planned for the network
 
@@ -356,6 +529,19 @@ held; the reading did not. Read this entry before quoting any number of the entr
 
 ## Settled
 
+### 2026-12-16 A build that asked for cars only got none of the junction rules
+
+- Symptom: an independent rerun of the Hamburg twin from the documentation built with `traffic_layers: passenger`,
+  as the build guide advised for a one-line request. The build ended `fail`, the network had 869 signal controllers
+  where the published one has 281, and a day of counts passed 78.6 % with 19,830 teleports (one seed) against
+  96.7 %. The Zurich entry of 2026-12-10 below was the same thing.
+- Cause: the junction joins, the signal groups and the cycle check work on the multimodal master. A request without
+  bicycle or pedestrian built the vehicle roads alone with netconvert's own signal joins.
+- Fix: every standard build makes the multimodal master; a request without bicycle or pedestrian builds it with
+  both and writes only the vehicle layer cut from it. The big Hamburg box built with `passenger` from the same OSM
+  extract is now the published network line for line below the file header (5,525 edges, 281 controllers, 13,763
+  connections), in 558 s instead of 143 s.
+
 ### 2026-12-15 Hours and windows were scored from incomplete blocks
 
 - `twin_metrics.aggregate` took the fullest block it found for a complete one. Where no detector had one complete
@@ -461,7 +647,7 @@ held; the reading did not. Read this entry before quoting any number of the entr
 - Zurich built with `traffic_layers: passenger` joined 23 signals into one program; a night demand of 1,700
   vehicles an hour queued from minute 15.
 - The cycle guard runs only in the multimodal build. Build with `passenger,bicycle,pedestrian` and use the vehicle
-  layer. The passenger-only path is not fixed.
+  layer. Fixed on 2026-12-16, see above: a passenger-only request now takes this path.
 
 ### 2026-12-08 Driving side depended on an Overpass request
 
