@@ -70,6 +70,7 @@ whichever version is first on `PATH`.
 | `astra source paris <request.json>` | Fetch `detectors.csv` and `counts.csv` of Paris's hourly permanent counting loops (ODbL) for a bbox and time window; needs network access |
 | `astra source zurich <request.json>` | Write `detectors.csv` and `counts.csv` from a Stadt Zürich hourly count file (CC0) for a time window and bbox |
 | `astra calibrate map-detectors <request.json>` | Bind detectors (`detectors.csv`: `detector_id` and `edge_id` or `lon`/`lat`, optional `heading_deg`, `toward_name`, `lane_index`, `pos`) to edges and write `detector-mapping.csv` for review |
+| `astra calibrate lane-detectors <request.json>` | Bind detectors that count one lane each (`detectors.csv` with `detector_id`, `lon`, `lat` and, when the source names it, `intersection` or `signal`) to lanes of a network through a movement table (`movements_csv`): each takes the observed lane within 2 m of it and that lane's place across its approach edge. Writes `detectors.csv` with `edge_id`, `lane_index` and `pos` for `astra twin build`, `lane-detectors.csv` with the state of every detector and, with `counts_csv` and `interval_s`, the counts of the bound detectors summed to whole blocks |
 | `astra calibrate route-support <request.json>` | Check that every active detector lies on a candidate route |
 | `astra calibrate count-constraints <request.json>` | Turn observed counts of complete cross-sections into edge constraints |
 | `astra calibrate fit <request.json>` | Fit demand to the count constraints with SUMO's routeSampler |

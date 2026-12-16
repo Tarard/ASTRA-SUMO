@@ -331,3 +331,205 @@ def restate_connections(*, net_file: Path, movements_csv: Path, output_dir: Path
     if not_applied:
         return finish("blocked", reason="candidate_lacks_stated_connections", **more)
     return finish("measured", **more)
+
+
+# A detector that counts one lane lies on that lane: at most this far from the observed lane's point at the stop
+# line, and nearer to it than to any other observed lane by FIELD_RIVAL_M. Of Hamburg's 458 count fields at
+# intersections of the city's lane table, 388 lie within 2.0 m of a lane point (median 1.0 m) and 26 between 2 and
+# 5 m: those are fields of a neighbouring lane the table does not hold, or fields on exit lanes (median 11 m).
+FIELD_M = 2.0
+FIELD_RIVAL_M = 1.0
+# A detector further than FIELD_M from every observed lane but within this distance lies beside them: on a lane the
+# table, or the network, does not have. One Hamburg station is the sum of four fields where the lane table and the
+# network have three lanes; the fourth field lies 6.5 m beside them, and the three bound ones count 94 % of the road.
+BESIDE_M = 8.0
+LANE_DETECTOR_FIELDS = ("edge_id", "lane_index", "pos")
+
+
+def _intersection_id(value: str) -> str:
+    """Ids of one intersection from two tables of a city: ``0333`` and ``333`` are the same."""
+    text = (value or "").strip()
+    return text.lstrip("0") or text
+
+
+def bind_lane_detectors(*, net_file: Path, detectors_csv: Path, movements_csv: Path, output_dir: Path,
+                        counts_csv: Path | None = None, interval_s: int | None = None) -> dict[str, Any]:
+    """Give detectors that count one lane each the edge and lane of the network, through the observed lanes.
+
+    A detector table of lane detectors has ``detector_id``, ``lon``, ``lat`` and, when the source names it, the
+    intersection the detector belongs to (``intersection`` or ``signal``); it has no direction of travel, so the
+    position alone cannot say which of two carriageways it lies on. The movement table can: its lanes have a point
+    at the stop line and a heading, and bind to approach edges (``bind_lanes``). A detector takes the observed lane
+    nearest to it, of its own intersection when the table names one, within ``FIELD_M``; the lane of the network is
+    the one at the same place across the road. That needs the edge to have as many car lanes as were observed;
+    otherwise only the edge is known and the detector is listed, not bound. Where a detector without a lane of its
+    own lies beside the observed lanes of an edge (within ``BESIDE_M``), the road has a lane there that the table or
+    the network lacks: the detectors of that edge would not add up to its flow, so they are listed and not bound.
+
+    Writes ``detectors.csv`` (the bound rows with ``edge_id``, ``lane_index`` and ``pos``, as ``astra twin build``
+    reads them), ``lane-detectors.csv`` (every detector with its state) and ``lane-detectors.json``. With
+    ``counts_csv`` it writes ``counts.csv`` for the bound detectors, summed to ``interval_s`` when given: a block
+    with an interval missing is unknown and gets no row.
+    """
+    import sumolib
+
+    from .twin_metrics import aggregate
+
+    net_file, detectors_csv, movements_csv, output_dir = (Path(net_file).resolve(strict=True), Path(detectors_csv).resolve(strict=True),
+                                                          Path(movements_csv).resolve(strict=True), Path(output_dir).resolve())
+    counts_csv = None if counts_csv is None else Path(counts_csv).resolve(strict=True)
+    bound_file, list_file, report_file, counts_file = (output_dir / name for name in (
+        "detectors.csv", "lane-detectors.csv", "lane-detectors.json", "counts.csv"))
+    if any(path.exists() for path in (bound_file, list_file, report_file, counts_file)):
+        raise ValueError("output_dir already holds a lane-detector result")
+    if output_dir in {path.parent for path in (net_file, detectors_csv, movements_csv, counts_csv) if path is not None}:
+        raise ValueError("write to a directory other than that of the inputs")
+    with detectors_csv.open("r", encoding="utf-8", newline="") as handle:
+        reader = csv.DictReader(handle)
+        columns = list(reader.fieldnames or ())
+        detectors = list(reader)
+    missing = [name for name in ("detector_id", "lon", "lat") if name not in columns]
+    if missing:
+        raise ValueError("detector table lacks the columns " + ", ".join(missing))
+    named = next((name for name in ("intersection", "signal") if name in columns), None)
+
+    net = sumolib.net.readNet(str(net_file), withInternal=False)
+    movements = read_movements(movements_csv)
+    bound, place, _of_lane, edge_of = bind_lanes(net, movements)
+    exits: dict[str, list[tuple[float, float]]] = defaultdict(list)
+    for row in movements:
+        if "exit_lon" in row:
+            exits[_intersection_id(row["intersection"])].append(net.convertLonLat2XY(row["exit_lon"], row["exit_lat"]))
+    lanes_of: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    for key in place:
+        lanes_of[_intersection_id(key[0])].append(key)
+
+    rows: list[dict[str, Any]] = []
+    for detector in detectors:
+        row: dict[str, Any] = {"detector_id": (detector.get("detector_id") or "").strip(), "state": "", "intersection": "",
+                               "observed_lane": "", "distance_m": "", "edge_id": "", "lane_index": "", "pos": "",
+                               "car_lanes": "", "observed_lanes": ""}
+        rows.append(row)
+        try:
+            point = net.convertLonLat2XY(float(detector["lon"]), float(detector["lat"]))
+        except (TypeError, ValueError):
+            row["state"] = "no_coordinates"
+            continue
+        wanted = _intersection_id(detector.get(named) or "") if named else ""
+        candidates = lanes_of.get(wanted, []) if wanted else list(place)
+        if not candidates:
+            row["state"] = "no_observed_lane_at_the_intersection"
+            continue
+        near = sorted((math.dist(point, place[key]), key) for key in candidates)
+        distance, key = near[0]
+        row.update(intersection=key[0], observed_lane=key[1], distance_m=f"{distance:.1f}")
+        leaving = exits.get(_intersection_id(key[0]), ())
+        if distance > BESIDE_M:
+            row["state"] = "no_observed_lane_within_reach"
+        elif any(math.dist(point, other) < distance for other in leaving):
+            row["state"] = "nearer_to_where_a_movement_leaves"
+        elif distance > FIELD_M:
+            row["state"] = "beside_the_observed_lanes"
+        elif len(near) > 1 and near[1][0] - distance < FIELD_RIVAL_M:
+            row["state"] = "between_two_observed_lanes"
+        elif edge_of.get(key) is None:
+            row["state"] = "observed_lane_not_on_the_network"
+        else:
+            edge = net.getEdge(edge_of[key])
+            car = [lane for lane in edge.getLanes() if lane.allows("passenger")]
+            across = lanes_across(edge, bound[edge.getID()], place)
+            row.update(edge_id=edge.getID(), car_lanes=len(car), observed_lanes=len(across))
+            if len({intersection for intersection, _lane in across}) != 1 or len(car) != len(across):
+                row["state"] = "edge_with_another_number_of_lanes"
+            else:
+                lane = car[across.index(key)]
+                offset, _ = lane.getClosestLanePosAndDist(point)
+                row.update(state="lane", lane_index=lane.getIndex(),
+                           pos=f"{min(max(offset, 0.1), max(lane.getLength() - 0.1, 0.1)):.2f}")
+
+    edge_of_observed = {(row["intersection"], row["observed_lane"]): row["edge_id"] for row in rows if row["state"] == "lane"}
+    with_a_detector_beside = {edge_of_observed.get((row["intersection"], row["observed_lane"]))
+                              for row in rows if row["state"] == "beside_the_observed_lanes"} - {None}
+    for row in rows:
+        if row["state"] == "lane" and row["edge_id"] in with_a_detector_beside:
+            row.update(state="edge_with_a_detector_beside_its_lanes", lane_index="", pos="")
+    taken: dict[tuple[str, int], list[str]] = defaultdict(list)
+    for row in rows:
+        if row["state"] == "lane":
+            taken[(row["edge_id"], row["lane_index"])].append(row["detector_id"])
+    # Two detectors on one lane count the same vehicles twice for the twin: the lane keeps the one nearer its lane.
+    for (_edge_id, _lane_index), ids in taken.items():
+        if len(ids) > 1:
+            keep = min((row for row in rows if row["detector_id"] in ids), key=lambda row: (float(row["distance_m"]), row["detector_id"]))
+            for row in rows:
+                if row["detector_id"] in ids and row is not keep:
+                    row["state"] = "second_detector_on_the_lane"
+    states = {state: sum(1 for row in rows if row["state"] == state) for state in sorted({row["state"] for row in rows})}
+    kept = {row["detector_id"]: row for row in rows if row["state"] == "lane"}
+    by_edge: dict[str, set[int]] = defaultdict(set)
+    for row in kept.values():
+        by_edge[row["edge_id"]].add(int(row["lane_index"]))
+    whole = sorted(edge_id for edge_id, indices in by_edge.items()
+                   if indices == {lane.getIndex() for lane in net.getEdge(edge_id).getLanes() if lane.allows("passenger")})
+    report: dict[str, Any] = {
+        "schema": "astra.lane-detectors/v1", "net_file": str(net_file), "net_sha256": file_sha256(net_file),
+        "detectors_csv": str(detectors_csv), "detectors_sha256": file_sha256(detectors_csv),
+        "movements_csv": str(movements_csv), "movements_sha256": file_sha256(movements_csv),
+        "bind_within_m": FIELD_M, "nearer_than_the_next_lane_by_m": FIELD_RIVAL_M, "beside_within_m": BESIDE_M,
+        "intersection_column": named, "detectors": len(rows), "detector_states": states,
+        "bound_detectors": len(kept), "edges_with_a_bound_detector": len(by_edge),
+        "edges_with_every_car_lane_counted": len(whole), "report_file": str(report_file),
+        "claim_boundary": "A bound detector lies on the observed lane nearest to it; the lane of the network is the "
+                          "one at the same place across the road. Whether that lane serves the same movements is "
+                          "not checked here.",
+    }
+    output_dir.mkdir(parents=True, exist_ok=True)
+    with list_file.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]) if rows else ["detector_id", "state"])
+        writer.writeheader()
+        writer.writerows(rows)
+    report["detector_list_file"] = str(list_file)
+    if not kept:
+        report.update(status="blocked", reason="no_detector_binds_to_a_lane")
+        write_json_atomic(report_file, report)
+        return report
+    out_columns = [name for name in columns if name not in LANE_DETECTOR_FIELDS] + list(LANE_DETECTOR_FIELDS)
+    with bound_file.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=out_columns, extrasaction="ignore")
+        writer.writeheader()
+        for detector in detectors:
+            row = kept.get((detector.get("detector_id") or "").strip())
+            if row is not None:
+                writer.writerow({**detector, **{name: row[name] for name in LANE_DETECTOR_FIELDS}})
+    report.update(bound_detectors_csv=str(bound_file), bound_detectors_sha256=file_sha256(bound_file))
+    if counts_csv is not None:
+        pairs: list[tuple[str, int, float, float]] = []
+        lengths: set[int] = set()
+        first: int | None = None
+        with counts_csv.open("r", encoding="utf-8", newline="") as handle:
+            for count in csv.DictReader(handle):
+                detector_id = (count.get("detector_id") or "").strip()
+                begin, end = int(float(count["begin"])), int(float(count["end"]))
+                first = begin if first is None else min(first, begin)
+                if detector_id in kept:
+                    lengths.add(end - begin)
+                    pairs.append((detector_id, begin, float(count["count"]), 0.0))
+        if len(lengths) > 1:
+            raise ValueError("the counts of the bound detectors have more than one interval length")
+        source_s = next(iter(lengths), None)
+        width = int(interval_s) if interval_s else source_s
+        if source_s is not None and (width < source_s or width % source_s):
+            raise ValueError(f"interval_s must be a multiple of the counts' interval ({source_s} s)")
+        if source_s is not None and width != source_s:
+            pairs = aggregate(pairs, begin=first or 0, width_s=width, interval_s=source_s)
+        with counts_file.open("w", encoding="utf-8", newline="") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(["detector_id", "begin", "end", "count"])
+            for detector_id, begin, value, _ in sorted(pairs):
+                writer.writerow([detector_id, begin, begin + (width or 0), int(value) if float(value).is_integer() else value])
+        report.update(counts_csv=str(counts_csv), counts_sha256=file_sha256(counts_csv), bound_counts_csv=str(counts_file),
+                      bound_counts_sha256=file_sha256(counts_file), count_interval_s=width, count_rows=len(pairs),
+                      source_count_interval_s=source_s)
+    report["status"] = "measured"
+    write_json_atomic(report_file, report)
+    return report
