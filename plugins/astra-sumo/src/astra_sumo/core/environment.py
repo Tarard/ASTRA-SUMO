@@ -10,7 +10,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from .command_runner import run_command
+from .command_runner import resolve_sumo_program, run_command
 
 
 class EnvironmentReport(BaseModel):
@@ -38,9 +38,17 @@ def _default_version_runner(command: list[str], timeout_seconds: float = 10.0) -
     return run_command(command, timeout_seconds=timeout_seconds).to_dict()
 
 
+def _program_a_command_runs(name: str) -> str | None:
+    """Where a SUMO program is found the way every command finds it: in the locked ``eclipse-sumo`` package when
+    that is installed, on ``PATH`` otherwise. A machine with another SUMO on ``PATH`` got that one named here
+    while its runs used the packaged one."""
+    resolved = resolve_sumo_program(name)
+    return resolved if resolved != name else shutil.which(name)
+
+
 def collect_environment_report(
     *,
-    which_func: Callable[[str], str | None] = shutil.which,
+    which_func: Callable[[str], str | None] = _program_a_command_runs,
     version_runner: Callable[[list[str], float], dict[str, Any]] = _default_version_runner,
     package_finder: Callable[[str], object | None] = find_spec,
 ) -> EnvironmentReport:
