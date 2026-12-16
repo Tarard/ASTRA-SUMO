@@ -1,11 +1,8 @@
 <p align="center">
-  <img src="docs/assets/banner.png" alt="ASTRA for SUMO" width="100%">
-</p>
-
-<h1 align="center">ASTRA</h1>
-
-<p align="center">
-  <strong>Automated Simulation of TRAnsportation networks for SUMO</strong>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/theme/astra-banner-dark.png">
+    <img src="docs/assets/theme/astra-banner-light.png" alt="ASTRA for SUMO" width="100%">
+  </picture>
 </p>
 
 <p align="center">
@@ -34,26 +31,27 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/hamburg-digital-twin/compare-site-0296-aerial.jpg" alt="Official aerial photo of a junction group in central Hamburg" width="32%">
-  <img src="docs/assets/hamburg-digital-twin/compare-site-0296-hand-built.png" alt="The same junction group in a SUMO network a person cleaned by hand, with simulated traffic" width="32%">
-  <img src="docs/assets/hamburg-digital-twin/compare-site-0296-astra.png" alt="The same junction group in the SUMO network ASTRA built from OpenStreetMap, with simulated traffic" width="32%">
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="docs/assets/hamburg-digital-twin/hamburg-zoom.webp" alt="A scroll from the whole network ASTRA built of central Hamburg down to single junctions with traffic" width="100%"></a>
 </p>
 
-<p align="center"><sub>A junction group in central Hamburg (53.5511° N, 9.9688° E), from left to right: official aerial photo, a network a person cleaned by hand (TAVF-Hamburg, DLR, 2020) and the network ASTRA built from OpenStreetMap. Both networks show one instant (08:30, one seed) of a run with <code>fit_method: calibrators</code> on the counts of 1 December 2026: a likeness, not a measure of accuracy.<br>Aerial photo: Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0. Hand-built network: TAVF-Hamburg scenario, DLR sumo-scenarios, EPL-2.0. Both networks: © OpenStreetMap contributors. Counts: Freie und Hansestadt Hamburg, dl-de/by-2-0.</sub></p>
+<p align="center"><sub>From 4.4 km of central Hamburg down to one junction group: sumo-gui screenshots of the network ASTRA built from OpenStreetMap, half transparent over the official aerial photo, then three more junctions of the same run. Vehicles: one instant (08:30, one seed) of a run on the counts of 1 December 2026; a likeness, not a measure of accuracy. <a href="https://tarard.github.io/ASTRA-SUMO/">The scrolling page</a> has the numbers beside a plain OSM import and a hand-built network.<br>Aerial photo: Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0. Network: © OpenStreetMap contributors. Counts: Freie und Hansestadt Hamburg, dl-de/by-2-0.</sub></p>
 
 ## What ASTRA Does
 
 <table>
 <tr>
 <td width="33%" valign="top">
+<img src="docs/assets/theme/icon-build.svg" alt="" width="56">
 <h3>Build</h3>
 Build SUMO networks from OpenStreetMap, vehicle trajectory data, and road construction maps.
 </td>
 <td width="33%" valign="top">
+<img src="docs/assets/theme/icon-calibrate.svg" alt="" width="56">
 <h3>Calibrate</h3>
 Reconstruct traffic demand and calibrate simulations using real sensor measurements.
 </td>
 <td width="33%" valign="top">
+<img src="docs/assets/theme/icon-simulate.svg" alt="" width="56">
 <h3>Simulate</h3>
 Run further SUMO experiments from natural-language instructions.
 </td>
@@ -90,7 +88,10 @@ Details and other hosts: [Codex plugin installation](docs/codex-plugin-install.m
 ## How ASTRA Works
 
 <p align="center">
-  <img src="docs/assets/astra-framework.png" alt="ASTRA agent-driven traffic scenario construction workflow" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/theme/astra-framework-dark.png">
+    <img src="docs/assets/theme/astra-framework-light.png" alt="ASTRA agent-driven traffic scenario construction workflow" width="100%">
+  </picture>
 </p>
 
 ### In Codex
