@@ -212,8 +212,9 @@ def test_cleanup_uses_permission_candidate_and_keeps_raw_build_identity(tmp_path
 
 
 @pytest.mark.parametrize(("traffic_layers", "profile", "modes"), [
-    ("passenger", "vehicle_core", None),
+    ("passenger", "multimodal", ["bicycle", "pedestrian"]),
     ("passenger,bicycle,pedestrian", "multimodal", ["bicycle", "pedestrian"]),
+    ("passenger,pedestrian", "multimodal", ["pedestrian"]),
 ])
 def test_cleanup_builds_with_the_planned_netconvert_profile(tmp_path, monkeypatch, traffic_layers, profile, modes):
     mocks = _patch_cleanup_stages(monkeypatch, tmp_path, _CONNECTED_PASSENGER_NETWORK)
@@ -449,19 +450,23 @@ def _gate_network(mock: Mock) -> Path:
     return Path(call.kwargs.get("net_file") or call.args[0])
 
 
-def test_vehicle_only_cleanup_uses_the_master_as_its_vehicle_layer(tmp_path: Path, monkeypatch) -> None:
+def test_vehicle_only_cleanup_cuts_its_vehicle_layer_from_a_multimodal_master(tmp_path: Path, monkeypatch) -> None:
     mocks = _patch_cleanup_stages_without_tls(monkeypatch, tmp_path)
     report = run_osm_cleanup_workflow(output_dir=tmp_path / "out", bbox="13.6,50.9,13.9,51.1",
                                       profile="standard", traffic_layers="passenger")
 
-    master = tmp_path / "network.net.xml"
-    assert not mocks["derive_network_layer"].called and not mocks["measure_mode_components"].called
-    assert report["master_net_file"] == report["net_file"] == str(master)
+    master, vehicle_file = tmp_path / "network.net.xml", tmp_path / "vehicle_layer.net.xml"
+    build = mocks["build_osm_network"].call_args.kwargs
+    assert (build["netconvert_profile"], build["multimodal_modes"]) == ("multimodal", ["bicycle", "pedestrian"])
+    assert {"footway", "cycleway"} <= set(build["allowed_highways"])
+    derive = mocks["derive_network_layer"]
+    assert derive.call_count == 1 and (derive.call_args.args[0], derive.call_args.args[2]) == (master, "vehicle")
+    # Only the vehicle layer is written and gated; the master's bicycle and pedestrian networks are not measured.
+    assert not mocks["measure_mode_components"].called
     assert list(report["network_layers"]) == ["vehicle"]
-    vehicle = report["network_layers"]["vehicle"]
-    assert (vehicle["status"], vehicle["reason"], vehicle["removed_edge_count"], vehicle["gate"]) == (
-        "no_effect", "layer_is_master", 0, "pass")
-    assert vehicle["net_file"] == str(master.resolve()) and vehicle["sha256"] == vehicle["derived_from_sha256"]
+    assert report["master_net_file"] == str(master) and report["net_file"] == str(vehicle_file)
+    for name in _VEHICLE_LAYER_GATE_STAGES:
+        assert _gate_network(mocks[name]) == vehicle_file, name
     assert report["gate_status"]["network_layers"] == "pass"
     assert report["master_tls_cycles"]["status"] == "measured"
     assert (report["status"], report["review_required_gates"]) == ("pass", [])
@@ -593,7 +598,9 @@ def test_long_signal_cycles_cap_the_cleanup_at_review(tmp_path: Path, monkeypatc
 
 def test_unfinished_routeability_vehicles_name_the_long_cycles_on_their_routes(tmp_path: Path, monkeypatch) -> None:
     mocks = _patch_cleanup_stages_without_tls(monkeypatch, tmp_path)
-    (tmp_path / "network.net.xml").write_text(_LONG_CYCLE_NETWORK, encoding="utf-8")
+    # The vehicle layer the routes run on keeps the signal ids and programs of the master.
+    for name in ("network.net.xml", "vehicle_layer.net.xml"):
+        (tmp_path / name).write_text(_LONG_CYCLE_NETWORK, encoding="utf-8")
     routes = tmp_path / "audit.rou.xml"
     routes.write_text('<routes><vehicle id="0" depart="0"><route edges="a b"/></vehicle>'
                       '<vehicle id="1" depart="0"><route edges="b"/></vehicle></routes>', encoding="utf-8")
