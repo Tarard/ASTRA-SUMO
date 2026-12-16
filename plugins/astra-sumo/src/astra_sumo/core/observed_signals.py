@@ -7,7 +7,9 @@ groups, for the whole observed window, as recorded.
 
 A junction takes part only when every signal-controlled car connection of it finds its signal group: its approach
 edges have the observed number of car lanes, each connection matches a movement of its lane, the group has
-states, and no two links that block each other in the junction as built are ever green together. A connection whose lane has movements of one group only takes that group. The other junctions keep the
+states, no two links that block each other in the junction as built are ever green together, and no two
+straight-on streams that cross are green together for more than two seconds (the check is this module's own, against
+the junction's foes: SUMO loads such a program without a warning). A connection whose lane has movements of one group only takes that group. The other junctions keep the
 programs they have. Green becomes ``G`` where the link need not yield to another link that is green at the same
 time, else ``g``, from the right-of-way of the junction as built. Links no car uses stay red.
 
@@ -39,6 +41,7 @@ from .lane_movements import bind_lanes, exit_edge, lanes_across, read_movements
 STATES = frozenset("ruGyoO")
 STATE_FIELDS = ["intersection", "signal_group", "time_s", "state"]
 PROGRAM_ID = "observed"
+CROSSING_GREEN_S = 2.0
 Group = tuple[str, str]
 
 
@@ -126,22 +129,37 @@ def link_groups(net: Any, movements: list[dict[str, Any]], *, by_movement: bool 
     return {controller: links for controller, links in groups.items() if controller not in reasons}, reasons, loose - set(reasons)
 
 
-def _right_of_way(net: Any) -> dict[tuple[str, int], set[int]]:
-    """Per controller and link index, the link indices of the same junction it must yield to."""
+def _right_of_way(net: Any) -> tuple[dict[tuple[str, int], set[int]], dict[str, set[tuple[int, int]]]]:
+    """Per controller and link index, the link indices of the same junction it must yield to; and per controller the
+    pairs of straight-on links that cross each other."""
     yields: dict[tuple[str, int], set[int]] = defaultdict(set)
+    crossing: dict[str, set[tuple[int, int]]] = defaultdict(set)
     for node in net.getNodes():
         responses = getattr(node, "_prohibits", {})
-        links: dict[int, tuple[str, int]] = {}
+        links: dict[int, tuple[str, int, str]] = {}
         for edge in node.getIncoming():
             for connections in edge.getOutgoing().values():
                 for connection in connections:
                     if connection.getTLSID():
-                        links[connection.getJunctionIndex()] = (connection.getTLSID(), connection.getTLLinkIndex())
-        for index, (controller, link) in links.items():
+                        links[connection.getJunctionIndex()] = (connection.getTLSID(), connection.getTLLinkIndex(),
+                                                                connection.getDirection())
+        for index, (controller, link, direction) in links.items():
             for other, bit in enumerate(reversed(responses.get(index, ""))):
                 if bit == "1" and other in links and links[other][0] == controller:
                     yields[(controller, link)].add(links[other][1])
-    return yields
+            for other, (other_controller, other_link, other_direction) in links.items():
+                if index < other and controller == other_controller and direction == other_direction == "s" and node.areFoes(index, other):
+                    crossing[controller].add((min(link, other_link), max(link, other_link)))
+    return yields, crossing
+
+
+def _longest_common_green(first: list[tuple[float, str]], second: list[tuple[float, str]], begin: float, end: float) -> float:
+    times = sorted({begin, end, *[time for events in (first, second) for time, _state in events if begin < time < end]})
+    longest = run = 0.0
+    for start, stop in zip(times, times[1:]):
+        run = run + stop - start if _state_at(first, start) == "G" == _state_at(second, start) else 0.0
+        longest = max(longest, run)
+    return longest
 
 
 def _state_at(events: list[tuple[float, str]], time_s: float) -> str:
@@ -178,7 +196,7 @@ def observed_programs(*, net_file: Path, movements_csv: Path, states_csv: Path, 
     movements = read_movements(Path(movements_csv))
     net = sumolib.net.readNet(str(net_file), withInternal=False, withPrograms=True)
     groups, reasons, loose = link_groups(net, movements, by_movement=by_movement)
-    yields = _right_of_way(net)
+    yields, crossing = _right_of_way(net)
     root = ET.Element("additional")
     junctions: list[dict[str, Any]] = []
     for controller in sorted(groups):
@@ -201,6 +219,12 @@ def observed_programs(*, net_file: Path, movements_csv: Path, states_csv: Path, 
         if any(_state_at(states[links[link]], time) == "G" == _state_at(states[links[other]], time)
                for time in switches for link, other in mutual):
             reasons[controller] = "observed_greens_of_links_that_block_each_other"
+            continue
+        # Nor are two straight-on streams that cross ever green together for longer than the time stamps are coarse:
+        # SUMO would let one of them yield and load the program without a word.
+        if any(links[link] != links[other] and _longest_common_green(states[links[link]], states[links[other]], begin, end) > CROSSING_GREEN_S
+               for link, other in crossing.get(controller, ()) if link in links and other in links):
+            reasons[controller] = "observed_greens_of_straight_streams_that_cross"
             continue
         logic = ET.SubElement(root, "tlLogic", id=controller, type="static", programID=PROGRAM_ID, offset="0")
         phases = 0
