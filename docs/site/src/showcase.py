@@ -22,11 +22,9 @@ for (k, name) in RUNGS:
 json.dump(data, open('/var/tmp/site4/showcase.json', 'w'), separators=(',', ':'))
 for x in data: print(x['name'], x['share'], x['lo'], x['hi'], x['mae'], x['all'], x['counted'])
 
-# the lane-to-lane connections of each rung, as `astra review junctions` draws them over the aerial photo
-# (request: the junction of the approach, margin_m 12, width_px 2400; cropped to 16:10)
-import glob
+# NetEdit pictures of each rung (made by the research session; unretouched screenshots of netedit 1.27.1, crop and scale only):
+# connection mode with the middle lane of the approach clicked, and inspect mode with "show connections" on
 for (k, name) in RUNGS:
-    g = glob.glob(f'/var/tmp/site5/rev/{name}/**/network.png', recursive=True)
-    if g:
-        im = Image.open(g[0]).convert('RGB').crop((0, 250, 1920, 1450))   # the approach and the inside of the junction
-        im.resize((2560, 1600), Image.LANCZOS).save(O + f'links-{name}.webp', quality=74, method=6); im.resize((1600, 1000), Image.LANCZOS).save(O + f'links-{name}-1600.webp', quality=72, method=6)
+    for src, out in [('connection-lane1-map.png', 'ne-conn'), ('inspect-map.png', 'ne-inspect')]:
+        im = Image.open(f'/var/tmp/netedit-shots/out/{k}/{src}').convert('RGB')
+        im.save(O + f'{out}-{name}.webp', quality=82, method=6); im.resize((1212, 890), Image.LANCZOS).save(O + f'{out}-{name}-1200.webp', quality=80, method=6)
