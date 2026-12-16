@@ -230,6 +230,9 @@ def test_calibrators_hold_the_counted_flow_and_held_out_detectors_are_scored_apa
                                completion_seconds=300, fit_method="calibrators", holdout_detectors=["middle"])
     assert report["status"] == "measured", report
     assert all(path.read_bytes() == content for path, content in before.items()) and report["inputs_unchanged"]
+    # What the run was asked for stands in the manifest, so that it can be run again: the seed too.
+    assert report["settings"] == {"fit_method": "calibrators", "seed": 42, "step_length": 1.0, "completion_seconds": 300,
+                                  "supply": {}, "holdout_detectors": ["middle"]}
     stages = report["stages"]
     assert stages["fit"]["method"] == "calibrators" and stages["fit"]["calibrated_edges"] == 2
     # The network has no turnarounds, so no random route turns back and none is left out.
