@@ -46,7 +46,7 @@
   <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="../site/img/ne-conn-r3-1200.webp" alt="同样的操作，ASTRA 用上城市车道表之后的路网：前方车道亮起绿色" width="49%"></a>
 </p>
 
-<p align="center"><sub>一个计数站，用上城市开放数据之前和之后。计数站 0296911 的进口道：NetEdit 连接模式，点选它的中间车道（青色是这条车道，亮绿色是它连到的车道）。左：只用 OpenStreetMap。OpenStreetMap 不记录每条车道通向哪里，导入时中间车道没有任何去向，仿真线圈的读数与城市实测平均每 15 分钟相差 80.9 辆（平均计数 151 辆）；计数车辆只有 48.2 % 驶上了被计数的路段。右：ASTRA 用上汉堡市公开的车道表（每条停车线车道通向哪条路），加上诊断在下游找到的一处连接：三条车道全部直行，和街上一致；误差降到 15.9 辆，92.3 % 的计数车辆驶上了路段。2026 年 12 月 1 日，区域内全部 39 个计数站一起运行，五个种子的平均值；每个计数站都由校准器强制，所以误差小说明的是路网在这里能承载实测流量，而不是模型能预测它。<a href="https://tarard.github.io/ASTRA-SUMO/">全天曲线和更多图片</a>。<br>计数和车道表：Freie und Hansestadt Hamburg，dl-de/by-2-0。路网：© OpenStreetMap contributors。NetEdit 1.27.1 未经修饰的截图。</sub></p>
+<p align="center"><sub>一个计数站，用上城市开放数据之前和之后。计数站 0296911 的进口道：NetEdit 连接模式，点选它的中间车道（青色是这条车道，亮绿色是它连到的车道）。左：只用 OpenStreetMap。OpenStreetMap 不记录每条车道通向哪里，导入时中间车道没有任何去向，仿真传感器与真实计数逐个 15 分钟比较的吻合度只有 46.5 %（平均误差 80.9 辆，平均计数 151 辆）。右：ASTRA 用上汉堡市公开的车道表（每条停车线车道通向哪条路），加上诊断在下游找到的一处连接：三条车道全部直行，和街上一致，吻合度达到 89.5 %（平均误差 15.9 辆）。2026 年 12 月 1 日，区域内全部 39 个计数站一起运行，五个种子的平均值；每个计数站都由校准器强制，所以吻合度高说明的是路网在这里能承载实测流量，而不是模型能预测它。<a href="https://tarard.github.io/ASTRA-SUMO/">全天曲线和更多图片</a>。<br>计数和车道表：Freie und Hansestadt Hamburg，dl-de/by-2-0。路网：© OpenStreetMap contributors。NetEdit 1.27.1 未经修饰的截图。</sub></p>
 
 ## ASTRA 能做什么
 
