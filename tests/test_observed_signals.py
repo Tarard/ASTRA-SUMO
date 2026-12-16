@@ -119,10 +119,21 @@ def test_a_junction_keeps_its_program_when_a_link_finds_no_group_or_blocking_lin
     together = [phase.get("state") for phase in ET.parse(permitted["signal_program_file"]).getroot().iter("phase")][1]
     assert sorted([together[east], together[west]]) == ["G", "g"]
     # Were the two to block each other in the junction, the groups cannot be right and the junction keeps its program.
-    monkeypatch.setattr(observed_signals, "_right_of_way", lambda _net: {("j", east): {west}, ("j", west): {east}})
+    monkeypatch.setattr(observed_signals, "_right_of_way", lambda _net: ({("j", east): {west}, ("j", west): {east}}, {}))
     clash = sumo_network_observed_signals(**request, output_dir=str(tmp_path / "out-c2"))
     assert (clash["status"], clash["controllers_left_with_their_programs"]) == (
         "no_effect", {"observed_greens_of_links_that_block_each_other": 1})
+
+    # The through road and the road from the south cross: 30 s of green together is no recorded program.
+    monkeypatch.undo()
+    north = links[("s_j", "j_n")]
+    assert (min(east, north), max(east, north)) in observed_signals._right_of_way(
+        __import__("sumolib").net.readNet(str(net), withInternal=False))[1]["j"]
+    movements, states = _tables(tmp_path / "e", south_groups=("K3", "K3"))
+    crossing = sumo_network_observed_signals(net_file=str(net), movements_csv=str(movements), states_csv=str(states),
+                                             output_dir=str(tmp_path / "out-e"), begin=0, end=100)
+    assert (crossing["status"], crossing["controllers_left_with_their_programs"]) == (
+        "no_effect", {"observed_greens_of_straight_streams_that_cross": 1})
 
     bad = _write(tmp_path / "d/states.csv", ["intersection", "signal_group", "time_s", "state"], [["7", "K1", 0, "green"]])
     blocked = sumo_network_observed_signals(net_file=str(net), movements_csv=str(movements), states_csv=str(bad),
