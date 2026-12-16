@@ -5,6 +5,34 @@ style = old[old.index('<style>') + 7:old.index('</style>')]
 tables = old[old.index('<section class="text">'):old.index('</footer>') + 9]
 chartjs = old[old.index('// the day at the counted sections'):old.index('const en=new Map();')]
 CRED = ('Aerial photo: Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, dl-de/by-2-0 · Network © OpenStreetMap contributors', '航拍影像：Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, dl-de/by-2-0 · 路网 © OpenStreetMap contributors')
+CASE_CSS = r'''
+.case{max-width:1680px;margin:0 auto;padding:110px clamp(16px,2.6vw,44px) 30px}
+.case>h2{font-size:clamp(34px,5.2vw,76px);line-height:1.04;letter-spacing:-.03em;font-weight:680;margin:14px 0 18px;max-width:14em}
+.case>p{color:rgba(255,255,255,.8);font-size:clamp(16px,1.4vw,20px);max-width:46em;margin:0 0 12px}
+.ladder{display:grid;grid-template-columns:repeat(4,1fr);gap:clamp(8px,1.2vw,18px);margin:40px 0 18px}
+.ladder div{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);border-radius:22px;padding:20px 22px;position:relative;overflow:hidden}
+.ladder i{position:absolute;left:0;bottom:0;height:4px;background:#7fe3b4;border-radius:0 4px 0 0}
+.ladder b{display:block;font-size:clamp(34px,5vw,76px);letter-spacing:-.035em;font-weight:680;line-height:1;font-variant-numeric:tabular-nums}
+.ladder span{display:block;font-size:13.5px;color:rgba(255,255,255,.74);margin-top:10px}
+.ladder em{display:block;font-style:normal;font-size:12px;color:#7fe3b4;font-weight:650;letter-spacing:.14em;text-transform:uppercase;margin-bottom:10px}
+.seen{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(16px,3vw,48px);align-items:center;margin:54px 0 10px}
+.seen img{width:100%;height:auto;border-radius:22px;display:block}
+.seen h3{font-size:clamp(22px,2.4vw,34px);letter-spacing:-.02em;margin:0 0 12px}.seen p{color:rgba(255,255,255,.8);font-size:clamp(15px,1.25vw,17.5px);margin:0 0 10px;max-width:38em}
+.rung{display:grid;grid-template-columns:minmax(0,8fr) minmax(0,5fr);gap:clamp(16px,2.4vw,40px);align-items:start;margin:64px 0 0}
+.rung img{display:block;width:100%;height:auto;aspect-ratio:16/10;border-radius:clamp(10px,1.4vw,24px);background:#111;box-shadow:0 30px 80px rgba(0,0,0,.55)}
+.rung .big{font-size:clamp(56px,7.4vw,116px);line-height:.95;letter-spacing:-.04em;font-weight:680;font-variant-numeric:tabular-nums;margin:8px 0 6px}
+.rung .unit{font-size:15px;font-weight:600;color:#7fe3b4}
+.rung h3{font-size:clamp(20px,2vw,28px);letter-spacing:-.02em;margin:18px 0 8px}
+.rung p{color:rgba(255,255,255,.8);font-size:15.5px;margin:0 0 10px}
+.rung dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:13.5px;color:rgba(255,255,255,.7);margin:14px 0 0}.rung dt{color:rgba(255,255,255,.5)}.rung dd{margin:0}
+.curve{position:relative;margin-top:18px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);border-radius:16px;padding:12px 14px 8px;--obs:#8fb0ff;--sim:#5fd39e}
+.curve svg{display:block;width:100%;height:120px;overflow:visible}.curve .ax{display:flex;justify-content:space-between;font-size:10.5px;color:rgba(255,255,255,.5)}
+.curve .lg{display:flex;gap:16px;font-size:11.5px;color:rgba(255,255,255,.7);margin-bottom:6px}.curve .lg i{display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle}
+.curve .tip{transform:translate(-50%,-115%);background:#fff;color:#111}
+.case small{display:block;color:rgba(255,255,255,.5);font-size:11.5px;margin-top:12px}
+.case .note{color:rgba(255,255,255,.66)!important;max-width:60em;margin-top:40px}
+@media (max-width:900px){.ladder{grid-template-columns:1fr 1fr}.seen,.rung{grid-template-columns:1fr}}
+'''
 css = '''
 .top{background:#0b0f0d;color:#fff;padding:120px 24px 40px;text-align:center}
 .top img{width:92px;height:92px;filter:drop-shadow(0 14px 30px rgba(0,0,0,.5))}
@@ -28,6 +56,37 @@ nav.dark{background:rgba(10,14,12,.5);border-bottom-color:rgba(255,255,255,.1)}n
 .fade{height:120px;background:linear-gradient(#0b0f0d,var(--bg))}
 @media (max-width:820px){.shot figcaption{grid-template-columns:1fr}.trio{grid-template-columns:1fr}.top{padding-top:96px}}
 '''
+
+import json as _json
+CASE = _json.load(open('/var/tmp/site4/showcase.json'))
+RT = [
+ ('OpenStreetMap only', '只用 OpenStreetMap', 'Tier 1', '第 1 层', 'The approach has three lanes. In the network built from OpenStreetMap one goes straight on, one turns right only, and the middle one leads nowhere: it stays empty, and the flow of three lanes has to pass on one.', '这条进口道有三条车道。在只用 OpenStreetMap 建出的路网里，一条直行，一条只能右转，中间那条没有任何去向：它一直空着，三条车道的流量只能从一条车道通过。', 'OpenStreetMap and the city\'s counts', 'OpenStreetMap 和城市的计数'),
+ ('Read the aerial photo', '读航拍图', 'Tier 2, without city lane data', '第 2 层，不用城市车道数据', 'ASTRA draws the junction over the 20 cm aerial photo, and what is seen there becomes edits: three queues at the stop line, three exit lanes ahead. Five connections in all, four of them at this approach.', 'ASTRA 把路口画在 20 厘米分辨率的航拍图上，看到的内容变成修改：停车线前三列排队，前方三条出口车道。一共五处连接，其中四处在这条进口道。', 'tier 1 and five lane connections read off the aerial photo', '第 1 层，加上按航拍图读出的五处车道连接'),
+ ('Or take the city\'s lane table', '或者使用城市的车道表', 'Tier 2, with city lane data', '第 2 层，使用城市车道数据', 'Hamburg publishes which lane at a stop line leads to which road. With it all three lanes go straight on. This is another way to mend the same defect as the photo, not a step on top of it.', '汉堡市公开了每条停车线车道通向哪条路。用上它之后，三条车道全部直行。这是修同一个缺陷的另一种办法，和读航拍图是二选一，不是叠加。', 'tier 1 and the city\'s lane-to-road connections on 79 approaches', '第 1 层，加上 79 个进口道上的官方车道连接'),
+ ('Follow a queue downstream', '顺着排队往下游找', 'Tier 3, on top of the lane table', '第 3 层，在车道表之上', 'The twin\'s lane-continuity diagnosis followed a queue to a node where a lane ends, 600 m downstream of another station; the photo confirmed one missing connection there. This station gains 2.7 points from it.', '孪生的车道连续性诊断顺着一段排队找到了一个车道减少的节点，在另一个计数站下游 600 米处；航拍图确认那里缺一处连接。这个站因此提高了 2.7 个百分点。', 'the lane table and one connection found by the diagnosis', '车道表，加上诊断找到的一处连接'),
+]
+def rung(i):
+    c = CASE[i]; t, tz, eb, ebz, p, pz, du, duz = RT[i]
+    return (f'<div class="rung"><figure style="margin:0"><a href="img/approach-{c["name"]}.webp"><img src="img/approach-{c["name"]}-1600.webp" loading="lazy" alt="The approach of station 0296911 in the network of this tier, sumo-gui view over the aerial photo"></a></figure>'
+            f'<div><div class="eyebrow" data-zh="{ebz}">{eb}</div><div class="big">{c["share"]:.1f} %</div><div class="unit" data-zh="的计数车辆驶上了这个断面（五个种子的范围 {c["lo"]:.1f} 到 {c["hi"]:.1f} %）">of the counted vehicles came onto the section ({c["lo"]:.1f} to {c["hi"]:.1f} % over five seeds)</div>'
+            f'<h3 data-zh="{tz}">{t}</h3><p data-zh="{pz}">{p}</p>'
+            f'<div class="curve" data-i="{i}"></div>'
+            f'<dl><dt data-zh="用到的数据">Data used</dt><dd data-zh="{duz}">{du}</dd><dt data-zh="这个站的平均绝对误差">Mean absolute error here</dt><dd>{c["mae"]:.1f} <span data-zh="辆 / 15 分钟">vehicles per 15 minutes</span></dd><dt data-zh="全部 39 个站">All 39 stations</dt><dd>{c["all"]:.1f} %</dd></dl></div></div>')
+ladder = '<div class="ladder">' + ''.join(f'<div><em data-zh="{RT[i][3]}">{RT[i][2]}</em><b>{c["share"]:.1f} %</b><span data-zh="{RT[i][1]}">{RT[i][0]}</span><i style="width:{c["share"]}%"></i></div>' for i, c in enumerate(CASE)) + '</div>'
+case = f'''<section class="case">
+<div class="eyebrow" data-zh="一个计数站，数据一层层加上去">One counting station, more data each time</div>
+<h2 data-zh="同一条进口道，四次">The same approach, four times</h2>
+<p data-zh="计数站 0296911 数的是从西北方向进入这个路口的车流：2026 年 12 月 1 日共 {CASE[0]["counted"]:,} 辆。下面是同一条进口道在四个路网里的样子，每一次多用一层开放数据。">Station 0296911 counts the traffic that comes to this junction from the north-west: {CASE[0]["counted"]:,} vehicles on 1 December 2026. Below is the same approach in four networks, each made with one more layer of open data.</p>
+{{ladder}}
+<small data-zh="这个站的计数车辆中驶上其断面的比例；2026 年 12 月 1 日，全部 39 个计数站一起运行，五个种子的平均值。第 2 层的两种做法是二选一。">Share of this station's counted vehicles that came onto its section; 1 December 2026, all 39 stations of the area in the run, mean of five seeds. The two ways of tier 2 are alternatives.</small>
+<div class="seen"><img src="img/approach-photo.webp" loading="lazy" alt="Aerial photo of the stop line of the approach with three queues of vehicles side by side">
+<div><h3 data-zh="航拍图上看到的">What the aerial photo shows</h3><p data-zh="停车线前并排三列排队的车，路口对面是三条出口车道。汉堡市的车道表也是同样的记录：三条车道全部直行。">Three queues side by side at the stop line, and three exit lanes on the far side of the junction. The city's lane table records the same: all three lanes go straight on.</p>
+<small data-zh="航拍影像：Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, dl-de/by-2-0">Aerial photo: Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, dl-de/by-2-0</small></div></div>
+{{rungs}}
+<small data-zh="{CRED[1]} · 计数：Freie und Hansestadt Hamburg，dl-de/by-2-0。画面是种子 1 在 08:30 的一个时刻；曲线和数字是五个种子。">{CRED[0]} · Counts: Freie und Hansestadt Hamburg, dl-de/by-2-0. The pictures are one instant (08:30) of seed 1; the curves and numbers are of five seeds.</small>
+<p class="note" data-zh="怎么读：每个计数站都由校准器强制，这个站也是，所以这个比例说的是实测流量有多少能进入被计数的路段，不是验证，也不是预测。它衡量的是路网在这里能不能承载实测流量。再往上一层（城市记录的信号配时，另一天，12 月 8 日）没有让这个站变好：用构建出的配时是 90.8 %，用记录的配时是 77.4 %；这个路口本身的记录无法回放。">How to read it: every station is enforced by a calibrator, this one too, so the share says how much of the counted flow got onto the counted road. It is no validation and no prediction; it measures whether the network can carry the counted flow here. One tier further, the signal programs the city recorded (another day, 8 December), did not improve this station: 90.8 % with the built programs, 77.4 % with the recorded ones; the record of this junction itself cannot be replayed.</p>
+</section>'''.replace('{ladder}', ladder).replace('{rungs}', chr(10).join(rung(i) for i in range(4)))
+
 def shot(img, eb, ebz, big, unit, unitz, h, hz, p, pz, alt):
     return (f'<figure class="shot"><a href="img/{img}.webp"><img src="img/{img}-1600.webp" srcset="img/{img}-1600.webp 1600w, img/{img}.webp 2560w" sizes="(max-width:1680px) 100vw, 1680px" loading="lazy" alt="{alt}"></a>'
             f'<figcaption><div><div class="eyebrow" data-zh="{ebz}">{eb}</div><div class="big">{big}</div><div class="unit" data-zh="{unitz}">{unit}</div></div>'
@@ -58,13 +117,35 @@ top = f'''<nav id="nav" class="dark"><img src="img/logo.svg" alt=""><b>ASTRA</b>
 <p data-zh="ASTRA 将真实交通数据和自然语言任务转换为 SUMO 仿真。">ASTRA turns real-world traffic data and natural-language tasks into SUMO simulations.</p>
 <div class="eyebrow" data-zh="构建 · 校准 · 仿真">Build · Calibrate · Simulate</div></header>
 <div class="shots">
-{chr(10).join(shots)}
+{shots[0]}
+{case}
+{chr(10).join(shots[1:])}
 {trio}
 </div>
 <div class="fade"></div>
 '''
 foot = tables.replace('Screenshots are sumo-gui\'s "real world" scheme; the green ground is removed, everything else keeps its colours and is made half transparent.', 'Screenshots are sumo-gui\'s "real world" scheme; the green ground is removed and the rest is made half transparent. In the two pictures at city scale the photo is darkened and the screenshot is shown inverted, so its black roads read as white; the others have sumo-gui\'s own colours.').replace('截图来自 sumo-gui 的 “real world” 配色；绿色地面被去掉，其余保持原色并设为半透明。', '截图来自 sumo-gui 的 “real world” 配色；绿色地面被去掉，其余设为半透明。城市尺度的两张图里，航拍被压暗、截图以反色显示，所以黑色道路呈白色；其余几张是 sumo-gui 的原始配色。')
 assert 'shown inverted' in foot
+_n1 = 'and sections left out of the calibration are not reproduced.</p>'
+assert _n1 in foot
+foot = foot.replace(_n1, 'and sections left out of the calibration are not reproduced. Where the green line stays under the blue one, the network could not take the counted flow: at station 0296911 this run, on the network from OpenStreetMap alone, let 8,624 of 14,515 counted vehicles onto the section, because the middle lane of its approach leads nowhere. The section "The same approach, four times" above shows that place with more data.</p>')
+_z1 = '没有参与校准的断面不会被复现。">Each panel'
+assert _z1 in foot
+foot = foot.replace(_z1, '没有参与校准的断面不会被复现。绿线低于蓝线的地方，说明路网承载不了实测流量：在计数站 0296911，这次运行用的是只靠 OpenStreetMap 建出的路网，14,515 辆计数车辆里只有 8,624 辆驶上了断面，因为它进口道的中间车道没有去向。上面“同一条进口道，四次”一节展示了这个地方用上更多数据之后的样子。">Each panel')
+
+CURVE_JS = r'''
+// the day at station 0296911 on each tier: counted, simulated mean and the range of the five seeds
+const CASE=__CASE__;
+document.querySelectorAll('.curve').forEach(el=>{const c=CASE[+el.dataset.i], mx=Math.max(...c.o,...c.b,1), W=400, H=120, x=i=>i/95*W, y=v=>H-2-v/mx*(H-8);
+  const path=a=>a.map((v,i)=>(i?'L':'M')+x(i).toFixed(1)+','+y(v).toFixed(1)).join('');
+  const band=c.b.map((v,i)=>(i?'L':'M')+x(i).toFixed(1)+','+y(v).toFixed(1)).join('')+c.a.map((v,i)=>[x(i),y(v)]).reverse().map(p=>'L'+p[0].toFixed(1)+','+p[1].toFixed(1)).join('')+'Z';
+  el.innerHTML=`<div class="lg"><span><i style="background:var(--obs)"></i><span data-zh="实测">counted</span></span><span><i style="background:var(--sim)"></i><span data-zh="仿真（五个种子的平均和范围）">simulated (mean and range of five seeds)</span></span><span style="margin-left:auto">${mx} max</span></div><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><line x1="0" x2="${W}" y1="${H-2}" y2="${H-2}" stroke="rgba(255,255,255,.18)" vector-effect="non-scaling-stroke"/><path d="${band}" fill="var(--sim)" opacity=".22"/><path d="${path(c.o)}" fill="none" stroke="var(--obs)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/><path d="${path(c.m)}" fill="none" stroke="var(--sim)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/><line class="cur" y1="0" y2="${H}" stroke="rgba(255,255,255,.6)" stroke-width="1" vector-effect="non-scaling-stroke" visibility="hidden"/></svg><div class="ax"><span>0</span><span>6</span><span>12</span><span>18</span><span>24 h</span></div><div class="tip"></div>`;
+  const sv=el.querySelector('svg'), cur=el.querySelector('.cur'), tip=el.querySelector('.tip');
+  sv.addEventListener('pointermove',e=>{const r=sv.getBoundingClientRect(), i=Math.max(0,Math.min(95,Math.round((e.clientX-r.left)/r.width*95))), b=el.getBoundingClientRect();
+    cur.setAttribute('x1',x(i));cur.setAttribute('x2',x(i));cur.setAttribute('visibility','visible');
+    tip.innerHTML=String(Math.floor(i/4)).padStart(2,'0')+':'+String(i%4*15).padStart(2,'0')+` · ${zh?'实测':'counted'} ${c.o[i]} · ${zh?'仿真':'simulated'} ${c.m[i]} (${c.a[i]}–${c.b[i]})`;tip.style.display='block';tip.style.left=(e.clientX-b.left)+'px';tip.style.top=(r.top-b.top)+'px'});
+  sv.addEventListener('pointerleave',()=>{tip.style.display='none';cur.setAttribute('visibility','hidden')})});
+'''
 js = '''<script>
 let zh=false;
 const nav=document.getElementById('nav'), dark=document.querySelector('.shots');
@@ -77,5 +158,5 @@ document.getElementById('lang').onclick=function(){zh=!zh;document.documentEleme
 </body>
 </html>
 '''
-head = old[:old.index('<style>') + 7] + style + css + '</style>\n</head>\n<body>\n'
-pathlib.Path('/var/tmp/site3/page/index.html').write_text(head + top + '\n' + foot + '\n\n' + js + chartjs + tail, encoding='utf-8'); print('ok')
+head = old[:old.index('<style>') + 7] + style + css + CASE_CSS + '</style>\n</head>\n<body>\n'
+pathlib.Path('/var/tmp/site3/page/index.html').write_text(head + top + '\n' + foot + '\n\n' + js + CURVE_JS.replace('__CASE__', open('/var/tmp/site4/showcase.json').read()) + chartjs + tail, encoding='utf-8'); print('ok')

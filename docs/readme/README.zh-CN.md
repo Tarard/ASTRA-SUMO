@@ -41,6 +41,15 @@
 
 <p align="center"><sub>汉堡市中心（横向 4.4 公里）和一组路口（横向 320 米）：ASTRA 从 OpenStreetMap 构建的路网的 sumo-gui 截图，半透明地叠在官方航拍影像上。第一张图里航拍被压暗、截图以反色显示，所以黑色道路呈白色；第二张是 sumo-gui 的原始配色。车流是按 2026 年 12 月 1 日计数运行的一个时刻（08:30，一个随机种子）：只说明相似程度，不是精度的度量。<a href="https://tarard.github.io/ASTRA-SUMO/">更多图片和数字</a>，与直接导入 OSM 和人工路网并列。<br>航拍影像：Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0。路网：© OpenStreetMap contributors。计数数据：Freie und Hansestadt Hamburg，dl-de/by-2-0。</sub></p>
 
+<p align="center">
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="../site/img/approach-r1-1600.webp" alt="计数站 0296911 的进口道在第 1 层路网中的样子，sumo-gui 视图叠加在航拍影像上" width="24%"></a>
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="../site/img/approach-r2a-1600.webp" alt="计数站 0296911 的进口道在第 2 层路网中的样子，sumo-gui 视图叠加在航拍影像上" width="24%"></a>
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="../site/img/approach-r2b-1600.webp" alt="计数站 0296911 的进口道在第 2 层路网中的样子，sumo-gui 视图叠加在航拍影像上" width="24%"></a>
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="../site/img/approach-r3-1600.webp" alt="计数站 0296911 的进口道在第 3 层路网中的样子，sumo-gui 视图叠加在航拍影像上" width="24%"></a>
+</p>
+
+<p align="center"><sub>一个计数站，开放数据一层层加上去。计数站 0296911 的进口道在四个路网里的样子，以及它的计数车辆中驶上其断面的比例（2026 年 12 月 1 日，区域内全部 39 个计数站一起运行，五个种子的平均值）：只用 OpenStreetMap 是 48.2 %；加上按航拍图读出的五处车道连接是 82.1 %；改用城市的车道表是 89.6 %；车道表再加上孪生诊断找到的一处连接是 92.3 %。第二和第三种是修同一个缺陷（进口道的中间车道没有去向）的两种办法，二选一。每个计数站都由校准器强制，所以这不是验证：它说明的是路网在这里能不能承载实测流量。<a href="https://tarard.github.io/ASTRA-SUMO/">全天曲线和原尺寸图片</a>。<br>航拍影像、计数和车道表：Freie und Hansestadt Hamburg（航拍：Landesbetrieb Geoinformation und Vermessung），dl-de/by-2-0。路网：© OpenStreetMap contributors。</sub></p>
+
 ## ASTRA 能做什么
 
 <table>
