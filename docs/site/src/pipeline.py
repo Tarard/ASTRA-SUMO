@@ -47,14 +47,35 @@ Q['astra'].update(replay=f"{n(rp['astra']['arrived_count'])} of {n(rp['astra']['
 Q['plainsel'].update(replay=f"{rp['plain']['arrived_count']} of {rp['plain']['trip_count']}, {rp['plain']['collision_count']} collisions; {rp['plain']['skipped_trip_count']} trips start or end on an edge it does not have", zreplay=f"{rp['plain']['trip_count']} 辆中 {rp['plain']['arrived_count']} 辆到达，{rp['plain']['collision_count']} 次碰撞；另有 {rp['plain']['skipped_trip_count']} 个行程的起点或终点路段在它里面不存在")
 Q['human'].update(replay='cannot be replayed: its edges have other names', zreplay='无法重放：它的路段编号不同')
 ra = {k: json.load(open(f'/var/tmp/site/q/route-{k}/routeability_audit_routeability_audit.json'))['routeability_status'] for k in Q}
-qrows = [('City lanes at stop lines that the network has an approach for, of 908', '路网中找得到对应进口道的官方停车线车道数（共 908 条）', 'found'), ('Approaches compared', '参与比较的进口道', 'ap'),
-         ('… with the same number of car lanes as the city records', '……车道数与官方数据相同', 'same'), ('… whose lanes also lead to the same roads as the city records', '……车道通向的道路也与官方数据相同', 'conn'),
-         ('… with fewer lanes than the city records', '……车道数比官方数据少', 'fewer'), ('… with more lanes than the city records', '……车道数比官方数据多', 'more'),
-         ('Places where three or more junctions lie within 30 m', '30 米内有三个以上节点的地方', 'clusters'), ('Junctions in the largest such place', '其中最大的一处的节点数', 'big'),
-         ('Car lanes that arrive at a junction and lead nowhere', '到达路口却没有任何去向的小汽车车道', 'noconn'), ('Junctions whose connections fail the structural check', '连接未通过结构检查的路口', 'fail')]
-quality = '\n'.join(f'<tr><td data-zh="{zh}">{en}</td>' + ''.join(f'<td>{Q[k][key]}</td>' for k in ['astra', 'plainsel', 'human']) + '</tr>' for en, zh, key in qrows)
-quality += '\n<tr><td data-zh="同一批 1,350 个行程，不允许瞬移（种子 42）">The same 1,350 trips, no teleporting (seed 42)</td>' + ''.join(f'<td data-zh="{Q[k]["zreplay"]}">{Q[k]["replay"]}</td>' for k in ['astra', 'plainsel', 'human']) + '</tr>'
-quality += '\n<tr><td data-zh="100 辆随机车辆的可通行性审计">Routeability audit with 100 random vehicles</td>' + ''.join(f'<td><code>{ra[k]}</code></td>' for k in ['astra', 'plainsel', 'human']) + '</tr>'
+X = {'astra': dict(time=('about 8 to 9 minutes', '约 8 到 9 分钟'), hand=('none; the open questions are listed for review', '无；没把握的地方列出待审阅'), sig='9', short='1,210 (22 %)', join='11'),
+     'plainsel': dict(time=('5 seconds', '5 秒'), hand=('none', '无'), sig='43', short='1,332 (26 %)', join='25'),
+     'human': dict(time=('not known', '未知'), hand=('built and cleaned by a person', '由人建模和清理'), sig='3', short='52 (9 %)', join='2')}
+K = ['astra', 'plainsel', 'human']
+def row(en, zh, cells): return f'<tr><td data-zh="{zh}">{en}</td>' + ''.join(cells) + '</tr>'
+def plain(key): return [f'<td>{Q[k][key]}</td>' for k in K]
+def group(en, zh): return f'<tr class="g"><td colspan="4" data-zh="{zh}">{en}</td></tr>'
+quality = '\n'.join([
+ group('Coverage and cost', '覆盖范围和成本'),
+ row('Time to build', '建网用时', [f'<td data-zh="{X[k]["time"][1]}">{X[k]["time"][0]}</td>' for k in K]),
+ row('Work by hand', '人工步骤', [f'<td data-zh="{X[k]["hand"][1]}">{X[k]["hand"][0]}</td>' for k in K]),
+ row('City lanes at stop lines that the network has an approach for, of 908', '路网中找得到对应进口道的官方停车线车道数（共 908 条）', plain('found')),
+ group('Does it run as built', '建出来能不能直接跑'),
+ row('The same 1,350 trips, no teleporting (seed 42)', '同一批 1,350 个行程，不允许瞬移（种子 42）', [f'<td data-zh="{Q[k]["zreplay"]}">{Q[k]["replay"]}</td>' for k in K]),
+ row('Routeability audit with 100 random vehicles', '100 辆随机车辆的可通行性审计', [f'<td><code>{ra[k]}</code></td>' for k in K]),
+ row('Junctions whose connections fail the structural check', '连接未通过结构检查的路口', plain('fail')),
+ row('Car lanes that arrive at a junction and lead nowhere', '到达路口却没有任何去向的小汽车车道', plain('noconn')),
+ group('One junction per real intersection', '一个真实路口是不是一个节点'),
+ row('Car edges under 7.5 m between two signalised junctions', '两个信号节点之间短于 7.5 米的小汽车路段', [f'<td>{X[k]["sig"]}</td>' for k in K]),
+ row('Car edges under 7.5 m in all', '全网短于 7.5 米的小汽车路段', [f'<td>{X[k]["short"]}</td>' for k in K]),
+ row('Places with three or more junctions within 30 m (candidates for a look at the map)', '30 米内有三个以上节点的地方（需要看地图复核的候选）', plain('clusters')),
+ row('… of which the audit calls one junction', '……其中审计明确认为应是一个路口的', [f'<td>{X[k]["join"]}</td>' for k in K]),
+ group("Against the city's lane table (96 signalised intersections)", '对照汉堡市的车道数据（96 个信控路口）'),
+ row('Approaches compared', '参与比较的进口道', plain('ap')),
+ row('… with the same number of car lanes as the city records', '……车道数与官方数据相同', plain('same')),
+ row('… whose lanes also lead to the same roads as the city records', '……车道通向的道路也与官方数据相同', plain('conn')),
+ row('… with fewer lanes than the city records', '……车道数比官方数据少', plain('fewer')),
+ row('… with more lanes than the city records', '……车道数比官方数据多', plain('more')),
+])
 # twin table
 def col(path):
     if not os.path.exists(path): return None
