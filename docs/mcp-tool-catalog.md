@@ -18,7 +18,7 @@ Exit code 0 means `pass`, `measured` or `no_effect`; 1 means review is needed; 3
 | `astra network compare-reference <built> <reference> <new-dir>` | Compare a built network with a reference network of the same area |
 | `astra network routeability <net.xml> <new-dir>` | Long completion-aware routeability audit |
 | `astra network boundary-completeness <net.xml> <new-dir>` | Classify every entry and exit and load every boundary endpoint |
-| `astra network select-roads <net.xml> <new-dir>` | Keep main roads with the approaches and traffic boundaries they need |
+| `astra network select-roads <net.xml> <new-dir>` | Keep main roads with the approaches and traffic boundaries they need, by tier (`--keep-tier`) or by what the model is for (`--scope town` or `corridor`: what hand-made networks of that kind keep) |
 | `astra source hamburg-lanes <request.json>` | Fetch `movements.csv`, the lane movements of Hamburg's signalised intersections (which car lane at a stop line leads where; dl-de/by-2-0) for a bbox; needs network access |
 | `astra network lane-movements <request.json>` | Write a candidate network whose approaches with the observed number of car lanes have the lane-to-road connections of a movement table, and report every other connection that changed |
 | `astra network aerial-edits <request.json>` | Optional: apply edits read off the junction views (each with its image and a confidence) one after the other through `verify-edit`; writes a new candidate and a report per edit |
@@ -29,9 +29,12 @@ The request of `astra build` has eight fields: `output_dir`, `bbox`, `profile`, 
 `network_layers`, `timeout_seconds` and `traffic_side`. `standard` is the only profile. `traffic_side` is `auto` by
 default: bundled country boundaries give left- or right-hand traffic without a network request; `right` or `left`
 sets it. Next to a border between a left-hand and a right-hand country the build asks Overpass for the country, and
-a failed lookup builds right-hand and opens the `traffic_side` review gate. With `bicycle` or `pedestrian` in
-`traffic_layers` the build makes one `multimodal` master and, when a vehicle mode is requested too, cuts the
-`vehicle` layer from it by removing edges only; `network_layers` narrows the layers written. The result names the
+a failed lookup builds right-hand and opens the `traffic_side` review gate. Every build makes one `multimodal`
+master, because the junction and signal rules work on it, and cuts the `vehicle` layer from it by removing edges
+only when a vehicle mode is requested. `bicycle` or `pedestrian` in `traffic_layers` chooses the modes of the
+master and writes it as a layer; without them the master holds both and only the `vehicle` layer is written, so
+`passenger` and `passenger,bicycle,pedestrian` give the same vehicle network. `network_layers` narrows the layers
+written. The result names the
 returned `net_file`, the `master_net_file`, the `network_layers`, every gate in `gate_status`, the open gates with
 their reasons in `review_required_gates`, the review page and the one-screen record (`workflow.manifest.json`,
 `network-handoff.json`).
@@ -61,6 +64,7 @@ whichever version is first on `PATH`.
 | Command | What it does |
 |---|---|
 | `astra source hamburg <request.json>` | Fetch `detectors.csv` and `counts.csv` of Hamburg's 15-minute counting stations (dl-de/by-2-0) for a bbox and time window; needs network access |
+| `astra source hamburg-lane-counts <request.json>` | Fetch `detectors.csv` and `counts.csv` of Hamburg's count fields (one lane each, 5-minute counts, dl-de/by-2-0, kept about eight weeks) for a bbox and time window; needs network access |
 | `astra source paris <request.json>` | Fetch `detectors.csv` and `counts.csv` of Paris's hourly permanent counting loops (ODbL) for a bbox and time window; needs network access |
 | `astra source zurich <request.json>` | Write `detectors.csv` and `counts.csv` from a Stadt Zürich hourly count file (CC0) for a time window and bbox |
 | `astra calibrate map-detectors <request.json>` | Bind detectors (`detectors.csv`: `detector_id` and `edge_id` or `lon`/`lat`, optional `heading_deg`, `toward_name`, `lane_index`, `pos`) to edges and write `detector-mapping.csv` for review |
