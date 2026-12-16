@@ -1,5 +1,5 @@
 """The showcase of station hh_0296911: stills of the approach on each rung, the station's day and the numbers, as an HTML section."""
-import json, csv, os
+import json, csv, os, math
 from PIL import Image, ImageFilter
 import numpy as np
 S = '/var/tmp/showcase-0296911/'; R = '/var/tmp/site4/raw/'; O = '/var/tmp/site3/page/img/'
@@ -16,7 +16,10 @@ for (k, name) in RUNGS:
     if os.path.exists(f'{R}a--{name}--traffic.png'): still('a', name, f'approach-{name}')
     d = json.load(open(S + k + '/rung.json')); rows = list(csv.DictReader(open(S + k + '/station-curve.csv'))); assert len(rows) == 96
     f = lambda c: [round(float(r[c])) for r in rows]
-    data.append(dict(name=name, share=round(d['station_passed_share_mean'] * 100, 1), lo=round(d['station_passed_share_min'] * 100, 1), hi=round(d['station_passed_share_max'] * 100, 1),
+    # GEH on flows scaled to vehicles per hour, as astra_sumo.core.twin_metrics does; share of the 96 intervals below 5, mean of the seeds
+    geh = lambda o, m: 0.0 if o + m == 0 else math.sqrt(2 * (o - m) ** 2 / (o + m))
+    g5 = sum(100 * sum(geh(float(r['counted']) * 4, float(r[f'simulated_seed{q}']) * 4) < 5 for r in rows) / 96 for q in range(1, 6)) / 5
+    data.append(dict(geh5=round(g5, 1), mean=round(sum(float(r['counted']) for r in rows) / 96), name=name, share=round(d['station_passed_share_mean'] * 100, 1), lo=round(d['station_passed_share_min'] * 100, 1), hi=round(d['station_passed_share_max'] * 100, 1),
                      mae=d['station_MAE_per_15min'], all=round(d['all_39_stations_passed_share_mean'] * 100, 1), counted=d['station_counted_vehicles'],
                      o=f('counted'), m=f('simulated_mean'), a=f('simulated_min'), b=f('simulated_max')))
 json.dump(data, open('/var/tmp/site4/showcase.json', 'w'), separators=(',', ':'))
