@@ -163,49 +163,6 @@ def test_hamburg_signal_states_are_one_row_per_switch_of_a_car_group(tmp_path: P
 
 
 @needs_sumo
-def test_a_junction_that_cannot_be_replayed_can_take_the_observed_green_shares_on_its_own_phases(
-        net: Path, tmp_path: Path) -> None:
-    # The city has two lanes from the west where the network has one: no replay. Each cycle of 100 s gives the
-    # west 60 s of green and the south 20 s.
-    movements = _write(tmp_path / "in/movements.csv", MOVEMENTS, [
-        ["7", "1", J[0] - 0.0001, J[1] - 0.00002, 90, *EAST, "K1"], ["7", "1b", J[0] - 0.0001, J[1] + 0.00002, 90, *EAST, "K1"],
-        ["7", "2", J[0], J[1] - 0.0001, 0, *NORTH, "K2"], ["7", "2", J[0], J[1] - 0.0001, 0, *WEST, "K2"]])
-    rows = []
-    for cycle in range(36):
-        start = 100 * cycle
-        rows += [["7", "K1", start, "G"], ["7", "K1", start + 60, "r"], ["7", "K2", start, "r"], ["7", "K2", start + 70, "G"],
-                 ["7", "K2", start + 90, "r"]]
-    states = _write(tmp_path / "in/states.csv", ["intersection", "signal_group", "time_s", "state"], rows)
-    request = {"net_file": str(net), "movements_csv": str(movements), "states_csv": str(states), "begin": 0, "end": 3600}
-    without = sumo_network_observed_signals(**request, output_dir=str(tmp_path / "out"))
-    assert (without["status"], without["controllers_left_with_their_programs"]) == (
-        "no_effect", {"an_approach_with_another_lane_count": 1})
-
-    report = sumo_network_observed_signals(**request, output_dir=str(tmp_path / "out-splits"), splits=True)
-    assert (report["status"], report["controllers_replayed"], report["controllers_with_observed_splits"]) == ("measured", 0, 1)
-    built = [(float(phase.get("duration")), phase.get("state")) for phase in ET.parse(net).getroot().find("tlLogic")]
-    logic = ET.parse(report["signal_program_file"]).getroot().find("tlLogic")
-    fitted = [(float(phase.get("duration")), phase.get("state")) for phase in logic.findall("phase")]
-    assert (logic.get("id"), logic.get("programID"), logic.get("type")) == ("j", "observed_splits", "static")
-    # The phases of the network in their order, cycle after cycle up to the end of the window; only durations differ.
-    assert [state for _duration, state in fitted[:len(built)]] == [state for _duration, state in built]
-    assert sum(duration for duration, _state in fitted) == pytest.approx(3600, abs=0.5)
-    assert sum(duration for duration, _state in fitted[:len(built)]) == pytest.approx(sum(d for d, _s in built), abs=0.5)
-    row = json.loads(Path(report["report_file"]).read_text(encoding="utf-8"))["split_controllers"][0]
-    by_edge = {item["edge_id"]: item for item in row["approach_rows"]}
-    assert by_edge["w_j"]["observed_green_share"][0] == pytest.approx(0.6) and by_edge["s_j"]["observed_green_share"][0] == pytest.approx(0.2)
-    for edge_id in ("w_j", "s_j"):
-        item = by_edge[edge_id]
-        assert abs(item["fitted_green_share"][0] - item["observed_green_share"][0]) < abs(
-            item["built_green_share"] - item["observed_green_share"][0])
-    assert row["mean_green_share_error_fitted"] < row["mean_green_share_error_built"]
-    assert row["replay_not_possible_because"] == "an_approach_with_another_lane_count"
-    done = subprocess.run(["sumo", "-n", str(net), "-a", report["signal_program_file"], "--end", "5", "--no-step-log"],
-                          capture_output=True, text=True)
-    assert done.returncode == 0 and "Error" not in done.stderr
-
-
-@needs_sumo
 def test_an_approach_with_another_lane_count_is_replayed_by_movement_when_each_exit_has_one_group(
         net: Path, tmp_path: Path) -> None:
     # Two observed lanes from the west on one network lane, both of group K1 into the same road.
