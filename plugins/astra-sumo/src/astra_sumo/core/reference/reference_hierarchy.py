@@ -205,9 +205,10 @@ def _coordinate_converter(root: ET.Element):
         zone = _parse_utm_zone(proj_parameter)
     except (TypeError, ValueError):
         return None
+    northern = "+south" not in proj_parameter.split()
 
     def _convert(x: float, y: float) -> tuple[float, float]:
-        return _utm_to_latlon(x - x_offset, y - y_offset, zone=zone, northern=True)
+        return _utm_to_latlon(x - x_offset, y - y_offset, zone=zone, northern=northern)
 
     return _convert
 
@@ -234,9 +235,11 @@ def _edge_shape(
 def _parse_shape(value: str) -> list[tuple[float, float]]:
     points = []
     for raw_point in value.split():
+        parts = raw_point.split(",")
+        if len(parts) < 2:
+            continue
         try:
-            x, y = raw_point.split(",", 1)
-            points.append((float(x), float(y)))
+            points.append((float(parts[0]), float(parts[1])))
         except ValueError:
             continue
     return points

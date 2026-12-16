@@ -50,6 +50,8 @@ def _quantile(values: list[float], share: float) -> float:
 
 def count_metrics(pairs: Iterable[Pair], *, interval_s: int) -> dict[str, Any]:
     """Error metrics of the pairs, all at the interval length ``interval_s``."""
+    if interval_s <= 0:
+        raise ValueError("interval_s must be positive")
     rows = list(pairs)
     if not rows:
         return {"bins": 0}
@@ -73,6 +75,7 @@ def count_metrics(pairs: Iterable[Pair], *, interval_s: int) -> dict[str, Any]:
     if mse > 0:
         correlation = (sum((o - mean_o) * (s - mean_s) for o, s in zip(observed, simulated)) / count / (sd_o * sd_s)
                        if sd_o > 0 and sd_s > 0 else 0.0)
+        correlation = max(-1.0, min(1.0, correlation))
         theil.update(U_M=(mean_s - mean_o) ** 2 / mse, U_S=(sd_s - sd_o) ** 2 / mse,
                      U_C=2.0 * (1.0 - correlation) * sd_o * sd_s / mse)
     return {
@@ -101,6 +104,10 @@ def aggregate(pairs: Iterable[Pair], *, begin: int, width_s: int, interval_s: in
     ``interval_s`` the largest block found stands for a complete one, which keeps incomplete blocks when every
     block has a gap.
     """
+    if width_s <= 0:
+        raise ValueError("width_s must be positive")
+    if interval_s is not None and interval_s <= 0:
+        raise ValueError("interval_s must be positive")
     blocks: dict[tuple[str, int], list[Pair]] = defaultdict(list)
     for row in pairs:
         blocks[(row[0], begin + (row[1] - begin) // width_s * width_s)].append(row)
@@ -113,6 +120,8 @@ def aggregate(pairs: Iterable[Pair], *, begin: int, width_s: int, interval_s: in
 def scorecard(pairs: Iterable[Pair], *, begin: int, end: int, interval_s: int) -> dict[str, Any]:
     """Metrics per count interval, per hour (when the interval divides an hour and the window spans more than one)
     and per detector over the whole window."""
+    if end <= begin:
+        raise ValueError("end must lie after begin")
     rows = list(pairs)
     card: dict[str, Any] = {"per_interval": count_metrics(rows, interval_s=interval_s)}
     if interval_s < 3600 and 3600 % interval_s == 0 and end - begin > 3600:
@@ -120,11 +129,14 @@ def scorecard(pairs: Iterable[Pair], *, begin: int, end: int, interval_s: int) -
                                          interval_s=3600)
     window = aggregate(rows, begin=begin, width_s=end - begin, interval_s=interval_s)
     card["per_window"] = count_metrics(window, interval_s=end - begin)
+    by_detector: dict[str, list[Pair]] = defaultdict(list)
+    for row in rows:
+        by_detector[row[0]].append(row)
     card["per_detector"] = {
         detector: {key: value for key, value in count_metrics(
-            [row for row in rows if row[0] == detector], interval_s=interval_s).items()
+            det_rows, interval_s=interval_s).items()
             if key in {"bins", "observed_total", "simulated_total", "MAE", "WAPE", "bias", "GEH_lt5_percent"}}
-        for detector in sorted({row[0] for row in rows})}
+        for detector, det_rows in sorted(by_detector.items())}
     return card
 
 

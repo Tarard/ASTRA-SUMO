@@ -42,22 +42,36 @@ Group = tuple[str, str]
 def read_states(path: Path) -> dict[Group, list[tuple[float, str]]]:
     """Switches per signal group in time order; a row that repeats the state before it is dropped."""
     groups: dict[Group, list[tuple[float, str]]] = defaultdict(list)
+    valid_states = STATES
+    to_float = float
     with Path(path).open("r", encoding="utf-8", newline="") as handle:
-        reader = csv.DictReader(handle)
-        missing = [name for name in STATE_FIELDS if name not in (reader.fieldnames or ())]
+        reader = csv.reader(handle)
+        header = next(reader, None) or []
+        missing = [name for name in STATE_FIELDS if name not in header]
         if missing:
             raise ValueError("state table lacks the columns " + ", ".join(missing))
+        i_inter = header.index("intersection")
+        i_group = header.index("signal_group")
+        i_time = header.index("time_s")
+        i_state = header.index("state")
+        min_len = max(i_inter, i_group, i_time, i_state) + 1
         for row in reader:
-            if row["state"] not in STATES:
-                raise ValueError(f"state {row['state']!r} is none of r, u, G, y, o, O")
-            groups[(row["intersection"], row["signal_group"])].append((float(row["time_s"]), row["state"]))
+            if len(row) < min_len:
+                state = row[i_state] if i_state < len(row) else ""
+                raise ValueError(f"state {state!r} is none of r, u, G, y, o, O")
+            state = row[i_state]
+            if state not in valid_states:
+                raise ValueError(f"state {state!r} is none of r, u, G, y, o, O")
+            groups[(row[i_inter], row[i_group])].append((to_float(row[i_time]), state))
     result = {}
     for key, events in groups.items():
         events.sort(key=lambda event: event[0])
         kept = [events[0]]
+        last_state = events[0][1]
         for event in events[1:]:
-            if event[1] != kept[-1][1]:
+            if event[1] != last_state:
                 kept.append(event)
+                last_state = event[1]
         result[key] = kept
     return result
 
@@ -103,7 +117,10 @@ def link_groups(net: Any, movements: list[dict[str, Any]]) -> tuple[dict[str, di
             if len(named) != 1:
                 reasons.setdefault(controller, "a_connection_without_one_signal_group")
                 continue
-            groups[controller][connection.getTLLinkIndex()] = (intersection, next(iter(named)))
+            link_index = connection.getTLLinkIndex()
+            if link_index < 0:
+                continue
+            groups[controller][link_index] = (intersection, next(iter(named)))
     return {controller: links for controller, links in groups.items() if controller not in reasons}, reasons
 
 
@@ -132,11 +149,28 @@ def _right_of_way(net: Any) -> tuple[dict[tuple[str, int], set[int]], dict[str, 
 
 
 def _longest_common_green(first: list[tuple[float, str]], second: list[tuple[float, str]], begin: float, end: float) -> float:
-    times = sorted({begin, end, *[time for events in (first, second) for time, _state in events if begin < time < end]})
+    i = max(bisect.bisect_right(first, (begin, "~")) - 1, 0)
+    j = max(bisect.bisect_right(second, (begin, "~")) - 1, 0)
+    n1, n2 = len(first), len(second)
+    t = begin
     longest = run = 0.0
-    for start, stop in zip(times, times[1:]):
-        run = run + stop - start if _state_at(first, start) == "G" == _state_at(second, start) else 0.0
-        longest = max(longest, run)
+    while t < end:
+        while i + 1 < n1 and first[i + 1][0] <= t:
+            i += 1
+        while j + 1 < n2 and second[j + 1][0] <= t:
+            j += 1
+        next_t = end
+        if i + 1 < n1 and first[i + 1][0] < next_t:
+            next_t = first[i + 1][0]
+        if j + 1 < n2 and second[j + 1][0] < next_t:
+            next_t = second[j + 1][0]
+        if first[i][1] == "G" and second[j][1] == "G":
+            run += next_t - t
+            if run > longest:
+                longest = run
+        else:
+            run = 0.0
+        t = next_t
     return longest
 
 
@@ -146,10 +180,17 @@ def _state_at(events: list[tuple[float, str]], time_s: float) -> str:
 
 
 def _green_share(events: list[tuple[float, str]], begin: float, end: float) -> float:
-    green, times = 0.0, [begin, *[time for time, _state in events if begin < time < end], end]
-    for first, second in zip(times, times[1:]):
-        if _state_at(events, first) in "GO":  # a dark signal stops nobody
-            green += second - first
+    i = max(bisect.bisect_right(events, (begin, "~")) - 1, 0)
+    n = len(events)
+    t = begin
+    green = 0.0
+    while t < end:
+        while i + 1 < n and events[i + 1][0] <= t:
+            i += 1
+        next_t = events[i + 1][0] if i + 1 < n and events[i + 1][0] < end else end
+        if events[i][1] in "GO":  # a dark signal stops nobody
+            green += next_t - t
+        t = next_t
     return green / (end - begin)
 
 
@@ -189,13 +230,12 @@ def observed_programs(*, net_file: Path, movements_csv: Path, states_csv: Path, 
         size = max(max(links) + 1, max((connection[2] for connection in tls.getConnections()), default=0) + 1,
                    max((len(phase.state) for phase in built_phases), default=0))
         used = sorted(set(links.values()))
-        switches = sorted({begin, *[time for group in used for time, _state in states[group] if begin < time < end]})
         # Two links that each must yield to the other cannot both be green: then a lane found the wrong group, or
         # the junction as built is not the one the groups were made for. Such a controller keeps its program.
         mutual = [(link, other) for link in links for other in yields.get((controller, link), ()) if other in links
                   and link < other and link in yields.get((controller, other), ()) and links[link] != links[other]]
-        if any(_state_at(states[links[link]], time) == "G" == _state_at(states[links[other]], time)
-               for time in switches for link, other in mutual):
+        if any(_longest_common_green(states[links[link]], states[links[other]], begin, end) > 0.0
+               for link, other in mutual):
             reasons[controller] = "observed_greens_of_links_that_block_each_other"
             continue
         # Nor are two straight-on streams that cross ever green together for longer than the time stamps are coarse:
@@ -204,22 +244,49 @@ def observed_programs(*, net_file: Path, movements_csv: Path, states_csv: Path, 
                for link, other in crossing.get(controller, ()) if link in links and other in links):
             reasons[controller] = "observed_greens_of_straight_streams_that_cross"
             continue
+        switches = sorted({begin, *[time for group in used for time, _state in states[group] if begin < time < end]})
         logic = ET.SubElement(root, "tlLogic", id=controller, type="static", programID=PROGRAM_ID, offset="0")
+        group_events = [states[group] for group in used]
+        group_index = {group: idx for idx, group in enumerate(used)}
+        ptrs = [max(bisect.bisect_right(ev, (begin, "~")) - 1, 0) for ev in group_events]
+        lengths = [len(ev) for ev in group_events]
+        link_spec = [
+            (
+                link,
+                group_index[group],
+                tuple(group_index[links[other]] for other in yields.get((controller, link), ()) if other in links),
+            )
+            for link, group in links.items()
+        ]
         phases = 0
+        last_text: str | None = None
+        last_dur = 0.0
         for first, second in zip(switches, [*switches[1:], end]):
-            now = {group: _state_at(states[group], first) for group in used}
+            for gi, ev in enumerate(group_events):
+                p = ptrs[gi]
+                n = lengths[gi]
+                while p + 1 < n and ev[p + 1][0] <= first:
+                    p += 1
+                ptrs[gi] = p
+            now_states = [ev[p][1] for ev, p in zip(group_events, ptrs)]
             line = ["r"] * size
-            for link, group in links.items():
-                state = now[group]
-                if state == "G" and any(now.get(links.get(other, ("", "")), "") == "G" for other in yields.get((controller, link), ())):
+            for link, gi, foe_gis in link_spec:
+                state = now_states[gi]
+                if state == "G" and foe_gis and any(now_states[fgi] == "G" for fgi in foe_gis):
                     state = "g"
                 line[link] = state
             text = "".join(line)
-            if phases and logic[-1].get("state") == text:
-                logic[-1].set("duration", f"{float(logic[-1].get('duration', '0')) + second - first:g}")
+            if last_text == text:
+                last_dur += second - first
             else:
-                ET.SubElement(logic, "phase", duration=f"{second - first:g}", state=text)
-                phases += 1
+                if last_text is not None:
+                    ET.SubElement(logic, "phase", duration=f"{last_dur:.12g}", state=last_text)
+                    phases += 1
+                last_text = text
+                last_dur = second - first
+        if last_text is not None:
+            ET.SubElement(logic, "phase", duration=f"{last_dur:.12g}", state=last_text)
+            phases += 1
         built = _built_green_shares(tls)
         shares = []
         for link, group in sorted(links.items()):

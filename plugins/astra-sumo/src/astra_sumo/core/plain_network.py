@@ -17,6 +17,7 @@ Two things differ between a net imported from OSM and the same net compiled from
 from __future__ import annotations
 
 from collections import Counter
+import html
 from pathlib import Path
 import re
 from typing import Any, Callable, Iterable
@@ -65,7 +66,7 @@ def remove_passenger_turns(connection_file: str | Path, output_file: str | Path,
     with source.open("r", encoding="utf-8", newline="") as reader, target.open("w", encoding="utf-8", newline="") as writer:
         for line in reader:
             if _CONNECTION_ROW.match(line):
-                attributes = dict(_ATTRIBUTE.findall(line))
+                attributes = {k: html.unescape(v) for k, v in _ATTRIBUTE.findall(line)}
                 turn = (attributes.get("from", ""), attributes.get("to", ""))
                 if turn in wanted:
                     if _open_to_passenger(attributes):
@@ -102,9 +103,10 @@ def compile_plain(*, netconvert: str, plain: dict[str, Path], net_file: str | Pa
                   timeout_seconds: float = 600.0, command_runner: Callable[..., Any] = run_command) -> dict[str, Any]:
     """Compile plain files and report the command, its result and the hashes of the inputs and of the net."""
     net_path = Path(net_file)
-    if any(net_path.resolve() == Path(path).resolve() for path in (*plain.values(), *edge_patches)):
+    patches = list(edge_patches)
+    if any(net_path.resolve() == Path(path).resolve() for path in (*plain.values(), *patches)):
         raise ValueError("The net file must not be one of the plain files.")
-    command = compile_command(netconvert, plain, net_path, edge_patches=edge_patches, options=options)
+    command = compile_command(netconvert, plain, net_path, edge_patches=patches, options=options)
     done = command_runner(command, cwd=cwd, timeout_seconds=timeout_seconds)
     done = done.to_dict() if hasattr(done, "to_dict") else dict(done)
     passed = done.get("returncode") == 0 and net_path.is_file()
@@ -112,5 +114,5 @@ def compile_plain(*, netconvert: str, plain: dict[str, Path], net_file: str | Pa
             "command": command, "returncode": done.get("returncode"),
             "stderr_tail": str(done.get("stderr") or done.get("error") or "")[-800:],
             "inputs": {**{kind: {"path": str(path), "sha256": file_sha256(path)} for kind, path in plain.items()},
-                       "edge_patches": [{"path": str(path), "sha256": file_sha256(Path(path))} for path in edge_patches]},
+                       "edge_patches": [{"path": str(path), "sha256": file_sha256(Path(path))} for path in patches]},
             "net_file": {"path": str(net_path), "sha256": file_sha256(net_path)} if passed else None}
