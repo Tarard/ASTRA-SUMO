@@ -31,10 +31,21 @@
 </p>
 
 <p align="center">
-  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="docs/assets/hamburg-digital-twin/hamburg-zoom.webp" alt="A scroll from the whole network ASTRA built of central Hamburg down to single junctions with traffic" width="100%"></a>
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="docs/site/img/city-1600.webp" alt="The network ASTRA built of central Hamburg, drawn in white over the darkened aerial photo" width="100%"></a>
 </p>
 
-<p align="center"><sub>From 4.4 km of central Hamburg down to one junction group: sumo-gui screenshots of the network ASTRA built from OpenStreetMap, half transparent over the official aerial photo, then three more junctions of the same run. Vehicles: one instant (08:30, one seed) of a run on the counts of 1 December 2026; a likeness, not a measure of accuracy. <a href="https://tarard.github.io/ASTRA-SUMO/">The scrolling page</a> has the numbers beside a plain OSM import and a hand-built network.<br>Aerial photo: Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0. Network: © OpenStreetMap contributors. Counts: Freie und Hansestadt Hamburg, dl-de/by-2-0.</sub></p>
+<p align="center">
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="docs/site/img/junction-1-1600.webp" alt="One junction group with lanes, vehicles and calibrators of the sumo-gui view over the aerial photo" width="100%"></a>
+</p>
+
+<p align="center"><sub>Central Hamburg, 4.4 km across, and one junction group, 320 m across: sumo-gui screenshots of the network ASTRA built from OpenStreetMap, half transparent over the official aerial photo. In the first picture the photo is darkened and the screenshot shown inverted, so its black roads read as white; the second has sumo-gui's own colours. Vehicles: one instant (08:30, one seed) of a run on the counts of 1 December 2026; a likeness, not a measure of accuracy. <a href="https://tarard.github.io/ASTRA-SUMO/">More pictures and the numbers</a> beside a plain OSM import and a hand-built network.<br>Aerial photo: Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0. Network: © OpenStreetMap contributors. Counts: Freie und Hansestadt Hamburg, dl-de/by-2-0.</sub></p>
+
+<p align="center">
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="docs/site/img/ne-conn-r1-1200.webp" alt="NetEdit connection mode with the middle lane of the approach of counting station 0296911 selected, in the network from OpenStreetMap alone: no lane is lit green" width="49%"></a>
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="docs/site/img/ne-conn-r3-1200.webp" alt="The same in the network ASTRA made with the city's lane table: the lane ahead is lit green" width="49%"></a>
+</p>
+
+<p align="center"><sub>One counting station, before and after the city's open data. The approach of station 0296911 in NetEdit's connection mode with its middle lane clicked (cyan: the lane; bright green: the lane it leads to). Left, from OpenStreetMap alone: OpenStreetMap does not record where each lane leads, the import let the middle lane lead nowhere, and the simulated sensor agrees with the real count to 46.5 %, 15 minutes by 15 minutes (mean error 80.9 vehicles at a mean count of 151). Right, ASTRA with Hamburg's open lane table (which lane at a stop line leads to which road) and one connection its diagnosis found downstream: all three lanes go straight on, as on the street, and the agreement is 89.5 % (mean error 15.9 vehicles). 1 December 2026, all 39 stations of the area in the run, mean of five seeds; every station is enforced by a calibrator, so a high agreement shows that the network can carry the counted flow here, not that the model predicts it. <a href="https://tarard.github.io/ASTRA-SUMO/">The day curves and more pictures</a>.<br>Counts and lane table: Freie und Hansestadt Hamburg, dl-de/by-2-0. Network: © OpenStreetMap contributors. Unretouched screenshots of NetEdit 1.27.1.</sub></p>
 
 ## What ASTRA Does
 
