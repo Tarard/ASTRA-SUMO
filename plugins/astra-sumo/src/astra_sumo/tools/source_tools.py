@@ -93,10 +93,11 @@ def sumo_network_observed_signals(
     output_dir: str,
     begin: float = 0.0,
     end: float = 86400.0,
+    splits: bool = False,
 ) -> dict[str, Any]:
     """Write the recorded signal programs of the junctions whose car links all find their signal group."""
     try:
         return observed_programs(net_file=Path(net_file), movements_csv=Path(movements_csv), states_csv=Path(states_csv),
-                                 output_dir=Path(output_dir), begin=begin, end=end)
+                                 output_dir=Path(output_dir), begin=begin, end=end, splits=splits)
     except (OSError, ValueError, KeyError) as exc:
         return {"status": "blocked", "reason": f"invalid_request: {exc}"}

@@ -11,6 +11,12 @@ states, and no two links that block each other in the junction as built are ever
 programs they have. Green becomes ``G`` where the link need not yield to another link that is green at the same
 time, else ``g``, from the right-of-way of the junction as built. Links no car uses stay red.
 
+Where a junction cannot be replayed but its approach edges have observed lanes whose groups have states, the
+observed green can still be used approach by approach (``splits``): the phases of the program the network has stay,
+and for every hour the durations of its green phases are chosen so that each approach gets the green share its
+lanes' groups had in that hour, at the cycle the program has. That is observed green on a built phase order, not a
+recorded program; the report says so per junction and gives the shares before, observed and after.
+
 A state table has one row per switch: ``intersection``, ``signal_group``, ``time_s`` (seconds from the start of the
 window, the clock of the count table) and ``state`` (``r`` red, ``u`` red-amber, ``G`` green, ``y`` amber,
 ``o`` flashing amber, ``O`` dark: a signal that rests dark and stops traffic on demand; dark counts as green in
@@ -33,6 +39,7 @@ from .lane_movements import bind_lanes, exit_edge, lanes_across, read_movements
 STATES = frozenset("ruGyoO")
 STATE_FIELDS = ["intersection", "signal_group", "time_s", "state"]
 PROGRAM_ID = "observed"
+ALWAYS_GREEN = 0.9
 Group = tuple[str, str]
 
 
@@ -135,8 +142,97 @@ def _green_share(events: list[tuple[float, str]], begin: float, end: float) -> f
     return green / (end - begin)
 
 
+def approach_groups(net: Any, movements: list[dict[str, Any]]) -> dict[str, list[Group]]:
+    """The signal groups of the observed lanes bound to each approach edge, one entry per lane and group."""
+    bound, _place, of_lane, _seen = bind_lanes(net, movements)
+    result: dict[str, list[Group]] = {}
+    for edge_id, lanes in bound.items():
+        groups = sorted({(key[0], row["signal_group"]) for key in lanes for row in of_lane.get(key, ()) if row.get("signal_group")}
+                        | set())
+        per_lane = [(key[0], group) for key in sorted(lanes)
+                    for group in sorted({row["signal_group"] for row in of_lane.get(key, ()) if row.get("signal_group")})]
+        if groups:
+            result[edge_id] = per_lane
+    return result
+
+
+def _fit_durations(serves: list[list[float]], targets: list[float], weights: list[float], free_s: float,
+                   minimum_s: float) -> list[float]:
+    """Durations of the green phases, summing to ``free_s`` and none under ``minimum_s``, whose green shares per
+    approach (``serves[a][p]`` is the part of approach ``a`` that is green in phase ``p``) come nearest the targets."""
+    from scipy.optimize import minimize
+
+    count = len(serves[0])
+    cycle_free = max(free_s, count * minimum_s)
+
+    def loss(durations: Any) -> float:
+        return sum(weight * (sum(part * duration for part, duration in zip(row, durations)) - target) ** 2
+                   for row, target, weight in zip(serves, targets, weights))
+
+    start = [cycle_free / count] * count
+    found = minimize(loss, start, method="SLSQP", bounds=[(minimum_s, cycle_free)] * count,
+                     constraints=[{"type": "eq", "fun": lambda durations: sum(durations) - cycle_free}])
+    return [float(value) for value in (found.x if found.success else start)]
+
+
+def _split_program(tls: Any, edges_of: dict[str, set[int]], observed: dict[str, list[tuple[Group, list[tuple[float, str]]]]],
+                   begin: float, end: float, minimum_s: float = 5.0) -> tuple[list[tuple[float, str]], list[dict[str, Any]]] | None:
+    """The built phases with hourly durations that give each observed approach its observed green share.
+
+    Returns the phases for the whole window and one row per approach, or ``None`` when the program has no cycle or
+    no green phase.
+    """
+    built = [phase for program in tls.getPrograms().values() for phase in program.getPhases()]
+    cycle = sum(phase.duration for phase in built)
+    green = [index for index, phase in enumerate(built) if any(state in "Gg" for state in phase.state)]
+    if cycle <= 0 or not green:
+        return None
+    fixed = sum(phase.duration for index, phase in enumerate(built) if index not in green)
+    approaches = sorted(edges_of)
+
+    def part(edge_id: str, phase: Any) -> float:
+        links = [link for link in edges_of[edge_id] if link < len(phase.state)]
+        return sum(phase.state[link] in "Gg" for link in links) / len(links) if links else 0.0
+
+    serves = [[part(edge_id, built[index]) for index in green] for edge_id in approaches]
+    built_share = [sum(row[number] * built[index].duration for number, index in enumerate(green)) / cycle for row in serves]
+    phases: list[tuple[float, str]] = []
+    rows = [{"edge_id": edge_id, "observed": edge_id in observed, "built_green_share": round(built_share[number], 3),
+             "observed_green_share": [], "fitted_green_share": []} for number, edge_id in enumerate(approaches)]
+    hour = begin
+    while hour < end:
+        until = min(hour + 3600.0, end)
+        targets, weights = [], []
+        for number, edge_id in enumerate(approaches):
+            lanes = observed.get(edge_id)
+            share = sum(_green_share(events, hour, until) for _group, events in lanes) / len(lanes) if lanes else None
+            if share is not None and share <= ALWAYS_GREEN:
+                targets.append(share * cycle)
+                weights.append(1.0)
+            else:
+                # Nothing observed on this approach, or a signal that is green all the time (a free turn, which no
+                # split of phases can give): keep what the built program gives it, with little weight.
+                targets.append(built_share[number] * cycle)
+                weights.append(0.1)
+        durations = _fit_durations(serves, targets, weights, cycle - fixed, minimum_s)
+        fitted_cycle = fixed + sum(durations)
+        for number, row in enumerate(rows):
+            row["observed_green_share"].append(round(targets[number] / cycle, 3) if weights[number] == 1.0 else None)
+            row["fitted_green_share"].append(round(sum(part_ * duration for part_, duration in zip(serves[number], durations)) / fitted_cycle, 3))
+        one = [(durations[green.index(index)] if index in green else phase.duration, phase.state) for index, phase in enumerate(built)]
+        repeats = max(1, round((until - hour) / fitted_cycle))
+        block = [(duration, state) for _ in range(repeats) for duration, state in one]
+        # The block ends on the hour: the last phase takes what is left over or gives it back.
+        left = (until - hour) - sum(duration for duration, _state in block)
+        last_duration, last_state = block[-1]
+        block[-1] = (max(1.0, last_duration + left), last_state)
+        phases += block
+        hour = until
+    return phases, rows
+
+
 def observed_programs(*, net_file: Path, movements_csv: Path, states_csv: Path, output_dir: Path, begin: float = 0.0,
-                      end: float = 86400.0) -> dict[str, Any]:
+                      end: float = 86400.0, splits: bool = False) -> dict[str, Any]:
     """Write ``observed-signals.add.xml`` with the recorded program of every junction whose car links all find
     their signal group, and ``observed-signals.json`` with what was replayed and what the built programs gave.
 
@@ -209,6 +305,36 @@ def observed_programs(*, net_file: Path, movements_csv: Path, states_csv: Path, 
                           "phases": phases, "first_switch_s": first_state, "last_switch_s": last_state,
                           "mean_green_share_difference_to_built": round(sum(known) / len(known), 3) if known else None,
                           "links": shares})
+    fitted: list[dict[str, Any]] = []
+    if splits:
+        groups_of_edge = approach_groups(net, movements)
+        for controller in sorted(reasons):
+            tls = net.getTLS(controller)
+            edges_of: dict[str, set[int]] = defaultdict(set)
+            for lane, _to_lane, link in tls.getConnections():
+                if lane.allows("passenger"):
+                    edges_of[lane.getEdge().getID()].add(link)
+            observed = {edge_id: [(group, states[group]) for group in groups_of_edge.get(edge_id, ()) if group in states]
+                        for edge_id in edges_of}
+            observed = {edge_id: lanes for edge_id, lanes in observed.items() if lanes}
+            made = _split_program(tls, edges_of, observed, begin, end) if observed else None
+            if made is None:
+                continue
+            phases, rows = made
+            seen_rows = [row for row in rows if row["observed"]]
+            before = [abs(row["built_green_share"] - value) for row in seen_rows for value in row["observed_green_share"]
+                      if value is not None]
+            after = [abs(fit - value) for row in seen_rows for fit, value in zip(row["fitted_green_share"], row["observed_green_share"])
+                     if value is not None]
+            if not before:
+                continue
+            logic = ET.SubElement(root, "tlLogic", id=controller, type="static", programID=PROGRAM_ID + "_splits", offset="0")
+            for duration, state in phases:
+                ET.SubElement(logic, "phase", duration=f"{duration:.1f}", state=state)
+            fitted.append({"controller": controller, "replay_not_possible_because": reasons.pop(controller),
+                           "approaches": len(rows), "approaches_with_observed_green": len(seen_rows),
+                           "mean_green_share_error_built": round(sum(before) / len(before), 3),
+                           "mean_green_share_error_fitted": round(sum(after) / len(after), 3), "approach_rows": rows})
     counts: dict[str, int] = defaultdict(int)
     for reason in reasons.values():
         counts[reason] += 1
@@ -217,9 +343,14 @@ def observed_programs(*, net_file: Path, movements_csv: Path, states_csv: Path, 
         "movements_csv": str(Path(movements_csv).resolve()), "states_csv": str(Path(states_csv).resolve()),
         "begin": begin, "end": end, "controllers_replayed": len(junctions),
         "controllers_left_with_their_programs": dict(sorted(counts.items())),
-        "car_links_replayed": sum(row["car_links"] for row in junctions), "report_file": str(report_file)}
+        "car_links_replayed": sum(row["car_links"] for row in junctions),
+        "controllers_with_observed_splits": len(fitted), "report_file": str(report_file)}
+    if fitted:
+        report["mean_green_share_error_of_split_controllers"] = {
+            "built": round(sum(row["mean_green_share_error_built"] for row in fitted) / len(fitted), 3),
+            "fitted": round(sum(row["mean_green_share_error_fitted"] for row in fitted) / len(fitted), 3)}
     output_dir.mkdir(parents=True, exist_ok=True)
-    if not junctions:
+    if not junctions and not fitted:
         report.update(status="no_effect", reason="no_controller_finds_a_signal_group_for_every_car_link")
         write_json_atomic(report_file, {**report, "controllers": [], "left": reasons})
         return report
@@ -230,7 +361,8 @@ def observed_programs(*, net_file: Path, movements_csv: Path, states_csv: Path, 
                          if row["mean_green_share_difference_to_built"] is not None)
     report.update(status="measured", signal_program_file=str(target), signal_program_sha256=file_sha256(target),
                   median_green_share_difference_to_built=differences[len(differences) // 2] if differences else None)
-    write_json_atomic(report_file, {**report, "controllers": junctions, "left": dict(sorted(reasons.items()))})
+    write_json_atomic(report_file, {**report, "controllers": junctions, "split_controllers": fitted,
+                                    "left": dict(sorted(reasons.items()))})
     return report
 
 
