@@ -232,6 +232,9 @@ def test_calibrators_hold_the_counted_flow_and_held_out_detectors_are_scored_apa
     assert all(path.read_bytes() == content for path, content in before.items()) and report["inputs_unchanged"]
     stages = report["stages"]
     assert stages["fit"]["method"] == "calibrators" and stages["fit"]["calibrated_edges"] == 2
+    # The road on from each counted edge was followed; this small network squeezes no lanes.
+    assert (stages["lane_continuity"]["status"], stages["lane_continuity"]["counted_edges_checked"]) == ("measured", 2)
+    assert stages["lane_continuity"]["chains"] == []
     # The network has no turnarounds, so no random route turns back and none is left out.
     assert stages["fit"]["random_routes_turning_back_left_out"] == 0 and stages["fit"]["random_routes"] > 0
     assert stages["supply"]["time_to_teleport_s"] == 300 and report["window"]["simulation_begin"] == 21600
