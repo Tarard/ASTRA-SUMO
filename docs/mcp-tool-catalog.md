@@ -18,7 +18,7 @@ Exit code 0 means `pass`, `measured` or `no_effect`; 1 means review is needed; 3
 | `astra network compare-reference <built> <reference> <new-dir>` | Compare a built network with a reference network of the same area |
 | `astra network routeability <net.xml> <new-dir>` | Long completion-aware routeability audit |
 | `astra network boundary-completeness <net.xml> <new-dir>` | Classify every entry and exit and load every boundary endpoint |
-| `astra network select-roads <net.xml> <new-dir>` | Keep main roads with the approaches and traffic boundaries they need |
+| `astra network select-roads <net.xml> <new-dir>` | Keep main roads with the approaches and traffic boundaries they need, by tier (`--keep-tier`) or by what the model is for (`--scope town` or `corridor`: what hand-made networks of that kind keep) |
 | `astra network verify-edit <ledger.json> <new-dir>` | Build and check one typed road edit in explore or release mode |
 | `astra network calibrate <net.xml> <facts.json> <out.json>` | Measure a network against dated road facts |
 
@@ -60,6 +60,7 @@ whichever version is first on `PATH`.
 | Command | What it does |
 |---|---|
 | `astra source hamburg <request.json>` | Fetch `detectors.csv` and `counts.csv` of Hamburg's 15-minute counting stations (dl-de/by-2-0) for a bbox and time window; needs network access |
+| `astra source hamburg-lane-counts <request.json>` | Fetch `detectors.csv` and `counts.csv` of Hamburg's count fields (one lane each, 5-minute counts, dl-de/by-2-0, kept about eight weeks) for a bbox and time window; needs network access |
 | `astra source paris <request.json>` | Fetch `detectors.csv` and `counts.csv` of Paris's hourly permanent counting loops (ODbL) for a bbox and time window; needs network access |
 | `astra source zurich <request.json>` | Write `detectors.csv` and `counts.csv` from a Stadt Zürich hourly count file (CC0) for a time window and bbox |
 | `astra calibrate map-detectors <request.json>` | Bind detectors (`detectors.csv`: `detector_id` and `edge_id` or `lon`/`lat`, optional `heading_deg`, `toward_name`, `lane_index`, `pos`) to edges and write `detector-mapping.csv` for review |
