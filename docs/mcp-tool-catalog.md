@@ -57,6 +57,7 @@ whichever version is first on `PATH`.
 | Command | What it does |
 |---|---|
 | `astra source hamburg <request.json>` | Fetch `detectors.csv` and `counts.csv` of Hamburg's 15-minute counting stations (dl-de/by-2-0) for a bbox and time window; needs network access |
+| `astra source hamburg-lane-counts <request.json>` | Fetch `detectors.csv` and `counts.csv` of Hamburg's count fields (one lane each, 5-minute counts, dl-de/by-2-0, kept about eight weeks) for a bbox and time window; needs network access |
 | `astra source paris <request.json>` | Fetch `detectors.csv` and `counts.csv` of Paris's hourly permanent counting loops (ODbL) for a bbox and time window; needs network access |
 | `astra source zurich <request.json>` | Write `detectors.csv` and `counts.csv` from a Stadt Zürich hourly count file (CC0) for a time window and bbox |
 | `astra calibrate map-detectors <request.json>` | Bind detectors (`detectors.csv`: `detector_id` and `edge_id` or `lon`/`lat`, optional `heading_deg`, `toward_name`, `lane_index`, `pos`) to edges and write `detector-mapping.csv` for review |
