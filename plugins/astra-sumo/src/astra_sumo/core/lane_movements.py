@@ -201,6 +201,26 @@ def _lanes(net_file: Path) -> dict[str, int]:
     return lanes
 
 
+def controllers_without_a_state_for_every_link(net_file: Path) -> list[str]:
+    """Signal controllers whose program is shorter than the link indices of their connections.
+
+    netconvert keeps the programs of a network it reads; a connection it adds at such a junction gets a link index
+    the kept program has no state for, and SUMO refuses the network.
+    """
+    links: dict[str, int] = {}
+    states: dict[str, int] = {}
+    for _event, element in ET.iterparse(net_file, events=("end",)):
+        if element.tag == "connection" and element.get("tl"):
+            links[element.get("tl", "")] = max(links.get(element.get("tl", ""), -1), int(element.get("linkIndex", "0")))
+        elif element.tag == "tlLogic":
+            shortest = min((len(phase.get("state", "")) for phase in element.findall("phase")), default=0)
+            states[element.get("id", "")] = min(states.get(element.get("id", ""), shortest), shortest)
+            element.clear()
+        elif element.tag in {"edge", "junction"}:
+            element.clear()
+    return sorted(controller for controller, highest in links.items() if states.get(controller, 0) <= highest)
+
+
 def restate_connections(*, net_file: Path, movements_csv: Path, output_dir: Path,
                         timeout_seconds: float = 900.0) -> dict[str, Any]:
     """Write ``network.net.xml`` with the observed connections and ``lane-movements.json`` with what changed.
@@ -245,6 +265,24 @@ def restate_connections(*, net_file: Path, movements_csv: Path, output_dir: Path
     if result.status != "pass" or not candidate.is_file():
         return finish("blocked", reason="netconvert_could_not_apply_the_connections", patch_file=str(patch),
                       error=(result.stderr or result.error)[-800:])
+    # A restated approach at a signal can have more connections than before. The program netconvert kept for that
+    # junction then lacks a state for the new link and SUMO refuses the network, so every program is planned again
+    # (netconvert can only do that for all of them); a network whose programs still fit keeps them.
+    short = controllers_without_a_state_for_every_link(candidate)
+    signals: dict[str, Any] = {"planned_again": bool(short), "controllers_whose_program_lacked_a_state": short}
+    if short:
+        first = output_dir / "network.kept-programs.net.xml"
+        candidate.replace(first)
+        again = run_command(["netconvert", "--sumo-net-file", str(first), "--tls.rebuild", "true",
+                             "--output-file", str(candidate)], cwd=output_dir, timeout_seconds=timeout_seconds)
+        if again.status != "pass" or not candidate.is_file():
+            return finish("blocked", reason="netconvert_could_not_plan_the_signal_programs_again", patch_file=str(patch),
+                          signal_programs=signals, error=(again.stderr or again.error)[-800:])
+        first.unlink()
+        left = controllers_without_a_state_for_every_link(candidate)
+        if left:
+            return finish("blocked", reason="signal_programs_do_not_cover_their_links", patch_file=str(patch),
+                          signal_programs={**signals, "still_lacking": left})
     before, after = _all_connections(net_file), _all_connections(candidate)
     import sumolib
 
@@ -261,6 +299,7 @@ def restate_connections(*, net_file: Path, movements_csv: Path, output_dir: Path
     lane_changes = sorted(edge_id for edge_id in set(lanes_before) | set(lanes_after)
                           if lanes_before.get(edge_id) != lanes_after.get(edge_id))
     more = {"candidate_net_file": str(candidate), "candidate_sha256": file_sha256(candidate), "patch_file": str(patch),
+            "signal_programs": signals,
             "connections_changed_outside_the_restated_approaches": outside,
             "edges_with_another_lane_count_or_missing": lane_changes,
             "restated_approaches_without_their_stated_connections": not_applied}

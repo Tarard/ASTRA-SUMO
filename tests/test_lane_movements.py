@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 import sumolib
 
+from astra_sumo.core.lane_movements import controllers_without_a_state_for_every_link
 from astra_sumo.tools.source_tools import sumo_network_lane_movements
 
 needs_sumo = pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
@@ -81,6 +82,10 @@ def test_an_approach_with_the_observed_lane_count_gets_the_observed_connections(
         assert _connections(candidate, edge_id) == _connections(net, edge_id)
     assert report["connections_changed_outside_the_restated_approaches"] == []
     assert report["edges_with_another_lane_count_or_missing"] == []
+    # The programs of the network still cover every link, so they stay, and SUMO takes the candidate.
+    assert report["signal_programs"] == {"planned_again": False, "controllers_whose_program_lacked_a_state": []}
+    loaded = subprocess.run(["sumo", "-n", str(candidate), "--end", "1", "--no-step-log"], capture_output=True, text=True)
+    assert loaded.returncode == 0 and "Error" not in loaded.stderr
     rows = {row["edge_id"]: row for row in json.loads(Path(report["report_file"]).read_text(encoding="utf-8"))["approaches"]}
     assert (rows["e_j"]["state"], rows["e_j"]["car_lanes"], rows["e_j"]["observed_lanes"]) == ("fewer_lanes_than_observed", 2, 3)
     assert [0, "j_e", 0] in rows["w_j"]["removed"] and rows["w_j"]["junction"] == "j"
@@ -105,3 +110,15 @@ def test_a_table_that_binds_nowhere_or_an_output_beside_the_input_is_blocked(net
     incomplete.write_text("intersection,lane,lon,lat\n7,1,8.5,47.3\n", encoding="utf-8")
     short = sumo_network_lane_movements(net_file=str(net), movements_csv=str(incomplete), output_dir=str(tmp_path / "out2"))
     assert short["status"] == "blocked" and "heading_deg" in short["reason"]
+
+
+@needs_sumo
+def test_a_program_shorter_than_its_links_is_found(net: Path, tmp_path: Path) -> None:
+    assert controllers_without_a_state_for_every_link(net) == []
+    # As after netconvert adds a connection at a signal whose program it kept: a link index beyond the states.
+    text = net.read_text(encoding="utf-8")
+    states = len(text.split('<phase duration="', 1)[1].split('state="', 1)[1].split('"', 1)[0])
+    broken = tmp_path / "broken.net.xml"
+    broken.write_text(text.replace("</net>", f'    <connection from="w_j" to="j_e" fromLane="1" toLane="0" tl="j" '
+                                             f'linkIndex="{states}" dir="s" state="o"/>\n</net>'), encoding="utf-8")
+    assert controllers_without_a_state_for_every_link(broken) == ["j"]
