@@ -1137,8 +1137,11 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
                                  ("validation_counts_csv", validation_counts_csv),
                                  ("signal_program_file", signal_program))
               if path is not None}
-    report: dict[str, Any] = {"schema": SCHEMA, "status": "blocked", "reason": "", "inputs": inputs, "stages": {},
-                              "artifacts": {}, "warnings": []}
+    report: dict[str, Any] = {"schema": SCHEMA, "status": "blocked", "reason": "", "inputs": inputs,
+                              "settings": {"fit_method": fit_method, "seed": seed, "step_length": step_length,
+                                           "completion_seconds": completion_seconds, "supply": dict(supply),
+                                           "holdout_detectors": sorted(holdout)},
+                              "stages": {}, "artifacts": {}, "warnings": []}
     manifest = output_dir / "twin.manifest.json"
 
     def finish(status: str, reason: str = "") -> dict[str, Any]:
