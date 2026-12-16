@@ -50,7 +50,7 @@ How the numbers here were measured:
 - Before the crossing check the replay had 36 controllers and read 98.0 % and 90.5 %: three junctions with two
   crossing through streams green together cost 1.5 points on the 39.
 - Tried and not kept, both on the 39 stations: the built phase order with hourly durations fitted to the recorded
-  green share of each approach, for 87 junctions that cannot be replayed (78.5 %, 75.8 to 80.2, four seeds: a
+  green share of each approach, for 87 junctions that cannot be replayed (78.6 %, 75.8 to 80.2: a
   fixed-time program, and approaches that run together in reality run one after the other); and a looser binding
   that lets an approach with another lane count take part when each exit road has one group (53 controllers,
   79.7 %, 75.3 to 82.1). Binding by lane with the same lane count is the line below which the replay does harm.
