@@ -930,6 +930,7 @@ def summarize_comparison(rows: list[dict[str, object]]) -> dict[str, object]:
             "RMSE": None,
             "max_abs_error": None,
             "signed_bias": None,
+            "GEH_basis": "interval_count",
             "GEH_lt5_percent": None,
         }
 
@@ -947,5 +948,8 @@ def summarize_comparison(rows: list[dict[str, object]]) -> dict[str, object]:
         "RMSE": math.sqrt(sum(squared) / len(rows)),
         "max_abs_error": int(max(abs_diffs)),
         "signed_bias": sum(diffs) / len(rows),
+        # GEH of the counts as they are, not scaled to an hour: on 15-minute counts more rows fall under 5 than
+        # with twin_metrics.count_metrics, which scales to hourly flows (``GEH_basis`` there: ``hourly_flow``).
+        "GEH_basis": "interval_count",
         "GEH_lt5_percent": 100.0 * geh_lt5 / len(rows),
     }

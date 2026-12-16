@@ -529,6 +529,20 @@ held; the reading did not. Read this entry before quoting any number of the entr
 
 ## Settled
 
+### 2026-12-16 A reproduction by another vendor's model: preflight named another SUMO, two GEH figures had one name
+
+- A model of another vendor reproduced the 39-station Hamburg row from a fresh clone with the README and `astra`
+  commands only: 93.2 % passed and MAE 9.2 on one seed, against 92.6 % (86.1 to 94.9) and 9.8 over five.
+- It found `astra preflight` reporting SUMO 1.28.0 from `PATH` while the run's log said 1.27.1. Every command takes
+  the SUMO programs of the locked `eclipse-sumo` package; preflight asked `PATH`. Preflight now resolves them the
+  same way.
+- It found two `GEH_lt5_percent` in one manifest, 91.4 % and 93.8 %: the scorecards scale counts to hourly flows,
+  `stages.comparison.<role>` takes the 15-minute counts as they are. Both now carry `GEH_basis` (`hourly_flow`,
+  `interval_count`). Quote the scorecard.
+- The record of a build said `tls_aggregation: blocked (fail)`. netconvert 1.27.1 crashes on that optional variant
+  on this network in every retry; the reason now says `netconvert_crashed_variant_not_written`. The networks of the
+  handoff do not come from the variant.
+
 ### 2026-12-16 A build that asked for cars only got none of the junction rules
 
 - Symptom: an independent rerun of the Hamburg twin from the documentation built with `traffic_layers: passenger`,

@@ -89,3 +89,25 @@ def test_collect_environment_report_blocks_when_python_packages_missing() -> Non
     assert report.sumolib_available is False
     assert "traci Python package not importable" in report.warnings
     assert "sumolib Python package not importable" in report.warnings
+
+
+def test_preflight_names_the_sumo_a_command_runs_not_another_one_on_the_path(monkeypatch) -> None:
+    from astra_sumo.core import environment
+
+    # The locked package ships the programs; another SUMO is first on PATH.
+    monkeypatch.setattr(environment, "resolve_sumo_program", lambda name: f"/venv/site-packages/sumo/bin/{name}")
+    monkeypatch.setattr(environment.shutil, "which", lambda name: f"/usr/bin/{name}")
+    asked: list[str] = []
+
+    def version(command, timeout_seconds=10.0):
+        asked.append(command[0])
+        return {"status": "pass", "returncode": 0}
+
+    report = collect_environment_report(version_runner=version, package_finder=lambda name: object())
+
+    assert report.sumo_binary == "/venv/site-packages/sumo/bin/sumo"
+    assert report.netconvert_binary == "/venv/site-packages/sumo/bin/netconvert"
+    assert asked and all(path.startswith("/venv/") for path in asked)
+    # Without the package a bare name stays a bare name, and PATH decides, as it does for a run.
+    monkeypatch.setattr(environment, "resolve_sumo_program", lambda name: name)
+    assert collect_environment_report(version_runner=version, package_finder=lambda name: object()).sumo_binary == "/usr/bin/sumo"

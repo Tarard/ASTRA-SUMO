@@ -38,7 +38,7 @@ Notes on the commands:
 - Reward, pressure, loss and prediction error are not traffic outcomes. Report delay, travel time, queues, throughput, stops or emissions.
 - TraCI is an interface, not a sensor. All-vehicle, lane or edge state is simulator truth unless a detector or sampling model is implemented. When methods get different information, separate the benefit of the information from the benefit of the algorithm.
 - Detector counts are not OD. A count fit is one plausible demand, not the true OD matrix. A missing detector interval is unknown, not zero, and error metrics cover matched intervals only.
-- GEH thresholds are defined for hourly flows. `GEH_lt5_percent` is computed on the raw interval counts, so on 15-minute intervals it flatters the fit: state the interval length.
+- GEH thresholds are defined for hourly flows. `GEH_lt5_percent` of an audit is computed on the raw interval counts (`GEH_basis: interval_count`), so on 15-minute intervals it flatters the fit: state the interval length.
 - A run that loads and finishes in SUMO is not proof that the model or the result is correct, and a SUMO result is not field validation.
 - Before a report or a saved lesson leaves the user's machine, remove local paths, credentials, private datasets, private station tables and collaborator names. Save or publish only where the user chooses, and ask before writing to a shared or public repository.
 - Respect source licences: credit OSM data as "© OpenStreetMap contributors" (ODbL), and do not publish map or aerial screenshots whose licence forbids it.
