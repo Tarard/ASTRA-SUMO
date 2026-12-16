@@ -146,7 +146,9 @@ astra twin build twin.json --json         # {"net_file": "<networks.passenger.pa
 ```
 
 - The table is the mean of `seed` 1 to 5, every station the source command returns for the box (15 with counts), all defaults otherwise. `twin.manifest.json` records the seed and the settings of each run.
-- The larger area is the box `9.951371,53.542665,10.011227,53.569989` (39 stations with counts). The 22 stations of the comparison with the hand-cleaned network are those that lie on that network; keep their rows of both tables: `hh_0259921`, `hh_0264961`, `hh_0272981`, `hh_0273981`, `hh_0274921`, `hh_0285941`, `hh_0296911`, `hh_0296951`, `hh_0296981`, `hh_0297981`, `hh_0300981`, and the same ids ending in `2` (the other direction).
+- In `twin.manifest.json` the passed share is `stages.run.calibrators.passed_share`, the detector error `stages.comparison.scorecards.fit.per_interval.MAE` and the GEH figure `GEH_lt5_percent` beside it, computed on hourly flows (`GEH_basis: hourly_flow`). `stages.comparison.fit` holds a GEH of the 15-minute counts as they are (`GEH_basis: interval_count`), which is higher; teleports and collisions are in `stages.run`.
+- `astra build --json` prints its whole report, tens of megabytes: send it to a file. It ends with exit code 1 and `status: review_required`, because the signals wait for a person's review; the network to use is named in `network-handoff.json`.
+- The larger area is the box `9.951371,53.542665,10.011227,53.569989` (39 stations with counts): put it in place of the `bbox` of the first two requests. The 22 stations of the comparison with the hand-cleaned network are those that lie on that network; keep their rows of both tables: `hh_0259921`, `hh_0264961`, `hh_0272981`, `hh_0273981`, `hh_0274921`, `hh_0285941`, `hh_0296911`, `hh_0296951`, `hh_0296981`, `hh_0297981`, `hh_0300981`, and the same ids ending in `2` (the other direction).
 - The map is OpenStreetMap as downloaded in December 2026, and the build ends `review_required`; a build from a later map differs. The city's count service serves about the last two weeks, so for a later day change the window: the numbers of another day differ.
 
 </details>
