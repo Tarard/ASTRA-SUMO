@@ -16,6 +16,20 @@ How the numbers here were measured:
 
 ## Open
 
+### 2026-12-16 The big Hamburg box on all 39 stations, not the 22 of the hand-cleaned network
+
+- The 22 stations of the entry below are those a hand-cleaned corridor network holds; no command yields that
+  subset. `astra source hamburg` returns 39 stations with counts for the box. Product default, 1 Dec 2026, five
+  seeds of fit and run: 92.6 % passed (86.1 to 94.9), detector MAE 9.8 at a mean count of 118, GEH < 5 in 92 % of
+  the intervals, teleports 3,374 (1,648 to 9,350), collisions 100; 4 to 15 edges under 90 %, the lowest 24 to
+  38 %. On the 22: 96.7 %, MAE 5.2. Quote a result on every station the source command returns, and a subset
+  only next to it with the rule that chose it.
+- The three lowest stations (two seeds): hh_0264921 27 % (counted edge of 18 m, 40 m before a stop line, not above
+  capacity in `stages.capacity`), hh_0296911 52 %, hh_0276921 54 % (counted peak 1,228 an hour against 880 an hour
+  of green as written). One seed of five fell to 86.1 % with 9,350 teleports: read a single seed of this box as
+  plus or minus four points.
+- The small box read the same from the documented commands alone (all 15 stations, five seeds: 97.0 %, 96.5 to
+  97.8, MAE 5.4) as with the reviewed mapping.
 ### 2026-12-15 What hand-made networks keep of the street network, and a scope for `select-roads`
 
 Sixteen hand-made networks of the exam, each against the OSM extract of its date: OSM car roads cut at their
@@ -369,6 +383,19 @@ held; the reading did not. Read this entry before quoting any number of the entr
 
 ## Settled
 
+### 2026-12-16 A build that asked for cars only got none of the junction rules
+
+- Symptom: an independent rerun of the Hamburg twin from the documentation built with `traffic_layers: passenger`,
+  as the build guide advised for a one-line request. The build ended `fail`, the network had 869 signal controllers
+  where the published one has 281, and a day of counts passed 78.6 % with 19,830 teleports (one seed) against
+  96.7 %. The Zurich entry of 2026-12-10 below was the same thing.
+- Cause: the junction joins, the signal groups and the cycle check work on the multimodal master. A request without
+  bicycle or pedestrian built the vehicle roads alone with netconvert's own signal joins.
+- Fix: every standard build makes the multimodal master; a request without bicycle or pedestrian builds it with
+  both and writes only the vehicle layer cut from it. The big Hamburg box built with `passenger` from the same OSM
+  extract is now the published network line for line below the file header (5,525 edges, 281 controllers, 13,763
+  connections), in 558 s instead of 143 s.
+
 ### 2026-12-15 Hours and windows were scored from incomplete blocks
 
 - `twin_metrics.aggregate` took the fullest block it found for a complete one. Where no detector had one complete
@@ -474,7 +501,7 @@ held; the reading did not. Read this entry before quoting any number of the entr
 - Zurich built with `traffic_layers: passenger` joined 23 signals into one program; a night demand of 1,700
   vehicles an hour queued from minute 15.
 - The cycle guard runs only in the multimodal build. Build with `passenger,bicycle,pedestrian` and use the vehicle
-  layer. The passenger-only path is not fixed.
+  layer. Fixed on 2026-12-16, see above: a passenger-only request now takes this path.
 
 ### 2026-12-08 Driving side depended on an Overpass request
 

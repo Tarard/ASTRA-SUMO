@@ -30,7 +30,9 @@ Fit or check traffic demand on a frozen SUMO network from detector or count obse
 
 ## Detector-count twin (any network)
 
-`astra twin build <request.json>`: `net_file`, `output_dir` (new or empty), `counts_csv`, and `detectors_csv` or a reviewed `detector_mapping_csv`. Optional `begin`, `end` (seconds; default: the span of the counts), `max_snap_distance_m` (20), `completion_seconds` (1800, time after `end` for vehicles to arrive), `seed`, `step_length`, `timing_rounds` (2).
+`astra twin build <request.json>`: `net_file`, `output_dir` (new or empty), `counts_csv`, and `detectors_csv` or a reviewed `detector_mapping_csv`. Optional `begin`, `end` (seconds; default: the span of the counts), `max_snap_distance_m` (20), `completion_seconds` (1800, time after `end` for vehicles to arrive), `seed` (42; the manifest records it in `settings`), `step_length`, `timing_rounds` (2), `timeout_seconds` (3600 for each tool the stage runs; a whole day on a few thousand edges needs more, give 7000).
+
+For a network `astra build` made, `net_file` is the passenger network of `network-handoff.json` (`networks.passenger.path`, the connected core). A build that ends `review_required` can carry a twin; say so with the result. Run a result you report with several seeds (`seed` 1 to 5 in separate output directories) and give the range. Give the twin every station the source command returns; when a result covers only some of them, name the rule that chose them and give the number on all of them next to it.
 
 - `counts_csv` may be a list of tables of the same detectors and clock on different days: the twin fits their rounded mean (`stages.typical_day`), which carries less day-to-day noise than one day. Use it when the twin should predict another day.
 - `fit_method`: `dynamic` (default) draws vehicles and departure times so that every counted crossing of a route falls into its interval at the simulated travel time, then after each run moves every vehicle to its measured crossing times, drops what fits nowhere and refills (`stages.timing.rounds[].retime`). `route_sampler` uses routeSampler and moves each vehicle by its lag at the first counted edge.
