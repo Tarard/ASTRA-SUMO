@@ -8,6 +8,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
+from .._net_utils import parse_shape_points as _shape_points
+
 
 ROAD_MODE_GROUPS: tuple[tuple[str, frozenset[str]], ...] = (
     ("passenger", frozenset({"passenger", "private", "taxi", "delivery", "truck", "trailer"})),
@@ -596,19 +598,6 @@ def _edge_point_in_candidate_space(
     candidate_offset = _net_offset(candidate_root)
     global_point = (point[0] - teacher_offset[0], point[1] - teacher_offset[1])
     return (global_point[0] + candidate_offset[0], global_point[1] + candidate_offset[1])
-
-
-def _shape_points(value: str) -> list[tuple[float, float]]:
-    points = []
-    for token in value.split():
-        parts = token.split(",")
-        if len(parts) < 2:
-            continue
-        try:
-            points.append((float(parts[0]), float(parts[1])))
-        except ValueError:
-            continue
-    return points
 
 
 def _net_offset(root: ET.Element) -> tuple[float, float]:

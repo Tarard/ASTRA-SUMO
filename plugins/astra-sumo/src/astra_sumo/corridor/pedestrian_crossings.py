@@ -54,13 +54,21 @@ def infer_pedestrian_facility_owners(
         edge_id: edge for edge_id, edge in network.edges.items() if edge.function in PEDESTRIAN_FACILITY_FUNCTIONS
     }
     candidates: dict[str, set[str]] = {edge_id: set() for edge_id in facility_edges}
-    for edge_id, edge in facility_edges.items():
-        lane_ids = {lane.lane_id for lane in edge.lanes}
+    if facility_edges:
+        lane_to_junctions: dict[str, list[str]] = {}
         for junction_id, junction in network.junctions.items():
             if junction_id not in junction_cell_ids:
                 continue
-            if lane_ids & (set(junction.incoming_lane_ids) | set(junction.internal_lane_ids)):
-                candidates[edge_id].add(junction_id)
+            for lane_id in junction.incoming_lane_ids:
+                lane_to_junctions.setdefault(lane_id, []).append(junction_id)
+            for lane_id in junction.internal_lane_ids:
+                lane_to_junctions.setdefault(lane_id, []).append(junction_id)
+        for edge_id, edge in facility_edges.items():
+            found = candidates[edge_id]
+            for lane in edge.lanes:
+                owners_for_lane = lane_to_junctions.get(lane.lane_id)
+                if owners_for_lane is not None:
+                    found.update(owners_for_lane)
     facility_links: list[tuple[str, str]] = []
     for connection in network.connections:
         source = network.edges.get(connection.from_edge)

@@ -185,11 +185,6 @@ def _longest_common_green(first: list[tuple[float, str]], second: list[tuple[flo
     return longest
 
 
-def _state_at(events: list[tuple[float, str]], time_s: float) -> str:
-    position = bisect.bisect_right(events, (time_s, "~")) - 1
-    return events[max(position, 0)][1]
-
-
 def _green_share(events: list[tuple[float, str]], begin: float, end: float) -> float:
     i = max(bisect.bisect_right(events, (begin, "~")) - 1, 0)
     n = len(events)

@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree as ET
 
-from ..artifact_io import atomic_writer, write_json_atomic, write_text_atomic
+from .._net_utils import write_display_overlay_pois
+from ..artifact_io import atomic_writer, write_json_atomic
 from ..candidate_contracts import file_sha256
 from ..xml_stream import DirectChildren, binary_blocks, element_bytes, read_blocks
 
@@ -47,54 +48,28 @@ def build_tls_reference_cleanup_variant(
     overlay_file = destination / f"{prefix}.review.add.xml"
     variant_file = destination / f"{prefix}.net.xml"
 
+    def early_fail(error: str, sha: str = "") -> dict[str, Any]:
+        return _persist_early_failure(
+            error=error, source=source, plan_file=plan_file, report_file=report_file, manifest_file=manifest_file, source_sha256=sha
+        )
+
     if not source.is_file():
-        return _persist_early_failure(
-            error=f"SUMO network does not exist: {source}",
-            source=source,
-            plan_file=plan_file,
-            report_file=report_file,
-            manifest_file=manifest_file,
-        )
+        return early_fail(f"SUMO network does not exist: {source}")
     if source.suffix.casefold() == ".gz":
-        return _persist_early_failure(
-            error="minimal TLS reference cleanup currently requires an uncompressed .net.xml input",
-            source=source,
-            plan_file=plan_file,
-            report_file=report_file,
-            manifest_file=manifest_file,
-        )
+        return early_fail("minimal TLS reference cleanup currently requires an uncompressed .net.xml input")
     if variant_file.resolve() == source:
-        return _persist_early_failure(
-            error="candidate output must be distinct from the source network",
-            source=source,
-            plan_file=plan_file,
-            report_file=report_file,
-            manifest_file=manifest_file,
-        )
+        return early_fail("candidate output must be distinct from the source network")
     try:
         variant_file.unlink(missing_ok=True)
         overlay_file.unlink(missing_ok=True)
     except OSError as exc:
-        return _persist_early_failure(
-            error=f"could not remove stale candidate artifacts: {type(exc).__name__}: {exc}",
-            source=source,
-            plan_file=plan_file,
-            report_file=report_file,
-            manifest_file=manifest_file,
-        )
+        return early_fail(f"could not remove stale candidate artifacts: {type(exc).__name__}: {exc}")
 
     source_sha256 = file_sha256(source)
     try:
         audit = _audit_tls_references(lambda: _text_blocks(source))
     except (OSError, UnicodeError, ET.ParseError) as exc:
-        return _persist_early_failure(
-            error=f"{type(exc).__name__}: {exc}",
-            source=source,
-            plan_file=plan_file,
-            report_file=report_file,
-            manifest_file=manifest_file,
-            source_sha256=source_sha256,
-        )
+        return early_fail(f"{type(exc).__name__}: {exc}", source_sha256)
 
     operations = audit["repairable_references"]
     blocked_references = audit["blocked_references"]
@@ -130,15 +105,19 @@ def build_tls_reference_cleanup_variant(
         "warnings": [],
     }
 
-    if blocked_references:
-        plan["warnings"] = [
-            "At least one malformed TLS reference is outside the narrow pedestrian-internal repair policy; "
-            "no candidate was written"
-        ]
+    def finish(
+        *,
+        status: str,
+        cleanup_status: str,
+        plan_updates: dict[str, Any],
+        report_updates: dict[str, Any] | None = None,
+        extra_files: list[Path] | None = None,
+    ) -> dict[str, Any]:
+        plan.update(plan_updates)
         write_json_atomic(plan_file, plan, sort_keys=True)
         report = _base_report(
-            status="blocked",
-            cleanup_status="blocked_unsafe_reference",
+            status=status,
+            cleanup_status=cleanup_status,
             source=source,
             source_sha256=source_sha256,
             plan_file=plan_file,
@@ -146,39 +125,42 @@ def build_tls_reference_cleanup_variant(
             manifest_file=manifest_file,
             audit=audit,
         )
+        if report_updates:
+            report.update(report_updates)
         report["warnings"] = list(plan["warnings"])
         write_json_atomic(report_file, report, sort_keys=True)
         _write_manifest(
             manifest_file,
-            status="blocked",
+            status=status,
             source=source,
-            generated_files=[plan_file, report_file],
+            generated_files=[plan_file, report_file, *(extra_files or ())],
         )
         return report
 
+    if blocked_references:
+        return finish(
+            status="blocked",
+            cleanup_status="blocked_unsafe_reference",
+            plan_updates={
+                "warnings": [
+                    "At least one malformed TLS reference is outside the narrow pedestrian-internal repair policy; "
+                    "no candidate was written"
+                ]
+            },
+        )
+
     if not operations:
-        plan.update(
-            {
+        return finish(
+            status="pass",
+            cleanup_status="no_change",
+            plan_updates={
                 "status": "pass",
                 "claim_status": "identity-safe",
                 "candidate_net_file": str(source),
                 "candidate_sha256": source_sha256,
                 "warnings": ["No stale TLS reference matched the repair policy; source remains effective"],
-            }
-        )
-        write_json_atomic(plan_file, plan, sort_keys=True)
-        report = _base_report(
-            status="pass",
-            cleanup_status="no_change",
-            source=source,
-            source_sha256=source_sha256,
-            plan_file=plan_file,
-            report_file=report_file,
-            manifest_file=manifest_file,
-            audit=audit,
-        )
-        report.update(
-            {
+            },
+            report_updates={
                 "claim_status": "identity-safe",
                 "effective_net_file": str(source),
                 "candidate_net_file": str(source),
@@ -187,52 +169,21 @@ def build_tls_reference_cleanup_variant(
                 "semantic_preservation_status": "pass",
                 "minimal_text_patch_status": "not_needed",
                 "review_overlay_file": "",
-                "warnings": list(plan["warnings"]),
-            }
+            },
         )
-        write_json_atomic(report_file, report, sort_keys=True)
-        _write_manifest(
-            manifest_file,
-            status="pass",
-            source=source,
-            generated_files=[plan_file, report_file],
-        )
-        return report
 
-    patch_evidence = _patch_connection_tags(
-        source,
-        variant_file,
-        audit["counts"]["connection_count"],
-        operations,
-    )
+    patch_evidence = _patch_connection_tags(source, variant_file, audit["counts"]["connection_count"], operations)
     if patch_evidence["status"] != "pass":
-        plan.update(
-            {
+        return finish(
+            status="blocked",
+            cleanup_status="blocked_minimal_patch_unavailable",
+            plan_updates={
                 "status": "blocked",
                 "claim_status": "construction-invalid",
                 "warnings": [str(patch_evidence["error"])],
-            }
+            },
+            report_updates={"minimal_patch": patch_evidence},
         )
-        write_json_atomic(plan_file, plan, sort_keys=True)
-        report = _base_report(
-            status="blocked",
-            cleanup_status="blocked_minimal_patch_unavailable",
-            source=source,
-            source_sha256=source_sha256,
-            plan_file=plan_file,
-            report_file=report_file,
-            manifest_file=manifest_file,
-            audit=audit,
-        )
-        report.update({"minimal_patch": patch_evidence, "warnings": list(plan["warnings"])})
-        write_json_atomic(report_file, report, sort_keys=True)
-        _write_manifest(
-            manifest_file,
-            status="blocked",
-            source=source,
-            generated_files=[plan_file, report_file],
-        )
-        return report
 
     candidate_sha256 = file_sha256(variant_file)
     validation = _validate_candidate(
@@ -246,8 +197,18 @@ def build_tls_reference_cleanup_variant(
     candidate_distinct = candidate_sha256 != source_sha256
     valid = validation["status"] == "pass" and source_preserved and candidate_distinct
 
-    plan.update(
-        {
+    overlay_path = ""
+    extra_files = [variant_file]
+    if valid:
+        _write_review_overlay(overlay_file, operations=operations, source_sha256=source_sha256, candidate_sha256=candidate_sha256)
+        overlay_path = str(overlay_file)
+        if overlay_file.is_file():
+            extra_files.append(overlay_file)
+
+    return finish(
+        status="pass" if valid else "blocked",
+        cleanup_status="variant_created" if valid else "variant_failed_validation",
+        plan_updates={
             "status": "pass" if valid else "blocked",
             "claim_status": "diagnostic-demo" if valid else "construction-invalid",
             "candidate_net_file": str(variant_file),
@@ -260,32 +221,8 @@ def build_tls_reference_cleanup_variant(
                 if valid
                 else ["Candidate failed identity or semantic-preservation validation and must not be promoted"]
             ),
-        }
-    )
-    write_json_atomic(plan_file, plan, sort_keys=True)
-
-    overlay_path = ""
-    if valid:
-        _write_review_overlay(
-            overlay_file,
-            operations=operations,
-            source_sha256=source_sha256,
-            candidate_sha256=candidate_sha256,
-        )
-        overlay_path = str(overlay_file)
-
-    report = _base_report(
-        status="pass" if valid else "blocked",
-        cleanup_status="variant_created" if valid else "variant_failed_validation",
-        source=source,
-        source_sha256=source_sha256,
-        plan_file=plan_file,
-        report_file=report_file,
-        manifest_file=manifest_file,
-        audit=audit,
-    )
-    report.update(
-        {
+        },
+        report_updates={
             "claim_status": "diagnostic-demo" if valid else "construction-invalid",
             "effective_net_file": str(variant_file) if valid else "",
             "candidate_net_file": str(variant_file),
@@ -298,20 +235,9 @@ def build_tls_reference_cleanup_variant(
             "minimal_patch": patch_evidence,
             "candidate_validation": validation,
             "review_overlay_file": overlay_path,
-            "warnings": list(plan["warnings"]),
-        }
+        },
+        extra_files=extra_files,
     )
-    write_json_atomic(report_file, report, sort_keys=True)
-    generated_files = [plan_file, report_file, variant_file]
-    if overlay_file.is_file():
-        generated_files.append(overlay_file)
-    _write_manifest(
-        manifest_file,
-        status=str(report["status"]),
-        source=source,
-        generated_files=generated_files,
-    )
-    return report
 
 
 def _text_blocks(path: Path) -> Iterator[str]:
@@ -727,34 +653,31 @@ def _write_review_overlay(
     source_sha256: str,
     candidate_sha256: str,
 ) -> None:
-    root = ET.Element("additional")
-    for operation in operations:
-        position = operation["junction_position"]
-        poi = ET.SubElement(
-            root,
-            "poi",
-            {
-                "id": f"torii_{operation['operation_id']}",
-                "type": "torii.review.tls_reference_cleanup",
-                "color": "255,165,0",
-                "layer": "1000",
-                "x": str(position["x"]),
-                "y": str(position["y"]),
-                "name": f"Review stale TLS reference at {operation['junction_id']}",
-            },
-        )
-        for key, value in (
-            ("operation_id", operation["operation_id"]),
-            ("junction_id", operation["junction_id"]),
-            ("reason", operation["reason"]),
-            ("source_sha256", source_sha256),
-            ("candidate_sha256", candidate_sha256),
-            ("rollback", "discard candidate or restore removed TLS attributes from plan"),
-        ):
-            ET.SubElement(poi, "param", {"key": str(key), "value": str(value)})
-    ET.indent(root, space="    ")
-    document = ET.tostring(root, encoding="utf-8", xml_declaration=True).decode("utf-8")
-    write_text_atomic(path, document)
+    write_display_overlay_pois(
+        path,
+        (
+            (
+                {
+                    "id": f"torii_{op['operation_id']}",
+                    "type": "torii.review.tls_reference_cleanup",
+                    "color": "255,165,0",
+                    "layer": "1000",
+                    "x": str(op["junction_position"]["x"]),
+                    "y": str(op["junction_position"]["y"]),
+                    "name": f"Review stale TLS reference at {op['junction_id']}",
+                },
+                (
+                    ("operation_id", op["operation_id"]),
+                    ("junction_id", op["junction_id"]),
+                    ("reason", op["reason"]),
+                    ("source_sha256", source_sha256),
+                    ("candidate_sha256", candidate_sha256),
+                    ("rollback", "discard candidate or restore removed TLS attributes from plan"),
+                ),
+            )
+            for op in operations
+        ),
+    )
 
 
 def _base_report(

@@ -7,10 +7,15 @@ audit and aggregation fail, and the topology audit falls back to XY coordinates,
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from xml.etree import ElementTree as ET
 
 _UNSET = object()
+_VALID_SHAPE_RE = re.compile(
+    r"^\s*[+-]?\d+(?:\.\d+)?,[+-]?\d+(?:\.\d+)?(?:,[+-]?\d+(?:\.\d+)?)?"
+    r"(?:\s+[+-]?\d+(?:\.\d+)?,[+-]?\d+(?:\.\d+)?(?:,[+-]?\d+(?:\.\d+)?)?)*\s*$"
+)
 
 
 def _read(attributes: dict[str, str], *keys: str) -> None:
@@ -75,7 +80,13 @@ class SumolibLoadCheck:
         if not self._started:
             self._started = True
             self._start_element(root)
+        self._walk(element)
+
+    def _walk(self, element: ET.Element) -> None:
         self._start_element(element)
+        if not len(element):
+            self._end(element.tag)
+            return
         stack = [(element, iter(element))]
         while stack:
             node, children = stack[-1]
@@ -83,9 +94,16 @@ class SumolibLoadCheck:
             if child is None:
                 stack.pop()
                 self._end(node.tag)
+            elif not len(child):
+                self._start_element(child)
+                self._end(child.tag)
             else:
                 self._start_element(child)
                 stack.append((child, iter(child)))
+
+    def _check_shape(self, shape: str) -> None:
+        if shape and _VALID_SHAPE_RE.match(shape) is None:
+            self._shape(shape)
 
     def finish(self, root: ET.Element) -> None:
         """Check the end of the document root, after its last top-level element."""
@@ -137,7 +155,7 @@ class SumolibLoadCheck:
             edge_id = attributes["id"]
             self.lane_counts.setdefault(edge_id, 0)  # a repeated id adds lanes to the first edge
             self._edge = edge_id
-            self._shape(attributes.get("shape", ""))
+            self._check_shape(attributes.get("shape", ""))
             bidi = attributes.get("bidi", "")
             if bidi:
                 self._bidi[edge_id] = bidi
@@ -154,7 +172,7 @@ class SumolibLoadCheck:
         float(attributes.get("width", 3.2))
         self.lane_counts[self._edge] += 1
         self._lane = True
-        self._shape(attributes.get("shape", ""))
+        self._check_shape(attributes.get("shape", ""))
 
     def _start_neigh(self, attributes: dict[str, str]) -> None:
         if self._lane:
@@ -168,7 +186,7 @@ class SumolibLoadCheck:
         tuple(map(float, coordinates))
         attributes["incLanes"].split(" ")
         self._node = True
-        self._shape(attributes.get("shape", ""))
+        self._check_shape(attributes.get("shape", ""))
 
     def _start_connection(self, attributes: dict[str, str]) -> None:
         first = attributes["from"]

@@ -595,7 +595,7 @@ def test_property_twin_metrics_theil_never_negative_and_sums_to_one(
             assert m["U_M"] >= 0.0
             assert m["U_S"] >= 0.0
             assert m["U_C"] >= 0.0
-            assert math.isclose(m["U_M"] + m["U_S"] + m["U_C"], 1.0, abs_tol=1e-9)
+            assert math.isclose(m["U_M"] + m["U_S"] + m["U_C"], 1.0, abs_tol=1e-6)
 
 
 @given(

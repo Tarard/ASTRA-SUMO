@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter, defaultdict
+from functools import lru_cache
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -580,6 +581,12 @@ def compare_connection_mode_audits(
     if target_new_review_count:
         blockers.append("new_target_scope_review_findings")
     status = "fail" if blockers else "pass"
+    source_outside_review, source_outside_structural = _aggregate_finding_categories(
+        [source_records[junction_id] for junction_id in sorted(source_outside_ids)]
+    )
+    candidate_outside_review, candidate_outside_structural = _aggregate_finding_categories(
+        [candidate_records[junction_id] for junction_id in sorted(candidate_outside_ids)]
+    )
     return {
         "schema": "torii.connection_mode_regression_audit.v1",
         "status": status,
@@ -603,20 +610,12 @@ def compare_connection_mode_audits(
         "outside_scope_review_regressions": review_regressions,
         "outside_scope_structural_regressions": structural_regressions,
         "outside_scope_review_category_regressions": _scope_category_deltas(
-            _aggregate_finding_categories(
-                [source_records[junction_id] for junction_id in sorted(source_outside_ids)]
-            )[0],
-            _aggregate_finding_categories(
-                [candidate_records[junction_id] for junction_id in sorted(candidate_outside_ids)]
-            )[0],
+            source_outside_review,
+            candidate_outside_review,
         ),
         "outside_scope_structural_category_regressions": _scope_category_deltas(
-            _aggregate_finding_categories(
-                [source_records[junction_id] for junction_id in sorted(source_outside_ids)]
-            )[1],
-            _aggregate_finding_categories(
-                [candidate_records[junction_id] for junction_id in sorted(candidate_outside_ids)]
-            )[1],
+            source_outside_structural,
+            candidate_outside_structural,
         ),
         "outside_scope_regression_junction_ids": affected_ids,
         "target_scope_source_review_finding_count": sum(source_target_review.values()),
@@ -1952,21 +1951,17 @@ def _finding_category(finding: str) -> str:
 
 
 class _LaneRecord(dict):
-    """A lane catalog record whose ``shape`` is parsed from the lane element each time it is read.
-
-    The parsed points of every lane are about half of a city network's catalog, and each audit step reads only
-    the shapes of a few lanes.
-    """
+    """A lane catalog record whose ``shape`` is resolved on demand from the lane element."""
 
     __slots__ = ()
 
-    def __getitem__(self, key: str) -> Any:
+    def __missing__(self, key: str) -> Any:
         if key == "shape":
             return _shape_points(dict.__getitem__(self, "element").attrib.get("shape", ""))
-        return dict.__getitem__(self, key)
+        raise KeyError(key)
 
     def get(self, key: str, default: Any = None) -> Any:
-        return self[key] if key == "shape" else dict.get(self, key, default)
+        return self["shape"] if key == "shape" else dict.get(self, key, default)
 
 
 def _build_lane_catalog(
@@ -2773,37 +2768,57 @@ def _lane_for(
     return lanes_by_edge.get(edge_id, {}).get(lane_index)
 
 
+_TURN_DIR_MAP = {"l": "l", "r": "r", "s": "s", "t": "t", "L": "l", "R": "r", "S": "s", "T": "t"}
+
+
 def _connection_turn(connection: ET.Element, row: Mapping[str, Any]) -> str:
-    source_turn = connection.attrib.get("dir", "").casefold()
-    if source_turn in {"l", "r", "s", "t"}:
-        return source_turn
+    raw = connection.attrib.get("dir")
+    if raw:
+        mapped = _TURN_DIR_MAP.get(raw)
+        if mapped is not None:
+            return mapped
+        folded = raw.casefold()
+        if folded in {"l", "r", "s", "t"}:
+            return folded
     return str(row.get("effective_dir", row.get("geometry_dir", "")))
 
 
-def _shape_points(value: str) -> list[tuple[float, float]]:
+@lru_cache(maxsize=4096)
+def _shape_points(value: str) -> tuple[tuple[float, float], ...]:
+    if not value:
+        return ()
     points: list[tuple[float, float]] = []
     for token in value.split():
-        coordinates = token.split(",")
-        if len(coordinates) < 2:
+        sep = token.find(",")
+        if sep < 0:
             continue
+        sep2 = token.find(",", sep + 1)
         try:
-            x = float(coordinates[0])
-            y = float(coordinates[1])
+            x = float(token[:sep])
+            y = float(token[sep + 1 : sep2] if sep2 >= 0 else token[sep + 1 :])
         except ValueError:
             continue
         if math.isfinite(x) and math.isfinite(y):
             points.append((x, y))
-    return points
+    return tuple(points)
+
+
+@lru_cache(maxsize=512)
+def _motorized_flags(allow_raw: str, disallow_raw: str) -> bool:
+    allowed = allow_raw.split()
+    if allowed:
+        return bool(set(allowed) & _MOTORIZED_MODES)
+    disallowed = disallow_raw.split()
+    if not disallowed:
+        return True
+    return bool(_MOTORIZED_MODES - set(disallowed))
 
 
 def lane_supports_motorized(lane: ET.Element | None) -> bool:
     if lane is None:
         return False
-    allowed = set(lane.attrib.get("allow", "").split())
-    disallowed = set(lane.attrib.get("disallow", "").split())
-    if allowed:
-        return bool(allowed & _MOTORIZED_MODES)
-    return bool(_MOTORIZED_MODES - disallowed)
+    attrib = lane.attrib
+    return _motorized_flags(attrib.get("allow", ""), attrib.get("disallow", ""))
 
 
 def _motorized_lane_indices(lanes: Mapping[int, Mapping[str, Any]]) -> list[int]:

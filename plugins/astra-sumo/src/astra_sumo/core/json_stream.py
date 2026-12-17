@@ -57,7 +57,21 @@ def write_json(
     markers: dict[int, Any] = {}
     tokens: list[str] = []
     add = tokens.append
+    extend = tokens.extend
     limit = _FLUSH_TOKENS
+    indent_cache: list[str] = ["\n"] if indent is not None else []
+    sep_cache: list[str] = [item_separator + "\n"] if indent is not None else []
+    close_list_cache: list[str] = ["\n]"] if indent is not None else []
+    close_dict_cache: list[str] = ["\n}"] if indent is not None else []
+
+    def _indent_parts(level: int) -> tuple[str, str]:
+        while len(indent_cache) <= level:
+            nl = "\n" + indent * len(indent_cache)
+            indent_cache.append(nl)
+            sep_cache.append(item_separator + nl)
+            close_list_cache.append(nl + "]")
+            close_dict_cache.append(nl + "}")
+        return indent_cache[level], sep_cache[level]
 
     def flush() -> None:
         write("".join(tokens))
@@ -72,40 +86,51 @@ def write_json(
             raise ValueError("Circular reference detected")
         markers[marker] = items
         if indent is not None:
-            level += 1
-            newline_indent = "\n" + indent * level
-            separator = item_separator + newline_indent
+            next_level = level + 1
+            newline_indent, separator = _indent_parts(next_level)
             lead = "[" + newline_indent
         else:
+            next_level = level
             newline_indent = None
             separator = item_separator
             lead = "["
         for item in items:
-            if isinstance(item, str):
-                add(lead + encode_text(item))
+            t = type(item)
+            if t is str:
+                extend((lead, encode_text(item)))
             elif item is None:
-                add(lead + "null")
-            elif item is True:
-                add(lead + "true")
-            elif item is False:
-                add(lead + "false")
+                extend((lead, "null"))
+            elif t is bool:
+                extend((lead, "true" if item else "false"))
+            elif t is int:
+                extend((lead, int_text(item)))
+            elif t is float:
+                extend((lead, float_text(item)))
+            elif t is dict:
+                add(lead)
+                write_dict(item, next_level)
+            elif t is list or t is tuple:
+                add(lead)
+                write_list(item, next_level)
+            elif isinstance(item, str):
+                extend((lead, encode_text(item)))
             elif isinstance(item, int):
-                add(lead + int_text(item))
+                extend((lead, int_text(item)))
             elif isinstance(item, float):
-                add(lead + float_text(item))
+                extend((lead, float_text(item)))
             else:
                 add(lead)
                 if isinstance(item, (list, tuple)):
-                    write_list(item, level)
+                    write_list(item, next_level)
                 elif isinstance(item, dict):
-                    write_dict(item, level)
+                    write_dict(item, next_level)
                 else:
-                    write_other(item, level)
+                    write_other(item, next_level)
             lead = separator
             if len(tokens) > limit:
                 flush()
         if newline_indent is not None:
-            add("\n" + indent * (level - 1) + "]")
+            add(close_list_cache[level])
         else:
             add("]")
         del markers[marker]
@@ -119,61 +144,77 @@ def write_json(
             raise ValueError("Circular reference detected")
         markers[marker] = mapping
         if indent is not None:
-            level += 1
-            newline_indent = "\n" + indent * level
-            separator = item_separator + newline_indent
+            next_level = level + 1
+            newline_indent, separator = _indent_parts(next_level)
             lead = "{" + newline_indent
         else:
+            next_level = level
             newline_indent = None
             separator = item_separator
             lead = "{"
+        prefix = lead
         first = True
         for key, item in (sorted(mapping.items()) if sort_keys else mapping.items()):
-            if isinstance(key, str):
+            kt = type(key)
+            if kt is str:
+                pass
+            elif kt is float:
+                key = float_text(key)
+            elif kt is bool:
+                key = "true" if key else "false"
+            elif key is None:
+                key = "null"
+            elif kt is int:
+                key = int_text(key)
+            elif isinstance(key, str):
                 pass
             elif isinstance(key, float):
                 key = float_text(key)
-            elif key is True:
-                key = "true"
-            elif key is False:
-                key = "false"
-            elif key is None:
-                key = "null"
             elif isinstance(key, int):
                 key = int_text(key)
             else:
                 raise TypeError(f"keys must be str, int, float, bool or None, not {key.__class__.__name__}")
+            enc_key = encode_text(key)
+            vt = type(item)
+            if vt is str:
+                extend((prefix, enc_key, key_separator, encode_text(item)))
+            elif item is None:
+                extend((prefix, enc_key, ": null"))
+            elif vt is bool:
+                extend((prefix, enc_key, ": true" if item else ": false"))
+            elif vt is int:
+                extend((prefix, enc_key, key_separator, int_text(item)))
+            elif vt is float:
+                extend((prefix, enc_key, key_separator, float_text(item)))
+            elif vt is dict:
+                extend((prefix, enc_key, key_separator))
+                write_dict(item, next_level)
+            elif vt is list or vt is tuple:
+                extend((prefix, enc_key, key_separator))
+                write_list(item, next_level)
+            elif isinstance(item, str):
+                extend((prefix, enc_key, key_separator, encode_text(item)))
+            elif isinstance(item, int):
+                extend((prefix, enc_key, key_separator, int_text(item)))
+            elif isinstance(item, float):
+                extend((prefix, enc_key, key_separator, float_text(item)))
+            else:
+                extend((prefix, enc_key, key_separator))
+                if isinstance(item, (list, tuple)):
+                    write_list(item, next_level)
+                elif isinstance(item, dict):
+                    write_dict(item, next_level)
+                else:
+                    write_other(item, next_level)
             if first:
                 first = False
-                head = lead + encode_text(key) + key_separator
-            else:
-                head = separator + encode_text(key) + key_separator
-            if isinstance(item, str):
-                add(head + encode_text(item))
-            elif item is None:
-                add(head + "null")
-            elif item is True:
-                add(head + "true")
-            elif item is False:
-                add(head + "false")
-            elif isinstance(item, int):
-                add(head + int_text(item))
-            elif isinstance(item, float):
-                add(head + float_text(item))
-            else:
-                add(head)
-                if isinstance(item, (list, tuple)):
-                    write_list(item, level)
-                elif isinstance(item, dict):
-                    write_dict(item, level)
-                else:
-                    write_other(item, level)
+                prefix = separator
             if len(tokens) > limit:
                 flush()
         if first:
             add(lead)  # a mapping that is true but has no item: the standard encoder still opens it
         if newline_indent is not None:
-            add("\n" + indent * (level - 1) + "}")
+            add(close_dict_cache[level])
         else:
             add("}")
         del markers[marker]
