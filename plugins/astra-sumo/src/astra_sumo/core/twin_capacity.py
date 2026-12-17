@@ -110,16 +110,43 @@ def _car_lanes(edge: Any) -> list[int]:
     return [lane.getIndex() for lane in edge.getLanes() if lane.allows("passenger")]
 
 
-def _step_lanes(edge: Any, lanes: set[int], following: Any) -> tuple[set[int], set[int]]:
-    """Return (source lanes in ``lanes`` that have an onward car link, target car lanes reached on ``following``)."""
-    feeders: set[int] = set()
-    reached: set[int] = set()
-    for connection in edge.getOutgoing().get(following, ()):
-        from_idx = connection.getFromLane().getIndex()
-        if from_idx in lanes and connection.getToLane().allows("passenger"):
-            feeders.add(from_idx)
-            reached.add(connection.getToLane().getIndex())
-    return feeders, reached
+def _chain_through_lanes(chain: list[Any]) -> tuple[int, Any]:
+    """Compute the exact bottleneck lane count along ``chain`` via forward + backward reachability.
+
+    A lane on ``chain[i]`` is live only if it is reachable from ``chain[0]`` without a lane change
+    AND can reach ``chain[-1]`` without a lane change.  Returns ``(fewest_live_lanes, bottleneck_edge)``
+    where ``bottleneck_edge`` is the edge whose outgoing junction introduces the drop.
+    """
+    fwd: list[set[int]] = [set(_car_lanes(chain[0]))]
+    hop_links: list[list[tuple[int, int]]] = []
+    for edge, following in zip(chain, chain[1:]):
+        pairs = [
+            (c.getFromLane().getIndex(), c.getToLane().getIndex())
+            for c in edge.getOutgoing().get(following, ())
+            if c.getFromLane().getIndex() in fwd[-1] and c.getToLane().allows("passenger")
+        ]
+        hop_links.append(pairs)
+        fwd.append({to_idx for _, to_idx in pairs})
+
+    live: list[set[int]] = [set() for _ in chain]
+    live[-1] = set(fwd[-1])
+    for idx in range(len(chain) - 2, -1, -1):
+        target_live = live[idx + 1]
+        live[idx] = {from_idx for from_idx, to_idx in hop_links[idx] if to_idx in target_live}
+
+    fewest = min(len(lanes) for lanes in live)
+    after = chain[0]
+    for idx in range(len(hop_links)):
+        if len(fwd[idx + 1]) == fewest:
+            after = chain[idx]
+            break
+    else:
+        for idx, pairs in enumerate(hop_links):
+            continuing = {from_idx for from_idx, _ in pairs}
+            if fwd[idx] - continuing:
+                after = chain[idx]
+                break
+    return fewest, after
 
 
 def lane_continuity(net: Any, driven: list[tuple[str, ...]], counted_edges: set[str], *,
@@ -174,15 +201,9 @@ def lane_continuity(net: Any, driven: list[tuple[str, ...]], counted_edges: set[
             while end < len(path) - 1 and path[end].getLength() < change_m:
                 end += 1
             chain = path[start:end + 1]
-            lanes, fewest, after = set(_car_lanes(chain[0])), None, None
-            for edge, following in zip(chain, chain[1:]):
-                feeders, next_lanes = _step_lanes(edge, lanes, following)
-                through = min(len(feeders), len(next_lanes))
-                lanes = next_lanes
-                if fewest is None or through < fewest:
-                    fewest, after = through, edge
+            fewest, after = _chain_through_lanes(chain)
             road = min(len(_car_lanes(edge)) for edge in chain)
-            if fewest is not None and fewest < road and len(chain) > 2:
+            if fewest < road and len(chain) > 2:
                 part = edge_share[chain[-1].getID()] / total
                 flow = (peak_flow_per_hour or {}).get(edge_id)
                 rows.append({"counted_edge": edge_id, "share_of_its_vehicles": round(part, 2),

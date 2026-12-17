@@ -55,8 +55,7 @@ def test_z3_geh_symmetry_nonnegativity_and_hourly_scaling_law() -> None:
 
 def test_z3_theil_decomposition_sums_to_one_and_is_bounded() -> None:
     z3 = pytest.importorskip("z3")
-    # Prove over arbitrary 3-element real vectors (o, s) with MSE > 0 that
-    # U_M + U_S + U_C == 1, U_M >= 0, U_S >= 0, U_C >= 0, and 0 <= theil_U <= 1.
+    # 1) Prove U_M + U_S + U_C == 1 and U_M, U_S, U_C >= 0 over arbitrary 3-element real vectors (o, s) with MSE > 0.
     o = [z3.Real(f"o{i}") for i in range(3)]
     s = [z3.Real(f"s{i}") for i in range(3)]
     n = 3
@@ -70,12 +69,25 @@ def test_z3_theil_decomposition_sums_to_one_and_is_bounded() -> None:
     sd_o, sd_s = z3.Reals("sd_o sd_s")
     solver = z3.Solver()
     solver.add(mse > 0, sd_o >= 0, sd_s >= 0, sd_o * sd_o == var_o, sd_s * sd_s == var_s)
-    # Algebraically: MSE == (mean_s - mean_o)^2 + (sd_s - sd_o)^2 + 2 * (sd_o * sd_s - cov)
     u_m = (mean_s - mean_o) * (mean_s - mean_o)
     u_s = (sd_s - sd_o) * (sd_s - sd_o)
     u_c = 2 * (sd_o * sd_s - cov)
     solver.add(z3.Or(u_m + u_s + u_c != mse, u_m < 0, u_s < 0, u_c < 0))
     assert solver.check() == z3.unsat
+
+    # 2) Prove 0 <= theil_U <= 1: since rmse >= 0 and root_o + root_s > 0,
+    #    rmse / (root_o + root_s) <= 1  <==>  mse <= (root_o + root_s)^2.
+    ms_o = sum(oi * oi for oi in o) / n
+    ms_s = sum(si * si for si in s) / n
+    root_o, root_s = z3.Reals("root_o root_s")
+    solver_u = z3.Solver()
+    solver_u.add(
+        root_o >= 0, root_s >= 0,
+        root_o * root_o == ms_o, root_s * root_s == ms_s,
+        root_o + root_s > 0,
+        z3.Or(mse < 0, mse > (root_o + root_s) * (root_o + root_s)),
+    )
+    assert solver_u.check() == z3.unsat
 
 
 def test_z3_actuated_green_share_monotonicity_and_precondition_counterexample() -> None:
@@ -140,21 +152,36 @@ def test_z3_bbox_spatial_grid_and_point_radius_soundness() -> None:
 
 def test_z3_lane_continuity_fanout_bottleneck_counterexample() -> None:
     z3 = pytest.importorskip("z3")
-    # Bipartite links E[i][j] between 2 source lanes and 2 target lanes.
-    e = [[z3.Bool(f"e_{i}_{j}") for j in range(2)] for i in range(2)]
-    feeders = z3.If(z3.Or(e[0][0], e[0][1]), 1, 0) + z3.If(z3.Or(e[1][0], e[1][1]), 1, 0)
-    reached = z3.If(z3.Or(e[0][0], e[1][0]), 1, 0) + z3.If(z3.Or(e[0][1], e[1][1]), 1, 0)
+    # 2-hop chain: e0 (2 lanes) -> e1 (3 lanes) -> e2 (2 lanes).
+    # Hop 1 edges h1[i][j], hop 2 edges h2[j][k].
+    h1 = [[z3.Bool(f"h1_{i}_{j}") for j in range(3)] for i in range(2)]
+    h2 = [[z3.Bool(f"h2_{j}_{k}") for k in range(2)] for j in range(3)]
 
-    # Counterexample to using |reached| alone as bottleneck throughput: 1 lane fans out to 2 while 2nd lane is dead.
+    fwd1 = [z3.Or(h1[0][j], h1[1][j]) for j in range(3)]
+    fwd2 = [z3.Or(*(z3.And(fwd1[j], h2[j][k]) for j in range(3))) for k in range(2)]
+    live1 = [z3.And(fwd1[j], z3.Or(h2[j][0], h2[j][1])) for j in range(3)]
+    live0 = [z3.Or(*(z3.And(h1[i][j], live1[j]) for j in range(3))) for i in range(2)]
+
+    # Forward-only hop feeders/reached counts:
+    hop1_feeders = sum(z3.If(z3.Or(*h1[i]), 1, 0) for i in range(2))
+    hop1_reached = sum(z3.If(fwd1[j], 1, 0) for j in range(3))
+    hop2_feeders = sum(z3.If(live1[j], 1, 0) for j in range(3))
+    hop2_reached = sum(z3.If(fwd2[k], 1, 0) for k in range(2))
+    live0_cnt = sum(z3.If(live0[i], 1, 0) for i in range(2))
+
+    # Counterexample proving forward-only per-hop min(feeders, reached) misses a 2-hop bottleneck:
+    # every hop sees >= 2 feeders and >= 2 reached, yet only 1 lane of e0 actually reaches e2!
     cex = z3.Solver()
-    cex.add(reached == 2, feeders == 1)
+    cex.add(hop1_feeders >= 2, hop1_reached >= 2, hop2_feeders >= 2, hop2_reached >= 2, live0_cnt == 1)
     assert cex.check() == z3.sat
 
-    # Proof that min(feeders, reached) never exceeds either side's active lanes.
-    through = z3.If(feeders <= reached, feeders, reached)
+    # Proof that backward-pruned live0[i] is True iff there exists an actual 2-hop path from lane i of e0 to e2.
     proof = z3.Solver()
-    proof.add(z3.Or(through > feeders, through > reached, through < 0))
-    assert proof.check() == z3.unsat
+    for i in range(2):
+        has_path = z3.Or(*(z3.And(h1[i][j], h2[j][k]) for j in range(3) for k in range(2)))
+        proof.add(z3.Not(live0[i] == has_path))
+        assert proof.check() == z3.unsat
+        proof.reset()
 
 
 def test_z3_aggregate_nondivisible_width_counterexample() -> None:
@@ -547,25 +574,28 @@ def test_property_surface_overlap_grid_matches_bruteforce(boxes: list[tuple[floa
 
 
 @given(
-    obs=st.lists(st.floats(0.0, 5000.0, allow_nan=False), min_size=2, max_size=40),
-    scale=st.floats(0.5, 2.0, allow_nan=False),
-    shift=st.floats(0.0, 100.0, allow_nan=False),
+    obs=st.lists(st.floats(0.0, 5000.0, allow_nan=False), min_size=1, max_size=30),
+    sim=st.lists(st.floats(0.0, 5000.0, allow_nan=False), min_size=1, max_size=30),
 )
 @settings(max_examples=80, deadline=None)
 def test_property_twin_metrics_theil_never_negative_and_sums_to_one(
-    obs: list[float], scale: float, shift: float
+    obs: list[float], sim: list[float]
 ) -> None:
-    # Collinear series triggers floating-point correlation > 1.0 unless clamped
-    pairs = [(f"d{i % 3}", i * 900, o, o * scale + shift) for i, o in enumerate(obs)]
-    m = twin_metrics.count_metrics(pairs, interval_s=900)
-    assert m["GEH_basis"] == "hourly_flow"
-    if m["theil_U"] is not None:
-        assert 0.0 <= m["theil_U"] <= 1.0 + 1e-12
-    if m["U_C"] is not None:
-        assert m["U_M"] >= 0.0
-        assert m["U_S"] >= 0.0
-        assert m["U_C"] >= 0.0
-        assert math.isclose(m["U_M"] + m["U_S"] + m["U_C"], 1.0, abs_tol=1e-9)
+    n = min(len(obs), len(sim))
+    # Test both arbitrary (uncorrelated / negatively correlated) and perfectly collinear pairs
+    for pair_set in (
+        [(f"d{i % 3}", i * 900, obs[i], sim[i]) for i in range(n)],
+        [(f"d{i % 3}", i * 900, obs[i], obs[i] * 1.3 + 5.0) for i in range(n)],
+    ):
+        m = twin_metrics.count_metrics(pair_set, interval_s=900)
+        assert m["GEH_basis"] == "hourly_flow"
+        if m["theil_U"] is not None:
+            assert 0.0 <= m["theil_U"] <= 1.0 + 1e-12
+        if m["U_C"] is not None:
+            assert m["U_M"] >= 0.0
+            assert m["U_S"] >= 0.0
+            assert m["U_C"] >= 0.0
+            assert math.isclose(m["U_M"] + m["U_S"] + m["U_C"], 1.0, abs_tol=1e-9)
 
 
 @given(
@@ -791,3 +821,271 @@ def test_property_osm_access_permission_set_complementarity(classes: list[str]) 
         assert _permission_set({"allow": " ".join(sorted(allowed))}) == allowed
     else:
         assert disallowed == universe
+
+
+# ---------------------------------------------------------------------------
+# 7. Adversarial review counterexample regressions (Pro + Flash audit)
+# ---------------------------------------------------------------------------
+
+
+def test_review_surface_overlap_lazy_segment_error_and_nested_elements(tmp_path: Path) -> None:
+    """Counterexamples from adversarial review:
+    1. Segment with dx^2+dy^2 > 1e-18 but hypot(dx, dy) <= 1e-9 must be caught as invalid_external_lane_geometry
+       both when no non-owner junction is near AND when one overlaps (never aborting the whole audit).
+    2. Nested <junction> inside <taz> must be ignored (only direct children of <net> are audited).
+    """
+    tiny = "0,0 7.071067811865467e-10,7.071067811865485e-10"
+    net_a = tmp_path / "tiny_no_overlap.net.xml"
+    net_a.write_text(
+        f"""<net version="1.20">
+  <junction id="j0" type="priority" x="0" y="0" shape="0,0 2,0 2,2 0,2"/>
+  <junction id="j1" type="priority" x="100" y="0" shape="100,0 102,0 102,2 100,2"/>
+  <edge id="e0" from="j0" to="j1"><lane id="e0_0" index="0" shape="{tiny}"/></edge>
+</net>""",
+        encoding="utf-8",
+    )
+    rep_a = surface_overlap_audit.audit_sumo_lane_junction_surface_overlaps(net_a)
+    assert rep_a["status"] == "fail"
+    assert rep_a["geometry_error_count"] == 1
+    assert rep_a.get("error") is None
+
+    net_b = tmp_path / "tiny_with_overlap.net.xml"
+    net_b.write_text(
+        f"""<net version="1.20">
+  <junction id="j0" type="priority" x="0" y="0" shape="-10,-10 -8,-10 -8,-8 -10,-8"/>
+  <junction id="j1" type="priority" x="100" y="0" shape="100,0 102,0 102,2 100,2"/>
+  <junction id="j_near" type="priority" x="0" y="0" shape="-1,-1 1,-1 1,1 -1,1"/>
+  <edge id="e0" from="j0" to="j1"><lane id="e0_0" index="0" shape="{tiny}"/></edge>
+</net>""",
+        encoding="utf-8",
+    )
+    rep_b = surface_overlap_audit.audit_sumo_lane_junction_surface_overlaps(net_b)
+    assert rep_b["status"] == "fail"
+    assert rep_b["geometry_error_count"] == 1
+    assert rep_b["audited_junction_count"] == 3
+    assert rep_b.get("error") is None
+
+    net_nested = tmp_path / "nested.net.xml"
+    net_nested.write_text(
+        """<net version="1.20">
+  <taz id="t"><junction id="j_nested" type="priority" shape="0,0 2,0 2,2 0,2"/></taz>
+  <junction id="j_top" type="priority" shape="0,0 2,0 2,2 0,2"/>
+</net>""",
+        encoding="utf-8",
+    )
+    rep_n = surface_overlap_audit.audit_sumo_lane_junction_surface_overlaps(net_nested)
+    assert rep_n["status"] == "pass"
+    assert rep_n["audited_junction_count"] == 1
+    assert rep_n["junction_junction_overlap_count"] == 0
+
+
+def test_review_surface_overlap_concave_and_oversized_grid() -> None:
+    """Exercise concave L-shaped polygon triangulation and _BBoxGrid _oversized (>64 cells) fallback."""
+    l_shape = [(0.0, 0.0), (10.0, 0.0), (10.0, 4.0), (4.0, 4.0), (4.0, 10.0), (0.0, 10.0)]
+    giant = [(2.0, 2.0), (400.0, 2.0), (400.0, 400.0), (2.0, 400.0)]  # > 64 cells of 30 m
+    findings = surface_overlap_audit._junction_overlap_findings(
+        {"j_concave": l_shape, "j_giant": giant}, minimum_overlap_area_m2=0.01
+    )
+    assert len(findings) == 1
+    # Overlap of L-shape (x in [0,10], y in [0,4] U x in [0,4], y in [4,10]) with [2,400]^2:
+    # [2,10]x[2,4] = 16 + [2,4]x[4,10] = 12 => exact area = 28.0 m^2.
+    assert math.isclose(findings[0]["overlap_area_m2"], 28.0, abs_tol=1e-4)
+
+
+def test_review_bind_lanes_exact_stop_line_rounding_boundary() -> None:
+    """Counterexample: (-1e-16, 0.0) to (30.0, 0.0) has dist == 30.0 but cells -1 and +1 (5x5 required)."""
+    edge = _StubEdge("e0", [(-10.0, 0.0), (-1e-16, 0.0)], _StubNode("j0", "traffic_light", 2))
+    net = _StubNet([edge])
+    bound, _place, _of, seen = lane_movements.bind_lanes(
+        net, [{"intersection": "1", "lane": "L0", "lon": 30.0, "lat": 0.0, "heading_deg": 90.0}]
+    )
+    assert seen[("1", "L0")] == "e0"
+    assert ("1", "L0") in bound["e0"]
+
+
+def test_review_bind_lane_detectors_out_of_reach_and_zero_interval(tmp_path: Path) -> None:
+    """Counterexamples: out-of-reach nearest lane outside 3x3 cell window and interval_s=0."""
+    import sumolib
+
+    proj = "+proj=utm +zone=32 +ellps=WGS84 +datum=WGS84 +units=m +no_defs"
+    net_file = tmp_path / "net.net.xml"
+    net_file.write_text(
+        f"""<?xml version="1.0" encoding="UTF-8"?>
+<net version="1.20" junctionCornerDetail="5" limitTurnSpeed="5.50">
+    <location netOffset="-566000.00,-5934000.00" convBoundary="-50.00,-50.00,100.00,100.00" origBoundary="9.9,53.5,10.1,53.6" projParameter="{proj}"/>
+    <edge id="e1" from="n0" to="j0" priority="1"><lane id="e1_0" index="0" allow="passenger" speed="13.89" length="50.0" shape="-50.0,0.0 0.0,0.0"/></edge>
+    <edge id="out" from="j0" to="n1" priority="1"><lane id="out_0" index="0" allow="passenger" speed="13.89" length="50.0" shape="0.0,0.0 50.0,0.0"/></edge>
+    <junction id="n0" type="dead_end" x="-50.0" y="0.0" incLanes="" intLanes="" shape="-50.0,0.0"/>
+    <junction id="j0" type="traffic_light" x="0.0" y="0.0" incLanes="e1_0" intLanes="" shape="0.0,0.0"/>
+    <junction id="n1" type="dead_end" x="50.0" y="0.0" incLanes="out_0" intLanes="" shape="50.0,0.0"/>
+    <connection from="e1" to="out" fromLane="0" toLane="0" dir="s" state="M"/>
+</net>
+""",
+        encoding="utf-8",
+    )
+    snet = sumolib.net.readNet(str(net_file), withInternal=False)
+
+    def ll(x: float, y: float) -> str:
+        lo, la = snet.convertXY2LonLat(x, y)
+        return f"{lo:.8f},{la:.8f}"
+
+    # No intersection column in detectors.csv -> exercises place_grid!
+    # Detector at (0.5, 0.0): two far lanes at (25.0, 0.0) & (25.5, 0.0) (~24.5m), closer lane at (-9.5, 0.0) (10.0m).
+    moves = tmp_path / "moves.csv"
+    moves.write_text(
+        "intersection,lane,lon,lat,heading_deg,exit_lon,exit_lat,exit_heading_deg\n"
+        f"1,L_close,{ll(-9.5, 0.0)},90.0,{ll(10.0, 0.0)},90.0\n"
+        f"1,L_far1,{ll(25.0, 0.0)},90.0,{ll(35.0, 0.0)},90.0\n"
+        f"1,L_far2,{ll(25.5, 0.0)},90.0,{ll(35.0, 0.0)},90.0\n",
+        encoding="utf-8",
+    )
+    dets = tmp_path / "dets.csv"
+    dets.write_text(
+        "detector_id,lon,lat\n"
+        f"d_out,{ll(0.5, 0.0)}\n"
+        f"d_in,{ll(-9.5, 0.0)}\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "out"
+    lane_movements.bind_lane_detectors(net_file=net_file, detectors_csv=dets, movements_csv=moves, output_dir=out)
+    rows = {r["detector_id"]: r for r in csv.DictReader((out / "lane-detectors.csv").open())}
+    assert rows["d_out"]["state"] == "no_observed_lane_within_reach"
+    assert rows["d_out"]["observed_lane"] == "L_close"
+    assert rows["d_out"]["distance_m"] == "10.0"
+
+    counts = tmp_path / "counts.csv"
+    counts.write_text("detector_id,begin,end,count\nd_in,0,300,5\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="positive"):
+        lane_movements.bind_lane_detectors(
+            net_file=net_file, detectors_csv=dets, movements_csv=moves, output_dir=tmp_path / "out2",
+            counts_csv=counts, interval_s=0,
+        )
+
+
+def test_review_observed_signals_blank_lines_and_nan_time(tmp_path: Path) -> None:
+    f = tmp_path / "states.csv"
+    f.write_text("intersection,signal_group,time_s,state\n\n1,K1,0,G\n\n1,K1,10,r\n\n", encoding="utf-8")
+    got = observed_signals.read_states(f)
+    assert got == {("1", "K1"): [(0.0, "G"), (10.0, "r")]}
+
+    f_nan = tmp_path / "nan.csv"
+    f_nan.write_text("intersection,signal_group,time_s,state\n1,K1,nan,G\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="finite"):
+        observed_signals.read_states(f_nan)
+
+
+def test_review_lane_continuity_multihop_fanout_and_later_dead_lane() -> None:
+    """Counterexamples A & B from adversarial review: 2-hop fanout + later dead lane."""
+    # Counterexample A: e0 (2 lanes) -> e1 (3 lanes, short) -> e2 (2 lanes); e0.0->{e1.0,e1.1}->{e2.0,e2.1}, e0.1->e1.2->dead
+    e0 = _FakeContEdge("e0", 80.0, 2, "j1")
+    e1 = _FakeContEdge("e1", 20.0, 3, "j2")
+    e2 = _FakeContEdge("e2", 80.0, 2, "j3")
+    e0._out[e1] = [_FakeConn(e0._lanes[0], e1._lanes[0]), _FakeConn(e0._lanes[0], e1._lanes[1]), _FakeConn(e0._lanes[1], e1._lanes[2])]
+    e1._out[e2] = [_FakeConn(e1._lanes[0], e2._lanes[0]), _FakeConn(e1._lanes[1], e2._lanes[1])]
+    rep_a = twin_capacity.lane_continuity(_FakeContNet([e0, e1, e2]), [("e0", "e1", "e2")], {"e0"})
+    assert rep_a["chains_with_fewer_lanes_through"] == 1
+    assert rep_a["chains"][0]["lanes_that_carry_through"] == 1
+    assert rep_a["chains"][0]["at_junction"] == "j2"
+
+
+def test_review_digital_twin_mapping_boundary_and_nonfinite_max_distance(tmp_path: Path) -> None:
+    """Counterexamples: exact max_distance_m float rounding & max_distance_m=inf/nan."""
+    from astra_sumo.core import digital_twin_mapping as dtm
+    from astra_sumo.core.digital_twin import MapLane
+
+    net_file = tmp_path / "m.net.xml"
+    x1 = math.nextafter(-50.0, -math.inf)
+    net_file.write_text(
+        f"""<net version="1.20">
+  <location netOffset="0,0" convBoundary="-100,-100,100,100" origBoundary="-100,-100,100,100" projParameter="!"/>
+  <edge id="e1" from="n0" to="n1" priority="1">
+    <lane id="e1_0" index="0" allow="passenger" speed="13.89" length="10.0" shape="{x1!r},-5.0 {x1!r},5.0"/>
+  </edge>
+  <junction id="n0" type="dead_end" x="{x1!r}" y="-5.0" incLanes="" intLanes="" shape="{x1!r},-5.0"/>
+  <junction id="n1" type="dead_end" x="{x1!r}" y="5.0" incLanes="e1_0" intLanes="" shape="{x1!r},5.0"/>
+</net>""",
+        encoding="utf-8",
+    )
+    anchor_x = -3.552713678800501e-15
+    # For ingress lanes, points_m runs away from the stop line so heading points from points[1] -> points[0] (north).
+    ml = MapLane(
+        node_id="1", lane_id="1", lane_type="vehicle", ingress_approach="1", egress_approach="",
+        ref_longitude=0.0, ref_latitude=0.0, points_m=((anchor_x, 0.0), (anchor_x, -5.0)),
+    )
+    shapes = {("1", "1"): ((anchor_x, 0.0), (anchor_x, -5.0))}
+    b_exact = dtm.bind_map_lanes_to_network(net_file, [ml], max_distance_m=50.0, lane_shapes=shapes)
+    assert b_exact[0].sumo_lane == "e1_0"
+    b_inf = dtm.bind_map_lanes_to_network(net_file, [ml], max_distance_m=math.inf, lane_shapes=shapes)
+    assert b_inf[0].sumo_lane == "e1_0"
+    b_nan = dtm.bind_map_lanes_to_network(net_file, [ml], max_distance_m=math.nan, lane_shapes=shapes)
+    assert b_nan[0].sumo_lane == ""
+
+
+def test_review_map_review_location_order_nested_and_truncated_xml(tmp_path: Path) -> None:
+    from astra_sumo.core import map_review
+
+    proj = "+proj=utm +zone=32 +ellps=WGS84 +datum=WGS84 +units=m +no_defs"
+    after_j = tmp_path / "after_j.net.xml"
+    after_j.write_text(
+        f'<net version="1.20"><junction id="a" type="dead_end" x="0" y="0" incLanes="" intLanes="" shape="0,0"/>'
+        f'<location netOffset="0,0" convBoundary="0,0,1,1" origBoundary="0,0,1,1" projParameter="{proj}"/></net>',
+        encoding="utf-8",
+    )
+    conv, status = map_review._coordinate_converter(after_j)
+    assert conv is not None and status == "wgs84_from_sumo_projection"
+
+    broken = tmp_path / "broken.net.xml"
+    broken.write_text(
+        f'<net version="1.20"><location netOffset="0,0" convBoundary="0,0,1,1" origBoundary="0,0,1,1" projParameter="{proj}"/><edge>BROKEN',
+        encoding="utf-8",
+    )
+    conv_b, status_b = map_review._coordinate_converter(broken)
+    assert conv_b is None and status_b == "source_net_invalid:ParseError"
+
+    nested = tmp_path / "nested.net.xml"
+    nested.write_text(
+        f'<net version="1.20"><custom><location netOffset="0,0" convBoundary="0,0,1,1" origBoundary="0,0,1,1" projParameter="{proj}"/></custom></net>',
+        encoding="utf-8",
+    )
+    conv_n, status_n = map_review._coordinate_converter(nested)
+    assert conv_n is None and status_n == "unavailable_no_geo_projection"
+
+
+def test_review_misc_fixes_south_kv_3d_nan_single_quotes_and_aerial_id(tmp_path: Path) -> None:
+    # +south=True / +south=1
+    root = ET.fromstring(
+        '<net><location netOffset="0.0,0.0" convBoundary="0,0,1,1" origBoundary="0,0,1,1" '
+        'projParameter="+proj=utm +zone=56 +south=True +ellps=WGS84 +datum=WGS84 +units=m +no_defs"/></net>'
+    )
+    lat_h, _ = reference_hierarchy._coordinate_converter(root)(334000.0, 6252000.0)
+    lat_j, _ = reference_join_audit._coordinate_converter(root, Path("unused.net.xml"))(334000.0, 6252000.0)
+    assert -34.5 < lat_h < -33.0 and math.isclose(lat_h, lat_j, abs_tol=1e-9)
+
+    # Malformed 3D point rejected, valid 2D/3D accepted
+    assert reference_hierarchy._parse_shape("1,2,bad_z 3,4,5 6,7,8,9 nan,1 10,20") == [(3.0, 4.0), (10.0, 20.0)]
+
+    # NaN guards in twin_metrics
+    with pytest.raises(ValueError):
+        twin_metrics.scorecard([("d1", 0, 1.0, 1.0)], begin=0, end=float("nan"), interval_s=900)  # type: ignore[arg-type]
+
+    # Single-quoted XML attributes in plain_network
+    con = tmp_path / "sq.con.xml"
+    con.write_text("<connections>\n    <connection from='a&amp;b' to='c' fromLane='0' toLane='0'/>\n</connections>\n", encoding="utf-8")
+    rep = plain_network.remove_passenger_turns(con, tmp_path / "sq_out.con.xml", [("a&b", "c")])
+    assert rep["removed_row_count"] == 1
+
+    # aerial_junctions allows "a..b" (no path separator) and rejects infinite bbox
+    net = tmp_path / "n.net.xml"
+    net.write_text("<net/>", encoding="utf-8")
+    edits = tmp_path / "edits.json"
+    edits.write_text(
+        '{"schema": "astra.aerial-edits/v1", "net_file": "n.net.xml", "edits": '
+        '[{"id": "a..b", "junction": "j", "image": "missing.png", "confidence": 0.9, "operation": "set_lane_count", "params": {}}]}',
+        encoding="utf-8",
+    )
+    res = aerial_junctions.apply_aerial_edits(edits_file=edits, output_dir=tmp_path / "ae_out")
+    assert res["status"] == "no_effect" and res["left_out"][0]["id"] == "a..b"
+    img = tmp_path / "tile.png"
+    img.write_bytes(b"")
+    with pytest.raises(ValueError, match="finite"):
+        aerial_junctions._crop({"path": str(img), "bbox": [-math.inf, 0.0, math.inf, 10.0]}, (0.0, 0.0, 1.0, 1.0), (10, 10), lambda _: b"")

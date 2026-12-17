@@ -205,7 +205,7 @@ def _coordinate_converter(root: ET.Element):
         zone = _parse_utm_zone(proj_parameter)
     except (TypeError, ValueError):
         return None
-    northern = "+south" not in proj_parameter.split()
+    northern = not any(tok == "+south" or tok.lower() in {"+south=true", "+south=1"} for tok in proj_parameter.split())
 
     def _convert(x: float, y: float) -> tuple[float, float]:
         return _utm_to_latlon(x - x_offset, y - y_offset, zone=zone, northern=northern)
@@ -236,12 +236,15 @@ def _parse_shape(value: str) -> list[tuple[float, float]]:
     points = []
     for raw_point in value.split():
         parts = raw_point.split(",")
-        if len(parts) < 2:
+        if len(parts) not in (2, 3):
             continue
         try:
-            points.append((float(parts[0]), float(parts[1])))
+            coords = [float(part) for part in parts]
         except ValueError:
             continue
+        if not all(math.isfinite(coord) for coord in coords):
+            continue
+        points.append((coords[0], coords[1]))
     return points
 
 

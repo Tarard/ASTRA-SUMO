@@ -67,8 +67,8 @@ def _crop(imagery: dict[str, Any], bounds: tuple[float, float, float, float], si
             raise ValueError(f"the imagery service returned no image: {data[:200]!r}") from exc
     path = Path(imagery["path"]).resolve(strict=True)
     west, south, east, north = (float(value) for value in imagery["bbox"])
-    if not (east > west and north > south):
-        raise ValueError("imagery bbox must have east > west and north > south")
+    if not (all(math.isfinite(value) for value in (west, south, east, north)) and east > west and north > south):
+        raise ValueError("imagery bbox must be finite with east > west and north > south")
     if not (west <= bounds[0] and bounds[2] <= east and south <= bounds[1] and bounds[3] <= north):
         raise ValueError("the junction view reaches beyond the image")
     with Image.open(path) as image:
@@ -292,7 +292,7 @@ def apply_aerial_edits(*, edits_file: str | Path, output_dir: str | Path, min_co
     if not 0.0 <= float(min_confidence) <= 1.0:
         raise ValueError("min_confidence is between 0 and 1")
     ids = [str(edit.get("id", "")) for edit in payload["edits"]]
-    if "" in ids or len(set(ids)) != len(ids) or any("/" in name or "\\" in name or ".." in name or name.startswith(".") for name in ids):
+    if "" in ids or len(set(ids)) != len(ids) or any("/" in name or "\\" in name or name.startswith(".") for name in ids):
         raise ValueError("every edit needs an id of its own that can name a directory")
     output_dir.mkdir(parents=True, exist_ok=True)
     current, rows = source, []

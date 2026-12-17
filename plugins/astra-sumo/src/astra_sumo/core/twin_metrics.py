@@ -50,8 +50,8 @@ def _quantile(values: list[float], share: float) -> float:
 
 def count_metrics(pairs: Iterable[Pair], *, interval_s: int) -> dict[str, Any]:
     """Error metrics of the pairs, all at the interval length ``interval_s``."""
-    if interval_s <= 0:
-        raise ValueError("interval_s must be positive")
+    if not (math.isfinite(interval_s) and interval_s > 0):
+        raise ValueError("interval_s must be finite and positive")
     rows = list(pairs)
     if not rows:
         return {"bins": 0}
@@ -75,7 +75,8 @@ def count_metrics(pairs: Iterable[Pair], *, interval_s: int) -> dict[str, Any]:
     if mse > 0:
         correlation = (sum((o - mean_o) * (s - mean_s) for o, s in zip(observed, simulated)) / count / (sd_o * sd_s)
                        if sd_o > 0 and sd_s > 0 else 0.0)
-        correlation = max(-1.0, min(1.0, correlation))
+        if math.isfinite(correlation):
+            correlation = max(-1.0, min(1.0, correlation))
         theil.update(U_M=(mean_s - mean_o) ** 2 / mse, U_S=(sd_s - sd_o) ** 2 / mse,
                      U_C=2.0 * (1.0 - correlation) * sd_o * sd_s / mse)
     return {
@@ -104,10 +105,10 @@ def aggregate(pairs: Iterable[Pair], *, begin: int, width_s: int, interval_s: in
     ``interval_s`` the largest block found stands for a complete one, which keeps incomplete blocks when every
     block has a gap.
     """
-    if width_s <= 0:
-        raise ValueError("width_s must be positive")
-    if interval_s is not None and interval_s <= 0:
-        raise ValueError("interval_s must be positive")
+    if not (math.isfinite(width_s) and width_s > 0):
+        raise ValueError("width_s must be finite and positive")
+    if interval_s is not None and not (math.isfinite(interval_s) and interval_s > 0):
+        raise ValueError("interval_s must be finite and positive")
     blocks: dict[tuple[str, int], list[Pair]] = defaultdict(list)
     for row in pairs:
         blocks[(row[0], begin + (row[1] - begin) // width_s * width_s)].append(row)
@@ -120,8 +121,8 @@ def aggregate(pairs: Iterable[Pair], *, begin: int, width_s: int, interval_s: in
 def scorecard(pairs: Iterable[Pair], *, begin: int, end: int, interval_s: int) -> dict[str, Any]:
     """Metrics per count interval, per hour (when the interval divides an hour and the window spans more than one)
     and per detector over the whole window."""
-    if end <= begin:
-        raise ValueError("end must lie after begin")
+    if not (math.isfinite(begin) and math.isfinite(end) and end > begin):
+        raise ValueError("end must be finite and lie after begin")
     rows = list(pairs)
     card: dict[str, Any] = {"per_interval": count_metrics(rows, interval_s=interval_s)}
     if interval_s < 3600 and 3600 % interval_s == 0 and end - begin > 3600:
