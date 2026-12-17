@@ -493,15 +493,24 @@ def validate_map_review_decisions(
 
 
 def _read_location_attrib(net_file: Path) -> dict[str, str] | None:
-    """Stream only until the top-level ``<location>`` element (or the first ``<edge>``/``<junction>``)."""
-    for _event, element in ET.iterparse(net_file, events=("end",)):
-        tag = element.tag
-        if tag == "location":
-            return dict(element.attrib)
-        if tag in ("edge", "junction"):
-            return None
-        element.clear()
-    return None
+    """Stream the entire XML to preserve well-formedness validation, keeping the first direct ``<location>`` child."""
+    location: dict[str, str] | None = None
+    depth = 0
+    root: ET.Element | None = None
+    for event, element in ET.iterparse(net_file, events=("start", "end")):
+        if event == "start":
+            if depth == 0:
+                root = element
+            depth += 1
+        else:
+            depth -= 1
+            if depth == 1:
+                if element.tag == "location" and location is None:
+                    location = dict(element.attrib)
+                element.clear()
+                if root is not None:
+                    root.clear()
+    return location
 
 
 def _coordinate_converter(net_file: Path) -> tuple[Callable[[float, float], tuple[float, float]] | None, str]:

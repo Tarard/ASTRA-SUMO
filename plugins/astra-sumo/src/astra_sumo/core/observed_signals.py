@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import bisect
 import csv
+import math
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from pathlib import Path
@@ -44,25 +45,34 @@ def read_states(path: Path) -> dict[Group, list[tuple[float, str]]]:
     groups: dict[Group, list[tuple[float, str]]] = defaultdict(list)
     valid_states = STATES
     to_float = float
+    isfinite = math.isfinite
     with Path(path).open("r", encoding="utf-8", newline="") as handle:
         reader = csv.reader(handle)
         header = next(reader, None) or []
         missing = [name for name in STATE_FIELDS if name not in header]
         if missing:
             raise ValueError("state table lacks the columns " + ", ".join(missing))
-        i_inter = header.index("intersection")
-        i_group = header.index("signal_group")
-        i_time = header.index("time_s")
-        i_state = header.index("state")
+        # Match csv.DictReader's last-column precedence when duplicate column names exist.
+        col_index = {name: idx for idx, name in enumerate(header)}
+        i_inter = col_index["intersection"]
+        i_group = col_index["signal_group"]
+        i_time = col_index["time_s"]
+        i_state = col_index["state"]
         min_len = max(i_inter, i_group, i_time, i_state) + 1
         for row in reader:
+            if not row:
+                continue
             if len(row) < min_len:
-                state = row[i_state] if i_state < len(row) else ""
-                raise ValueError(f"state {state!r} is none of r, u, G, y, o, O")
+                if i_state < len(row) and row[i_state] not in valid_states:
+                    raise ValueError(f"state {row[i_state]!r} is none of r, u, G, y, o, O")
+                raise ValueError(f"state table row has {len(row)} columns, expected at least {min_len}")
             state = row[i_state]
             if state not in valid_states:
                 raise ValueError(f"state {state!r} is none of r, u, G, y, o, O")
-            groups[(row[i_inter], row[i_group])].append((to_float(row[i_time]), state))
+            time_s = to_float(row[i_time])
+            if not isfinite(time_s):
+                raise ValueError(f"time_s must be finite, got {row[i_time]!r}")
+            groups[(row[i_inter], row[i_group])].append((time_s, state))
     result = {}
     for key, events in groups.items():
         events.sort(key=lambda event: event[0])
@@ -119,6 +129,7 @@ def link_groups(net: Any, movements: list[dict[str, Any]]) -> tuple[dict[str, di
                 continue
             link_index = connection.getTLLinkIndex()
             if link_index < 0:
+                reasons.setdefault(controller, "a_connection_without_one_signal_group")
                 continue
             groups[controller][link_index] = (intersection, next(iter(named)))
     return {controller: links for controller, links in groups.items() if controller not in reasons}, reasons

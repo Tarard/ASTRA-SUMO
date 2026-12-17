@@ -456,6 +456,9 @@ def _parse_edge_element(
             shape = _deduplicate_polyline(_parse_shape(lane.get("shape", "")))
             if len(shape) < 2:
                 raise ValueError("lane shape needs at least two distinct points")
+            for start, end in zip(shape, shape[1:]):
+                if math.hypot(end[0] - start[0], end[1] - start[1]) <= _GEOMETRY_EPSILON:
+                    raise ValueError("lane shape contains a zero-length segment")
             width_text = lane.get("width")
             width = default_lane_width_m if width_text is None else float(width_text)
             if not math.isfinite(width) or width <= 0:
@@ -504,18 +507,26 @@ def _read_network_geometry(
     non_area: list[dict[str, str]] = []
     lanes: list[dict[str, Any]] = []
     lane_errors: list[dict[str, str]] = []
-    for _event, element in ET.iterparse(source, events=("end",)):
-        tag = element.tag
-        if tag == "junction":
-            _parse_junction_element(
-                element, junctions, junction_triangles, junction_bboxes, junction_errors, non_area
-            )
-            element.clear()
-        elif tag == "edge":
-            _parse_edge_element(element, default_lane_width_m, lanes, lane_errors)
-            element.clear()
-        elif tag in ("connection", "tlLogic", "roundabout", "taz", "location", "type"):
-            element.clear()
+    depth = 0
+    root: ET.Element | None = None
+    for event, element in ET.iterparse(source, events=("start", "end")):
+        if event == "start":
+            if depth == 0:
+                root = element
+            depth += 1
+        else:
+            depth -= 1
+            if depth == 1:
+                tag = element.tag
+                if tag == "junction":
+                    _parse_junction_element(
+                        element, junctions, junction_triangles, junction_bboxes, junction_errors, non_area
+                    )
+                elif tag == "edge":
+                    _parse_edge_element(element, default_lane_width_m, lanes, lane_errors)
+                element.clear()
+                if root is not None:
+                    root.clear()
     return junctions, junction_triangles, junction_bboxes, junction_errors, non_area, lanes, lane_errors
 
 
@@ -595,7 +606,10 @@ def _lane_non_owner_junction_findings(
         to_id = lane["to_junction_id"]
         lane_bbox = lane.get("bbox")
         if lane_bbox is None:
-            primitive_boxes = [(primitive, _bbox(primitive)) for primitive in lane["primitives"]]
+            raw_primitives = lane.get("primitives") or ()
+            if not raw_primitives:
+                continue
+            primitive_boxes = [(primitive, _bbox(primitive)) for primitive in raw_primitives]
             lane_bbox = _union_bboxes([box for _, box in primitive_boxes])
         else:
             primitive_boxes = lane.get("primitive_boxes")

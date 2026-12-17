@@ -180,8 +180,9 @@ def bind_lanes(net: Any, movements: list[dict[str, Any]]) -> tuple[dict[str, set
         if math.isfinite(px) and math.isfinite(py) and abs(px) <= 1e14 and abs(py) <= 1e14:
             cx, cy = floor(px * inv_cell), floor(py * inv_cell)
             candidates: list[tuple[int, str, tuple[float, float], float]] = list(oversized)
-            for nx in (cx - 1, cx, cx + 1):
-                for ny in (cy - 1, cy, cy + 1):
+            # Search 5x5 cells (cx-2..cx+2) to cover IEEE-754 floor/division rounding at exact STOP_LINE_M.
+            for nx in range(cx - 2, cx + 3):
+                for ny in range(cy - 2, cy + 3):
                     bucket = grid.get((nx, ny))
                     if bucket is not None:
                         candidates.extend(bucket)
@@ -411,6 +412,8 @@ def bind_lane_detectors(*, net_file: Path, detectors_csv: Path, movements_csv: P
     net_file, detectors_csv, movements_csv, output_dir = (Path(net_file).resolve(strict=True), Path(detectors_csv).resolve(strict=True),
                                                           Path(movements_csv).resolve(strict=True), Path(output_dir).resolve())
     counts_csv = None if counts_csv is None else Path(counts_csv).resolve(strict=True)
+    if interval_s is not None and interval_s <= 0:
+        raise ValueError("interval_s must be positive")
     bound_file, list_file, report_file, counts_file = (output_dir / name for name in (
         "detectors.csv", "lane-detectors.csv", "lane-detectors.json", "counts.csv"))
     if any(path.exists() for path in (bound_file, list_file, report_file, counts_file)):
@@ -442,10 +445,13 @@ def bind_lane_detectors(*, net_file: Path, detectors_csv: Path, movements_csv: P
     inv_place_cell = 1.0 / place_cell
     floor = math.floor
     place_grid: dict[tuple[int, int], list[tuple[str, str]]] = {}
+    place_oversized: list[tuple[str, str]] = []
     if not named:
         for key, (px, py) in place.items():
             if math.isfinite(px) and math.isfinite(py) and abs(px) <= 1e14 and abs(py) <= 1e14:
                 place_grid.setdefault((floor(px * inv_place_cell), floor(py * inv_place_cell)), []).append(key)
+            else:
+                place_oversized.append(key)
 
     def _two_nearest(point: tuple[float, float], candidates: list[tuple[str, str]]) -> tuple[tuple[float, tuple[str, str]], tuple[float, tuple[str, str]] | None]:
         best: tuple[float, tuple[str, str]] | None = None
@@ -475,25 +481,36 @@ def bind_lane_detectors(*, net_file: Path, detectors_csv: Path, movements_csv: P
             row["state"] = "no_coordinates"
             continue
         wanted = _intersection_id(detector.get(named) or "") if named else ""
+        used_local_grid = False
         if wanted:
             candidates = lanes_of.get(wanted, [])
         else:
             px, py = point
             if place_grid and math.isfinite(px) and math.isfinite(py) and abs(px) <= 1e14 and abs(py) <= 1e14:
                 cx, cy = floor(px * inv_place_cell), floor(py * inv_place_cell)
-                local: list[tuple[str, str]] = []
-                for nx in (cx - 1, cx, cx + 1):
-                    for ny in (cy - 1, cy, cy + 1):
+                local: list[tuple[str, str]] = list(place_oversized)
+                for nx in range(cx - 2, cx + 3):
+                    for ny in range(cy - 2, cy + 3):
                         bucket = place_grid.get((nx, ny))
                         if bucket is not None:
                             local.extend(bucket)
-                candidates = local if len(local) >= 2 else all_place_keys
+                if len(local) >= 2:
+                    candidates = local
+                    used_local_grid = True
+                else:
+                    candidates = all_place_keys
             else:
                 candidates = all_place_keys
         if not candidates:
             row["state"] = "no_observed_lane_at_the_intersection"
             continue
         first_hit, second_hit = _two_nearest(point, candidates)
+        # If the nearest or rival lane in the 5x5 grid lies outside reach, fall back to all_place_keys so
+        # out-of-reach rows still report the true global nearest observed lane and rival distance.
+        if used_local_grid and (
+            first_hit[0] > BESIDE_M or (second_hit is not None and second_hit[0] > place_cell)
+        ):
+            first_hit, second_hit = _two_nearest(point, all_place_keys)
         distance, key = first_hit
         exact_distances[-1] = distance
         row.update(intersection=key[0], observed_lane=key[1], distance_m=f"{distance:.1f}")
@@ -596,7 +613,9 @@ def bind_lane_detectors(*, net_file: Path, detectors_csv: Path, movements_csv: P
         if len(lengths) > 1:
             raise ValueError("the counts of the bound detectors have more than one interval length")
         source_s = next(iter(lengths), None)
-        width = int(interval_s) if interval_s else source_s
+        if interval_s is not None and interval_s <= 0:
+            raise ValueError("interval_s must be positive")
+        width = int(interval_s) if interval_s is not None else source_s
         if source_s is not None and (width < source_s or width % source_s):
             raise ValueError(f"interval_s must be a multiple of the counts' interval ({source_s} s)")
         if source_s is not None and width != source_s:

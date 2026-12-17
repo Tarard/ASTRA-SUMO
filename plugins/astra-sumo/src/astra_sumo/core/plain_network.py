@@ -17,10 +17,10 @@ Two things differ between a net imported from OSM and the same net compiled from
 from __future__ import annotations
 
 from collections import Counter
-import html
 from pathlib import Path
 import re
 from typing import Any, Callable, Iterable
+from xml.sax.saxutils import unescape as _xml_unescape
 
 from .candidate_contracts import file_sha256
 from .command_runner import run_command
@@ -28,7 +28,7 @@ from .command_runner import run_command
 PLAIN_KINDS = {"nodes": ".nod.xml", "edges": ".edg.xml", "connections": ".con.xml", "signals": ".tll.xml",
                "types": ".typ.xml"}
 _CONNECTION_ROW = re.compile(r'^\s*<connection\s[^>]*/>\s*$')
-_ATTRIBUTE = re.compile(r'(\w+)="([^"]*)"')
+_ATTRIBUTE = re.compile(r"""(\w+)=(?:"([^"]*)"|'([^']*)')""")
 
 
 def plain_files(prefix: str | Path) -> dict[str, Path]:
@@ -66,7 +66,7 @@ def remove_passenger_turns(connection_file: str | Path, output_file: str | Path,
     with source.open("r", encoding="utf-8", newline="") as reader, target.open("w", encoding="utf-8", newline="") as writer:
         for line in reader:
             if _CONNECTION_ROW.match(line):
-                attributes = {k: html.unescape(v) for k, v in _ATTRIBUTE.findall(line)}
+                attributes = {k: _xml_unescape(dq if dq != "" or sq == "" else sq) for k, dq, sq in _ATTRIBUTE.findall(line)}
                 turn = (attributes.get("from", ""), attributes.get("to", ""))
                 if turn in wanted:
                     if _open_to_passenger(attributes):
