@@ -149,9 +149,9 @@ def compact_tree(blocks: Iterable[str | bytes], *, without_params_of: Iterable[s
     Parse errors are raised as a whole-document parse raises them.
     """
     drop = frozenset(without_params_of)
-    parser = ET.XMLPullParser(("start", "end"))
+    parser = ET.XMLPullParser(("end",))
     shared: dict[str, str] = {}
-    open_elements: list[ET.Element] = []
+    intern = shared.setdefault
     root: ET.Element | None = None
     source = iter(blocks)
     try:
@@ -160,24 +160,28 @@ def compact_tree(blocks: Iterable[str | bytes], *, without_params_of: Iterable[s
                 parser.close()
             else:
                 parser.feed(block)
-            for event, element in parser.read_events():
-                if event == "start":
-                    if root is None:
-                        root = element
-                    open_elements.append(element)
-                    continue
-                open_elements.pop()
+            for _event, element in parser.read_events():
+                root = element
                 attributes = element.attrib
-                for key, value in attributes.items():
-                    attributes[key] = shared.setdefault(value, value)
-                if element.text is not None:
-                    element.text = shared.setdefault(element.text, element.text)
-                # Each child's tail is complete once its parent ends.
-                for child in element:
-                    if child.tail is not None:
-                        child.tail = shared.setdefault(child.tail, child.tail)
-                if element.tag == "param" and open_elements and open_elements[-1].tag in drop:
-                    open_elements[-1].remove(element)
+                if attributes:
+                    for key, value in attributes.items():
+                        if len(value) <= 128:
+                            attributes[key] = intern(value, value)
+                text = element.text
+                if text is not None and len(text) <= 128:
+                    element.text = intern(text, text)
+                if len(element):
+                    if drop and element.tag in drop:
+                        for child in list(element):
+                            if child.tag == "param":
+                                element.remove(child)
+                            elif child.tail is not None and len(child.tail) <= 128:
+                                child.tail = intern(child.tail, child.tail)
+                    else:
+                        for child in element:
+                            tail = child.tail
+                            if tail is not None and len(tail) <= 128:
+                                child.tail = intern(tail, tail)
     finally:
         _close(source)
     return root  # parser.close() raises for a document without a root element

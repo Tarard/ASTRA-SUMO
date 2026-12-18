@@ -11,7 +11,8 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 
-from ..osm_network import _parse_utm_zone, _utm_to_latlon, haversine_m
+from .._net_utils import parse_shape_points, utm_converter_from_root
+from ..osm_network import haversine_m
 
 
 HIGH_HIERARCHY_TYPES = {
@@ -193,24 +194,7 @@ def _normalized_name(value: str) -> str:
 
 
 def _coordinate_converter(root: ET.Element):
-    location = root.find("location")
-    if location is None:
-        return None
-    offset_value = location.attrib.get("netOffset", "")
-    proj_parameter = location.attrib.get("projParameter", "")
-    if not offset_value or "+proj=utm" not in proj_parameter:
-        return None
-    try:
-        x_offset, y_offset = (float(value) for value in offset_value.split(",", 1))
-        zone = _parse_utm_zone(proj_parameter)
-    except (TypeError, ValueError):
-        return None
-    northern = not any(tok == "+south" or tok.lower() in {"+south=true", "+south=1"} for tok in proj_parameter.split())
-
-    def _convert(x: float, y: float) -> tuple[float, float]:
-        return _utm_to_latlon(x - x_offset, y - y_offset, zone=zone, northern=northern)
-
-    return _convert
+    return utm_converter_from_root(root, require_utm_tag=True)
 
 
 def _edge_shape(
@@ -233,19 +217,7 @@ def _edge_shape(
 
 
 def _parse_shape(value: str) -> list[tuple[float, float]]:
-    points = []
-    for raw_point in value.split():
-        parts = raw_point.split(",")
-        if len(parts) not in (2, 3):
-            continue
-        try:
-            coords = [float(part) for part in parts]
-        except ValueError:
-            continue
-        if not all(math.isfinite(coord) for coord in coords):
-            continue
-        points.append((coords[0], coords[1]))
-    return points
+    return parse_shape_points(value, strict_dim=True)
 
 
 def _edge_length(lanes: list[ET.Element], shape: list[tuple[float, float]]) -> float:

@@ -16,8 +16,9 @@ from ..junction.junction_teacher_model import (
     summarize_junction_pattern_policy,
     summarize_junction_pattern_templates,
 )
+from .._net_utils import parse_shape_points as _parse_shape, utm_converter_from_root
 from ..detector_demand import lane_allows_passenger
-from ..osm_network import _net_xy_to_latlon, _parse_utm_zone, _utm_to_latlon
+from ..osm_network import _net_xy_to_latlon
 from ..topology_audit import audit_topology_fragmentation
 from astra_sumo.core.topology_audit import _cluster_latlon as _junction_latlon
 
@@ -49,6 +50,70 @@ def _artifact_path(output_dir: Path, prefix: str, suffix: str) -> Path:
     return output_dir / f"{shortened_prefix}_{digest}{suffix}"
 
 
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def _extract_patterns_and_structural(
+    *,
+    reference_net_file: Path,
+    candidate_net_file: Path,
+    pattern_junction_ids: list[str],
+    equivalent_approach_edge_map: dict[str, str] | None,
+) -> tuple[dict[str, Any], list[str]]:
+    pattern_warnings: list[str] = []
+    try:
+        ref_patterns = extract_junction_pattern_index(reference_net_file, junction_ids=pattern_junction_ids)
+    except (KeyError, TypeError, ValueError) as exc:
+        ref_patterns = []
+        pattern_warnings.append(f"junction pattern extraction failed: {type(exc).__name__}: {exc}")
+    try:
+        cand_patterns = extract_junction_pattern_index(candidate_net_file, junction_ids=pattern_junction_ids)
+    except (KeyError, TypeError, ValueError) as exc:
+        cand_patterns = []
+        pattern_warnings.append(f"candidate junction pattern extraction failed: {type(exc).__name__}: {exc}")
+    comparisons = _compare_same_id_patterns(
+        ref_patterns, cand_patterns, equivalent_approach_edge_map=equivalent_approach_edge_map
+    )
+    mismatch_count = sum(1 for c in comparisons if c["status"] != "pass")
+    mismatch_fields = dict(Counter(f for c in comparisons for f in c.get("mismatch_fields", [])))
+    ref_templates = summarize_junction_pattern_templates(ref_patterns)
+    cand_templates = summarize_junction_pattern_templates(cand_patterns)
+    ref_sig = _structural_signature_summary(ref_patterns)
+    cand_sig = _structural_signature_summary(cand_patterns)
+    sig_delta = _structural_signature_delta(ref_sig, cand_sig)
+    ref_net_summary = _net_structural_summary(reference_net_file)
+    cand_net_summary = _net_structural_summary(candidate_net_file)
+    net_delta = _network_structural_delta(ref_net_summary, cand_net_summary)
+    tls_review = _tls_control_review(ref_net_summary, cand_net_summary)
+    comparison_status = "fail" if mismatch_count else ("pass" if comparisons else "skipped")
+    return {
+        "junction_pattern_index": ref_patterns,
+        "candidate_junction_pattern_index": cand_patterns,
+        "junction_pattern_comparison_status": comparison_status,
+        "junction_pattern_mismatch_count": mismatch_count,
+        "junction_pattern_mismatch_field_counts": mismatch_fields,
+        "junction_structural_signature_status": sig_delta["status"],
+        "junction_structural_signature_missing_counts": sig_delta["missing_counts"],
+        "reference_structural_signature_summary": ref_sig,
+        "candidate_structural_signature_summary": cand_sig,
+        "network_structural_delta_status": net_delta["status"],
+        "network_structural_missing_counts": net_delta["missing_counts"],
+        "network_structural_extra_counts": net_delta["extra_counts"],
+        "network_structural_junction_type_missing_counts": net_delta["junction_type_missing_counts"],
+        "network_structural_junction_type_extra_counts": net_delta["junction_type_extra_counts"],
+        "tls_control_review_status": tls_review["status"],
+        "tls_control_review_queue_count": tls_review["queue_count"],
+        "tls_control_review_queue": tls_review["queue"],
+        "tls_controller_alignment": tls_review["controller_alignment"],
+        "reference_network_structural_summary": ref_net_summary,
+        "candidate_network_structural_summary": cand_net_summary,
+        "junction_pattern_comparisons": comparisons,
+        "junction_pattern_templates": ref_templates,
+        "candidate_junction_pattern_templates": cand_templates,
+    }, pattern_warnings
+
+
 def audit_reference_join_patterns(
     *,
     reference_net_file: Path,
@@ -68,167 +133,127 @@ def audit_reference_join_patterns(
         return _failure(f"reference net file does not exist: {reference_net_file}")
     if not candidate_net_file.exists():
         return _failure(f"candidate net file does not exist: {candidate_net_file}")
-    if structural_only:
-        try:
-            return _structural_only_report(
-                reference_net_file=reference_net_file,
-                candidate_net_file=candidate_net_file,
-                output_dir=output_dir,
-                prefix=prefix,
-                reference_cluster_prefix=reference_cluster_prefix,
-                candidate_cluster_radius_m=candidate_cluster_radius_m,
-                candidate_min_cluster_nodes=candidate_min_cluster_nodes,
-                match_radius_m=match_radius_m,
-                equivalent_approach_edge_map=equivalent_approach_edge_map,
-            )
-        except (OSError, ET.ParseError, KeyError, ValueError) as exc:
-            return _failure(f"{type(exc).__name__}: {exc}")
 
     try:
-        reference_cases = _reference_join_cases(reference_net_file, reference_cluster_prefix)
-        candidate_graph = _candidate_graph(candidate_net_file)
+        if structural_only:
+            reference_cases: list[dict[str, Any]] = []
+            candidate_graph = None
+            pattern_junction_ids, pattern_sample_warning = _structural_only_pattern_junction_ids(
+                reference_net_file, candidate_net_file, limit=STRUCTURAL_ONLY_PATTERN_SAMPLE_LIMIT
+            )
+        else:
+            reference_cases = _reference_join_cases(reference_net_file, reference_cluster_prefix)
+            candidate_graph = _candidate_graph(candidate_net_file)
+            pattern_junction_ids = [str(c.get("reference_id", "")) for c in reference_cases if str(c.get("reference_id", ""))]
+            pattern_sample_warning = None
+        bundle, pattern_warnings = _extract_patterns_and_structural(
+            reference_net_file=reference_net_file,
+            candidate_net_file=candidate_net_file,
+            pattern_junction_ids=pattern_junction_ids,
+            equivalent_approach_edge_map=equivalent_approach_edge_map,
+        )
     except (OSError, ET.ParseError, KeyError, ValueError) as exc:
         return _failure(f"{type(exc).__name__}: {exc}")
 
-    pattern_junction_ids = [
-        str(case.get("reference_id", ""))
-        for case in reference_cases
-        if str(case.get("reference_id", ""))
-    ]
-    pattern_warnings = []
-    try:
-        junction_pattern_index = extract_junction_pattern_index(
-            reference_net_file,
-            junction_ids=pattern_junction_ids,
-        )
-    except (KeyError, TypeError, ValueError) as exc:
-        junction_pattern_index = []
-        pattern_warnings.append(f"junction pattern extraction failed: {type(exc).__name__}: {exc}")
-    try:
-        candidate_junction_pattern_index = extract_junction_pattern_index(
-            candidate_net_file,
-            junction_ids=pattern_junction_ids,
-        )
-    except (KeyError, TypeError, ValueError) as exc:
-        candidate_junction_pattern_index = []
-        pattern_warnings.append(f"candidate junction pattern extraction failed: {type(exc).__name__}: {exc}")
-    junction_pattern_comparisons = _compare_same_id_patterns(
-        junction_pattern_index,
-        candidate_junction_pattern_index,
-        equivalent_approach_edge_map=equivalent_approach_edge_map,
-    )
-    junction_pattern_mismatch_count = sum(
-        1 for comparison in junction_pattern_comparisons if comparison["status"] != "pass"
-    )
-    junction_pattern_mismatch_field_counts = dict(
-        Counter(
-            field
-            for comparison in junction_pattern_comparisons
-            for field in comparison.get("mismatch_fields", [])
-        )
-    )
-    junction_pattern_templates = summarize_junction_pattern_templates(junction_pattern_index)
-    candidate_junction_pattern_templates = summarize_junction_pattern_templates(candidate_junction_pattern_index)
-    reference_structural_signature_summary = _structural_signature_summary(junction_pattern_index)
-    candidate_structural_signature_summary = _structural_signature_summary(candidate_junction_pattern_index)
-    junction_structural_signature_delta = _structural_signature_delta(
-        reference_structural_signature_summary,
-        candidate_structural_signature_summary,
-    )
-    reference_network_structural_summary = _net_structural_summary(reference_net_file)
-    candidate_network_structural_summary = _net_structural_summary(candidate_net_file)
-    network_structural_delta = _network_structural_delta(
-        reference_network_structural_summary,
-        candidate_network_structural_summary,
-    )
-    tls_control_review = _tls_control_review(reference_network_structural_summary, candidate_network_structural_summary)
-
     output_dir.mkdir(parents=True, exist_ok=True)
-    candidate_audit = audit_topology_fragmentation(
-        net_file=candidate_net_file,
-        output_dir=output_dir / "candidate_topology",
-        prefix=f"{prefix}_candidate",
-        cluster_radius_m=candidate_cluster_radius_m,
-        min_cluster_nodes=candidate_min_cluster_nodes,
-    )
-    if candidate_audit.get("status") == "fail":
-        return {
-            **_failure(f"candidate topology audit failed: {candidate_audit.get('error', 'unknown error')}"),
-            "candidate_topology_audit": candidate_audit,
-        }
+    if structural_only:
+        candidate_audit: dict[str, Any] = {}
+        matched_cases: list[dict[str, Any]] = []
+        matched: list[dict[str, Any]] = []
+        cases_file_str = ""
+    else:
+        candidate_audit = audit_topology_fragmentation(
+            net_file=candidate_net_file,
+            output_dir=output_dir / "candidate_topology",
+            prefix=f"{prefix}_candidate",
+            cluster_radius_m=candidate_cluster_radius_m,
+            min_cluster_nodes=candidate_min_cluster_nodes,
+        )
+        if candidate_audit.get("status") == "fail":
+            return {
+                **_failure(f"candidate topology audit failed: {candidate_audit.get('error', 'unknown error')}"),
+                "candidate_topology_audit": candidate_audit,
+            }
+        candidate_clusters = list(candidate_audit.get("suspicious_clusters", []))
+        matched_cases = [
+            _match_reference_case(rc, candidate_clusters, candidate_graph, match_radius_m)  # type: ignore[arg-type]
+            for rc in reference_cases
+        ]
+        matched = [case for case in matched_cases if case["match_status"] == "matched"]
+        cases_file = _artifact_path(output_dir, prefix, "_reference_join_cases.csv")
+        _write_cases_csv(cases_file, matched_cases)
+        cases_file_str = str(cases_file)
 
-    candidate_clusters = list(candidate_audit.get("suspicious_clusters", []))
-    matched_cases = [
-        _match_reference_case(reference_case, candidate_clusters, candidate_graph, match_radius_m)
-        for reference_case in reference_cases
-    ]
-    matched = [case for case in matched_cases if case["match_status"] == "matched"]
-
-    cases_file = _artifact_path(output_dir, prefix, "_reference_join_cases.csv")
-    junction_pattern_comparisons_file = _artifact_path(
-        output_dir, prefix, "_junction_pattern_comparisons.csv"
-    )
-    junction_pattern_templates_file = _artifact_path(output_dir, prefix, "_junction_pattern_templates.json")
-    junction_teacher_delta_file = _artifact_path(output_dir, prefix, "_junction_teacher_delta.json")
+    comparisons_file = _artifact_path(output_dir, prefix, "_junction_pattern_comparisons.csv")
+    templates_file = _artifact_path(output_dir, prefix, "_junction_pattern_templates.json")
+    delta_file = _artifact_path(output_dir, prefix, "_junction_teacher_delta.json")
     summary_file = _artifact_path(output_dir, prefix, "_reference_join_audit.json")
-    _write_cases_csv(cases_file, matched_cases)
-    _write_junction_pattern_comparisons_csv(junction_pattern_comparisons_file, junction_pattern_comparisons)
-    junction_pattern_templates_file.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "reference_net_file": str(reference_net_file),
-                "candidate_net_file": str(candidate_net_file),
-                "reference_policy_summary": summarize_junction_pattern_policy(junction_pattern_index),
-                "candidate_policy_summary": summarize_junction_pattern_policy(candidate_junction_pattern_index),
-                "reference_templates": junction_pattern_templates,
-                "candidate_templates": candidate_junction_pattern_templates,
-            },
-            indent=2,
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+
+    _write_junction_pattern_comparisons_csv(comparisons_file, bundle["junction_pattern_comparisons"])
+    _write_json(
+        templates_file,
+        {
+            "schema_version": 1,
+            "reference_net_file": str(reference_net_file),
+            "candidate_net_file": str(candidate_net_file),
+            "reference_policy_summary": summarize_junction_pattern_policy(bundle["junction_pattern_index"]),
+            "candidate_policy_summary": summarize_junction_pattern_policy(bundle["candidate_junction_pattern_index"]),
+            "reference_templates": bundle["junction_pattern_templates"],
+            "candidate_templates": bundle["candidate_junction_pattern_templates"],
+        },
     )
-    junction_teacher_delta = {
+    delta_common_keys = (
+        "junction_pattern_comparison_status",
+        "junction_pattern_mismatch_count",
+        "junction_pattern_mismatch_field_counts",
+        "junction_structural_signature_status",
+        "junction_structural_signature_missing_counts",
+        "network_structural_delta_status",
+        "network_structural_missing_counts",
+        "network_structural_extra_counts",
+        "network_structural_junction_type_missing_counts",
+        "network_structural_junction_type_extra_counts",
+        "tls_control_review_status",
+        "tls_control_review_queue_count",
+        "tls_control_review_queue",
+        "tls_controller_alignment",
+        "reference_network_structural_summary",
+        "candidate_network_structural_summary",
+        "junction_pattern_comparisons",
+    )
+    delta_payload: dict[str, Any] = {
         "schema_version": 1,
+        **({"audit_mode": "structural_only"} if structural_only else {}),
         "reference_net_file": str(reference_net_file),
         "candidate_net_file": str(candidate_net_file),
-        "reference_cluster_prefix": reference_cluster_prefix,
+        **({} if structural_only else {"reference_cluster_prefix": reference_cluster_prefix}),
         "equivalent_approach_edge_map": equivalent_approach_edge_map or {},
-        "junction_pattern_comparison_status": "fail"
-        if junction_pattern_mismatch_count
-        else ("pass" if junction_pattern_comparisons else "skipped"),
-        "junction_pattern_mismatch_count": junction_pattern_mismatch_count,
-        "junction_pattern_mismatch_field_counts": junction_pattern_mismatch_field_counts,
-        "junction_structural_signature_status": junction_structural_signature_delta["status"],
-        "junction_structural_signature_missing_counts": junction_structural_signature_delta["missing_counts"],
-        "reference_structural_signature_summary": reference_structural_signature_summary,
-        "candidate_structural_signature_summary": candidate_structural_signature_summary,
-        "network_structural_delta_status": network_structural_delta["status"],
-        "network_structural_missing_counts": network_structural_delta["missing_counts"],
-        "network_structural_extra_counts": network_structural_delta["extra_counts"],
-        "network_structural_junction_type_missing_counts": network_structural_delta["junction_type_missing_counts"],
-        "network_structural_junction_type_extra_counts": network_structural_delta["junction_type_extra_counts"],
-        "tls_control_review_status": tls_control_review["status"],
-        "tls_control_review_queue_count": tls_control_review["queue_count"],
-        "tls_control_review_queue": tls_control_review["queue"],
-        "tls_controller_alignment": tls_control_review["controller_alignment"],
-        "reference_network_structural_summary": reference_network_structural_summary,
-        "candidate_network_structural_summary": candidate_network_structural_summary,
-        "junction_pattern_comparisons": junction_pattern_comparisons,
-        "junction_pattern_templates": junction_pattern_templates,
-        "candidate_junction_pattern_templates": candidate_junction_pattern_templates,
+        **{k: bundle[k] for k in delta_common_keys},
+        **(
+            {}
+            if structural_only
+            else {
+                "reference_structural_signature_summary": bundle["reference_structural_signature_summary"],
+                "candidate_structural_signature_summary": bundle["candidate_structural_signature_summary"],
+                "junction_pattern_templates": bundle["junction_pattern_templates"],
+                "candidate_junction_pattern_templates": bundle["candidate_junction_pattern_templates"],
+            }
+        ),
         "matched_cases": matched,
     }
-    junction_teacher_delta_file.write_text(
-        json.dumps(junction_teacher_delta, indent=2, ensure_ascii=False),
-        encoding="utf-8",
-    )
+    _write_json(delta_file, delta_payload)
 
+    warnings = (
+        ["reference join audit ran in structural-only mode; full case matching was skipped"]
+        + ([pattern_sample_warning] if pattern_sample_warning else [])
+        + pattern_warnings
+        if structural_only
+        else _warnings(reference_cases, matched_cases) + pattern_warnings
+    )
     report = {
-        "status": "pass" if reference_cases else "blocked",
-        "claim_status": "diagnostic-demo" if reference_cases else "blocked",
-        "audit_mode": "full",
+        "status": "pass" if (structural_only or reference_cases) else "blocked",
+        "claim_status": "diagnostic-demo" if (structural_only or reference_cases) else "blocked",
+        "audit_mode": "structural_only" if structural_only else "full",
         "reference_net_file": str(reference_net_file),
         "candidate_net_file": str(candidate_net_file),
         "output_dir": str(output_dir),
@@ -240,228 +265,22 @@ def audit_reference_join_patterns(
         "reference_case_count": len(reference_cases),
         "matched_case_count": len(matched),
         "unmatched_case_count": len(matched_cases) - len(matched),
-        "candidate_topology_cluster_count": candidate_audit.get("suspicious_cluster_count", 0),
-        "reference_type_counts": dict(Counter(case["reference_type"] for case in reference_cases)),
-        "learned_rule_counts": dict(Counter(case["learned_rule"] for case in matched_cases)),
-        "pattern_stats": _pattern_stats(reference_cases, matched),
-        "junction_pattern_index": junction_pattern_index,
-        "candidate_junction_pattern_index": candidate_junction_pattern_index,
-        "junction_pattern_comparison_status": "fail"
-        if junction_pattern_mismatch_count
-        else ("pass" if junction_pattern_comparisons else "skipped"),
-        "junction_pattern_mismatch_count": junction_pattern_mismatch_count,
-        "junction_pattern_mismatch_field_counts": junction_pattern_mismatch_field_counts,
-        "junction_structural_signature_status": junction_structural_signature_delta["status"],
-        "junction_structural_signature_missing_counts": junction_structural_signature_delta["missing_counts"],
-        "reference_structural_signature_summary": reference_structural_signature_summary,
-        "candidate_structural_signature_summary": candidate_structural_signature_summary,
-        "network_structural_delta_status": network_structural_delta["status"],
-        "network_structural_missing_counts": network_structural_delta["missing_counts"],
-        "network_structural_extra_counts": network_structural_delta["extra_counts"],
-        "network_structural_junction_type_missing_counts": network_structural_delta["junction_type_missing_counts"],
-        "network_structural_junction_type_extra_counts": network_structural_delta["junction_type_extra_counts"],
-        "tls_control_review_status": tls_control_review["status"],
-        "tls_control_review_queue_count": tls_control_review["queue_count"],
-        "tls_control_review_queue": tls_control_review["queue"],
-        "tls_controller_alignment": tls_control_review["controller_alignment"],
-        "reference_network_structural_summary": reference_network_structural_summary,
-        "candidate_network_structural_summary": candidate_network_structural_summary,
-        "junction_pattern_comparisons": junction_pattern_comparisons,
-        "junction_pattern_templates": junction_pattern_templates,
-        "candidate_junction_pattern_templates": candidate_junction_pattern_templates,
-        "junction_pattern_comparisons_file": str(junction_pattern_comparisons_file),
-        "junction_pattern_templates_file": str(junction_pattern_templates_file),
-        "junction_teacher_delta_file": str(junction_teacher_delta_file),
-        "cases_file": str(cases_file),
+        "candidate_topology_cluster_count": candidate_audit.get("suspicious_cluster_count", 0) if not structural_only else 0,
+        "reference_type_counts": {} if structural_only else dict(Counter(c["reference_type"] for c in reference_cases)),
+        "learned_rule_counts": {} if structural_only else dict(Counter(c["learned_rule"] for c in matched_cases)),
+        "pattern_stats": {} if structural_only else _pattern_stats(reference_cases, matched),
+        **bundle,
+        "junction_pattern_comparisons_file": str(comparisons_file),
+        "junction_pattern_templates_file": str(templates_file),
+        "junction_teacher_delta_file": str(delta_file),
+        "cases_file": cases_file_str,
         "summary_file": str(summary_file),
-        "candidate_topology_audit_file": str(candidate_audit.get("report_file", "")),
+        "candidate_topology_audit_file": "" if structural_only else str(candidate_audit.get("report_file", "")),
         "matched_cases": matched,
         "all_cases": matched_cases,
-        "warnings": _warnings(reference_cases, matched_cases) + pattern_warnings,
+        "warnings": warnings,
     }
-    summary_file.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
-    return report
-
-
-def _structural_only_report(
-    *,
-    reference_net_file: Path,
-    candidate_net_file: Path,
-    output_dir: Path,
-    prefix: str,
-    reference_cluster_prefix: str,
-    candidate_cluster_radius_m: float,
-    candidate_min_cluster_nodes: int,
-    match_radius_m: float,
-    equivalent_approach_edge_map: dict[str, str] | None = None,
-) -> dict[str, Any]:
-    reference_network_structural_summary = _net_structural_summary(reference_net_file)
-    candidate_network_structural_summary = _net_structural_summary(candidate_net_file)
-    network_structural_delta = _network_structural_delta(
-        reference_network_structural_summary,
-        candidate_network_structural_summary,
-    )
-    tls_control_review = _tls_control_review(reference_network_structural_summary, candidate_network_structural_summary)
-    pattern_junction_ids, pattern_sample_warning = _structural_only_pattern_junction_ids(
-        reference_net_file,
-        candidate_net_file,
-        limit=STRUCTURAL_ONLY_PATTERN_SAMPLE_LIMIT,
-    )
-    pattern_warnings = []
-    try:
-        junction_pattern_index = extract_junction_pattern_index(reference_net_file, junction_ids=pattern_junction_ids)
-    except (KeyError, TypeError, ValueError) as exc:
-        junction_pattern_index = []
-        pattern_warnings.append(f"junction pattern extraction failed: {type(exc).__name__}: {exc}")
-    try:
-        candidate_junction_pattern_index = extract_junction_pattern_index(
-            candidate_net_file,
-            junction_ids=pattern_junction_ids,
-        )
-    except (KeyError, TypeError, ValueError) as exc:
-        candidate_junction_pattern_index = []
-        pattern_warnings.append(f"candidate junction pattern extraction failed: {type(exc).__name__}: {exc}")
-    junction_pattern_comparisons = _compare_same_id_patterns(
-        junction_pattern_index,
-        candidate_junction_pattern_index,
-        equivalent_approach_edge_map=equivalent_approach_edge_map,
-    )
-    junction_pattern_mismatch_count = sum(
-        1 for comparison in junction_pattern_comparisons if comparison["status"] != "pass"
-    )
-    junction_pattern_mismatch_field_counts = dict(
-        Counter(
-            field
-            for comparison in junction_pattern_comparisons
-            for field in comparison.get("mismatch_fields", [])
-        )
-    )
-    junction_pattern_templates = summarize_junction_pattern_templates(junction_pattern_index)
-    candidate_junction_pattern_templates = summarize_junction_pattern_templates(candidate_junction_pattern_index)
-    reference_structural_signature_summary = _structural_signature_summary(junction_pattern_index)
-    candidate_structural_signature_summary = _structural_signature_summary(candidate_junction_pattern_index)
-    junction_structural_signature_delta = _structural_signature_delta(
-        reference_structural_signature_summary,
-        candidate_structural_signature_summary,
-    )
-
-    output_dir.mkdir(parents=True, exist_ok=True)
-    junction_teacher_delta_file = _artifact_path(output_dir, prefix, "_junction_teacher_delta.json")
-    junction_pattern_comparisons_file = _artifact_path(
-        output_dir, prefix, "_junction_pattern_comparisons.csv"
-    )
-    junction_pattern_templates_file = _artifact_path(output_dir, prefix, "_junction_pattern_templates.json")
-    summary_file = _artifact_path(output_dir, prefix, "_reference_join_audit.json")
-    _write_junction_pattern_comparisons_csv(junction_pattern_comparisons_file, junction_pattern_comparisons)
-    junction_pattern_templates_file.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "reference_net_file": str(reference_net_file),
-                "candidate_net_file": str(candidate_net_file),
-                "reference_policy_summary": summarize_junction_pattern_policy(junction_pattern_index),
-                "candidate_policy_summary": summarize_junction_pattern_policy(candidate_junction_pattern_index),
-                "reference_templates": junction_pattern_templates,
-                "candidate_templates": candidate_junction_pattern_templates,
-            },
-            indent=2,
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-    report = {
-        "status": "pass",
-        "claim_status": "diagnostic-demo",
-        "audit_mode": "structural_only",
-        "reference_net_file": str(reference_net_file),
-        "candidate_net_file": str(candidate_net_file),
-        "output_dir": str(output_dir),
-        "reference_cluster_prefix": reference_cluster_prefix,
-        "candidate_cluster_radius_m": candidate_cluster_radius_m,
-        "candidate_min_cluster_nodes": candidate_min_cluster_nodes,
-        "match_radius_m": match_radius_m,
-        "equivalent_approach_edge_map": equivalent_approach_edge_map or {},
-        "reference_case_count": 0,
-        "matched_case_count": 0,
-        "unmatched_case_count": 0,
-        "candidate_topology_cluster_count": 0,
-        "reference_type_counts": {},
-        "learned_rule_counts": {},
-        "pattern_stats": {},
-        "junction_pattern_index": junction_pattern_index,
-        "candidate_junction_pattern_index": candidate_junction_pattern_index,
-        "junction_pattern_comparison_status": "fail"
-        if junction_pattern_mismatch_count
-        else ("pass" if junction_pattern_comparisons else "skipped"),
-        "junction_pattern_mismatch_count": junction_pattern_mismatch_count,
-        "junction_pattern_mismatch_field_counts": junction_pattern_mismatch_field_counts,
-        "junction_structural_signature_status": junction_structural_signature_delta["status"],
-        "junction_structural_signature_missing_counts": junction_structural_signature_delta["missing_counts"],
-        "reference_structural_signature_summary": reference_structural_signature_summary,
-        "candidate_structural_signature_summary": candidate_structural_signature_summary,
-        "network_structural_delta_status": network_structural_delta["status"],
-        "network_structural_missing_counts": network_structural_delta["missing_counts"],
-        "network_structural_extra_counts": network_structural_delta["extra_counts"],
-        "network_structural_junction_type_missing_counts": network_structural_delta["junction_type_missing_counts"],
-        "network_structural_junction_type_extra_counts": network_structural_delta["junction_type_extra_counts"],
-        "tls_control_review_status": tls_control_review["status"],
-        "tls_control_review_queue_count": tls_control_review["queue_count"],
-        "tls_control_review_queue": tls_control_review["queue"],
-        "tls_controller_alignment": tls_control_review["controller_alignment"],
-        "reference_network_structural_summary": reference_network_structural_summary,
-        "candidate_network_structural_summary": candidate_network_structural_summary,
-        "junction_pattern_comparisons": junction_pattern_comparisons,
-        "junction_pattern_templates": junction_pattern_templates,
-        "candidate_junction_pattern_templates": candidate_junction_pattern_templates,
-        "junction_pattern_comparisons_file": str(junction_pattern_comparisons_file),
-        "junction_pattern_templates_file": str(junction_pattern_templates_file),
-        "junction_teacher_delta_file": str(junction_teacher_delta_file),
-        "cases_file": "",
-        "summary_file": str(summary_file),
-        "candidate_topology_audit_file": "",
-        "matched_cases": [],
-        "all_cases": [],
-        "warnings": ["reference join audit ran in structural-only mode; full case matching was skipped"]
-        + ([pattern_sample_warning] if pattern_sample_warning else [])
-        + pattern_warnings,
-    }
-    junction_teacher_delta_file.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "audit_mode": "structural_only",
-                "reference_net_file": str(reference_net_file),
-                "candidate_net_file": str(candidate_net_file),
-                "equivalent_approach_edge_map": equivalent_approach_edge_map or {},
-                "junction_pattern_comparison_status": report["junction_pattern_comparison_status"],
-                "junction_pattern_mismatch_count": junction_pattern_mismatch_count,
-                "junction_pattern_mismatch_field_counts": junction_pattern_mismatch_field_counts,
-                "junction_structural_signature_status": junction_structural_signature_delta["status"],
-                "junction_structural_signature_missing_counts": junction_structural_signature_delta["missing_counts"],
-                "network_structural_delta_status": network_structural_delta["status"],
-                "network_structural_missing_counts": network_structural_delta["missing_counts"],
-                "network_structural_extra_counts": network_structural_delta["extra_counts"],
-                "network_structural_junction_type_missing_counts": network_structural_delta[
-                    "junction_type_missing_counts"
-                ],
-                "network_structural_junction_type_extra_counts": network_structural_delta[
-                    "junction_type_extra_counts"
-                ],
-                "tls_control_review_status": tls_control_review["status"],
-                "tls_control_review_queue_count": tls_control_review["queue_count"],
-                "tls_control_review_queue": tls_control_review["queue"],
-                "tls_controller_alignment": tls_control_review["controller_alignment"],
-                "reference_network_structural_summary": reference_network_structural_summary,
-                "candidate_network_structural_summary": candidate_network_structural_summary,
-                "junction_pattern_comparisons": junction_pattern_comparisons,
-                "matched_cases": [],
-            },
-            indent=2,
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-    summary_file.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+    _write_json(summary_file, report)
     return report
 
 
@@ -1180,51 +999,36 @@ def _tls_controller_alignment(
         for reference_index, reference_record in enumerate(reference_records)
         for candidate_index, candidate_record in enumerate(candidate_records)
     )
+    ref_nb_map: list[list[tuple[float, dict[str, Any]]]] = [[] for _ in reference_records]
+    cand_nb_map: list[list[tuple[float, dict[str, Any]]]] = [[] for _ in candidate_records]
+    for distance_m, reference_index, candidate_index in distances:
+        if distance_m > max_distance_m:
+            break
+        ref_nb_map[reference_index].append((distance_m, candidate_records[candidate_index]))
+        cand_nb_map[candidate_index].append((distance_m, reference_records[reference_index]))
     reference_neighborhoods = []
     for reference_index, reference_record in enumerate(reference_records):
-        neighbors = sorted(
-            [
-                [distance_m, candidate_records[candidate_index]]
-                for distance_m, candidate_reference_index, candidate_index in distances
-                if candidate_reference_index == reference_index and distance_m <= max_distance_m
-            ],
-            key=lambda item: (item[0], str(item[1].get("tl_id", ""))),
-        )
+        neighbors = sorted(ref_nb_map[reference_index], key=lambda item: (item[0], str(item[1].get("tl_id", ""))))
         reference_neighborhoods.append(
             {
                 "reference_tl_id": str(reference_record.get("tl_id", "")),
-                "candidate_tl_ids": [str(record.get("tl_id", "")) for _, record in neighbors],
+                "candidate_tl_ids": [str(r.get("tl_id", "")) for _, r in neighbors],
                 "candidate_controller_count": len(neighbors),
-                "reference_controlled_connection_count": int(
-                    reference_record.get("controlled_connection_count", 0)
-                ),
-                "nearby_candidate_controlled_connection_count": sum(
-                    int(record.get("controlled_connection_count", 0)) for _, record in neighbors
-                ),
+                "reference_controlled_connection_count": int(reference_record.get("controlled_connection_count", 0)),
+                "nearby_candidate_controlled_connection_count": sum(int(r.get("controlled_connection_count", 0)) for _, r in neighbors),
                 "possible_candidate_split": len(neighbors) > 1,
             }
         )
     candidate_neighborhoods = []
     for candidate_index, candidate_record in enumerate(candidate_records):
-        neighbors = sorted(
-            [
-                [distance_m, reference_records[reference_index]]
-                for distance_m, reference_index, candidate_candidate_index in distances
-                if candidate_candidate_index == candidate_index and distance_m <= max_distance_m
-            ],
-            key=lambda item: (item[0], str(item[1].get("tl_id", ""))),
-        )
+        neighbors = sorted(cand_nb_map[candidate_index], key=lambda item: (item[0], str(item[1].get("tl_id", ""))))
         candidate_neighborhoods.append(
             {
                 "candidate_tl_id": str(candidate_record.get("tl_id", "")),
-                "reference_tl_ids": [str(record.get("tl_id", "")) for _, record in neighbors],
+                "reference_tl_ids": [str(r.get("tl_id", "")) for _, r in neighbors],
                 "reference_controller_count": len(neighbors),
-                "candidate_controlled_connection_count": int(
-                    candidate_record.get("controlled_connection_count", 0)
-                ),
-                "nearby_reference_controlled_connection_count": sum(
-                    int(record.get("controlled_connection_count", 0)) for _, record in neighbors
-                ),
+                "candidate_controlled_connection_count": int(candidate_record.get("controlled_connection_count", 0)),
+                "nearby_reference_controlled_connection_count": sum(int(r.get("controlled_connection_count", 0)) for _, r in neighbors),
                 "possible_candidate_merge": len(neighbors) > 1,
             }
         )
@@ -1822,25 +1626,24 @@ def _lane_to_edge_id(lane_id: str) -> str:
     return lane_id
 
 
-def _parse_shape(shape_text: str) -> list[tuple[float, float]]:
-    points = []
-    for raw_point in shape_text.split():
-        parts = raw_point.split(",")
-        if len(parts) >= 2:
-            points.append((float(parts[0]), float(parts[1])))
-    return points
-
-
 def _coordinate_converter(root: ET.Element, net_file: Path) -> Callable[[float, float], tuple[float, float]] | None:
+    utm_conv = utm_converter_from_root(root)
+    if utm_conv is not None:
+        return utm_conv
     location = root.find("location")
     if location is not None:
         try:
-            offset_x, offset_y = (float(value) for value in location.attrib["netOffset"].split(",", 1))
-            proj_parameter = location.attrib["projParameter"]
-            zone = _parse_utm_zone(proj_parameter)
-            northern = not any(tok == "+south" or tok.lower() in {"+south=true", "+south=1"} for tok in proj_parameter.split())
-            return lambda x, y: _utm_to_latlon(x - offset_x, y - offset_y, zone=zone, northern=northern)
-        except (KeyError, TypeError, ValueError):
+            import sumolib.net  # type: ignore
+
+            net = sumolib.net.Net()
+            net.setLocation(
+                location.attrib["netOffset"],
+                location.attrib["convBoundary"],
+                location.attrib["origBoundary"],
+                location.attrib["projParameter"],
+            )
+            return lambda x, y: _net_xy_to_latlon(net, x, y)
+        except Exception:  # noqa: BLE001 - optional sumolib projection has an explicit no-geo fallback.
             pass
     try:
         import sumolib  # type: ignore

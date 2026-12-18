@@ -7,6 +7,7 @@ import math
 
 from PIL import Image, ImageDraw, ImageFont
 
+from .._net_utils import parse_shape_points
 from ..xml_stream import DirectChildren, binary_blocks
 
 
@@ -29,16 +30,7 @@ _VEHICLE_TYPES = ("residential", "unclassified", "service", "living_street")
 
 
 def _parse_shape(value: str | None) -> tuple[tuple[float, float], ...]:
-    points = []
-    for raw_point in (value or "").split():
-        pieces = raw_point.split(",")
-        if len(pieces) < 2:
-            continue
-        try:
-            points.append((float(pieces[0]), float(pieces[1])))
-        except ValueError:
-            continue
-    return tuple(points)
+    return tuple(parse_shape_points(value))
 
 
 def _edge_category(edge_type: str) -> str:

@@ -546,103 +546,98 @@ def materialize_corridor_edit_variant(
     command_file = output_dir / f"{prefix}.command.txt"
     review_file = output_dir / f"{prefix}.review.json"
 
+    def blocked(
+        materialization_status: str,
+        *,
+        claim_status: str = "construction-invalid",
+        source_net: Path | None = None,
+        warnings: list[str] | None = None,
+        plan: Path | None = None,
+        extra_plans: list[tuple[Path, str]] | None = None,
+        extra_arts: list[tuple[Path, str]] | None = None,
+        **fields: Any,
+    ) -> dict[str, Any]:
+        rep: dict[str, Any] = {
+            "schema": "torii.corridor_materialization.v1",
+            "status": "blocked",
+            "claim_status": claim_status,
+            "materialization_status": materialization_status,
+            **fields,
+        }
+        if warnings is not None:
+            rep["warnings"] = warnings
+        kwargs: dict[str, Any] = {}
+        if plan is not None:
+            kwargs["plan_file"] = plan
+        if extra_plans is not None:
+            kwargs["additional_plan_files"] = extra_plans
+        if extra_arts is not None:
+            kwargs["extra_artifacts"] = extra_arts
+        return _write_materialization_outcome(
+            output_dir=output_dir,
+            report_file=report_file,
+            manifest_file=manifest_file,
+            command_file=command_file,
+            report=rep,
+            source_net_file=source_net,
+            ledger_file=ledger_file,
+            **kwargs,
+        )
+
     loaded_ledger: Mapping[str, Any] | None = ledger
     if loaded_ledger is None and ledger_file is not None:
         try:
             loaded_ledger = json.loads(ledger_file.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
-            return _write_materialization_outcome(
-                output_dir=output_dir,
-                report_file=report_file,
-                manifest_file=manifest_file,
-                command_file=command_file,
-                report={
-                    "schema": "torii.corridor_materialization.v1",
-                    "status": "blocked",
-                    "claim_status": "construction-invalid",
-                    "materialization_status": "invalid_ledger_file",
-                    "error": f"{type(exc).__name__}: {exc}",
-                    "warnings": ["no candidate network was created"],
-                },
-                source_net_file=None,
-                ledger_file=ledger_file,
+            return blocked(
+                "invalid_ledger_file",
+                error=f"{type(exc).__name__}: {exc}",
+                warnings=["no candidate network was created"],
             )
     if loaded_ledger is None:
-        return _write_materialization_outcome(
-            output_dir=output_dir,
-            report_file=report_file,
-            manifest_file=manifest_file,
-            command_file=command_file,
-            report={
-                "schema": "torii.corridor_materialization.v1",
-                "status": "blocked",
-                "claim_status": "construction-invalid",
-                "materialization_status": "ledger_required",
-                "error": "ledger_file or ledger mapping is required",
-                "warnings": ["no candidate network was created"],
-            },
-            source_net_file=None,
-            ledger_file=ledger_file,
+        return blocked(
+            "ledger_required",
+            error="ledger_file or ledger mapping is required",
+            warnings=["no candidate network was created"],
         )
 
     ledger_map_review = loaded_ledger.get("map_review")
     if not isinstance(ledger_map_review, Mapping):
         ledger_map_review = {}
-    resolved_map_temporal_scope = str(
-        map_temporal_scope
-        if map_temporal_scope is not None
-        else ledger_map_review.get(
-            "temporal_scope",
-            loaded_ledger.get("map_temporal_scope", "unspecified"),
+    resolved_map_temporal_scope = (
+        str(
+            map_temporal_scope
+            if map_temporal_scope is not None
+            else ledger_map_review.get("temporal_scope", loaded_ledger.get("map_temporal_scope", "unspecified"))
         )
-    ).strip().lower() or "unspecified"
+        .strip()
+        .lower()
+        or "unspecified"
+    )
     resolved_map_target_date = str(
         map_target_date
         if map_target_date is not None
-        else ledger_map_review.get(
-            "target_date",
-            loaded_ledger.get("map_target_date", ""),
-        )
+        else ledger_map_review.get("target_date", loaded_ledger.get("map_target_date", ""))
     ).strip()
 
     source_text = str(loaded_ledger.get("source_net_file", "")).strip()
     source_net_file = Path(source_text) if source_text else None
     if source_net_file is None or not source_net_file.exists():
-        return _write_materialization_outcome(
-            output_dir=output_dir,
-            report_file=report_file,
-            manifest_file=manifest_file,
-            command_file=command_file,
-            report={
-                "schema": "torii.corridor_materialization.v1",
-                "status": "blocked",
-                "claim_status": "construction-invalid",
-                "materialization_status": "source_net_missing",
-                "source_net_file": source_text,
-                "warnings": ["no candidate network was created"],
-            },
-            source_net_file=source_net_file,
-            ledger_file=ledger_file,
+        return blocked(
+            "source_net_missing",
+            source_net=source_net_file,
+            source_net_file=source_text,
+            warnings=["no candidate network was created"],
         )
     try:
         source_root = ET.parse(source_net_file).getroot()
     except (OSError, ET.ParseError) as exc:
-        return _write_materialization_outcome(
-            output_dir=output_dir,
-            report_file=report_file,
-            manifest_file=manifest_file,
-            command_file=command_file,
-            report={
-                "schema": "torii.corridor_materialization.v1",
-                "status": "blocked",
-                "claim_status": "construction-invalid",
-                "materialization_status": "source_net_invalid",
-                "source_net_file": str(source_net_file),
-                "error": f"{type(exc).__name__}: {exc}",
-                "warnings": ["no candidate network was created"],
-            },
-            source_net_file=source_net_file,
-            ledger_file=ledger_file,
+        return blocked(
+            "source_net_invalid",
+            source_net=source_net_file,
+            source_net_file=str(source_net_file),
+            error=f"{type(exc).__name__}: {exc}",
+            warnings=["no candidate network was created"],
         )
 
     validation = validate_edit_ledger(loaded_ledger, root=source_root)
@@ -652,89 +647,56 @@ def materialize_corridor_edit_variant(
     scoped_operations = [operation for operation in accepted_mutating if operation["operation"] in SCOPED_EDIT_TYPES]
     if scoped_operations:
         protected_inputs = [source_net_file] + ([ledger_file] if ledger_file is not None else [])
-        protected_inputs.extend(Path(record["path"]) for operation in scoped_operations for record in operation["evidence"]
-                                if isinstance(record, Mapping) and isinstance(record.get("path"), str))
+        protected_inputs.extend(
+            Path(record["path"])
+            for operation in scoped_operations
+            for record in operation["evidence"]
+            if isinstance(record, Mapping) and isinstance(record.get("path"), str)
+        )
         if any(path.resolve().is_relative_to(output_dir) for path in protected_inputs):
             raise ValueError("The scoped output directory must not contain its source, ledger, or evidence.")
     if scoped_operations and loaded_ledger.get("source_sha256") != file_sha256(source_net_file):
         validation["status"] = "fail"
         validation["errors"].append({"code": "scoped_edit_requires_matching_source_sha256"})
         validation["error_count"] = len(validation["errors"])
-    supported_operation_types = {
-        "delete_edge",
-        "merge_edges",
-        "add_edge",
-        "add_sidewalk",
-        "add_ramp",
-        "add_crossing",
-    } | set(SCOPED_EDIT_TYPES)
-    unsupported = [
-        operation for operation in accepted_mutating if operation["operation"] not in supported_operation_types
-    ]
+    supported_operation_types = {"delete_edge", "merge_edges", "add_edge", "add_sidewalk", "add_ramp", "add_crossing"} | set(
+        SCOPED_EDIT_TYPES
+    )
+    unsupported = [op for op in accepted_mutating if op["operation"] not in supported_operation_types]
+    source_resolved = str(source_net_file.resolve())
     if validation["status"] != "pass":
-        return _write_materialization_outcome(
-            output_dir=output_dir,
-            report_file=report_file,
-            manifest_file=manifest_file,
-            command_file=command_file,
-            report={
-                "schema": "torii.corridor_materialization.v1",
-                "status": "blocked",
-                "claim_status": "construction-invalid",
-                "materialization_status": "ledger_validation_failed",
-                "source_net_file": str(source_net_file.resolve()),
-                "validation": validation,
-                "warnings": ["no candidate network was created"],
-            },
-            source_net_file=source_net_file,
-            ledger_file=ledger_file,
+        return blocked(
+            "ledger_validation_failed",
+            source_net=source_net_file,
+            source_net_file=source_resolved,
+            validation=validation,
+            warnings=["no candidate network was created"],
         )
     if not accepted_mutating:
-        return _write_materialization_outcome(
-            output_dir=output_dir,
-            report_file=report_file,
-            manifest_file=manifest_file,
-            command_file=command_file,
-            report={
-                "schema": "torii.corridor_materialization.v1",
-                "status": "blocked",
-                "claim_status": "blocked",
-                "materialization_status": "no_accepted_operations",
-                "source_net_file": str(source_net_file.resolve()),
-                "validation": validation,
-                "accepted_operation_count": len(accepted),
-                "accepted_mutating_operation_count": 0,
-                "warnings": ["candidate materialization requires an explicitly accepted mutating operation"],
-            },
-            source_net_file=source_net_file,
-            ledger_file=ledger_file,
+        return blocked(
+            "no_accepted_operations",
+            claim_status="blocked",
+            source_net=source_net_file,
+            source_net_file=source_resolved,
+            validation=validation,
+            accepted_operation_count=len(accepted),
+            accepted_mutating_operation_count=0,
+            warnings=["candidate materialization requires an explicitly accepted mutating operation"],
         )
     if unsupported:
-        return _write_materialization_outcome(
-            output_dir=output_dir,
-            report_file=report_file,
-            manifest_file=manifest_file,
-            command_file=command_file,
-            report={
-                "schema": "torii.corridor_materialization.v1",
-                "status": "blocked",
-                "claim_status": "blocked",
-                "materialization_status": "unsupported_accepted_operations",
-                "source_net_file": str(source_net_file.resolve()),
-                "unsupported_operations": [
-                    {"id": operation["id"], "operation": operation["operation"]}
-                    for operation in unsupported
-                ],
-                "warnings": [
-                    "the accepted operation is not supported by the current plain-file materializer",
-                    "no candidate network was created",
-                ],
-            },
-            source_net_file=source_net_file,
-            ledger_file=ledger_file,
+        return blocked(
+            "unsupported_accepted_operations",
+            claim_status="blocked",
+            source_net=source_net_file,
+            source_net_file=source_resolved,
+            unsupported_operations=[{"id": op["id"], "operation": op["operation"]} for op in unsupported],
+            warnings=[
+                "the accepted operation is not supported by the current plain-file materializer",
+                "no candidate network was created",
+            ],
         )
 
-    operation_types = {operation["operation"] for operation in accepted_mutating}
+    operation_types = {op["operation"] for op in accepted_mutating}
     if len(accepted_mutating) == 1 and scoped_operations:
         operation_family = "scoped"
     elif operation_types <= _ADDITIVE_OPERATIONS:
@@ -742,84 +704,46 @@ def materialize_corridor_edit_variant(
     elif len(operation_types) == 1 and operation_types <= {"delete_edge", "merge_edges"}:
         operation_family = next(iter(operation_types))
     else:
-        return _write_materialization_outcome(
-            output_dir=output_dir,
-            report_file=report_file,
-            manifest_file=manifest_file,
-            command_file=command_file,
-            report={
-                "schema": "torii.corridor_materialization.v1",
-                "status": "blocked",
-                "claim_status": "blocked",
-                "materialization_status": "mixed_operation_family",
-                "source_net_file": str(source_net_file.resolve()),
-                "accepted_operation_types": sorted(operation_types),
-                "warnings": [
-                    "destructive and additive operations must be materialized as separate candidate variants",
-                    "no candidate network was created",
-                ],
-            },
-            source_net_file=source_net_file,
-            ledger_file=ledger_file,
+        return blocked(
+            "mixed_operation_family",
+            claim_status="blocked",
+            source_net=source_net_file,
+            source_net_file=source_resolved,
+            accepted_operation_types=sorted(operation_types),
+            warnings=[
+                "destructive and additive operations must be materialized as separate candidate variants",
+                "no candidate network was created",
+            ],
         )
 
     edges = _normal_edges(source_root)
-    target_ids = sorted({edge_id for operation in accepted_mutating for edge_id in operation["target_ids"]})
+    target_ids = sorted({edge_id for op in accepted_mutating for edge_id in op["target_ids"]})
     missing_targets = sorted(set(target_ids) - set(edges))
     target_required = operation_family in {"delete_edge", "merge_edges"}
     if target_required and missing_targets:
-        return _write_materialization_outcome(
-            output_dir=output_dir,
-            report_file=report_file,
-            manifest_file=manifest_file,
-            command_file=command_file,
-            report={
-                "schema": "torii.corridor_materialization.v1",
-                "status": "blocked",
-                "claim_status": "construction-invalid",
-                "materialization_status": "unknown_target_edges",
-                "source_net_file": str(source_net_file.resolve()),
-                "edge_ids": missing_targets,
-                "warnings": ["no candidate network was created"],
-            },
-            source_net_file=source_net_file,
-            ledger_file=ledger_file,
+        return blocked(
+            "unknown_target_edges",
+            source_net=source_net_file,
+            source_net_file=source_resolved,
+            edge_ids=missing_targets,
+            warnings=["no candidate network was created"],
         )
     if target_required and not target_ids:
-        return _write_materialization_outcome(
-            output_dir=output_dir,
-            report_file=report_file,
-            manifest_file=manifest_file,
-            command_file=command_file,
-            report={
-                "schema": "torii.corridor_materialization.v1",
-                "status": "blocked",
-                "claim_status": "blocked",
-                "materialization_status": "empty_target_set",
-                "source_net_file": str(source_net_file.resolve()),
-                "warnings": ["no candidate network was created"],
-            },
-            source_net_file=source_net_file,
-            ledger_file=ledger_file,
+        return blocked(
+            "empty_target_set",
+            claim_status="blocked",
+            source_net=source_net_file,
+            source_net_file=source_resolved,
+            warnings=["no candidate network was created"],
         )
 
     candidate_net_file = output_dir / f"{prefix}.net.xml"
     if candidate_net_file.resolve() == source_net_file.resolve():
-        return _write_materialization_outcome(
-            output_dir=output_dir,
-            report_file=report_file,
-            manifest_file=manifest_file,
-            command_file=command_file,
-            report={
-                "schema": "torii.corridor_materialization.v1",
-                "status": "blocked",
-                "claim_status": "construction-invalid",
-                "materialization_status": "source_overwrite_forbidden",
-                "source_net_file": str(source_net_file.resolve()),
-                "warnings": ["the source network is never overwritten"],
-            },
-            source_net_file=source_net_file,
-            ledger_file=ledger_file,
+        return blocked(
+            "source_overwrite_forbidden",
+            source_net=source_net_file,
+            source_net_file=source_resolved,
+            warnings=["the source network is never overwritten"],
         )
 
     plan_file: Path
@@ -829,15 +753,17 @@ def materialize_corridor_edit_variant(
     scoped_plan = None
     if operation_family == "scoped":
         try:
-            scoped_plan = write_scoped_edit_plan(root=source_root, operation=scoped_operations[0],
-                source_file=source_net_file, candidate_file=candidate_net_file, output_dir=output_dir,
-                prefix=prefix, netconvert_binary=netconvert_binary)
+            scoped_plan = write_scoped_edit_plan(
+                root=source_root,
+                operation=scoped_operations[0],
+                source_file=source_net_file,
+                candidate_file=candidate_net_file,
+                output_dir=output_dir,
+                prefix=prefix,
+                netconvert_binary=netconvert_binary,
+            )
         except (OSError, ET.ParseError, TypeError, ValueError) as error:
-            return _write_materialization_outcome(output_dir=output_dir, report_file=report_file,
-                manifest_file=manifest_file, command_file=command_file, source_net_file=source_net_file,
-                ledger_file=ledger_file, report={"schema": "torii.corridor_materialization.v1", "status": "blocked",
-                    "claim_status": "construction-invalid", "materialization_status": "invalid_scoped_plan",
-                    "error": str(error), "source_net_file": str(source_net_file.resolve())})
+            return blocked("invalid_scoped_plan", source_net=source_net_file, error=str(error), source_net_file=source_resolved)
         plan_file, command = scoped_plan["plan_file"], scoped_plan["command"]
         additional_plan_files = [(Path(item["path"]), "scoped_plain_input") for item in scoped_plan["patches"].values()]
         if "input" in scoped_plan.get("local_conversion", {}):
@@ -883,24 +809,14 @@ def materialize_corridor_edit_variant(
             operations=accepted_mutating,
         )
         if additive_plan.get("status") != "pass":
-            return _write_materialization_outcome(
-                output_dir=output_dir,
-                report_file=report_file,
-                manifest_file=manifest_file,
-                command_file=command_file,
-                report={
-                    "schema": "torii.corridor_materialization.v1",
-                    "status": "blocked",
-                    "claim_status": "construction-invalid",
-                    "materialization_status": "invalid_additive_plain_plan",
-                    "source_net_file": str(source_net_file.resolve()),
-                    "operation_family": operation_family,
-                    "validation": validation,
-                    "errors": additive_plan.get("errors", []),
-                    "warnings": ["no candidate network was created"],
-                },
-                source_net_file=source_net_file,
-                ledger_file=ledger_file,
+            return blocked(
+                "invalid_additive_plain_plan",
+                source_net=source_net_file,
+                source_net_file=source_resolved,
+                operation_family=operation_family,
+                validation=validation,
+                errors=additive_plan.get("errors", []),
+                warnings=["no candidate network was created"],
             )
         plan_files = [
             (path, "additive_plain_input")
@@ -908,21 +824,11 @@ def materialize_corridor_edit_variant(
             if isinstance(path, Path)
         ]
         if not plan_files:
-            return _write_materialization_outcome(
-                output_dir=output_dir,
-                report_file=report_file,
-                manifest_file=manifest_file,
-                command_file=command_file,
-                report={
-                    "schema": "torii.corridor_materialization.v1",
-                    "status": "blocked",
-                    "claim_status": "construction-invalid",
-                    "materialization_status": "empty_additive_plain_plan",
-                    "source_net_file": str(source_net_file.resolve()),
-                    "warnings": ["no candidate network was created"],
-                },
-                source_net_file=source_net_file,
-                ledger_file=ledger_file,
+            return blocked(
+                "empty_additive_plain_plan",
+                source_net=source_net_file,
+                source_net_file=source_resolved,
+                warnings=["no candidate network was created"],
             )
         plan_file = plan_files[0][0]
         additional_plan_files = plan_files[1:]
@@ -979,12 +885,15 @@ def materialize_corridor_edit_variant(
                 additional_plan_files.append((Path(legacy_conversion["input"]["path"]), "local_conversion_input"))
             command.extend(["--offset.disable-normalization", "true"])
         except (OSError, ET.ParseError, TypeError, ValueError) as error:
-            return _write_materialization_outcome(output_dir=output_dir, report_file=report_file,
-                manifest_file=manifest_file, command_file=command_file, source_net_file=source_net_file,
-                ledger_file=ledger_file, plan_file=plan_file, additional_plan_files=additional_plan_files,
-                report={"schema": "torii.corridor_materialization.v1", "status": "blocked",
-                    "claim_status": "construction-invalid", "materialization_status": "invalid_legacy_conversion_plan",
-                    "error": str(error), "source_net_file": str(source_net_file.resolve()), "validation": validation})
+            return blocked(
+                "invalid_legacy_conversion_plan",
+                source_net=source_net_file,
+                plan=plan_file,
+                extra_plans=additional_plan_files,
+                error=str(error),
+                source_net_file=source_resolved,
+                validation=validation,
+            )
     write_text_atomic(command_file, " ".join(_quote_command_token(token) for token in command) + "\n")
 
     stale_candidate_removed = False
@@ -993,28 +902,18 @@ def materialize_corridor_edit_variant(
             candidate_net_file.unlink()
             stale_candidate_removed = True
     except OSError as exc:
-        return _write_materialization_outcome(
-            output_dir=output_dir,
-            report_file=report_file,
-            manifest_file=manifest_file,
-            command_file=command_file,
-            report={
-                "schema": "torii.corridor_materialization.v1",
-                "status": "blocked",
-                "claim_status": "construction-invalid",
-                "materialization_status": "stale_candidate_cleanup_failed",
-                "source_net_file": str(source_net_file.resolve()),
-                "candidate_net_file": str(candidate_net_file.resolve()),
-                "operation_family": operation_family,
-                "command": command,
-                "error": f"{type(exc).__name__}: {exc}",
-                "warnings": ["the pre-existing candidate could not be removed; netconvert was not run"],
-            },
-            source_net_file=source_net_file,
-            ledger_file=ledger_file,
-            plan_file=plan_file,
-            additional_plan_files=additional_plan_files,
-            extra_artifacts=extra_artifacts,
+        return blocked(
+            "stale_candidate_cleanup_failed",
+            source_net=source_net_file,
+            plan=plan_file,
+            extra_plans=additional_plan_files,
+            extra_arts=extra_artifacts,
+            source_net_file=source_resolved,
+            candidate_net_file=str(candidate_net_file.resolve()),
+            operation_family=operation_family,
+            command=command,
+            error=f"{type(exc).__name__}: {exc}",
+            warnings=["the pre-existing candidate could not be removed; netconvert was not run"],
         )
 
     try:

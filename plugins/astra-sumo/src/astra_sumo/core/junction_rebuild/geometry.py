@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import xml.etree.ElementTree as ET
+from .._net_utils import parse_shape_points as _shape_points
 from .network import _split
 
 
@@ -72,17 +73,6 @@ def _shape_endpoints(shape: str) -> tuple[tuple[float, float], tuple[float, floa
         return (float(first_x), float(first_y)), (float(last_x), float(last_y))
     except ValueError:
         return None
-
-
-def _shape_points(shape: str) -> list[tuple[float, float]]:
-    points = []
-    for point in _split(shape):
-        try:
-            x, y = point.split(",")[:2]
-            points.append((float(x), float(y)))
-        except ValueError:
-            continue
-    return points
 
 
 def _edge_geometry_matches_current_junctions(

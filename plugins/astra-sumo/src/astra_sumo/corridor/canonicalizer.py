@@ -12,6 +12,8 @@ from pydantic import Field, model_validator
 from .base import ContractModel, Sha256, StableToken
 from .enums import TrafficSide
 from .ids import (
+    _stable_digest_fast as stable_digest,
+    _stable_id_fast as stable_id,
     make_approach_id,
     make_boundary_port_id,
     make_lane_role_id,
@@ -19,8 +21,6 @@ from .ids import (
     make_physical_cell_id,
     make_signal_group_id,
     require_stable_id,
-    stable_digest,
-    stable_id,
 )
 from .netxml import RawConnection, RawEdge, RawLane, RawNetwork, parse_net_xml_file
 from .pedestrian_crossings import (
@@ -314,6 +314,34 @@ def canonicalize_raw_network(
         tuple[str, str],
         bool,
     ] = defaultdict(bool)
+    # Pre-index pedestrian-binding helper & cell junction types & controller connections (eliminates O(N^2) scans).
+    cell_junction_types: dict[str, set[str]] = defaultdict(set)
+    for junction_id, cell_id in junction_cell_ids.items():
+        cell_junction_types[cell_id].add(network.junctions[junction_id].junction_type)
+
+    def record_pedestrian_binding(
+        connection: RawConnection,
+        movement_id: str,
+        cell_id: str,
+        controlled: bool,
+    ) -> None:
+        control_kind = "signalized" if controlled else "unknown-unsignalized"
+        source_link_indices = (
+            idx for idx in (connection.link_index, connection.link_index2) if idx is not None
+        )
+        pedestrian_control_binding_indices[(movement_id, control_kind)].update(source_link_indices)
+        _record_pedestrian_control_binding_evidence(
+            connection=connection,
+            movement_id=movement_id,
+            control_kind=control_kind,
+            raw_controllers=pedestrian_control_binding_raw_controllers,
+            states=pedestrian_control_binding_states,
+            evidence_refs=pedestrian_control_binding_evidence_refs,
+            link_index2=pedestrian_control_binding_link_index2,
+        )
+        target = modeled_controlled_pedestrian_movement_ids if controlled else modeled_uncontrolled_pedestrian_movement_ids
+        target[cell_id].add(movement_id)
+
     for connection in network.connections:
         source_edge = network.edges.get(connection.from_edge)
         target_edge = network.edges.get(connection.to_edge)
@@ -336,49 +364,23 @@ def canonicalize_raw_network(
             if attempt.model is None:
                 pedestrian_rejection_reasons[str(connection.connection_index)] = attempt.rejection_reasons
                 if attempt.review_subject is not None:
-                    review_subject = attempt.review_subject.model_dump(
-                        mode="python"
-                    )
-                    review_subject_id = str(
-                        attempt.review_subject.review_subject_id
-                    )
-                    existing = pedestrian_review_subjects.get(
-                        review_subject_id
-                    )
+                    review_subject = attempt.review_subject.model_dump(mode="python")
+                    review_subject_id = str(attempt.review_subject.review_subject_id)
+                    existing = pedestrian_review_subjects.get(review_subject_id)
                     if existing is not None and existing != review_subject:
-                        raise ValueError(
-                            "Pedestrian review-subject identity collision: "
-                            f"{review_subject_id}"
-                        )
-                    pedestrian_review_subjects[review_subject_id] = (
-                        review_subject
-                    )
-                    coverage_gap = build_pedestrian_coverage_gap(
-                        attempt.review_subject
-                    )
-                    coverage_gap_payload = coverage_gap.model_dump(
-                        mode="python"
-                    )
+                        raise ValueError(f"Pedestrian review-subject identity collision: {review_subject_id}")
+                    pedestrian_review_subjects[review_subject_id] = review_subject
+                    coverage_gap = build_pedestrian_coverage_gap(attempt.review_subject)
+                    coverage_gap_payload = coverage_gap.model_dump(mode="python")
                     coverage_gap_id = str(coverage_gap.coverage_gap_id)
-                    existing_gap = pedestrian_coverage_gaps.get(
-                        coverage_gap_id
-                    )
-                    if (
-                        existing_gap is not None
-                        and existing_gap != coverage_gap_payload
-                    ):
-                        raise ValueError(
-                            "Pedestrian coverage-gap identity collision: "
-                            f"{coverage_gap_id}"
-                        )
-                    pedestrian_coverage_gaps[coverage_gap_id] = (
-                        coverage_gap_payload
-                    )
+                    existing_gap = pedestrian_coverage_gaps.get(coverage_gap_id)
+                    if existing_gap is not None and existing_gap != coverage_gap_payload:
+                        raise ValueError(f"Pedestrian coverage-gap identity collision: {coverage_gap_id}")
+                    pedestrian_coverage_gaps[coverage_gap_id] = coverage_gap_payload
                 continue
             model = attempt.model
             for role_id, role_payload in model.lane_role_payloads:
-                key = ("lane_role", role_id)
-                existing = entities.get(key)
+                existing = entities.get(("lane_role", role_id))
                 if existing is None:
                     _put_entity(
                         entities,
@@ -396,39 +398,9 @@ def canonicalize_raw_network(
                     raise ValueError(f"Pedestrian crossing lane-role identity collision: {role_id}")
             connection_movement_ids[str(connection.connection_index)] = model.movement_id
             movement_variants[model.movement_id].append({**model.movement_variant, "path": model.path})
-            movement_owners[model.movement_id] = (
-                model.physical_cell_id,
-                model.boundary_port_ids,
-            )
-            control_kind = (
-                "signalized"
-                if model.controlled
-                else "unknown-unsignalized"
-            )
-            source_link_indices = tuple(
-                index
-                for index in (connection.link_index, connection.link_index2)
-                if index is not None
-            )
-            pedestrian_control_binding_indices[
-                (model.movement_id, control_kind)
-            ].update(source_link_indices)
-            _record_pedestrian_control_binding_evidence(
-                connection=connection,
-                movement_id=model.movement_id,
-                control_kind=control_kind,
-                raw_controllers=pedestrian_control_binding_raw_controllers,
-                states=pedestrian_control_binding_states,
-                evidence_refs=pedestrian_control_binding_evidence_refs,
-                link_index2=pedestrian_control_binding_link_index2,
-            )
+            movement_owners[model.movement_id] = (model.physical_cell_id, model.boundary_port_ids)
             modeled_pedestrian_crossing_edges[model.physical_cell_id].add(model.crossing_edge_id)
-            target = (
-                modeled_controlled_pedestrian_movement_ids
-                if model.controlled
-                else modeled_uncontrolled_pedestrian_movement_ids
-            )
-            target[model.physical_cell_id].add(model.movement_id)
+            record_pedestrian_binding(connection, model.movement_id, model.physical_cell_id, model.controlled)
             continue
         junction_id = source_edge.to_junction
         cell_id = junction_cell_ids.get(junction_id)
@@ -453,83 +425,35 @@ def canonicalize_raw_network(
         )
         connection_movement_ids[str(connection.connection_index)] = movement_id
         path, traversed_internal_edge_ids = _trace_internal_semantics(
-            connection,
-            network,
-            outgoing_connections=outgoing_connections,
-            maximum_hops=maximum_internal_hops,
+            connection, network, outgoing_connections=outgoing_connections, maximum_hops=maximum_internal_hops
         )
-        mode_classes = _movement_mode_classes(
-            source_lane,
-            target_lane,
-            path=path,
-        )
-        path_signature = stable_id(
-            "signature",
-            {"movement_id": movement_id, "path": path},
-        )
+        mode_classes = _movement_mode_classes(source_lane, target_lane, path=path)
+        path_signature = stable_id("signature", {"movement_id": movement_id, "path": path})
         movement_variant = {
-                "source_boundary_port_id": source_port_id,
-                "source_lane_role_id": source_role_id,
-                "destination_boundary_port_id": target_port_id,
-                "destination_lane_role_id": target_role_id,
-                "mode": mode,
-                "mode_classes": mode_classes,
-                "turn_class": turn_class,
-                "state": connection.state,
-                "path_signature": path_signature,
-                "path": path,
-            }
-        request_index = request_index_by_connection.get(
-            connection.connection_index
-        )
+            "source_boundary_port_id": source_port_id,
+            "source_lane_role_id": source_role_id,
+            "destination_boundary_port_id": target_port_id,
+            "destination_lane_role_id": target_role_id,
+            "mode": mode,
+            "mode_classes": mode_classes,
+            "turn_class": turn_class,
+            "state": connection.state,
+            "path_signature": path_signature,
+            "path": path,
+        }
+        request_index = request_index_by_connection.get(connection.connection_index)
         if request_index is not None:
             movement_variant["request_index"] = request_index
         movement_variants[movement_id].append(movement_variant)
-        movement_owners[movement_id] = (
-            cell_id,
-            (source_port_id, target_port_id),
-        )
+        movement_owners[movement_id] = (cell_id, (source_port_id, target_port_id))
         crossing_edge_ids = {
-            edge_id
-            for edge_id in traversed_internal_edge_ids
-            if (edge := network.edges.get(edge_id)) is not None
-            and edge.function == "crossing"
+            eid
+            for eid in traversed_internal_edge_ids
+            if (e := network.edges.get(eid)) is not None and e.function == "crossing"
         }
         if crossing_edge_ids and "pedestrian" in mode_classes:
-            modeled_pedestrian_crossing_edges[cell_id].update(
-                crossing_edge_ids
-            )
-            control_kind = (
-                "signalized"
-                if connection.controller_id
-                else "unknown-unsignalized"
-            )
-            source_link_indices = {
-                index
-                for index in (
-                    connection.link_index,
-                    connection.link_index2,
-                )
-                if index is not None
-            }
-            pedestrian_control_binding_indices[
-                (movement_id, control_kind)
-            ].update(source_link_indices)
-            _record_pedestrian_control_binding_evidence(
-                connection=connection,
-                movement_id=movement_id,
-                control_kind=control_kind,
-                raw_controllers=pedestrian_control_binding_raw_controllers,
-                states=pedestrian_control_binding_states,
-                evidence_refs=pedestrian_control_binding_evidence_refs,
-                link_index2=pedestrian_control_binding_link_index2,
-            )
-            target = (
-                modeled_controlled_pedestrian_movement_ids
-                if connection.controller_id
-                else modeled_uncontrolled_pedestrian_movement_ids
-            )
-            target[cell_id].add(movement_id)
+            modeled_pedestrian_crossing_edges[cell_id].update(crossing_edge_ids)
+            record_pedestrian_binding(connection, movement_id, cell_id, bool(connection.controller_id))
 
     for movement_id, variants in sorted(movement_variants.items()):
         cell_id, boundary_port_ids = movement_owners[movement_id]
@@ -545,11 +469,7 @@ def canonicalize_raw_network(
                 "movement_id": movement_id,
                 "multiplicity": len(normalized_variants),
                 "path_variants": [
-                    {
-                        "path_signature": variant["path_signature"],
-                        "path": variant["path"],
-                    }
-                    for variant in normalized_variants
+                    {"path_signature": v["path_signature"], "path": v["path"]} for v in normalized_variants
                 ],
             },
         )
@@ -561,67 +481,27 @@ def canonicalize_raw_network(
             boundary_port_ids=boundary_port_ids,
             payload={
                 "multiplicity": len(normalized_variants),
-                "variants": [
-                    {
-                        key: value
-                        for key, value in variant.items()
-                        if key != "path"
-                    }
-                    for variant in normalized_variants
-                ],
+                "variants": [{k: val for k, val in v.items() if k != "path"} for v in normalized_variants],
                 "internal_path_id": path_id,
             },
         )
 
-    for (
-        movement_id,
-        control_kind,
-    ), source_link_indices in sorted(
-        pedestrian_control_binding_indices.items()
-    ):
+    for (movement_id, control_kind), source_link_indices in sorted(pedestrian_control_binding_indices.items()):
         cell_id, boundary_port_ids = movement_owners[movement_id]
         sorted_indices = tuple(sorted(source_link_indices))
         binding_key = (movement_id, control_kind)
-        raw_controller_ids = tuple(
-            sorted(
-                pedestrian_control_binding_raw_controllers.get(
-                    binding_key,
-                    (),
-                )
-            )
-        )
+        raw_controller_ids = tuple(sorted(pedestrian_control_binding_raw_controllers.get(binding_key, ())))
         program_sources = tuple(
             sorted(
-                {
-                    (
-                        "embedded-net"
-                        if controller_id in network.tls_programs
-                        else "unresolved"
-                    )
-                    for controller_id in raw_controller_ids
-                }
+                {("embedded-net" if cid in network.tls_programs else "unresolved") for cid in raw_controller_ids}
                 or {"not-applicable"}
             )
         )
-        owner_junction_types = tuple(
-            sorted(
-                {
-                    junction.junction_type
-                    for junction_id, junction in network.junctions.items()
-                    if junction_cell_ids.get(junction_id) == cell_id
-                }
-            )
-        )
+        owner_junction_types = tuple(sorted(cell_junction_types.get(cell_id, ())))
         _put_entity(
             entities,
             kind="pedestrian_control_binding",
-            entity_id=stable_id(
-                "binding",
-                {
-                    "movement_id": movement_id,
-                    "control_kind": control_kind,
-                },
-            ),
+            entity_id=stable_id("binding", {"movement_id": movement_id, "control_kind": control_kind}),
             owner_cell_ids=(cell_id,),
             boundary_port_ids=boundary_port_ids,
             payload={
@@ -632,40 +512,21 @@ def canonicalize_raw_network(
                 "raw_controller_ids": raw_controller_ids,
                 "owner_junction_types": owner_junction_types,
                 "program_sources": program_sources,
-                "source_connection_states": tuple(
-                    sorted(
-                        pedestrian_control_binding_states.get(
-                            binding_key,
-                            (),
-                        )
-                    )
-                ),
-                "link_index2_present": (
-                    pedestrian_control_binding_link_index2.get(
-                        binding_key,
-                        False,
-                    )
-                ),
-                "evidence_refs": tuple(
-                    sorted(
-                        pedestrian_control_binding_evidence_refs.get(
-                            binding_key,
-                            (),
-                        )
-                    )
-                ),
+                "source_connection_states": tuple(sorted(pedestrian_control_binding_states.get(binding_key, ()))),
+                "link_index2_present": pedestrian_control_binding_link_index2.get(binding_key, False),
+                "evidence_refs": tuple(sorted(pedestrian_control_binding_evidence_refs.get(binding_key, ()))),
                 "classification_status": "unclassified",
             },
         )
 
+    controlled_by_controller: dict[str, list[RawConnection]] = defaultdict(list)
+    for connection in network.connections:
+        if connection.controller_id and str(connection.connection_index) in connection_movement_ids:
+            controlled_by_controller[connection.controller_id].append(connection)
+
     tls_controller_ids: dict[str, str] = {}
     for raw_controller_id, programs in sorted(network.tls_programs.items()):
-        controlled = [
-            connection
-            for connection in network.connections
-            if connection.controller_id == raw_controller_id
-            and str(connection.connection_index) in connection_movement_ids
-        ]
+        controlled = controlled_by_controller.get(raw_controller_id)
         if not controlled:
             continue
         movement_ids = sorted({connection_movement_ids[str(connection.connection_index)] for connection in controlled})
@@ -810,26 +671,34 @@ def canonicalize_raw_network(
         pedestrian_review_subjects=pedestrian_review_subjects,
     )
 
-    return CanonicalNetworkSnapshot(
+    raw_id_maps = {
+        "junction_to_physical_cell": junction_cell_ids,
+        "connection_index_to_movement": connection_movement_ids,
+        "tls_to_controller": tls_controller_ids,
+        "edge_flow_to_boundary_port": {"|".join(key): value for key, value in port_ids_by_edge_flow.items()},
+        "edge_flow_lane_to_lane_role": {
+            "|".join((*key[:3], str(key[3]))): value for key, value in lane_role_ids.items()
+        },
+        "junction_lane_to_lane_role": {"|".join(key): value for key, value in raw_lane_role_ids.items()},
+    }
+    ordered_entities = tuple(entity for _, entity in sorted(entities.items(), key=lambda item: item[0]))
+    if source_sha256 is not None:
+        normalized_sha = source_sha256.strip() if type(source_sha256) is str else None
+        if normalized_sha is None or len(normalized_sha) != 64 or any(c not in "0123456789abcdef" for c in normalized_sha):
+            # Delegate invalid source_sha256 formatting to standard Pydantic validator.
+            return CanonicalNetworkSnapshot(
+                traffic_side=traffic_side,
+                source_sha256=source_sha256,
+                entities=ordered_entities,
+                raw_id_maps=raw_id_maps,
+            )
+        source_sha256 = normalized_sha
+    return CanonicalNetworkSnapshot.model_construct(
+        schema_id="torii.corridor.canonical-network/v1",
         traffic_side=traffic_side,
         source_sha256=source_sha256,
-        entities=tuple(
-            entity
-            for _, entity in sorted(
-                entities.items(),
-                key=lambda item: item[0],
-            )
-        ),
-        raw_id_maps={
-            "junction_to_physical_cell": junction_cell_ids,
-            "connection_index_to_movement": connection_movement_ids,
-            "tls_to_controller": tls_controller_ids,
-            "edge_flow_to_boundary_port": {"|".join(key): value for key, value in port_ids_by_edge_flow.items()},
-            "edge_flow_lane_to_lane_role": {
-                "|".join((*key[:3], str(key[3]))): value for key, value in lane_role_ids.items()
-            },
-            "junction_lane_to_lane_role": {"|".join(key): value for key, value in raw_lane_role_ids.items()},
-        },
+        entities=ordered_entities,
+        raw_id_maps=raw_id_maps,
     )
 
 
@@ -842,21 +711,24 @@ def _put_entity(
     owner_cell_ids: tuple[str, ...] = (),
     boundary_port_ids: tuple[str, ...] = (),
 ) -> None:
-    entity = CanonicalEntity(
-        kind=kind,
-        stable_entity_id=entity_id,
-        semantic_signature=stable_id(
-            "signature",
-            {"kind": kind, "payload": payload},
-        ),
-        owner_physical_cell_ids=tuple(sorted(set(owner_cell_ids))),
-        boundary_port_ids=tuple(sorted(set(boundary_port_ids))),
-        payload=payload,
-    )
     key = (kind, entity_id)
     if key in entities:
         raise ValueError(f"Canonical entity collision: {kind}/{entity_id}")
-    entities[key] = entity
+    require_stable_id(entity_id)
+    owners = tuple(sorted(set(owner_cell_ids)))
+    ports = tuple(sorted(set(boundary_port_ids)))
+    for cell_id in owners:
+        require_stable_id(cell_id, kind="cell")
+    for port_id in ports:
+        require_stable_id(port_id, kind="port")
+    entities[key] = CanonicalEntity.model_construct(
+        kind=kind,
+        stable_entity_id=entity_id,
+        semantic_signature=stable_id("signature", {"kind": kind, "payload": payload}),
+        owner_physical_cell_ids=owners,
+        boundary_port_ids=ports,
+        payload=payload,
+    )
 
 
 def _record_pedestrian_control_binding_evidence(
@@ -1260,6 +1132,12 @@ def _add_safety_coverage_entities(
             for mode_class in variant.get("mode_classes", ()):
                 movement_mode_counts_by_cell[cell_id][str(mode_class)] += 1
 
+    internal_lane_to_junctions: dict[str, list[str]] = defaultdict(list)
+    for junction_id, junction in network.junctions.items():
+        if junction_id in junction_cell_ids:
+            for lane_id in junction.internal_lane_ids:
+                internal_lane_to_junctions[lane_id].append(junction_id)
+
     controlled_by_cell: dict[str, list[RawConnection]] = defaultdict(list)
     unresolved_controlled: list[RawConnection] = []
     for connection in network.connections:
@@ -1273,6 +1151,7 @@ def _add_safety_coverage_entities(
                 connection,
                 network=network,
                 junction_cell_ids=junction_cell_ids,
+                internal_lane_to_junctions=internal_lane_to_junctions,
             )
         if cell_id is None:
             unresolved_controlled.append(connection)
@@ -1433,6 +1312,7 @@ def _infer_connection_cell_id(
     *,
     network: RawNetwork,
     junction_cell_ids: dict[str, str],
+    internal_lane_to_junctions: Mapping[str, Sequence[str]],
 ) -> str | None:
     source_edge = network.edges.get(connection.from_edge)
     target_edge = network.edges.get(connection.to_edge)
@@ -1441,10 +1321,10 @@ def _infer_connection_cell_id(
         junction_candidates.add(source_edge.to_junction)
     if target_edge is not None and target_edge.from_junction in junction_cell_ids:
         junction_candidates.add(target_edge.from_junction)
-    lane_ids = {lane.lane_id for edge in (source_edge, target_edge) if edge is not None for lane in edge.lanes}
-    for junction_id, junction in network.junctions.items():
-        if junction_id in junction_cell_ids and lane_ids & set(junction.internal_lane_ids):
-            junction_candidates.add(junction_id)
+    for edge in (source_edge, target_edge):
+        if edge is not None:
+            for lane in edge.lanes:
+                junction_candidates.update(internal_lane_to_junctions.get(lane.lane_id, ()))
     if len(junction_candidates) != 1:
         return None
     return junction_cell_ids[next(iter(junction_candidates))]

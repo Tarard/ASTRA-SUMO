@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree as ET
 
+from ._net_utils import parse_shape_points as _shape_points, write_display_overlay_pois
 from .artifact_io import write_json_atomic, write_text_atomic
 from .candidate_contracts import file_sha256
 from .command_runner import run_command
@@ -143,89 +144,78 @@ def build_standard_nema_phase_binding(
         traffic_side=traffic_side,
     )
 
+    def _finish(
+        *,
+        plan_updates: Mapping[str, Any],
+        report_updates: Mapping[str, Any],
+        decision_updates: Mapping[str, Any] = (),  # type: ignore[assignment]
+        decision_selected: Mapping[str, Any] | None = None,
+        candidate_file: Path | None = None,
+        cand_sha: str = "",
+        req_junc: str = requested_junction,
+    ) -> dict[str, Any]:
+        plan.update(plan_updates)
+        write_json_atomic(paths["plan_file"], plan, sort_keys=True)
+        decision = _decision_template(
+            source=source,
+            source_sha256=source_sha256,
+            selected=decision_selected,
+            candidate_file=candidate_file,
+            candidate_sha256=cand_sha,
+        )
+        if decision_updates:
+            decision.update(decision_updates)
+        write_json_atomic(paths["decision_file"], decision, sort_keys=True)
+        report = _base_report(
+            source=source,
+            source_sha256=source_sha256,
+            paths=paths,
+            records=records,
+            counts=counts,
+            requested_junction=req_junc,
+        )
+        report.update({"candidate_net_file": "", "warnings": list(plan["warnings"]), **report_updates})
+        _persist_review_package(report, decision, paths, source=source)
+        return report
+
     if not requested_junction:
-        plan.update(
-            {
+        return _finish(
+            plan_updates={
                 "status": "scan_complete",
                 "claim_status": "diagnostic-demo",
                 "warnings": [
                     "No network was modified; pass one eligible junction_id to materialize a candidate",
                     "review additional.xml is display-only and cannot alter traffic-light behavior",
                 ],
-            }
-        )
-        write_json_atomic(paths["plan_file"], plan, sort_keys=True)
-        decision = _decision_template(
-            source=source,
-            source_sha256=source_sha256,
-            selected=None,
-            candidate_file=None,
-            candidate_sha256="",
-        )
-        write_json_atomic(paths["decision_file"], decision, sort_keys=True)
-        report = _base_report(
-            source=source,
-            source_sha256=source_sha256,
-            paths=paths,
-            records=records,
-            counts=counts,
-            requested_junction="",
-        )
-        report.update(
-            {
+            },
+            report_updates={
                 "status": "pass",
                 "claim_status": "diagnostic-demo",
                 "nema_binding_status": "scan_complete",
                 "promotion_status": "not_applicable",
-                "candidate_net_file": "",
-                "warnings": list(plan["warnings"]),
-            }
+            },
+            req_junc="",
         )
-        _persist_review_package(report, decision, paths, source=source)
-        return report
 
     if selected is None:
-        plan.update(
-            {
+        return _finish(
+            plan_updates={
                 "status": "blocked",
                 "claim_status": "construction-invalid",
                 "warnings": [f"junction_id was not found in the traffic-light review queue: {requested_junction}"],
-            }
-        )
-        write_json_atomic(paths["plan_file"], plan, sort_keys=True)
-        decision = _decision_template(
-            source=source,
-            source_sha256=source_sha256,
-            selected=None,
-            candidate_file=None,
-            candidate_sha256="",
-        )
-        decision.update({"status": "ineligible", "reason": "junction_not_found"})
-        write_json_atomic(paths["decision_file"], decision, sort_keys=True)
-        report = _base_report(
-            source=source,
-            source_sha256=source_sha256,
-            paths=paths,
-            records=records,
-            counts=counts,
-            requested_junction=requested_junction,
-        )
-        report.update(
-            {
+            },
+            decision_updates={"status": "ineligible", "reason": "junction_not_found"},
+            report_updates={
                 "status": "blocked",
                 "claim_status": "construction-invalid",
                 "nema_binding_status": "blocked_unknown_junction",
                 "promotion_status": "blocked",
-                "candidate_net_file": "",
-                "warnings": list(plan["warnings"]),
-            }
+            },
         )
-        _persist_review_package(report, decision, paths, source=source)
-        return report
 
     if selected["eligibility_status"] != "eligible":
-        plan.update(
-            {
+        return _finish(
+            plan_updates={
                 "status": "blocked",
                 "claim_status": "blocked",
                 "selected_candidate": selected,
@@ -233,39 +223,17 @@ def build_standard_nema_phase_binding(
                     "The target does not satisfy the strict automatic NEMA policy; no candidate was written",
                     "Resolve the listed blockers or use a reviewed joined-controller/pedestrian-aware workflow",
                 ],
-            }
-        )
-        write_json_atomic(paths["plan_file"], plan, sort_keys=True)
-        decision = _decision_template(
-            source=source,
-            source_sha256=source_sha256,
-            selected=selected,
-            candidate_file=None,
-            candidate_sha256="",
-        )
-        decision.update({"status": "ineligible", "reason": "strict_eligibility_blockers"})
-        write_json_atomic(paths["decision_file"], decision, sort_keys=True)
-        report = _base_report(
-            source=source,
-            source_sha256=source_sha256,
-            paths=paths,
-            records=records,
-            counts=counts,
-            requested_junction=requested_junction,
-        )
-        report.update(
-            {
+            },
+            decision_selected=selected,
+            decision_updates={"status": "ineligible", "reason": "strict_eligibility_blockers"},
+            report_updates={
                 "status": "blocked",
                 "claim_status": "blocked",
                 "nema_binding_status": "blocked_ineligible",
                 "promotion_status": "blocked",
                 "selected_candidate": selected,
-                "candidate_net_file": "",
-                "warnings": list(plan["warnings"]),
-            }
+            },
         )
-        _persist_review_package(report, decision, paths, source=source)
-        return report
 
     operations = _binding_operations(catalog, selected)
     replacement_logic = _build_nema_tllogic(selected)
@@ -277,48 +245,26 @@ def build_standard_nema_phase_binding(
         replacement_logic=replacement_logic,
     )
     if patched_text is None:
-        plan.update(
-            {
+        return _finish(
+            plan_updates={
                 "status": "blocked",
                 "claim_status": "construction-invalid",
                 "selected_candidate": selected,
                 "operations": operations,
                 "minimal_patch": patch_evidence,
                 "warnings": [str(patch_evidence.get("error", "minimal text patch failed"))],
-            }
-        )
-        write_json_atomic(paths["plan_file"], plan, sort_keys=True)
-        decision = _decision_template(
-            source=source,
-            source_sha256=source_sha256,
-            selected=selected,
-            candidate_file=None,
-            candidate_sha256="",
-        )
-        decision.update({"status": "ineligible", "reason": "minimal_patch_unavailable"})
-        write_json_atomic(paths["decision_file"], decision, sort_keys=True)
-        report = _base_report(
-            source=source,
-            source_sha256=source_sha256,
-            paths=paths,
-            records=records,
-            counts=counts,
-            requested_junction=requested_junction,
-        )
-        report.update(
-            {
+            },
+            decision_selected=selected,
+            decision_updates={"status": "ineligible", "reason": "minimal_patch_unavailable"},
+            report_updates={
                 "status": "blocked",
                 "claim_status": "construction-invalid",
                 "nema_binding_status": "blocked_minimal_patch_unavailable",
                 "promotion_status": "blocked",
                 "selected_candidate": selected,
                 "minimal_patch": patch_evidence,
-                "candidate_net_file": "",
-                "warnings": list(plan["warnings"]),
-            }
+            },
         )
-        _persist_review_package(report, decision, paths, source=source)
-        return report
 
     write_text_atomic(paths["candidate_file"], patched_text)
     candidate_sha256 = file_sha256(paths["candidate_file"])
@@ -352,8 +298,8 @@ def build_standard_nema_phase_binding(
 
     runtime_pass = runtime["status"] == "pass" or not run_runtime_checks
     candidate_ready = construction_pass and runtime_pass
-    plan.update(
-        {
+    return _finish(
+        plan_updates={
             "status": "candidate_ready_for_review" if candidate_ready else "blocked",
             "claim_status": "diagnostic-demo" if candidate_ready else "construction-invalid",
             "selected_candidate": selected,
@@ -374,30 +320,12 @@ def build_standard_nema_phase_binding(
                 "Generic NEMA timing is not field calibrated; human review remains mandatory before promotion",
                 "The review additional.xml is display-only; the operational proposal is the separate candidate network",
             ],
-        }
-    )
-    write_json_atomic(paths["plan_file"], plan, sort_keys=True)
-
-    decision = _decision_template(
-        source=source,
-        source_sha256=source_sha256,
-        selected=selected,
+        },
+        decision_selected=selected,
         candidate_file=paths["candidate_file"],
-        candidate_sha256=candidate_sha256,
-    )
-    decision["status"] = "pending_human_review" if candidate_ready else "blocked_validation"
-    write_json_atomic(paths["decision_file"], decision, sort_keys=True)
-
-    report = _base_report(
-        source=source,
-        source_sha256=source_sha256,
-        paths=paths,
-        records=records,
-        counts=counts,
-        requested_junction=requested_junction,
-    )
-    report.update(
-        {
+        cand_sha=candidate_sha256,
+        decision_updates={"status": "pending_human_review" if candidate_ready else "blocked_validation"},
+        report_updates={
             "status": "pass" if candidate_ready else "blocked",
             "claim_status": "diagnostic-demo" if candidate_ready else "construction-invalid",
             "nema_binding_status": "candidate_ready_for_review" if candidate_ready else "candidate_failed_validation",
@@ -412,11 +340,8 @@ def build_standard_nema_phase_binding(
             "minimal_patch": patch_evidence,
             "candidate_validation": validation,
             "runtime_validation": runtime,
-            "warnings": list(plan["warnings"]),
-        }
+        },
     )
-    _persist_review_package(report, decision, paths, source=source)
-    return report
 
 
 def _artifact_paths(output_dir: Path, prefix: str) -> dict[str, Path]:
@@ -1200,20 +1125,6 @@ def _edge_arm_vector(
     if not math.isfinite(length) or length < 2.0:
         return None
     return dx / length, dy / length
-
-
-def _shape_points(value: str) -> list[tuple[float, float]]:
-    points: list[tuple[float, float]] = []
-    for token in value.split():
-        try:
-            x_value, y_value = token.split(",", maxsplit=1)
-            x = float(x_value)
-            y = float(y_value)
-        except (TypeError, ValueError):
-            continue
-        if math.isfinite(x) and math.isfinite(y):
-            points.append((x, y))
-    return points
 
 
 def _junction_position(junction: ET.Element) -> tuple[float, float] | None:
@@ -2042,46 +1953,36 @@ def _write_review_overlay(
     *,
     source_sha256: str,
 ) -> None:
-    root = ET.Element("additional")
+    entries = []
     for record in records:
         position = record.get("junction_position", {})
         status = str(record.get("eligibility_status", "review_required"))
-        color = "0,180,0" if status == "eligible" else "255,165,0"
         junction_id = str(record.get("junction_id", ""))
-        poi = ET.SubElement(
-            root,
-            "poi",
-            {
-                "id": f"torii_nema_review_{junction_id}",
-                "type": f"torii.review.standard_nema.{status}",
-                "color": color,
-                "layer": "1000",
-                "x": str(position.get("x", 0.0)),
-                "y": str(position.get("y", 0.0)),
-                "name": f"NEMA review {junction_id}: {status}",
-            },
-        )
-        values = (
-            ("display_only", "true"),
-            ("junction_id", junction_id),
-            ("controller_id", record.get("controller_id", "")),
-            ("layout_type", record.get("layout_type", "unknown")),
-            ("eligibility_status", status),
+        entries.append(
             (
-                "connection_mode_status",
-                record.get("connection_mode_audit", {}).get("status", "not_run"),
-            ),
-            ("blockers", "; ".join(map(str, record.get("blockers", [])))),
-            ("source_sha256", source_sha256),
-            ("operational_change", "separate candidate .net.xml only"),
+                {
+                    "id": f"torii_nema_review_{junction_id}",
+                    "type": f"torii.review.standard_nema.{status}",
+                    "color": "0,180,0" if status == "eligible" else "255,165,0",
+                    "layer": "1000",
+                    "x": str(position.get("x", 0.0)),
+                    "y": str(position.get("y", 0.0)),
+                    "name": f"NEMA review {junction_id}: {status}",
+                },
+                (
+                    ("display_only", "true"),
+                    ("junction_id", junction_id),
+                    ("controller_id", record.get("controller_id", "")),
+                    ("layout_type", record.get("layout_type", "unknown")),
+                    ("eligibility_status", status),
+                    ("connection_mode_status", record.get("connection_mode_audit", {}).get("status", "not_run")),
+                    ("blockers", "; ".join(map(str, record.get("blockers", [])))),
+                    ("source_sha256", source_sha256),
+                    ("operational_change", "separate candidate .net.xml only"),
+                ),
+            )
         )
-        for key, value in values:
-            ET.SubElement(poi, "param", {"key": str(key), "value": str(value)})
-    ET.indent(root, space="    ")
-    write_text_atomic(
-        path,
-        ET.tostring(root, encoding="utf-8", xml_declaration=True).decode("utf-8"),
-    )
+    write_display_overlay_pois(path, entries)
 
 
 def _write_connection_mode_report(

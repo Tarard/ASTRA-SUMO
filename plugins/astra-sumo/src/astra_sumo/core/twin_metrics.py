@@ -73,11 +73,12 @@ def count_metrics(pairs: Iterable[Pair], *, interval_s: int) -> dict[str, Any]:
     if root_o + root_s > 0:
         theil["theil_U"] = rmse / (root_o + root_s)
     if mse > 0:
+        bias = sum(errors) / count
         correlation = (sum((o - mean_o) * (s - mean_s) for o, s in zip(observed, simulated)) / count / (sd_o * sd_s)
                        if sd_o > 0 and sd_s > 0 else 0.0)
         if math.isfinite(correlation):
             correlation = max(-1.0, min(1.0, correlation))
-        theil.update(U_M=(mean_s - mean_o) ** 2 / mse, U_S=(sd_s - sd_o) ** 2 / mse,
+        theil.update(U_M=bias * bias / mse, U_S=(sd_s - sd_o) ** 2 / mse,
                      U_C=2.0 * (1.0 - correlation) * sd_o * sd_s / mse)
     return {
         "bins": count, "interval_s": interval_s,
