@@ -192,3 +192,77 @@ def test_blank_lines_in_the_state_table_are_skipped_and_a_time_that_is_no_number
     table.write_text("intersection,signal_group,time_s,state\n1,K1,nan,G\n", encoding="utf-8")
     with pytest.raises(ValueError, match="finite"):
         observed_signals.read_states(table)
+
+
+def _split_net(folder: Path, side_road: bool = False) -> Path:
+    """One intersection built as two signal nodes: the stop line from the west at ``a``, 20 m before the crossing
+    ``j`` with the road from the south. ``side_road`` adds a signalled road into ``j`` that the city has no lanes for."""
+    folder.mkdir(parents=True)
+    a = (J[0] - 0.00027, J[1])
+    nodes = {"w": (8.5300, 47.37), "a": a, "j": J, "e": (8.5366, 47.37), "s": (8.5333, 47.367), "n": (8.5333, 47.373),
+             "q": (8.5366, 47.372)}
+    (folder / "n.nod.xml").write_text("<nodes>" + "".join(
+        f'<node id="{name}" x="{lon}" y="{lat}" type="{"traffic_light" if name in "aj" else "priority"}"/>'
+        for name, (lon, lat) in nodes.items()) + "</nodes>", encoding="utf-8")
+    edges = [("w", "a"), ("a", "j"), ("s", "j"), ("j", "e"), ("j", "n")] + ([("q", "j")] if side_road else [])
+    (folder / "e.edg.xml").write_text("<edges>" + "".join(
+        f'<edge id="{start}_{end}" from="{start}" to="{end}" numLanes="1" speed="13.9"/>' for start, end in edges) + "</edges>",
+        encoding="utf-8")
+    stated = '<connection from="w_a" to="a_j"/><connection from="a_j" to="j_e"/><connection from="s_j" to="j_n"/>'
+    (folder / "c.con.xml").write_text(f"<connections>{stated}{'<connection from=\"q_j\" to=\"j_n\"/>' if side_road else ''}"
+                                      "</connections>", encoding="utf-8")
+    target = folder / "net.net.xml"
+    subprocess.run(["netconvert", "--node-files", str(folder / "n.nod.xml"), "--edge-files", str(folder / "e.edg.xml"),
+                    "--connection-files", str(folder / "c.con.xml"), "--proj.utm", "--no-turnarounds",
+                    "--output-file", str(target)], check=True, capture_output=True)
+    return target
+
+
+def _split_tables(folder: Path) -> tuple[Path, Path]:
+    # The lane from the west has its stop line at a and leaves the intersection east of j; K1 and K2 as in _tables.
+    movements = _write(folder / "movements.csv", MOVEMENTS, [
+        ["7", "1", J[0] - 0.00030, J[1], 90, *EAST, "K1"], ["7", "2", J[0], J[1] - 0.0001, 0, *NORTH, "K2"]])
+    states = _write(folder / "states.csv", ["intersection", "signal_group", "time_s", "state"], [
+        ["7", "K1", 0, "r"], ["7", "K1", 10, "G"], ["7", "K1", 40, "y"], ["7", "K1", 43, "r"],
+        ["7", "K2", 0, "r"], ["7", "K2", 50, "G"], ["7", "K2", 80, "y"], ["7", "K2", 83, "r"]])
+    return movements, states
+
+
+@needs_sumo
+def test_an_intersection_built_as_two_signal_nodes_runs_the_one_recorded_program(tmp_path: Path) -> None:
+    net_file = _split_net(tmp_path / "net")
+    movements, states = _split_tables(tmp_path / "in")
+
+    report = sumo_network_observed_signals(net_file=str(net_file), movements_csv=str(movements), states_csv=str(states),
+                                           output_dir=str(tmp_path / "out"), begin=0, end=100)
+
+    assert (report["status"], report["controllers_replayed"], report["car_links_inside_an_intersection"]) == ("measured", 2, 1)
+    assert report["controllers_left_with_their_programs"] == {}
+    links = _links(net_file)
+    programs = {logic.get("id"): [(float(phase.get("duration")), phase.get("state")) for phase in logic.findall("phase")]
+                for logic in ET.parse(report["signal_program_file"]).getroot().findall("tlLogic")}
+    # The stop line shows what K1 showed, although the lane's movement leaves the intersection beyond the next node.
+    stop_line = links[("w_a", "a_j")]
+    assert [(duration, state[stop_line]) for duration, state in programs["a"]] == [(10, "r"), (30, "G"), (3, "y"), (57, "r")]
+    # At the crossing the road from the stop line has no signal of its own: open the whole time, never red or amber,
+    # while the approach from the south shows K2.
+    inside, south = links[("a_j", "j_e")], links[("s_j", "j_n")]
+    assert {state[inside] for _duration, state in programs["j"]} <= {"G", "g"}
+    assert [state[south] for _duration, state in programs["j"]] == ["r", "G", "y", "r"]
+    detail = {row["controller"]: row for row in json.loads(Path(report["report_file"]).read_text(encoding="utf-8"))["controllers"]}
+    assert (detail["j"]["links_inside_the_intersection"], detail["j"]["signal_groups"], detail["a"]["links_inside_the_intersection"]) == (1, 1, 0)
+
+
+@needs_sumo
+def test_a_signalled_road_from_outside_without_observed_lanes_still_keeps_the_built_program(tmp_path: Path) -> None:
+    net_file = _split_net(tmp_path / "net", side_road=True)
+    movements, states = _split_tables(tmp_path / "in")
+
+    report = sumo_network_observed_signals(net_file=str(net_file), movements_csv=str(movements), states_csv=str(states),
+                                           output_dir=str(tmp_path / "out"), begin=0, end=100)
+
+    # The road from q is some 290 m long and nobody recorded a signal for it: the crossing is not replayed, the
+    # stop line is.
+    assert report["controllers_replayed"] == 1
+    assert report["controllers_left_with_their_programs"] == {"an_approach_without_observed_lanes": 1}
+    assert [logic.get("id") for logic in ET.parse(report["signal_program_file"]).getroot().findall("tlLogic")] == ["a"]

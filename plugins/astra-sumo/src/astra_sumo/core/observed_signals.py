@@ -5,6 +5,11 @@ signal group of every lane movement (``lane_movements``), such states become SUM
 the built network: the program of a junction is one state line per interval between two switches of any of its
 groups, for the whole observed window, as recorded.
 
+An intersection the network builds as several signal nodes with short roads between them has stop lines only at
+its outer approaches. A controlled edge between the nodes, fed only from approaches of that one intersection within
+60 m, has no signal in the city: its links are open the whole time and give way by the right-of-way of the junction
+as built. So every node of such an intersection runs the one recorded program.
+
 A junction takes part only when every signal-controlled car connection of it finds its signal group: its approach
 edges have the observed number of car lanes, each connection matches a movement of its lane, the group has
 states, no two links that block each other in the junction as built are ever green together, and no two
@@ -38,6 +43,11 @@ STATE_FIELDS = ["intersection", "signal_group", "time_s", "state"]
 PROGRAM_ID = "observed"
 CROSSING_GREEN_S = 2.0
 Group = tuple[str, str]
+# A controlled edge without a stop line of its own that is fed, within this distance, only from approaches of one
+# observed intersection lies inside that intersection: the city signals it at the outer stop lines. Hamburg's
+# intersection 937 is built as five signal nodes around an elevated railway; the roads between them are 3 to 10 m.
+INSIDE_M = 60.0
+INSIDE = "inside the intersection"
 
 
 def read_states(path: Path) -> dict[Group, list[tuple[float, str]]]:
@@ -86,11 +96,37 @@ def read_states(path: Path) -> dict[Group, list[tuple[float, str]]]:
     return result
 
 
+def _inside(net: Any, edge: Any, bound: dict[str, set[tuple[str, str]]]) -> str:
+    """The intersection an edge lies inside, or "": every way back from the edge meets, within ``INSIDE_M``, an
+    approach bound to observed lanes of that one intersection, and no way back leaves that distance unbound."""
+    found: set[str] = set()
+    seen = {edge.getID()}
+    stack = [(edge, 0.0)]
+    while stack:
+        current, behind = stack.pop()
+        feeders = [other for other in current.getFromNode().getIncoming() if other.allows("passenger")]
+        if not feeders:
+            return ""  # the network begins here: traffic enters that no stop line released
+        for other in feeders:
+            if other.getID() in seen:
+                continue
+            seen.add(other.getID())
+            lanes = bound.get(other.getID())
+            if lanes:
+                found.update(intersection for intersection, _lane in lanes)
+            elif behind + other.getLength() > INSIDE_M:
+                return ""
+            else:
+                stack.append((other, behind + other.getLength()))
+    return next(iter(found)) if len(found) == 1 else ""
+
+
 def link_groups(net: Any, movements: list[dict[str, Any]]) -> tuple[dict[str, dict[int, Group]], dict[str, str]]:
     """The signal group of every controlled car link, per signal controller, and why a controller has no full set.
 
     Returns ``groups[controller][link index]`` for the controllers whose car links all found a group, and a reason
-    for every other controller that controls a car link.
+    for every other controller that controls a car link. A link of an edge inside an observed intersection
+    (``_inside``) takes the group ``INSIDE`` of that intersection: no signal of its own.
     """
     bound, place, of_lane, _seen = bind_lanes(net, movements)
     groups: dict[str, dict[int, Group]] = defaultdict(dict)
@@ -104,6 +140,14 @@ def link_groups(net: Any, movements: list[dict[str, Any]]) -> tuple[dict[str, di
         lanes = bound.get(edge.getID(), set())
         problem = ""
         if not lanes:
+            within = _inside(net, edge, bound)
+            if within:
+                for connection, _other in links:
+                    if connection.getTLLinkIndex() >= 0:
+                        groups[connection.getTLSID()][connection.getTLLinkIndex()] = (within, INSIDE)
+                    else:
+                        reasons.setdefault(connection.getTLSID(), "a_connection_without_one_signal_group")
+                continue
             problem = "an_approach_without_observed_lanes"
         elif len({intersection for intersection, _lane in lanes}) != 1 or len(lanes) != len(car_lanes):
             problem = "an_approach_with_another_lane_count"
@@ -113,8 +157,10 @@ def link_groups(net: Any, movements: list[dict[str, Any]]) -> tuple[dict[str, di
             for position, key in enumerate(lanes_across(edge, lanes, place)):
                 for row in of_lane.get(key, ()):
                     target = exit_edge(net, edge, row)
-                    if target is not None and row.get("signal_group"):
-                        by_lane[car_lanes[position]][target.getID()].add(row["signal_group"])
+                    # A movement that leaves the intersection further on than this junction (a stop line with the
+                    # rest of the intersection behind it) still names the group of its lane.
+                    if row.get("signal_group"):
+                        by_lane[car_lanes[position]]["" if target is None else target.getID()].add(row["signal_group"])
         for connection, other in links:
             controller = connection.getTLSID()
             if problem:
@@ -231,6 +277,11 @@ def observed_programs(*, net_file: Path, movements_csv: Path, states_csv: Path, 
     junctions: list[dict[str, Any]] = []
     for controller in sorted(groups):
         links = groups[controller]
+        # An edge inside the intersection has no signal: its links are open the whole time and give way as the
+        # junction was built, like the links of an unsignalised junction between the stop lines.
+        inside = {link for link, group in links.items() if group[1] == INSIDE}
+        for group in {links[link] for link in inside}:
+            states.setdefault(group, [(begin, "G")])
         missing = sorted({"|".join(group) for group in links.values() if group not in states})
         if missing:
             reasons[controller] = "a_signal_group_without_states"
@@ -244,7 +295,8 @@ def observed_programs(*, net_file: Path, movements_csv: Path, states_csv: Path, 
         # Two links that each must yield to the other cannot both be green: then a lane found the wrong group, or
         # the junction as built is not the one the groups were made for. Such a controller keeps its program.
         mutual = [(link, other) for link in links for other in yields.get((controller, link), ()) if other in links
-                  and link < other and link in yields.get((controller, other), ()) and links[link] != links[other]]
+                  and link < other and link in yields.get((controller, other), ()) and links[link] != links[other]
+                  and link not in inside and other not in inside]
         if any(_longest_common_green(states[links[link]], states[links[other]], begin, end) > 0.0
                for link, other in mutual):
             reasons[controller] = "observed_greens_of_links_that_block_each_other"
@@ -252,7 +304,8 @@ def observed_programs(*, net_file: Path, movements_csv: Path, states_csv: Path, 
         # Nor are two straight-on streams that cross ever green together for longer than the time stamps are coarse:
         # SUMO would let one of them yield and load the program without a word.
         if any(links[link] != links[other] and _longest_common_green(states[links[link]], states[links[other]], begin, end) > CROSSING_GREEN_S
-               for link, other in crossing.get(controller, ()) if link in links and other in links):
+               for link, other in crossing.get(controller, ()) if link in links and other in links
+               and link not in inside and other not in inside):
             reasons[controller] = "observed_greens_of_straight_streams_that_cross"
             continue
         switches = sorted({begin, *[time for group in used for time, _state in states[group] if begin < time < end]})
@@ -305,9 +358,11 @@ def observed_programs(*, net_file: Path, movements_csv: Path, states_csv: Path, 
             shares.append({"link": link, "signal_group": "|".join(group), "observed_green_share": round(observed, 3),
                            "built_green_share": None if built.get(link) is None else round(built[link], 3)})
         known = [abs(row["observed_green_share"] - row["built_green_share"]) for row in shares if row["built_green_share"] is not None]
-        first_state = min(states[group][0][0] for group in used)
-        last_state = max(states[group][-1][0] for group in used)
-        junctions.append({"controller": controller, "intersection": used[0][0], "car_links": len(links), "signal_groups": len(used),
+        observed_groups = [group for group in used if group[1] != INSIDE]
+        first_state = min((states[group][0][0] for group in observed_groups), default=None)
+        last_state = max((states[group][-1][0] for group in observed_groups), default=None)
+        junctions.append({"controller": controller, "intersection": used[0][0], "car_links": len(links),
+                          "signal_groups": len(observed_groups), "links_inside_the_intersection": len(inside),
                           "phases": phases, "first_switch_s": first_state, "last_switch_s": last_state,
                           "mean_green_share_difference_to_built": round(sum(known) / len(known), 3) if known else None,
                           "links": shares})
@@ -320,6 +375,7 @@ def observed_programs(*, net_file: Path, movements_csv: Path, states_csv: Path, 
         "begin": begin, "end": end, "controllers_replayed": len(junctions),
         "controllers_left_with_their_programs": dict(sorted(counts.items())),
         "car_links_replayed": sum(row["car_links"] for row in junctions),
+        "car_links_inside_an_intersection": sum(row["links_inside_the_intersection"] for row in junctions),
         "report_file": str(report_file)}
     output_dir.mkdir(parents=True, exist_ok=True)
     if not junctions:
