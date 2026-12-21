@@ -55,7 +55,7 @@
 <td width="33%" valign="top">
 <img src="../assets/theme/icon-build.svg" alt="" width="56">
 <h3>构建</h3>
-从 OpenStreetMap、车辆轨迹数据和道路施工图构建 SUMO 路网。
+从 OpenStreetMap 构建任意区域的 SUMO 路网，并附带审计结果和供人审阅的页面。
 </td>
 <td width="33%" valign="top">
 <img src="../assets/theme/icon-calibrate.svg" alt="" width="56">
@@ -106,15 +106,9 @@ ASTRA 需要 Python 3.11+ 和 Eclipse SUMO。
   </picture>
 </p>
 
-### 在 Codex 中
-
-<p align="center">
-  <img src="../assets/astra-codex-workflow.png" alt="ASTRA 在 Codex 中构建与检查 SUMO 仿真的交互示意图" width="100%">
-</p>
-
 ## 汉堡数字孪生
 
-在 ASTRA 从 OpenStreetMap 自动构建的路网上仿真一整天，并与汉堡市公开的计数站对比（2026 年 12 月 1 日，15 分钟计数，15 个计数断面，共 207,845 辆）：
+在 ASTRA 从 OpenStreetMap 构建的路网上仿真一整天，并与汉堡市公开的计数站对比（2026 年 12 月 1 日，15 分钟计数，15 个计数断面，共 207,845 辆）：
 
 <p align="center">
   <img src="../assets/hamburg-digital-twin/astra-day-counts-2026-12-01.png" alt="汉堡市中心 15 个计数断面 24 小时的实测与仿真流量" width="100%">
@@ -122,30 +116,39 @@ ASTRA 需要 Python 3.11+ 和 Eclipse SUMO。
 
 | | 15 分钟区间 |
 |---|---|
-| 从计数断面继续驶出的计数车辆占比（校准器自己的计数） | 89.7 % |
-| 检测器处的平均绝对误差 | 13.0 辆（平均计数 144） |
-| 校准器放入后又因拥堵清除的车辆 | 15 % |
-| 通过量低于计数 90 % 的断面 | 15 个中的 5 个（最低 61 %） |
+| 驶上其计数断面的计数车辆占比（校准器自己的计数） | 97.0 %（五个种子为 96.5 到 97.8 %） |
+| 检测器处的平均绝对误差 | 5.4 辆（平均计数 144） |
+| 检测器处 GEH 小于 5 的区间 | 95 % |
+| 无法放上其断面的计数车辆 | 3.0 % |
+| 通过量低于计数 90 % 的断面 | 15 个中的 1 或 2 个（最低 68 到 78 %） |
+| 全天的瞬移和碰撞 | 79 次（10 到 193）和 4 次（0 到 9） |
 
-`astra twin build` 的 `fit_method: calibrators` 在每个计数断面放一个 SUMO 校准器：在那里放入实测流量，并移除多余的车。这次运行里每一辆车都来自校准器，平均行驶约一公里。所以这张图显示的是路网在哪里能承载实测流量、在哪里不能；它不是预测，也不是验证。未参与校准的计数站不能被复现，目前还没有样本外结果。在包含这里的更大范围上，人工清洗的路网能通过同类计数的 96.6 %；差距主要在路口处的车道。计数数据：Freie und Hansestadt Hamburg，dl-de/by-2-0。
+`astra twin build` 的 `fit_method: calibrators` 在每个计数断面放一个 SUMO 校准器：在那里放入实测流量，并移除多余的车。这次运行里每一辆车都来自校准器，行驶约一公里；没有车辆被从排队中删除。所以这张图（五个种子之一）显示的是路网在哪里能承载实测流量、在哪里不能；计数站是强制的输入，所以它不是预测，也不是验证。未参与校准的计数站不会被复现，目前还没有样本外结果。信号配时是 netconvert 的，由孪生为这个机动车路网规划，不是实测的。在包含这里的更大范围上，城市共有 39 个计数断面。全部用上时，ASTRA 用 2026 年 12 月的地图构建的路网通过率为 92.6 %（五个种子为 86.1 到 94.9 %；检测器误差 9.8 辆，平均计数 118，GEH 小于 5 的区间占 92 %，4 到 15 个断面低于 90 %）。其中 22 个断面同时位于一个 2020 年人工清洗的路网上：在这些断面上，ASTRA 的路网通过率为 96.7 %（96.5 到 96.9 %），人工清洗的路网为 96.0 %（94.9 到 98.0 %），各五个种子；用 2020 年的地图构建、并使用其多模式主路网的信号配时时，ASTRA 的路网在那里的通过率为 83.6 %。计数数据：Freie und Hansestadt Hamburg，dl-de/by-2-0。
 
-ASTRA 正被用于重建和验证汉堡市中心的一段真实交通走廊。
+<details>
+<summary>复现这些数字</summary>
 
-<p align="center">
-  <img src="../assets/hamburg-digital-twin/torii-v1-corridor-aerial-sensors.png" alt="ASTRA V1 在航拍影像上重建的汉堡走廊，包含车道连接和虚拟传感器" width="100%">
-</p>
+三条命令，每条带一个 JSON 请求文件；`astra --help` 和[命令目录](../mcp-tool-catalog.md)有说明。
 
-<p align="center"><sub>ASTRA V1 走廊叠加在航拍影像上，包含车道连接和虚拟传感器。</sub></p>
+```text
+astra source hamburg source.json --json   # {"output_dir": "outputs/hh/counts", "bbox": "9.975,53.545,10.015,53.565",
+                                          #  "window_begin": "2026-12-01T00:00", "window_end": "2026-12-02T00:00"}
+astra build build.json --json             # {"output_dir": "outputs/hh/net", "bbox": "9.975,53.545,10.015,53.565",
+                                          #  "profile": "standard", "traffic_layers": "passenger", "timeout_seconds": 1800}
+astra twin build twin.json --json         # {"net_file": "<networks.passenger.path in outputs/hh/net/network-handoff.json>",
+                                          #  "detectors_csv": "outputs/hh/counts/detectors.csv", "counts_csv": "outputs/hh/counts/counts.csv",
+                                          #  "output_dir": "outputs/hh/twin-s1", "fit_method": "calibrators", "seed": 1, "timeout_seconds": 7000}
+```
 
-ASTRA 在同一工作流中结合官方交通数据、航拍影像和 SUMO 路网重建。
+- 表格是 `seed` 1 到 5 的平均值，用的是 source 命令为这个范围返回的所有计数站（15 个有计数），其余全部默认。`twin.manifest.json` 记录每次运行的种子和设置。
+- 在 `twin.manifest.json` 里，通过率是 `stages.run.calibrators.passed_share`，检测器误差是 `stages.comparison.scorecards.fit.per_interval.MAE`，旁边的 `GEH_lt5_percent` 是按每小时流量计算的 GEH（`GEH_basis: hourly_flow`）。`stages.comparison.fit` 里是直接按 15 分钟计数算的 GEH（`GEH_basis: interval_count`），数值更高；瞬移和碰撞在 `stages.run` 里。
+- `astra build --json` 会打印完整报告，有几十兆：请输出到文件。它以退出码 1 和 `status: review_required` 结束，因为信号在等人审阅；应使用的路网写在 `network-handoff.json` 里。
+- 更大的范围是 `9.951371,53.542665,10.011227,53.569989`（39 个有计数的站）：把它填到前两个请求的 `bbox` 里。与人工清洗路网比较的 22 个站，是位于那个路网上的站；保留两张表里它们的行：`hh_0259921`、`hh_0264961`、`hh_0272981`、`hh_0273981`、`hh_0274921`、`hh_0285941`、`hh_0296911`、`hh_0296951`、`hh_0296981`、`hh_0297981`、`hh_0300981`，以及以 `2` 结尾的同名编号（另一个方向）。
+- 地图是 2026 年 12 月下载的 OpenStreetMap，构建以 `review_required` 结束；用更晚的地图构建，结果会不同。城市的计数服务只提供大约最近两周的数据，所以更晚的日期要改时间窗口：另一天的数字也会不同。
 
-<p align="center">
-  <img src="../assets/hamburg-digital-twin/torii-v1-four-stage-comparison.png" alt="LSA118 四阶段重建：官方 MAP 端点与朝向、重建曲线，以及清洗前后的 SUMO 车道连接" width="100%">
-</p>
+</details>
 
-<p align="center"><sub>LSA118 重建：官方 MAP 端点与朝向、重建曲线，以及清洗前后的车道连接。</sub></p>
-
-以上图片对应 LSA118 周边的 Binnenalster / Ring1 案例，来自 V1 的重建流程。该流程保存在 git 标签 `research-archive-2026-12` 中，不属于当前的产品路径。归档时其计数标定结果仍在重新验证，这里不公布已验证的误差数值。详见[图片来源](../hamburg-readme-case.md)和[研究结论](../research-archive.md)。
+早期的工作，即根据城市的 MAP 数据和航拍影像重建汉堡一段走廊（ASTRA V1），不属于当前的产品路径；它保存在 git 标签 `research-archive-2026-12` 中，[研究归档](../research-archive.md)记录了它的结论。
 
 ## 文档
 
@@ -155,7 +158,7 @@ ASTRA 在同一工作流中结合官方交通数据、航拍影像和 SUMO 路�
 | 了解系统及其声明边界 | [架构](../architecture.md) |
 | 查找命令或 MCP 工具 | [命令与 MCP 工具目录](../mcp-tool-catalog.md) |
 | 试一个示例 | [信号控制审计](../../examples/01_signal_control_audit/task.md)、[一句提示构建 Ingolstadt 路网](../../examples/02_one_prompt_osm_network/README.md) |
-| 查看汉堡图片的来源 | [汉堡 README 案例](../hamburg-readme-case.md) |
+| 了解早期研究的结论 | [研究归档](../research-archive.md)、[已归档的汉堡 V1 图片](../hamburg-readme-case.md) |
 | 其他全部内容 | [文档索引](../README.md) |
 
 ## 引用
