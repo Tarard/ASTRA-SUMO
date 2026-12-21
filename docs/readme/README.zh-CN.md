@@ -42,11 +42,21 @@
 <p align="center"><sub>汉堡市中心（横向 4.4 公里）和一组路口（横向 320 米）：ASTRA 从 OpenStreetMap 构建的路网的 sumo-gui 截图，半透明地叠在官方航拍影像上。第一张图里航拍被压暗、截图以反色显示，所以黑色道路呈白色；第二张是 sumo-gui 的原始配色。车流是按 2026 年 12 月 1 日计数运行的一个时刻（08:30，一个随机种子）：只说明相似程度，不是精度的度量。<a href="https://tarard.github.io/ASTRA-SUMO/">更多图片和数字</a>，与直接导入 OSM 和人工路网并列。<br>航拍影像：Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0。路网：© OpenStreetMap contributors。计数数据：Freie und Hansestadt Hamburg，dl-de/by-2-0。</sub></p>
 
 <p align="center">
-  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="../site/img/build-before-1600.webp" alt="netconvert 直接从 OpenStreetMap 导入的一个路口，NetEdit 中显示连接：七个信号节点和一团缠在一起的连接" width="49%"></a>
-  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="../site/img/build-after-1600.webp" alt="ASTRA 构建的同一个路口：一个节点，几条清晰的连接" width="49%"></a>
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="../site/img/build-1-before-1600.webp" alt="netconvert 直接从 OpenStreetMap 导入的路口 1，NetEdit 显示连接，叠加在航拍影像上" width="49%"></a>
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="../site/img/build-1-after-1600.webp" alt="ASTRA 构建的路口 1，NetEdit 显示连接，叠加在航拍影像上" width="49%"></a>
 </p>
 
-<p align="center"><sub>之前和之后：同一个路口（北纬 53.5641°，东经 9.9845°），NetEdit 检查模式，显示连接。左：ASTRA 从 OpenStreetMap 选出的道路，由 netconvert 用 SUMO 文档推荐的选项直接导入：街上只有一个路口的地方出现了七个信号节点（灰色是人行道）。右：ASTRA 对同一批道路的构建结果（机动车层）：一个信号路口。NetEdit 1.27.1 未经修饰的截图，在路网的副本上截取；为了让 NetEdit 画出连接，在内存里计算了路口，没有保存任何东西。路网：© OpenStreetMap contributors。</sub></p>
+<p align="center">
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="../site/img/build-2-before-1600.webp" alt="netconvert 直接从 OpenStreetMap 导入的路口 2，NetEdit 显示连接，叠加在航拍影像上" width="49%"></a>
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="../site/img/build-2-after-1600.webp" alt="ASTRA 构建的路口 2，NetEdit 显示连接，叠加在航拍影像上" width="49%"></a>
+</p>
+
+<p align="center">
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="../site/img/build-3-before-1600.webp" alt="netconvert 直接从 OpenStreetMap 导入的路口 3，NetEdit 显示连接，叠加在航拍影像上" width="49%"></a>
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="../site/img/build-3-after-1600.webp" alt="ASTRA 构建的路口 3，NetEdit 显示连接，叠加在航拍影像上" width="49%"></a>
+</p>
+
+<p align="center"><sub>之前和之后：三个路口，NetEdit 检查模式，显示连接，半透明地叠在同一范围的航拍影像上（横向 134 米，上北）。左：ASTRA 从 OpenStreetMap 选出的道路，由 netconvert 用 SUMO 文档推荐的选项直接导入（灰色是人行道）。右：ASTRA 对同一批道路的构建结果（机动车层）。各处 40 米范围内的信号节点数：7 和 1、5 和 1、7 和 4。这三处是挑出来的、差别明显的例子。NetEdit 1.27.1 未经修饰的截图，在路网的副本上截取，裁剪后叠到航拍图上；为了让 NetEdit 画出连接，在内存里计算了路口，没有保存任何东西。<br>航拍影像：Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0。路网：© OpenStreetMap contributors。</sub></p>
 
 <p align="center">
   <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="../site/img/ne-conn-r1-1200.webp" alt="NetEdit 连接模式下点选计数站 0296911 进口道的中间车道，只用 OpenStreetMap 建出的路网：没有任何车道亮起绿色" width="49%"></a>
