@@ -152,9 +152,10 @@ def lane_continuity(net: Any, driven: list[tuple[str, ...]], counted_edges: set[
         if not total or not net.hasEdge(edge_id):
             continue
         checked += 1
+        counts = share[edge_id]
         for route, vehicles in routes.items():
             for step in set(route):  # a route that comes back over an edge counts its vehicles there once
-                share[edge_id][step] += vehicles
+                counts[step] += vehicles
         path, length = [net.getEdge(edge_id)], 0.0
         while length < reach_m:
             following = [other for other in path[-1].getOutgoing() if share[edge_id][other.getID()] and other not in path]
