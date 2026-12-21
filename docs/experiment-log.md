@@ -16,6 +16,51 @@ How the numbers here were measured:
 
 ## Open
 
+### 2026-12-21 Lanes that lead nowhere, end or begin, and split nodes: three rules in the build
+
+- Symptom: on the big Hamburg box one station passed 53 % of its count because, 600 m downstream, a lane led
+  nowhere beside a lane that went on (entry of 16 Dec below). Looking for the pattern found three: a car lane
+  without a connection beside a lane that goes on into a road with a free lane; one carriageway that goes on with
+  fewer or more car lanes, where the ending lane has no connection or the new lane no feeder; a split or merge
+  whose junction area is 20 m or longer with edge stubs under a metre (Millerntor: 56 m, edges of 0.2 and 0.6 m).
+- The build now states these in the last compile of the master (`core/lane_joins.py`): the dead lane gets the free
+  lane next to its neighbour's target, never a turn back into the same road; an ending lane merges into its
+  neighbour's lane and the node becomes a zipper where nothing else meets it; a split or merge that nothing else
+  meets becomes a band 2 m deep. Hamburg: 10 dead-lane connections (the hand-diagnosed one among them), 55
+  lane-count connections at 49 nodes, 18 zipper nodes, 6 thin nodes (Millerntor: 53 and 57 m).
+- Stations, 1 Dec, 39 enforced, seeds 1 to 5 of fit and run, mean route 1.7 km, 57 % of the edges on a route.
+  Shares are of the 442,842 counted vehicles:
+
+  | network | passed | detector MAE | teleports | collisions | not inserted | inserted | removed |
+  |---|---|---|---|---|---|---|---|
+  | OSM only, before | 92.6 % (86.1 to 94.9) | 9.8 | 3,374 | 100 | 7.4 % | 46.4 % | 3.1 % |
+  | OSM only, with the rules | 96.1 % (95.7 to 96.5) | 5.8 | 1,597 | 135 | 3.9 % | 48.0 % | 3.6 % |
+  | + city lane connections, before | 97.1 % (96.2 to 97.8) | 4.4 | 913 | 97 | 2.9 % | 45.7 % | 3.8 % |
+  | + city lane connections, with the rules | 99.1 % (99.0 to 99.1) | 2.2 | 123 | 98 | 0.9 % | 46.8 % | 4.1 % |
+
+- What this does and does not show: fewer counted vehicles find their road full (7.4 to 3.9 % and 2.9 to 0.9 %).
+  The calibrators still insert about 47 % of the counted vehicles and remove about 4 %; that share does not fall.
+  More room and a better network look the same in these columns. Held-out sensors decide. The first such number,
+  on the network of the last row with 212 bound lane fields held out: MAE 28.1 at a mean count of 40, flow 49 %
+  low, GEH under 5 in 35 % of the intervals. The stations are met; the roads between them are not.
+- Exam, 14 cases (Turin left out; TUM Ingolstadt's extract was missing and is running from a new download), ten
+  seeds, same seeds per variant, difference to the unchanged build in points of arrived share, mean ± standard
+  error. Patches on the built network: nine cases at the ceiling and Monaco within 0.02; Luxembourg +0.3 ± 2.1;
+  Bad Hersfeld -2.5 ± 2.5; Brunswick +1.0 ± 1.3; InTAS -1.1 ± 2.1; Dublin DCC +0.1 ± 0.04. Networks built with the
+  rules (before the second correction below): ceiling cases and Monaco within 0.01; Luxembourg +0.1 ± 2.0; Bad Hersfeld +1.8 ± 1.1; Brunswick -1.0 ± 1.3;
+  InTAS +0.1 ± 1.5; Dublin DCC -0.45 ± 0.20 (99.46 against 99.91 %, worse in 6 of 10 seeds).
+- Two flags. The dead-lane patch alone lost 3.4 ± 1.2 points on Brunswick (9 of 10 seeds); that patch still gave
+  a second lane the turn back, which the rule no longer does, and with the lane rule beside it the difference is
+  +1.0. And the built Dublin DCC lost half a point on a case at the ceiling. The congested cases move by one
+  to three points between seeds, so the exam shows no harm beyond that and can show no gain.
+- Two corrections on the way, both from reading built networks: the dead-lane rule gave the lane beside a
+  turnaround a turnaround of its own (4 of 14 connections in Hamburg), and where two lanes end side by side the
+  outer one stayed without a connection. The table is from the code without the first and with the second
+  repaired; the earlier builds gave 96.2 % and 99.1 %.
+- In the multimodal master the rules are more careful than the experiment on the car layer was: a node that a
+  path, a track or another edge meets keeps its type and its shape (18 zipper nodes against 29, 6 thin nodes
+  against 16, of which 10 were signalised junctions with paths).
+
 ### 2026-12-16 Count fields, one lane each: bound to lanes through the city's lane table
 
 - Hamburg counts 515 fields in the big box, each on one lane, every 5 minutes. A field has a position and no

@@ -28,7 +28,10 @@ def _report(tmp_path: Path, **overrides) -> dict:
                   "netconvert_signal_grouping": {
                       "stop_line_centres": {"centre_count": 3}, "demoted_signal_node_count": 7, "master_rebuild_count": 2,
                       "node_file": "groups.nod.xml", "node_file_sha256": "c" * 64, "lane_widening": {"lane_count": 5},
-                      "split_junction_joins": {"join_count": 4, "dropped_joins": ["cluster_1_2"], "deleted_turn_count": 1}}},
+                      "split_junction_joins": {"join_count": 4, "dropped_joins": ["cluster_1_2"], "deleted_turn_count": 1},
+                      "plain_finish": {"status": "pass", "removed_row_count": 1, "lane_joins": {
+                          "status": "measured", "dead_lanes": {"connection_count": 2},
+                          "lane_counts": {"connection_count": 6, "zipper_node_count": 3}, "thin_nodes": {"node_count": 1}}}}},
         "warnings": ["w"],
     }
     report.update(overrides)
@@ -59,6 +62,8 @@ def test_record_lists_stages_in_workflow_order_with_reasons_and_the_first_incomp
                                    "sha256": hashlib.sha256(b"<osm/>").hexdigest(), "bytes": 6}]
     assert manifest["changes"]["joined_junctions"] == 4 and manifest["changes"]["deleted_turns"] == 1
     assert manifest["changes"]["dropped_joins"] == 1 and manifest["changes"]["signal_centres"] == 3
+    assert [manifest["changes"][key] for key in ("dead_lane_connections", "lane_count_connections", "zipper_nodes",
+                                                 "thin_split_or_merge_nodes")] == [2, 6, 3, 1]
 
     handoff = json.loads((tmp_path / "network-handoff.json").read_text(encoding="utf-8"))
     assert handoff["construction_decision"] == "review_required"
