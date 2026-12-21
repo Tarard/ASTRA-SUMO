@@ -392,3 +392,71 @@ def test_programs_with_phases_that_serve_no_link_are_planned_again_for_the_netwo
     with pytest.raises(ValueError, match="replan, shorten, skip or keep"):
         run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "wrong",
                           supply={"unserved_phases": "drop"})
+
+
+@pytest.fixture(scope="module")
+def split_net(net: Path, tmp_path_factory) -> Path:
+    """The same roads, but at m2 the right lane from the west only turns south and the left lane only goes on east."""
+    folder = tmp_path_factory.mktemp("split-net")
+    (folder / "c.con.xml").write_text(
+        '<connections><connection from="m1_m2" to="m2_s" fromLane="0" toLane="0"/>'
+        '<connection from="m1_m2" to="m2_e" fromLane="1" toLane="1"/></connections>', encoding="utf-8")
+    target = folder / "net.net.xml"
+    # Compiled from the plain files: the connections stated for an edge are then all it has.
+    subprocess.run(["netconvert", "--node-files", str(net.parent / "n.nod.xml"), "--edge-files", str(net.parent / "e.edg.xml"),
+                    "--connection-files", str(folder / "c.con.xml"), "--proj.utm", "--no-turnarounds",
+                    "--output-file", str(target)], check=True, capture_output=True)
+    return target
+
+
+@needs_sumo
+def test_lane_detectors_give_turn_counts_only_where_their_lanes_serve_one_road_each(net: Path, split_net: Path) -> None:
+    import sumolib
+
+    from astra_sumo.core.detector_twin import turn_constraints
+
+    lanes = [MappedDetector("right", "m1_m2", (0,), 50.0, False, "active", "edge_given"),
+             MappedDetector("left", "m1_m2", (1,), 50.0, False, "active", "edge_given"),
+             MappedDetector("whole", "w_m1", (0, 1), 50.0, True, "active", "edge_given")]
+    # The right lane has no count in the second interval.
+    counts = {("right", 0, 300): 10, ("left", 0, 300): 40, ("left", 300, 600): 44, ("whole", 0, 300): 50}
+
+    turns = turn_constraints(lanes, counts, sumolib.net.readNet(str(split_net)))
+
+    assert turns == {(0, 300, "m1_m2", "m2_s"): 10, (0, 300, "m1_m2", "m2_e"): 40, (300, 600, "m1_m2", "m2_e"): 44}
+    # As netconvert connects the lanes by itself the right lane also goes straight on: the turn south is still the
+    # right lane's count, but how many of the two lanes' vehicles go east is open.
+    shared = turn_constraints(lanes, counts, sumolib.net.readNet(str(net)))
+    assert shared == {} or set(shared) <= {(0, 300, "m1_m2", "m2_s")}
+    # A lane without a detector of its own leaves the edge without turn counts.
+    assert turn_constraints(lanes[1:], counts, sumolib.net.readNet(str(split_net))) == {}
+
+
+@needs_sumo
+def test_the_fitted_routes_divide_at_a_junction_as_the_lane_counts_say(split_net: Path, tmp_path: Path) -> None:
+    detectors = _write(tmp_path / "detectors.csv", ["detector_id", "edge_id", "lane_index"],
+                       [["right", "m1_m2", 0], ["left", "m1_m2", 1]])
+    # One vehicle in five turns south at m2.
+    rows = [[name, 21600 + 300 * number, 21900 + 300 * number, count]
+            for name, count in (("right", 12), ("left", 48)) for number in range(3)]
+    counts = _write(tmp_path / "counts.csv", ["detector_id", "begin", "end", "count"], rows)
+
+    report = run_detector_twin(net_file=split_net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "twin",
+                               completion_seconds=300, fit_method="calibrators")
+
+    assert report["status"] == "measured", report
+    stages = report["stages"]
+    assert (stages["counts"]["turns_counted"], stages["counts"]["approaches_with_a_counted_turn"],
+            stages["counts"]["turn_constraints"]) == (2, 1, 6)
+    relations = ET.parse(report["artifacts"]["turn_counts"]).getroot().findall("interval/edgeRelation")
+    assert {(row.get("from"), row.get("to"), row.get("count")) for row in relations} == {
+        ("m1_m2", "m2_s", "12"), ("m1_m2", "m2_e", "48")}
+    assert stages["fit"]["turn_count"] == 180 and stages["fit"]["turn_match_fraction"] >= 0.9
+    south = east = 0
+    for demand in stages["fit"]["demand_files"]:
+        for route in ET.parse(demand).getroot().iter("route"):
+            edges = (route.get("edges") or "").split()
+            if "m1_m2" in edges and edges.index("m1_m2") + 1 < len(edges):
+                onward = edges[edges.index("m1_m2") + 1]
+                south, east = south + (onward == "m2_s"), east + (onward == "m2_e")
+    assert south + east >= 150 and 0.15 <= south / (south + east) <= 0.25

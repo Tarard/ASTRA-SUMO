@@ -59,6 +59,26 @@ def _counted_edges(edge_data_file: Path) -> set[str]:
     return {edge.get("id", "") for interval in ET.parse(edge_data_file).getroot() for edge in interval}
 
 
+def _edges_divided_by_their_turns(edge_data_file: Path, turn_data_file: Path | None) -> set[str]:
+    """Counted edges whose turn counts add up to the edge count in every interval that has both: every counted
+    vehicle leaves such an edge on one of the counted turns, so no route ends on it."""
+    if turn_data_file is None:
+        return set()
+    counted: dict[tuple[str, str], float] = {}
+    for interval in ET.parse(edge_data_file).getroot():
+        for edge in interval:
+            counted[(interval.get("begin", ""), edge.get("id", ""))] = float(edge.get("count") or 0)
+    turned: dict[tuple[str, str], float] = defaultdict(float)
+    for interval in ET.parse(turn_data_file).getroot():
+        for row in interval:
+            turned[(interval.get("begin", ""), row.get("from", ""))] += float(row.get("count") or 0)
+    agree: dict[str, bool] = {}
+    for key, total in turned.items():
+        if key in counted:
+            agree[key[1]] = agree.get(key[1], True) and total == counted[key]
+    return {edge_id for edge_id, same in agree.items() if same}
+
+
 def _edge_ends(net_file: Path) -> dict[str, tuple[str, str]]:
     """From and to junction of every edge that is not inside a junction."""
     ends = {}
@@ -87,8 +107,13 @@ def _route_edges(route_file: Path) -> list[tuple[str, ...]]:
 
 
 def sample_route_usage(*, net_file: Path, edge_data_file: Path, output_dir: Path, begin: int, end: int,
-                       interval: int, seed: int = 42, timeout_seconds: float = 3600.0) -> dict[str, Any]:
-    """Routes fitted to the edge counts by randomTrips and a two-step routeSampler; nothing is simulated."""
+                       interval: int, seed: int = 42, timeout_seconds: float = 3600.0,
+                       turn_data_file: Path | None = None) -> dict[str, Any]:
+    """Routes fitted to the edge counts by randomTrips and a two-step routeSampler; nothing is simulated.
+
+    ``turn_data_file`` holds turn counts (edgeRelation rows with ``count``); routeSampler fits them with the edge
+    counts, and the second step takes what the first left of both.
+    """
     output_dir.mkdir(parents=True, exist_ok=True)
     sampler = resolve_route_sampler_script()
     trips_script = None if sampler is None else sampler.with_name("randomTrips.py")
@@ -116,7 +141,13 @@ def sample_route_usage(*, net_file: Path, edge_data_file: Path, output_dir: Path
     ends = _edge_ends(net_file)
     crossing: dict[tuple[str, ...], int] = {}
     turned_back = 0
+    divided = _edges_divided_by_their_turns(edge_data_file, turn_data_file)
+    ending_on_a_divided_edge = 0
     for edges in _route_edges(random_routes):
+        if edges[-1] in divided:
+            # It would fill the edge count and none of the turn counts, and leave a turn short.
+            ending_on_a_divided_edge += edges not in crossing
+            continue
         # A fastest path between two random border edges may turn around inside the network; traffic that
         # crosses a counter does not, and a turning vehicle blocks the lane it waits in.
         if any(ends.get(first) == tuple(reversed(ends.get(second, ()))) for first, second in zip(edges, edges[1:])):
@@ -141,22 +172,27 @@ def sample_route_usage(*, net_file: Path, edge_data_file: Path, output_dir: Path
         return {"status": "blocked", "reason": "no_random_route_crosses_a_counted_edge", "random_routes": len(crossing)}
     window = ["--begin", str(begin), "--end", str(end), "--interval", str(interval), "--seed", str(seed), "--weighted"]
     steps = []
-    counts_file, attribute = edge_data_file, "count"
+    counts_file, attribute, turns_file = edge_data_file, "count", turn_data_file
     for number, (routes, kept) in enumerate(((several, several_count), (every, every_count)), start=1):
         if not kept:
             continue
         demand, mismatch = output_dir / f"sampled-{number}.rou.xml", output_dir / f"mismatch-{number}.xml"
+        turn_options = [] if turns_file is None else ["--turn-files", str(turns_file), "--turn-attribute", attribute]
         fitted = run_command(
             [sys.executable, str(sampler), "-r", str(routes), "--edgedata-files", str(counts_file),
-             "--edgedata-attribute", attribute, "--mismatch-output", str(mismatch), "-o", str(demand),
+             "--edgedata-attribute", attribute, *turn_options, "--mismatch-output", str(mismatch), "-o", str(demand),
              "--prefix", f"s{number}_", *window], cwd=output_dir, timeout_seconds=timeout_seconds, env=env)
         if fitted.status != "pass" or not demand.is_file() or not mismatch.is_file():
             return {"status": "blocked", "reason": f"routeSampler step {number} failed",
                     "error": (fitted.stderr or fitted.error)[-800:]}
         steps.append({"routes": kept, "demand": demand, "mismatch": mismatch})
         counts_file, attribute = mismatch, "deficit"
-    unmet = sum(abs(float(edge.get("deficit") or 0)) for interval_ in ET.parse(steps[-1]["mismatch"]).getroot()
-                for edge in interval_)
+        turns_file = None if turns_file is None else mismatch
+    left = [row for interval_ in ET.parse(steps[-1]["mismatch"]).getroot() for row in interval_]
+    unmet = sum(abs(float(row.get("deficit") or 0)) for row in left if row.tag == "edge")
+    turn_total = 0.0 if turn_data_file is None else sum(
+        float(row.get("count") or 0) for interval_ in ET.parse(turn_data_file).getroot() for row in interval_)
+    turn_unmet = sum(abs(float(row.get("deficit") or 0)) for row in left if row.tag == "edgeRelation")
     total = sum(float(edge.get("count") or 0) for interval_ in ET.parse(edge_data_file).getroot() for edge in interval_)
     driven = [edges for step in steps for edges in _route_edges(step["demand"])]
     crossings = sum(len(counted & set(edges)) for edges in driven)
@@ -166,6 +202,10 @@ def sample_route_usage(*, net_file: Path, edge_data_file: Path, output_dir: Path
             "routes_over_a_counted_edge": every_count, "vehicles": len(driven),
             "counted_crossings_per_vehicle": round(crossings / len(driven), 3) if driven else None,
             "unmet_count": unmet, "constraint_match_fraction": round(1 - unmet / total, 4) if total else None,
+            **({} if turn_data_file is None else {
+                "random_routes_ending_where_the_turns_take_every_vehicle_left_out": ending_on_a_divided_edge,
+                "turn_count": turn_total, "unmet_turn_count": turn_unmet,
+                "turn_match_fraction": round(1 - turn_unmet / turn_total, 4) if turn_total else None}),
             "demand_files": [str(step["demand"]) for step in steps], "driven": driven}
 
 

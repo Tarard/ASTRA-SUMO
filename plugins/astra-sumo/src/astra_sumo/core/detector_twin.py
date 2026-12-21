@@ -474,6 +474,57 @@ def edge_constraints(mapped: list[MappedDetector], counts: dict[tuple[str, int, 
     return constraints, roles
 
 
+def turn_constraints(mapped: list[MappedDetector], counts: dict[tuple[str, int, int], int],
+                     net: Any) -> dict[tuple[int, int, str, str], int]:
+    """Turn counts that lane detectors fully determine: (begin, end, from edge, to edge) to vehicles.
+
+    Where every passenger lane of an edge has a detector of its own, the lanes that lead into one road give the
+    count of that turn, provided none of them also leads somewhere else. A lane shared by two movements leaves both
+    open, and so does an interval in which one of the detectors has no count.
+    """
+    by_edge: dict[str, dict[int, str]] = defaultdict(dict)
+    doubled: set[str] = set()
+    for item in mapped:
+        if item.mapping_status != "active" or len(item.lane_indices) != 1:
+            continue
+        if item.lane_indices[0] in by_edge[item.edge_id]:
+            doubled.add(item.edge_id)
+        by_edge[item.edge_id][item.lane_indices[0]] = item.detector_id
+    bins = sorted({(key[1], key[2]) for key in counts})
+    turns: dict[tuple[int, int, str, str], int] = {}
+    for edge_id, detector_of in sorted(by_edge.items()):
+        edge = net.getEdge(edge_id)
+        lanes = _passenger_lanes(edge)
+        if edge_id in doubled or len(lanes) < 2 or {lane.getIndex() for lane in lanes} != set(detector_of):
+            continue
+        leads_to = {lane.getIndex(): {link.getTo().getID() for link in lane.getOutgoing()
+                                      if link.getToLane().allows("passenger")} for lane in lanes}
+        for target in sorted(set().union(*leads_to.values())):
+            into = [index for index, targets in leads_to.items() if target in targets]
+            if any(leads_to[index] != {target} for index in into):
+                continue
+            for row_begin, row_end in bins:
+                values = [counts.get((detector_of[index], row_begin, row_end)) for index in into]
+                if all(value is not None for value in values):
+                    turns[(row_begin, row_end, edge_id, target)] = sum(values)
+    return turns
+
+
+def _write_turn_data(path: Path, turns: dict[tuple[int, int, str, str], int], *, begin: int, end: int,
+                     interval: int) -> None:
+    """Turn counts as routeSampler reads them (``--turn-files``): one edgeRelation per turn and interval."""
+    root = ET.Element("data")
+    for row_begin in range(begin, end, interval):
+        element = ET.SubElement(root, "interval", id=f"turns_{row_begin}", begin=str(row_begin),
+                                end=str(row_begin + interval))
+        for (first, _last, from_edge, to_edge), count in sorted(turns.items()):
+            if first == row_begin:
+                ET.SubElement(element, "edgeRelation", {"from": from_edge, "to": to_edge, "count": str(count)})
+    tree = ET.ElementTree(root)
+    ET.indent(tree, space="    ")
+    tree.write(path, encoding="utf-8", xml_declaration=True)
+
+
 def _write_edge_data(path: Path, constraints: dict[tuple[int, int, str], int], *, begin: int, end: int,
                      interval: int) -> None:
     root = ET.Element("data")
@@ -911,6 +962,7 @@ def mean_counts(paths: list[Path], output: Path) -> dict[str, Any]:
 
 
 def _run_with_calibrators(report: dict[str, Any], finish: Any, *, net_file: Path, output_dir: Path, edge_data: Path,
+                          turn_data: Path | None = None,
                           constraints: dict[tuple[int, int, str], int], active: list[MappedDetector],
                           roles: dict[str, str], known: dict[tuple[str, int, int], int], window: dict[str, Any],
                           seed: int, step_length: float, completion_seconds: int, sumo_binary: str,
@@ -921,7 +973,7 @@ def _run_with_calibrators(report: dict[str, Any], finish: Any, *, net_file: Path
     interval = window["interval"]
     usage = sample_route_usage(net_file=net_file, edge_data_file=edge_data, output_dir=output_dir / "fit",
                                begin=window["begin"], end=window["end"], interval=interval, seed=seed,
-                               timeout_seconds=timeout_seconds)
+                               timeout_seconds=timeout_seconds, turn_data_file=turn_data)
     driven = usage.pop("driven", [])
     report["stages"]["fit"] = {"method": "calibrators", **usage}
     if usage["status"] != "measured":
@@ -1250,6 +1302,16 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
         return finish("blocked", "no_detector_counts_a_full_cross_section")
     edge_data = output_dir / "edge-counts.xml"
     _write_edge_data(edge_data, constraints, begin=window["begin"], end=window["end"], interval=interval)
+    # Lane detectors that cover an edge also say how its flow divides over the roads it leads into.
+    turns = turn_constraints([item for item in active if item.detector_id not in holdout],
+                             {key: value for key, value in known.items() if key[0] not in holdout}, net) if enforced else {}
+    turn_data = None
+    if turns:
+        turn_data = output_dir / "turn-counts.xml"
+        _write_turn_data(turn_data, turns, begin=window["begin"], end=window["end"], interval=interval)
+        report["artifacts"]["turn_counts"] = str(turn_data)
+    report["stages"]["counts"].update(turn_constraints=len(turns), turns_counted=len({key[2:] for key in turns}),
+                                      approaches_with_a_counted_turn=len({key[2] for key in turns}))
     expected_file = output_dir / "expected-counts.csv"
     edge_of = {item.detector_id: item.edge_id for item in active}
     write_csv(expected_file, [{"detector_id": key[0], "edge_id": edge_of[key[0]], "begin": key[1], "end": key[2],
@@ -1258,7 +1320,8 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     report["artifacts"].update(edge_counts=str(edge_data), expected_counts=str(expected_file))
     if enforced:
         return _run_with_calibrators(
-            report, finish, net_file=net_file, output_dir=output_dir, edge_data=edge_data, constraints=constraints,
+            report, finish, net_file=net_file, output_dir=output_dir, edge_data=edge_data, turn_data=turn_data,
+            constraints=constraints,
             active=active, roles=roles, known=known, window=window, seed=seed, step_length=step_length,
             completion_seconds=completion_seconds, sumo_binary=sumo_binary, timeout_seconds=timeout_seconds,
             supply=supply, signal_program=signal_program, teleport_s=teleport_s, run_options=run_options,
