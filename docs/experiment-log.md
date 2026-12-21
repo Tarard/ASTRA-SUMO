@@ -16,6 +16,29 @@ How the numbers here were measured:
 
 ## Open
 
+### 2026-12-21 Turn counts in the route fit: met by the fit, no closer at the lanes held out
+
+- Question: a count field at a stop line counts one lane, so an edge with a field on every car lane gives the count
+  of each turn whose lanes lead nowhere else. Does the route fit come closer between the sensors when
+  `routeSampler.py` gets those turn counts (`--turn-files`) beside the edge counts?
+- Hamburg big box, 1 Dec, calibrators, seeds 1 to 5 of fit and run. Inputs: the 39 stations and two thirds of the
+  lane fields (84 counted edges). Read at the third held out (69 fields), 15-minute counts, mean 36:
+
+  | inputs | held-out MAE | WAPE | flow | passed | teleports | collisions |
+  |---|---|---|---|---|---|---|
+  | stations only | 24.1 | 67.2 % | -37.5 % | | | |
+  | stations and fields | 23.5 | 65.4 % | -34.1 % | 93.7 % | 1,705 (648 to 3,173) | 462 |
+  | stations, fields and their turn counts | 23.8 | 66.3 % | -35.0 % | 94.1 % | 1,224 (714 to 1,833) | 387 |
+
+- 44 turns at 31 approaches are fully counted; the fit meets 96.8 % of their vehicles. The held-out lanes do not
+  move, and the difference in teleports lies inside the range of the seeds.
+- Why it cannot show more here: the fitted routes decide only where a vehicle goes after the edge its calibrator
+  put it on, and a field edge at a stop line is short. Vehicles inserted on field edges under 30 m make 664 of the
+  1,705 teleports (111 to 1,345 over the seeds) and 15.6 % of them cannot be inserted. The setup with fields as inputs has to feed the vehicles further
+  upstream before turn counts can be judged.
+- A route that ends on an edge whose turns are all counted fills the edge count and no turn; those routes are left
+  out of the candidates (`random_routes_ending_where_the_turns_take_every_vehicle_left_out`).
+
 ### 2026-12-21 Lanes that lead nowhere, end or begin, and split nodes: three rules in the build
 
 - Symptom: on the big Hamburg box one station passed 53 % of its count because, 600 m downstream, a lane led
