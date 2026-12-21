@@ -67,6 +67,8 @@ def _crop(imagery: dict[str, Any], bounds: tuple[float, float, float, float], si
             raise ValueError(f"the imagery service returned no image: {data[:200]!r}") from exc
     path = Path(imagery["path"]).resolve(strict=True)
     west, south, east, north = (float(value) for value in imagery["bbox"])
+    if not (all(math.isfinite(value) for value in (west, south, east, north)) and east > west and north > south):
+        raise ValueError("imagery bbox must be finite with east > west and north > south")
     if not (west <= bounds[0] and bounds[2] <= east and south <= bounds[1] and bounds[3] <= north):
         raise ValueError("the junction view reaches beyond the image")
     with Image.open(path) as image:
@@ -96,7 +98,8 @@ def _car(lane: Any) -> bool:
 
 
 def _junction_view(net: Any, junction: Any, project: Callable[[float, float], tuple[float, float]],
-                   bounds: tuple[float, float, float, float]) -> tuple[dict[str, Any], list[tuple[str, tuple[float, float]]]]:
+                   bounds: tuple[float, float, float, float],
+                   projected_car_nodes: list[tuple[Any, tuple[float, float]]] | None = None) -> tuple[dict[str, Any], list[tuple[str, tuple[float, float]]]]:
     """What the network has at a junction, with a label per edge, and where to write each label."""
     marks: list[tuple[str, tuple[float, float]]] = []
     incoming = [edge for edge in junction.getIncoming() if any(map(_car, edge.getLanes())) and len(edge.getShape()) >= 2]
@@ -128,13 +131,22 @@ def _junction_view(net: Any, junction: Any, project: Callable[[float, float], tu
         marks.append((f"X{number}", project(*_along(shape, 14.0))))
     centre = project(*junction.getCoord()[:2])
     marks.append(("J", centre))
-    extent, others = box(*bounds), []
-    for other in net.getNodes():
-        if other.getID() == junction.getID() or other.getType() in {"internal", "dead_end"}:
+    extent_x0, extent_y0, extent_x1, extent_y1 = bounds
+    others = []
+    if projected_car_nodes is None:
+        node_iter = [
+            (other, project(*other.getCoord()[:2]))
+            for other in net.getNodes()
+            if other.getType() not in {"internal", "dead_end"}
+            and any(any(map(_car, edge.getLanes())) for edge in [*other.getIncoming(), *other.getOutgoing()])
+        ]
+    else:
+        node_iter = projected_car_nodes
+    jid = junction.getID()
+    for other, place in node_iter:
+        if other.getID() == jid:
             continue
-        place = project(*other.getCoord()[:2])
-        if extent.bounds[0] <= place[0] <= extent.bounds[2] and extent.bounds[1] <= place[1] <= extent.bounds[3] and any(
-                any(map(_car, edge.getLanes())) for edge in [*other.getIncoming(), *other.getOutgoing()]):
+        if extent_x0 <= place[0] <= extent_x1 and extent_y0 <= place[1] <= extent_y1:
             others.append((math.dist(place, centre), other, place))
     neighbours = []
     for number, (distance, other, place) in enumerate(sorted(others, key=lambda item: (item[0], item[1].getID())), 1):
@@ -205,6 +217,18 @@ def render_junction_views(*, net_file: str | Path, output_dir: str | Path, image
     if not junctions:
         raise ValueError("no junction to draw")
     objects, _frame_record = _network(net_file, image_crs)
+    car_nodes = [
+        node for node in net.getNodes()
+        if node.getType() not in {"internal", "dead_end"}
+        and any(any(map(_car, edge.getLanes())) for edge in [*node.getIncoming(), *node.getOutgoing()])
+    ]
+    if car_nodes:
+        raw_xs = [node.getCoord()[0] - frame.net_offset_x for node in car_nodes]
+        raw_ys = [node.getCoord()[1] - frame.net_offset_y for node in car_nodes]
+        proj_xs, proj_ys = transformer.transform(raw_xs, raw_ys, errcheck=True)
+        projected_car_nodes = list(zip(car_nodes, zip(proj_xs, proj_ys)))
+    else:
+        projected_car_nodes = []
     attribution = f"{imagery['attribution']} | {imagery['licence']}"
     views = []
     for number, junction in enumerate(junctions, 1):
@@ -222,7 +246,7 @@ def render_junction_views(*, net_file: str | Path, output_dir: str | Path, image
         extent = box(*bounds)
         panel, _visible = _draw(photo, [row for row in objects if row["surface"].intersects(extent)], bounds,
                                 f"Junction {number:03d} {junction.getID()[:70]}", attribution=attribution)
-        view, marks = _junction_view(net, junction, project, bounds)
+        view, marks = _junction_view(net, junction, project, bounds, projected_car_nodes=projected_car_nodes)
         _labels(panel, marks, bounds, size)
         panel.save(folder / "network.png")
         view.update(view=f"{number:03d}", crs=imagery["crs"], bounds=[round(value, 2) for value in bounds],
@@ -268,7 +292,7 @@ def apply_aerial_edits(*, edits_file: str | Path, output_dir: str | Path, min_co
     if not 0.0 <= float(min_confidence) <= 1.0:
         raise ValueError("min_confidence is between 0 and 1")
     ids = [str(edit.get("id", "")) for edit in payload["edits"]]
-    if "" in ids or len(set(ids)) != len(ids) or any("/" in name or name.startswith(".") for name in ids):
+    if "" in ids or len(set(ids)) != len(ids) or any("/" in name or "\\" in name or name.startswith(".") for name in ids):
         raise ValueError("every edit needs an id of its own that can name a directory")
     output_dir.mkdir(parents=True, exist_ok=True)
     current, rows = source, []

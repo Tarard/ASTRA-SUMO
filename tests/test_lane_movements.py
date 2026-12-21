@@ -246,3 +246,46 @@ def test_a_detector_where_a_movement_leaves_the_junction_is_not_taken_for_one_on
     assert (report["status"], report["reason"]) == ("blocked", "no_detector_binds_to_a_lane")
     assert _states(report)["exit"]["state"] == "nearer_to_where_a_movement_leaves"
     assert not (tmp_path / "out/detectors.csv").exists()
+
+
+@needs_sumo
+def test_a_detector_beside_an_observed_lane_that_has_no_detector_keeps_the_edge_unbound(net: Path, tmp_path: Path) -> None:
+    movements = _movements(tmp_path / "in/movements.csv")
+    # The left lane has a field; a second field lies five metres to the right of the right lane, which has none.
+    detectors = _detectors(tmp_path / "in/detectors.csv", [
+        ("left", WEST_LEFT[0] - M_LON, WEST_LEFT[1], "7"), ("third", WEST_RIGHT[0] - M_LON, WEST_RIGHT[1] - 5 * M_LAT, "7")])
+
+    report = sumo_calibrate_lane_detectors(net_file=str(net), detectors_csv=str(detectors), movements_csv=str(movements),
+                                           output_dir=str(tmp_path / "out"))
+
+    states = _states(report)
+    assert {name: row["state"] for name, row in states.items()} == {
+        "left": "edge_with_a_detector_beside_its_lanes", "third": "beside_the_observed_lanes"}
+    assert (states["left"]["lane_index"], report["status"], report["reason"]) == ("", "blocked", "no_detector_binds_to_a_lane")
+
+
+@needs_sumo
+def test_of_two_detectors_on_a_lane_the_nearer_one_is_kept_and_only_bound_detectors_set_the_blocks(net: Path, tmp_path: Path) -> None:
+    movements = _movements(tmp_path / "in/movements.csv")
+    # 14 cm and 6 cm from the lane's point: both are written as 0.1 m, and the nearer one has the later name.
+    detectors = _detectors(tmp_path / "in/detectors.csv", [
+        ("a_far", WEST_RIGHT[0] - 0.14 * M_LON, WEST_RIGHT[1], "7"), ("z_near", WEST_RIGHT[0] - 0.06 * M_LON, WEST_RIGHT[1], "7"),
+        ("away", WEST_RIGHT[0], WEST_RIGHT[1] - 10 * M_LAT, "7")])
+    counts = tmp_path / "in/counts.csv"
+    # The detector that binds nowhere was read from 150 s on; the blocks of the bound one still start at 0.
+    counts.write_text("detector_id,begin,end,count\naway,150,450,99\nz_near,0,300,4\nz_near,300,600,5\nz_near,600,900,6\n",
+                      encoding="utf-8")
+
+    report = sumo_calibrate_lane_detectors(net_file=str(net), detectors_csv=str(detectors), movements_csv=str(movements),
+                                           output_dir=str(tmp_path / "out"), counts_csv=str(counts), interval_s=900)
+
+    states = _states(report)
+    assert (states["a_far"]["distance_m"], states["z_near"]["distance_m"]) == ("0.1", "0.1")
+    assert {name: row["state"] for name, row in states.items()} == {
+        "a_far": "second_detector_on_the_lane", "z_near": "lane", "away": "no_observed_lane_within_reach"}
+    assert (states["a_far"]["lane_index"], states["a_far"]["pos"], states["z_near"]["lane_index"]) == ("", "", "0")
+    assert Path(report["bound_counts_csv"]).read_text(encoding="utf-8").split() == ["detector_id,begin,end,count", "z_near,0,900,15"]
+
+    zero = sumo_calibrate_lane_detectors(net_file=str(net), detectors_csv=str(detectors), movements_csv=str(movements),
+                                         output_dir=str(tmp_path / "zero"), counts_csv=str(counts), interval_s=0)
+    assert zero["status"] == "blocked" and "positive" in zero["reason"]
