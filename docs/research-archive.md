@@ -3,7 +3,7 @@
 This document records the conclusions of the research work that is being removed from the main branch of
 ASTRA-SUMO when the project is reduced to one product line (OpenStreetMap data, a reviewable SUMO network, and a
 digital twin fitted to detector counts). The material itself stays in the git tag `research-archive-2026-12`
-(commit `16515a35`). Every path below is a path inside that tag, not on the main branch. For each line of work
+(commit `5bd2a12f`). Every path below is a path inside that tag, not on the main branch. For each line of work
 the document says what was tried, what came out, and where the material is.
 
 How to read it:
