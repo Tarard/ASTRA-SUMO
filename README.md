@@ -41,6 +41,23 @@
 <p align="center"><sub>Central Hamburg, 4.4 km across, and one junction group, 320 m across: sumo-gui screenshots of the network ASTRA built from OpenStreetMap, half transparent over the official aerial photo. In the first picture the photo is darkened and the screenshot shown inverted, so its black roads read as white; the second has sumo-gui's own colours. Vehicles: one instant (08:30, one seed) of a run on the counts of 1 December 2026; a likeness, not a measure of accuracy. <a href="https://tarard.github.io/ASTRA-SUMO/">More pictures and the numbers</a> beside a plain OSM import and a hand-built network.<br>Aerial photo: Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0. Network: © OpenStreetMap contributors. Counts: Freie und Hansestadt Hamburg, dl-de/by-2-0.</sub></p>
 
 <p align="center">
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="docs/site/img/build-1-before-1600.webp" alt="Junction 1 as netconvert imports it from OpenStreetMap, NetEdit with connections shown over the aerial photo" width="49%"></a>
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="docs/site/img/build-1-after-1600.webp" alt="Junction 1 as ASTRA builds it, NetEdit with connections shown over the aerial photo" width="49%"></a>
+</p>
+
+<p align="center">
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="docs/site/img/build-2-before-1600.webp" alt="Junction 2 as netconvert imports it from OpenStreetMap, NetEdit with connections shown over the aerial photo" width="49%"></a>
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="docs/site/img/build-2-after-1600.webp" alt="Junction 2 as ASTRA builds it, NetEdit with connections shown over the aerial photo" width="49%"></a>
+</p>
+
+<p align="center">
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="docs/site/img/build-3-before-1600.webp" alt="Junction 3 as netconvert imports it from OpenStreetMap, NetEdit with connections shown over the aerial photo" width="49%"></a>
+  <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="docs/site/img/build-3-after-1600.webp" alt="Junction 3 as ASTRA builds it, NetEdit with connections shown over the aerial photo" width="49%"></a>
+</p>
+
+<p align="center"><sub>Before and after: three junctions in NetEdit's inspect mode with the connections shown, laid half transparent over the aerial photo of the same extent (134 m across, north up). Left, the roads ASTRA selects from OpenStreetMap as netconvert imports them with the options SUMO's documentation recommends (grey: footpaths). Right, ASTRA's build of the same roads, its vehicle layer. Signalised nodes within 40 m of each place: 7 and 1, 5 and 1, 7 and 4. The three places were picked for a clear difference. Unretouched screenshots of NetEdit 1.27.1 on copies of the networks, cropped and laid over the photo; the junctions were computed in memory so that NetEdit draws the connections, and nothing was saved.<br>Aerial photo: Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Datenlizenz Deutschland Namensnennung 2.0. Network: © OpenStreetMap contributors.</sub></p>
+
+<p align="center">
   <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="docs/site/img/ne-conn-r1-1200.webp" alt="NetEdit connection mode with the middle lane of the approach of counting station 0296911 selected, in the network from OpenStreetMap alone: no lane is lit green" width="49%"></a>
   <a href="https://tarard.github.io/ASTRA-SUMO/"><img src="docs/site/img/ne-conn-r3-1200.webp" alt="The same in the network ASTRA made with the city's lane table: the lane ahead is lit green" width="49%"></a>
 </p>
@@ -54,7 +71,7 @@
 <td width="33%" valign="top">
 <img src="docs/assets/theme/icon-build.svg" alt="" width="56">
 <h3>Build</h3>
-Build SUMO networks from OpenStreetMap, vehicle trajectory data, and road construction maps.
+Build a SUMO network of any area from OpenStreetMap, with audits and a page to review it.
 </td>
 <td width="33%" valign="top">
 <img src="docs/assets/theme/icon-calibrate.svg" alt="" width="56">
@@ -105,12 +122,6 @@ Details and other hosts: [Codex plugin installation](docs/codex-plugin-install.m
   </picture>
 </p>
 
-### In Codex
-
-<p align="center">
-  <img src="docs/assets/astra-codex-workflow.png" alt="Illustrated example of ASTRA building and reviewing a SUMO simulation in Codex" width="100%">
-</p>
-
 ## Hamburg Digital Twin
 
 A whole day on a network ASTRA built from OpenStreetMap, against the city's open counting stations (1 December 2026, 15-minute counts, 15 counted road sections, 207,845 counted vehicles):
@@ -153,23 +164,7 @@ astra twin build twin.json --json         # {"net_file": "<networks.passenger.pa
 
 </details>
 
-ASTRA V1 reconstructed a real traffic corridor in central Hamburg from official traffic data and aerial imagery.
-
-<p align="center">
-  <img src="docs/assets/hamburg-digital-twin/torii-v1-corridor-aerial-sensors.png" alt="ASTRA V1 reconstructed Hamburg corridor over aerial imagery, with lane connections and virtual sensors" width="100%">
-</p>
-
-<p align="center"><sub>ASTRA V1 corridor over aerial imagery, with lane connections and virtual sensors.</sub></p>
-
-ASTRA combines official traffic data, aerial imagery, and SUMO network reconstruction in one workflow.
-
-<p align="center">
-  <img src="docs/assets/hamburg-digital-twin/torii-v1-four-stage-comparison.png" alt="LSA118 reconstruction in four stages: official MAP endpoints and headings, reconstructed curves, and SUMO lane connections before and after cleaning" width="100%">
-</p>
-
-<p align="center"><sub>LSA118 reconstruction: official MAP endpoints and headings, reconstructed curves, and lane connections before and after cleaning.</sub></p>
-
-These figures show the Binnenalster / Ring1 case around LSA118. They come from the V1 reconstruction workflow, which is kept in the git tag `research-archive-2026-12` and is not part of the current product path. Its count-calibration results were being revalidated when it was archived; no verified error value is published here. See [where the figures come from](docs/hamburg-readme-case.md) and [what the research found](docs/research-archive.md).
+Earlier work, the reconstruction of one Hamburg corridor from the city's MAP data and aerial images (ASTRA V1), is not part of the current product path; it is kept in the git tag `research-archive-2026-12`, and [the research archive](docs/research-archive.md) records what it found.
 
 ## Documentation
 
@@ -179,7 +174,7 @@ These figures show the Binnenalster / Ring1 case around LSA118. They come from t
 | Understand the system and its claim boundary | [Architecture](docs/architecture.md) |
 | Find a command or an MCP tool | [Command and MCP tool catalog](docs/mcp-tool-catalog.md) |
 | Try an example | [Signal control audit](examples/01_signal_control_audit/task.md), [Ingolstadt network from one prompt](examples/02_one_prompt_osm_network/README.md) |
-| See where the Hamburg figures come from | [Hamburg README case](docs/hamburg-readme-case.md) |
+| Read what earlier research found | [Research archive](docs/research-archive.md), [the archived Hamburg V1 figures](docs/hamburg-readme-case.md) |
 | Everything else | [Documentation index](docs/README.md) |
 
 ## Citation

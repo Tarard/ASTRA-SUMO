@@ -12,7 +12,7 @@ Product behaviour and claims are defined by the top-level [`README.md`](../READM
 | Edit a network | [Scoped road-network edits](network-edit-operations.md), [Local edit applicability](edit-specific-applicability.md) |
 | Measure and review a network | [Road-network calibration](network-calibration.md), [Network review over aerial imagery](network-aerial-review.md), [Motion review from SUMO runs](motion-review.md), [Load replay on several networks](load-replay.md) |
 | Diagnose signal control | [Common SUMO signal-control failures](common-sumo-signal-control-failures.md) |
-| See where the Hamburg figures come from | [Hamburg README case](hamburg-readme-case.md) |
+| See the archived Hamburg V1 figures | [Hamburg README case](hamburg-readme-case.md) |
 | Read what earlier research found | [Research archive](research-archive.md) |
 | See which problems were met and what settled them | [Experiment log](experiment-log.md) |
 
