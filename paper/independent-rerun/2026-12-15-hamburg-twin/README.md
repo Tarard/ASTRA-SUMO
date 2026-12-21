@@ -3,8 +3,8 @@
 An agent with no access to the working files of the session that produced the result rebuilt the Hamburg case
 from the repository's README, docs, skills and the `astra` command line only: `astra source hamburg`,
 `astra build`, `astra twin build`, each with a JSON request of documented keys. No helper script touched data,
-no file was edited by hand, no default was overridden. Code: commit `5d34b112` (merged into `main` as
-`31c81499`, pull request #35). SUMO 1.27.1. OpenStreetMap through Overpass, `osm_base 2026-12-15T21:04:08Z`.
+no file was edited by hand, no default was overridden. Code: commit `6ced0a65` (merged into `main` as
+`89407300`, pull request #35). SUMO 1.27.1. OpenStreetMap through Overpass, `osm_base 2026-12-15T21:04:08Z`.
 
 Case: bounding box 9.951371,53.542665,10.011227,53.569989; day 2026-12-01; 15-minute counts of Hamburg's
 infra-red counting stations; `fit_method: calibrators`.
@@ -53,3 +53,5 @@ inspection and what it could not verify. Paths in it refer to the machine the re
 
 Counts: Freie und Hansestadt Hamburg, Verkehrsdaten Kfz Infrarotdetektoren, Datenlizenz Deutschland
 Namensnennung 2.0 (dl-de/by-2-0). Network data: © OpenStreetMap contributors, ODbL.
+
+Note of 2026-12-21: the commit hashes above are those after the repository's commit messages were rewritten on that day (file contents unchanged); at the time of the rerun the same commits were 5d34b112 and 31c81499.

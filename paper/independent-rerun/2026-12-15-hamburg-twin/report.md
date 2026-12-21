@@ -1,6 +1,6 @@
 # Independent reproduction of the Hamburg big-box claim (PR #35), 2026-12-15
 
-Code: commit `5d34b112` (`claude/twin-replan`), detached worktree `/root/ASTRA-repro35`.
+Code: commit `6ced0a65` (`claude/twin-replan`), detached worktree `/root/ASTRA-repro35`.
 Python and SUMO 1.27.1 from `/root/ASTRA-build/.venv`, `PYTHONPATH=/root/ASTRA-repro35/plugins/astra-sumo/src`
 (`astra_sumo.__file__` resolved into that worktree). Outputs: `/root/exp/repro/`. Nothing under `/root/exp/next` was read.
 No repository was modified.
@@ -120,7 +120,7 @@ are the JSON requests with documented keys.
 
 ## Hamburg-specific code in the product path
 
-Diff `origin/main...5d34b112` (10 files; source: `core/detector_twin.py`, `core/twin_calibrators.py`,
+Diff `origin/main...6ced0a65` (10 files; source: `core/detector_twin.py`, `core/twin_calibrators.py`,
 `core/twin_supply.py`, new `sources/hamburg_lanes.py`).
 
 - No edge id, junction id, station id or coordinate of this network is used in code. A grep of the whole
