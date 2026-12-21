@@ -189,17 +189,33 @@ def lane_count_connections(net: LaneNet, banned_turns: Collection[tuple[str, str
             fed = set().union(*links.values()) if links else set()
             beginning = [index for index in net.car_lanes(leaving) if index not in fed]
             merges, feeders = [], []
-            for index in ending:
-                for beside in (index - 1, index + 1):
-                    if links.get(beside):
-                        merges.append((index, max(links[beside]) if beside < index else min(links[beside])))
-                        break
-            for index in beginning:
-                for beside in (index - 1, index + 1):
-                    sources = [lane for lane, targets in links.items() if beside in targets]
-                    if sources:
-                        feeders.append((max(sources) if beside < index else min(sources), index))
-                        break
+            # Where two lanes end side by side the outer one has no neighbour that goes on until the inner one has
+            # its connection, and likewise for two new lanes: go round until nothing more is found.
+            waiting, found = list(ending), True
+            while waiting and found:
+                found = False
+                for index in list(waiting):
+                    for beside in (index - 1, index + 1):
+                        if links.get(beside):
+                            target = max(links[beside]) if beside < index else min(links[beside])
+                            merges.append((index, target))
+                            links[index] = {target}
+                            waiting.remove(index)
+                            found = True
+                            break
+            waiting, found = list(beginning), True
+            while waiting and found:
+                found = False
+                for index in list(waiting):
+                    for beside in (index - 1, index + 1):
+                        sources = [lane for lane, targets in links.items() if beside in targets]
+                        if sources:
+                            source = max(sources) if beside < index else min(sources)
+                            feeders.append((source, index))
+                            links[source] = links[source] | {index}
+                            waiting.remove(index)
+                            found = True
+                            break
             if not (merges or feeders):
                 continue
             for from_lane, to_lane in (*merges, *feeders):

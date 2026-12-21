@@ -82,6 +82,16 @@ def test_an_ending_lane_merges_into_its_neighbours_lane_and_a_new_lane_gets_a_fe
     assert [(row["merges"], row["feeders"], row["zipper"]) for row in rows] == [([], [[1, 2]], False)]
 
 
+def test_two_lanes_that_end_or_begin_side_by_side_all_get_their_connection(tmp_path: Path) -> None:
+    drop = {"in": ("a", "j", [CAR] * 4), "out": ("j", "b", [CAR] * 2)}
+    rows = lane_count_connections(read_lane_net(_net(tmp_path / "drop.net.xml", drop, [("in", 2, "out", 0), ("in", 3, "out", 1)])))
+    assert rows[0]["merges"] == [[1, 0], [0, 0]]
+
+    gain = {"in": ("a", "j", [CAR] * 2), "out": ("j", "b", [CAR] * 4)}
+    rows = lane_count_connections(read_lane_net(_net(tmp_path / "gain.net.xml", gain, [("in", 0, "out", 0), ("in", 1, "out", 1)])))
+    assert rows[0]["feeders"] == [[1, 2], [1, 3]]
+
+
 def test_a_lane_drop_is_no_zipper_where_a_path_or_a_signal_is_and_no_rule_where_a_road_joins(tmp_path: Path) -> None:
     drop = {"in": ("a", "j", [CAR] * 3), "out": ("j", "b", [CAR] * 2)}
     links = [("in", 0, "out", 0), ("in", 1, "out", 1)]
