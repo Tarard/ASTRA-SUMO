@@ -1,8 +1,11 @@
-"""Lanes that lead nowhere, end or begin at a node, and the form of a node where a carriageway splits or merges.
+"""Lanes that cross, lead nowhere, end or begin at a node, and the form of a node where a carriageway splits or merges.
 
 OpenStreetMap gives the number of lanes of a way, not what each lane does where the number changes, and netconvert
-connects the lanes of an approach by rules of its own. Three things then come out in a way no road is built:
+connects the lanes of an approach by rules of its own. Four things then come out in a way no road is built:
 
+- Two lanes of one approach lead into one road in crossed order: the right lane into its left lanes, the left lane
+  into one on the right. The two streams conflict inside the node, and one of them waits for every gap in the other
+  (``crossed_lane_connections``). The same lanes are connected in their order across the road.
 - A car lane keeps no connection while the lane beside it goes on into a road that has a car lane nobody feeds.
   Every vehicle of the approach then queues in the lanes that do go on (``dead_lane_connections``).
 - One carriageway goes on with fewer or more car lanes and nothing else joins. The ending lane keeps no connection
@@ -15,7 +18,7 @@ connects the lanes of an approach by rules of its own. Three things then come ou
   their length.
 
 Each function reads a streamed view of a built net (``read_lane_net``) and returns rows; ``lane_joins`` runs the
-three and gives the connection rows and node rows for netconvert's plain files. Nothing is written to the net read.
+four and gives the connection rows and node rows for netconvert's plain files. Nothing is written to the net read.
 """
 
 from __future__ import annotations
@@ -102,6 +105,35 @@ def read_lane_net(net_file: Path) -> LaneNet:
             if own and start in car and end in car:
                 net.links.setdefault(start[0], {}).setdefault(start[1], set()).add(end)
     return net
+
+
+def crossed_lane_connections(net: LaneNet, banned_turns: Collection[tuple[str, str]] = ()) -> list[dict[str, Any]]:
+    """The car connections of an approach into one road, put in the order of the lanes, where two of them cross.
+
+    Every lane keeps the number of connections it has and every lane of the road its number of feeders: only which
+    leads into which changes, so that no lane leads further right than a lane on its right. A turn in
+    ``banned_turns`` is left alone. The new connections replace the old ones in ``net.links``.
+    """
+    banned = set(banned_turns)
+    rows: list[dict[str, Any]] = []
+    for edge_id in sorted(net.edges):
+        stated: dict[str, list[tuple[int, int]]] = {}
+        for from_lane, targets in net.car_links(edge_id).items():
+            for to_edge, to_lane in targets:
+                stated.setdefault(to_edge, []).append((from_lane, to_lane))
+        for to_edge, pairs in sorted(stated.items()):
+            if (edge_id, to_edge) in banned or not any(a[0] < b[0] and a[1] > b[1] for a in pairs for b in pairs):
+                continue
+            ordered = set(zip(sorted(from_lane for from_lane, _ in pairs), sorted(to_lane for _, to_lane in pairs)))
+            removed, added = sorted(set(pairs) - ordered), sorted(ordered - set(pairs))
+            for from_lane, to_lane in removed:
+                net.links[edge_id][from_lane].discard((to_edge, to_lane))
+            for from_lane, to_lane in added:
+                net.links[edge_id].setdefault(from_lane, set()).add((to_edge, to_lane))
+            node_id = net.edges[edge_id][1]
+            rows.append({"node": node_id, "node_type": net.node_types.get(node_id, ""), "from": edge_id, "to": to_edge,
+                         "removed": [list(pair) for pair in removed], "added": [list(pair) for pair in added]})
+    return rows
 
 
 def dead_lane_connections(net: LaneNet, banned_turns: Collection[tuple[str, str]] = ()) -> list[dict[str, Any]]:
@@ -278,13 +310,21 @@ def thin_node_shapes(net: LaneNet, *, min_area_m: float = THIN_NODE_MIN_AREA_M,
 
 
 def lane_joins(net_file: Path, *, banned_turns: Collection[tuple[str, str]] = ()) -> dict[str, Any]:
-    """Run the three rules on a net. ``connections`` and ``nodes`` are the rows for netconvert's plain files."""
+    """Run the four rules on a net. ``connections`` and ``nodes`` are the rows for netconvert's plain files and
+    ``removed_connections`` the rows of the plain connection file that they replace."""
     net = read_lane_net(Path(net_file))
+    crossed = crossed_lane_connections(net, banned_turns)
     dead = dead_lane_connections(net, banned_turns)
     counts = lane_count_connections(net, banned_turns)
     shapes = thin_node_shapes(net)
-    connections = [{"from": row["from"], "to": row["to"], "fromLane": str(row["from_lane"]), "toLane": str(row["to_lane"])}
-                   for row in dead]
+
+    def pairs(key: str) -> list[dict[str, str]]:
+        return [{"from": row["from"], "to": row["to"], "fromLane": str(from_lane), "toLane": str(to_lane)}
+                for row in crossed for from_lane, to_lane in row[key]]
+
+    connections = pairs("added")
+    connections += [{"from": row["from"], "to": row["to"], "fromLane": str(row["from_lane"]), "toLane": str(row["to_lane"])}
+                    for row in dead]
     connections += [{"from": row["from"], "to": row["to"], "fromLane": str(from_lane), "toLane": str(to_lane)}
                     for row in counts for from_lane, to_lane in (*row["merges"], *row["feeders"])]
     zipper = sorted({row["node"] for row in counts if row["zipper"]})
@@ -292,6 +332,8 @@ def lane_joins(net_file: Path, *, banned_turns: Collection[tuple[str, str]] = ()
     nodes += [{"id": row["node"], "shape": row["shape"]} for row in shapes]
     return {
         "status": "measured" if connections or nodes else "no_effect",
+        "crossed_lanes": {"approach_count": len(crossed), "connection_count": sum(len(row["added"]) for row in crossed),
+                          "rows": crossed[:REPORT_ROW_LIMIT]},
         "dead_lanes": {"connection_count": len(dead), "node_count": len({row["node"] for row in dead}),
                        "rows": dead[:REPORT_ROW_LIMIT]},
         "lane_counts": {"connection_count": sum(len(row["merges"]) + len(row["feeders"]) for row in counts),
@@ -301,7 +343,7 @@ def lane_joins(net_file: Path, *, banned_turns: Collection[tuple[str, str]] = ()
                         "rows": counts[:REPORT_ROW_LIMIT]},
         "thin_nodes": {"node_count": len(shapes), "min_area_m": THIN_NODE_MIN_AREA_M, "depth_m": THIN_NODE_DEPTH_M,
                        "rows": shapes[:REPORT_ROW_LIMIT]},
-        "connections": connections, "nodes": nodes,
+        "connections": connections, "removed_connections": pairs("removed"), "nodes": nodes,
     }
 
 
@@ -312,11 +354,27 @@ def missing_connections(net_file: Path, connections: Iterable[dict[str, str]]) -
             if (row["to"], int(row["toLane"])) not in net.links.get(row["from"], {}).get(int(row["fromLane"]), ())]
 
 
-def add_connection_rows(connection_file: Path, connections: Iterable[dict[str, str]]) -> None:
-    """Add rows to a plain connection file that the caller wrote. The file states the connections of every edge
-    already, so a row here is one connection more."""
+def _row_key(line: str, keys: Iterable[str]) -> tuple[str | None, ...] | None:
+    """The values of a line of a plain file that holds one whole connection row."""
+    if not line.lstrip().startswith("<connection "):
+        return None
+    try:
+        row = ET.fromstring(line)
+    except ET.ParseError:
+        return None
+    return tuple(row.get(key) for key in keys)
+
+
+def add_connection_rows(connection_file: Path, connections: Iterable[dict[str, str]],
+                        removed: Iterable[dict[str, str]] = ()) -> None:
+    """Add rows to a plain connection file that the caller wrote and take out the ``removed`` ones. The file states
+    the connections of every edge already, so a row here is one connection more."""
     path = Path(connection_file)
     text = path.read_text(encoding="utf-8")
+    keys = ("from", "to", "fromLane", "toLane")
+    gone = {tuple(row[key] for key in keys) for row in removed}
+    if gone:
+        text = "".join(line for line in text.splitlines(keepends=True) if _row_key(line, keys) not in gone)
     rows = "".join("    " + ET.tostring(ET.Element("connection", row), encoding="unicode") + "\n" for row in connections)
     head, tag, tail = text.rpartition("</connections>")
     if not tag:
