@@ -24,6 +24,7 @@ from typing import Any
 
 from .command_runner import resolve_sumo_program, run_command
 from .route_sampler import resolve_route_sampler_script
+from .twin_passage import plan_passages
 
 RANDOM_TRIPS = 30000  # candidate routes drawn; routeSampler picks among them
 SEVERAL_COUNTED_EDGES = 2  # the first routeSampler step uses routes that cross at least this many counted edges
@@ -178,7 +179,8 @@ def flow_pieces(first: int, last: int, count: int) -> list[tuple[int, int, int]]
 
 def write_calibrators(*, driven: list[tuple[str, ...]], constraints: dict[tuple[int, int, str], int],
                       output_file: Path, log_name: str = "calibrators.xml",
-                      jam_threshold: float = JAM_THRESHOLD) -> dict[str, Any]:
+                      jam_threshold: float = JAM_THRESHOLD, passage_policy: str | None = None,
+                      vehicle_type: dict[str, float] | None = None, net_file: Path | None = None) -> dict[str, Any]:
     """One calibrator per counted edge with the counted flow of each interval and the fitted routes onward.
 
     ``constraints`` maps (begin, end, edge) to a count. An interval without a count gets no flow: the calibrator
@@ -186,6 +188,8 @@ def write_calibrators(*, driven: list[tuple[str, ...]], constraints: dict[tuple[
     A long counted interval is written as several flows (``flow_pieces``).
     ``jam_threshold`` is the calibrators' ``jamThreshold``: 0 (default) never deletes a queued vehicle, a value
     up to 1 deletes the vehicles that enter while a lane is that much slower than its limit and full to its start.
+    ``passage_policy`` and ``vehicle_type`` (both need ``net_file``) change the routes onward, the first turns and
+    the car that is inserted, see ``twin_passage.plan_passages``; the flows themselves stay the counted ones.
     """
     counted = {edge_id for _begin, _end, edge_id in constraints}
     onward: dict[str, Counter[tuple[str, ...]]] = defaultdict(Counter)
@@ -207,10 +211,16 @@ def write_calibrators(*, driven: list[tuple[str, ...]], constraints: dict[tuple[
                     ET.SubElement(calibrator, "flow", begin=str(begin), end=str(end),
                                   vehsPerHour=f"{vehicles * 3600 / (end - begin):.2f}", route=f"onward_{edge_id}",
                                   departSpeed="max", departLane="best")
+    result = {"file": str(output_file), "calibrated_edges": sorted(onward),
+              "counted_edges_without_route": sorted(counted - set(onward)),
+              "routes_onward": sum(min(len(routes), ROUTES_PER_CALIBRATOR) for routes in onward.values())}
+    if passage_policy is not None or vehicle_type:
+        if net_file is None:
+            raise ValueError("passage_policy and vehicle_type need the simulation network")
+        plan = plan_passages(root, net_file, policy=passage_policy, vehicle_type=vehicle_type)
+        result.update(passage_plan=plan, routes_onward=plan["routes_onward"])
     _write(root, output_file)
-    return {"file": str(output_file), "calibrated_edges": sorted(onward),
-            "counted_edges_without_route": sorted(counted - set(onward)),
-            "routes_onward": sum(min(len(routes), ROUTES_PER_CALIBRATOR) for routes in onward.values())}
+    return result
 
 
 def calibrator_shortfall(log_file: Path, constraints: dict[tuple[int, int, str], int]) -> list[dict[str, Any]]:

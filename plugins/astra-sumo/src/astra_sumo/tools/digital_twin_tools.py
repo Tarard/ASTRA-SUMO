@@ -6,6 +6,7 @@ from typing import Any
 from astra_sumo.core.detector_twin import run_detector_twin
 from astra_sumo.core.route_sampler import run_route_sampler
 from astra_sumo.core.tls.tls_replay import run_tls_detector_replay
+from astra_sumo.core.twin_vehicle_type import fit_vehicle_type
 
 
 
@@ -98,6 +99,21 @@ def _output_dir(value: str) -> Path:
     path = Path(value)
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def sumo_twin_vehicle_type(
+    evidence: dict[str, Any],
+    output_dir: str,
+    sumo_binary: str = "sumo",
+    netconvert_binary: str = "netconvert",
+    timeout_seconds: float = 600.0,
+) -> dict[str, Any]:
+    """Fit a car type to cited evidence on queue spacing, vehicle length and discharge headway."""
+    try:
+        return fit_vehicle_type(evidence=evidence, output_dir=_output_dir(output_dir), sumo_binary=sumo_binary,
+                                netconvert_binary=netconvert_binary, timeout_seconds=timeout_seconds)
+    except (OSError, ValueError, TypeError) as exc:
+        return {"status": "blocked", "reason": f"invalid_request: {type(exc).__name__}: {exc}"}
 
 
 def sumo_detector_twin(
