@@ -40,14 +40,14 @@ How the numbers here were measured:
 
 - What this does and does not show: fewer counted vehicles find their road full (7.4 to 3.9 % and 2.9 to 0.9 %).
   The calibrators still insert about 47 % of the counted vehicles and remove about 4 %; that share does not fall.
-  More room and a better network look the same in these columns. Held-out sensors decide; the first such number is
-  bad (27.6 % of the intervals of held-out lane fields within GEH 5 on whole edges, flow 56 % low), see the entry on
-  count fields.
+  More room and a better network look the same in these columns. Held-out sensors decide. The first such number,
+  on the network of the last row with 212 bound lane fields held out: MAE 28.1 at a mean count of 40, flow 49 %
+  low, GEH under 5 in 35 % of the intervals. The stations are met; the roads between them are not.
 - Exam, 14 cases (Turin left out; TUM Ingolstadt's extract was missing and is running from a new download), ten
   seeds, same seeds per variant, difference to the unchanged build in points of arrived share, mean ± standard
   error. Patches on the built network: nine cases at the ceiling and Monaco within 0.02; Luxembourg +0.3 ± 2.1;
   Bad Hersfeld -2.5 ± 2.5; Brunswick +1.0 ± 1.3; InTAS -1.1 ± 2.1; Dublin DCC +0.1 ± 0.04. Networks built with the
-  rules: ceiling cases and Monaco within 0.01; Luxembourg +0.1 ± 2.0; Bad Hersfeld +1.8 ± 1.1; Brunswick -1.0 ± 1.3;
+  rules (before the second correction below): ceiling cases and Monaco within 0.01; Luxembourg +0.1 ± 2.0; Bad Hersfeld +1.8 ± 1.1; Brunswick -1.0 ± 1.3;
   InTAS +0.1 ± 1.5; Dublin DCC -0.45 ± 0.20 (99.46 against 99.91 %, worse in 6 of 10 seeds).
 - Two flags. The dead-lane patch alone lost 3.4 ± 1.2 points on Brunswick (9 of 10 seeds); that patch still gave
   a second lane the turn back, which the rule no longer does, and with the lane rule beside it the difference is
