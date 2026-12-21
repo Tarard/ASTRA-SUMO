@@ -44,7 +44,9 @@ def _programs(net_file: Path) -> dict[str, list[dict[str, Any]]]:
 def green_shares(phases: list[dict[str, Any]], links: set[int]) -> tuple[float, float]:
     """The green share of a set of links as the program is written, and the largest an actuated program allows."""
     def green(phase: dict[str, Any]) -> bool:
-        return any(index < len(phase["state"]) and phase["state"][index] in "Gg" for index in links)
+        state = phase["state"]
+        state_len = len(state)
+        return any(0 <= index < state_len and state[index] in "Gg" for index in links)
 
     cycle = sum(phase["duration"] for phase in phases)
     written = sum(phase["duration"] for phase in phases if green(phase)) / cycle if cycle > 0 else 0.0
@@ -150,9 +152,10 @@ def lane_continuity(net: Any, driven: list[tuple[str, ...]], counted_edges: set[
         if not total or not net.hasEdge(edge_id):
             continue
         checked += 1
+        counts = share[edge_id]
         for route, vehicles in routes.items():
-            for step in route:
-                share[edge_id][step] += vehicles
+            for step in set(route):  # a route that comes back over an edge counts its vehicles there once
+                counts[step] += vehicles
         path, length = [net.getEdge(edge_id)], 0.0
         while length < reach_m:
             following = [other for other in path[-1].getOutgoing() if share[edge_id][other.getID()] and other not in path]

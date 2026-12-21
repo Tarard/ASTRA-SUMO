@@ -142,29 +142,61 @@ def bind_lanes(net: Any, movements: list[dict[str, Any]]) -> tuple[dict[str, set
     """
     approaches = [edge for edge in net.getEdges() if edge.allows("passenger") and len(edge.getShape()) >= 2 and (
         edge.getToNode().getType().startswith("traffic_light") or len(edge.getToNode().getIncoming()) > 1)]
-    ends = [(edge, edge.getShape()[-1][:2], _heading(edge.getShape()[-2][:2], edge.getShape()[-1][:2]))
-            for edge in approaches]
+    ends = [(idx, edge.getID(), edge.getShape()[-1][:2], _heading(edge.getShape()[-2][:2], edge.getShape()[-1][:2]))
+            for idx, edge in enumerate(approaches)]
+    cell_size = STOP_LINE_M
+    inv_cell = 1.0 / cell_size
+    floor = math.floor
+    grid: dict[tuple[int, int], list[tuple[int, str, tuple[float, float], float]]] = {}
+    oversized: list[tuple[int, str, tuple[float, float], float]] = []
+    for item in ends:
+        ex, ey = item[2]
+        if math.isfinite(ex) and math.isfinite(ey) and abs(ex) <= 1e14 and abs(ey) <= 1e14:
+            key_cell = (floor(ex * inv_cell), floor(ey * inv_cell))
+            bucket = grid.get(key_cell)
+            if bucket is None:
+                grid[key_cell] = [item]
+            else:
+                bucket.append(item)
+        else:
+            oversized.append(item)
+
     bound: dict[str, set[tuple[str, str]]] = defaultdict(set)
     seen: dict[tuple[str, str], str | None] = {}
     of_lane: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     place: dict[tuple[str, str], tuple[float, float]] = {}
+    dist = math.dist
     for row in movements:
         key = (row["intersection"], row["lane"])
-        point = net.convertLonLat2XY(row["lon"], row["lat"])
-        place[key] = point
         if "exit_lon" in row:
             of_lane[key].append(row)
         if key in seen:
             continue
-        best = None
-        for edge, end, heading in ends:
-            distance = math.dist(end, point)
-            if distance <= STOP_LINE_M and _apart(heading, row["heading_deg"]) <= HEADING_DEG and (
-                    best is None or distance < best[0]):
-                best = (distance, edge.getID())
-        seen[key] = None if best is None else best[1]
+        point = net.convertLonLat2XY(row["lon"], row["lat"])
+        place[key] = point
+        px, py = point
+        row_heading = row["heading_deg"]
+        best: tuple[float, int, str] | None = None
+        if math.isfinite(px) and math.isfinite(py) and abs(px) <= 1e14 and abs(py) <= 1e14:
+            cx, cy = floor(px * inv_cell), floor(py * inv_cell)
+            candidates: list[tuple[int, str, tuple[float, float], float]] = list(oversized)
+            # Search 5x5 cells (cx-2..cx+2) to cover IEEE-754 floor/division rounding at exact STOP_LINE_M.
+            for nx in range(cx - 2, cx + 3):
+                for ny in range(cy - 2, cy + 3):
+                    bucket = grid.get((nx, ny))
+                    if bucket is not None:
+                        candidates.extend(bucket)
+        else:
+            candidates = ends
+        for idx, edge_id, end, heading in candidates:
+            distance = dist(end, point)
+            if distance <= STOP_LINE_M and _apart(heading, row_heading) <= HEADING_DEG:
+                cand = (distance, idx, edge_id)
+                if best is None or cand < best:
+                    best = cand
+        seen[key] = None if best is None else best[2]
         if best is not None:
-            bound[best[1]].add(key)
+            bound[best[2]].add(key)
     return bound, place, of_lane, seen
 
 
@@ -205,25 +237,26 @@ def compare_with_movements(net_file: Path, movements: list[dict[str, Any]]) -> d
             "approaches": rows, "approach_states": dict(sorted(states.items())), "restate": restate}
 
 
-def _all_connections(net_file: Path) -> dict[str, set[tuple[str, str, str]]]:
-    """Every connection between ordinary edges of a network: from edge to its (from lane, to edge, to lane)."""
-    result: dict[str, set[tuple[str, str, str]]] = defaultdict(set)
-    for _event, element in ET.iterparse(net_file, events=("end",)):
-        if element.tag == "connection" and not element.get("from", "").startswith(":"):
-            result[element.get("from", "")].add((element.get("fromLane", ""), element.get("to", ""), element.get("toLane", "")))
-        elif element.tag in {"edge", "junction", "tlLogic"}:
-            element.clear()
-    return result
-
-
-def _lanes(net_file: Path) -> dict[str, int]:
+def _connections_and_lanes(net_file: Path) -> tuple[dict[str, set[tuple[str, str, str]]], dict[str, int]]:
+    """Single streaming pass reading non-internal connections and non-internal edge lane counts."""
+    connections: dict[str, set[tuple[str, str, str]]] = defaultdict(set)
     lanes: dict[str, int] = {}
     for _event, element in ET.iterparse(net_file, events=("end",)):
-        if element.tag == "edge":
-            if not element.get("id", "").startswith(":") and element.get("function") != "internal":
-                lanes[element.get("id", "")] = len(element.findall("lane"))
+        tag = element.tag
+        if tag == "connection":
+            if not element.get("from", "").startswith(":"):
+                connections[element.get("from", "")].add(
+                    (element.get("fromLane", ""), element.get("to", ""), element.get("toLane", ""))
+                )
             element.clear()
-    return lanes
+        elif tag == "edge":
+            edge_id = element.get("id", "")
+            if not edge_id.startswith(":") and element.get("function") != "internal":
+                lanes[edge_id] = len(element.findall("lane"))
+            element.clear()
+        elif tag in {"junction", "tlLogic"}:
+            element.clear()
+    return connections, lanes
 
 
 def controllers_without_a_state_for_every_link(net_file: Path) -> list[str]:
@@ -278,13 +311,14 @@ def restate_connections(*, net_file: Path, movements_csv: Path, output_dir: Path
         return finish("blocked", reason="no_observed_lane_binds_to_an_approach_edge")
     if not restate:
         return finish("no_effect", reason="every_comparable_approach_has_the_observed_connections")
-    lines = []
+    patch_root = ET.Element("connections")
     for edge_id, both in sorted(restate.items()):
-        lines += [f'    <delete from="{edge_id}" to="{target}" fromLane="{lane}" toLane="{to_lane}"/>'
-                  for lane, target, to_lane in both["have"]]
-        lines += [f'    <connection from="{edge_id}" to="{target}" fromLane="{lane}" toLane="{to_lane}"/>'
-                  for lane, target, to_lane in both["stated"]]
-    patch.write_text("<connections>\n" + "\n".join(lines) + "\n</connections>\n", encoding="utf-8")
+        for lane, target, to_lane in both["have"]:
+            ET.SubElement(patch_root, "delete", {"from": edge_id, "to": target, "fromLane": str(lane), "toLane": str(to_lane)})
+        for lane, target, to_lane in both["stated"]:
+            ET.SubElement(patch_root, "connection", {"from": edge_id, "to": target, "fromLane": str(lane), "toLane": str(to_lane)})
+    ET.indent(patch_root, space="    ")
+    patch.write_text(ET.tostring(patch_root, encoding="unicode") + "\n", encoding="utf-8")
     result = run_command(["netconvert", "--sumo-net-file", str(net_file), "--connection-files", str(patch),
                           "--output-file", str(candidate)], cwd=output_dir, timeout_seconds=timeout_seconds)
     if result.status != "pass" or not candidate.is_file():
@@ -308,7 +342,8 @@ def restate_connections(*, net_file: Path, movements_csv: Path, output_dir: Path
         if left:
             return finish("blocked", reason="signal_programs_do_not_cover_their_links", patch_file=str(patch),
                           signal_programs={**signals, "still_lacking": left})
-    before, after = _all_connections(net_file), _all_connections(candidate)
+    before, lanes_before = _connections_and_lanes(net_file)
+    after, lanes_after = _connections_and_lanes(candidate)
     import sumolib
 
     built = sumolib.net.readNet(str(candidate), withInternal=False)
@@ -320,7 +355,6 @@ def restate_connections(*, net_file: Path, movements_csv: Path, output_dir: Path
                 "added": sorted(map(list, after.get(edge_id, set()) - before.get(edge_id, set())))}
                for edge_id in sorted(set(before) | set(after))
                if edge_id not in restate and before.get(edge_id, set()) != after.get(edge_id, set())]
-    lanes_before, lanes_after = _lanes(net_file), _lanes(candidate)
     lane_changes = sorted(edge_id for edge_id in set(lanes_before) | set(lanes_after)
                           if lanes_before.get(edge_id) != lanes_after.get(edge_id))
     more = {"candidate_net_file": str(candidate), "candidate_sha256": file_sha256(candidate), "patch_file": str(patch),
@@ -378,6 +412,8 @@ def bind_lane_detectors(*, net_file: Path, detectors_csv: Path, movements_csv: P
     net_file, detectors_csv, movements_csv, output_dir = (Path(net_file).resolve(strict=True), Path(detectors_csv).resolve(strict=True),
                                                           Path(movements_csv).resolve(strict=True), Path(output_dir).resolve())
     counts_csv = None if counts_csv is None else Path(counts_csv).resolve(strict=True)
+    if interval_s is not None and interval_s <= 0:
+        raise ValueError("interval_s must be positive")
     bound_file, list_file, report_file, counts_file = (output_dir / name for name in (
         "detectors.csv", "lane-detectors.csv", "lane-detectors.json", "counts.csv"))
     if any(path.exists() for path in (bound_file, list_file, report_file, counts_file)):
@@ -404,24 +440,79 @@ def bind_lane_detectors(*, net_file: Path, detectors_csv: Path, movements_csv: P
     for key in place:
         lanes_of[_intersection_id(key[0])].append(key)
 
+    all_place_keys = list(place)
+    place_cell = BESIDE_M + FIELD_RIVAL_M
+    inv_place_cell = 1.0 / place_cell
+    floor = math.floor
+    place_grid: dict[tuple[int, int], list[tuple[str, str]]] = {}
+    place_oversized: list[tuple[str, str]] = []
+    if not named:
+        for key, (px, py) in place.items():
+            if math.isfinite(px) and math.isfinite(py) and abs(px) <= 1e14 and abs(py) <= 1e14:
+                place_grid.setdefault((floor(px * inv_place_cell), floor(py * inv_place_cell)), []).append(key)
+            else:
+                place_oversized.append(key)
+
+    def _two_nearest(point: tuple[float, float], candidates: list[tuple[str, str]]) -> tuple[tuple[float, tuple[str, str]], tuple[float, tuple[str, str]] | None]:
+        best: tuple[float, tuple[str, str]] | None = None
+        second: tuple[float, tuple[str, str]] | None = None
+        dist = math.dist
+        for key in candidates:
+            item = (dist(point, place[key]), key)
+            if best is None or item < best:
+                second = best
+                best = item
+            elif second is None or item < second:
+                second = item
+        assert best is not None
+        return best, second
+
     rows: list[dict[str, Any]] = []
+    exact_distances: list[float] = []
     for detector in detectors:
         row: dict[str, Any] = {"detector_id": (detector.get("detector_id") or "").strip(), "state": "", "intersection": "",
                                "observed_lane": "", "distance_m": "", "edge_id": "", "lane_index": "", "pos": "",
                                "car_lanes": "", "observed_lanes": ""}
         rows.append(row)
+        exact_distances.append(math.inf)
         try:
             point = net.convertLonLat2XY(float(detector["lon"]), float(detector["lat"]))
         except (TypeError, ValueError):
             row["state"] = "no_coordinates"
             continue
         wanted = _intersection_id(detector.get(named) or "") if named else ""
-        candidates = lanes_of.get(wanted, []) if wanted else list(place)
+        used_local_grid = False
+        if wanted:
+            candidates = lanes_of.get(wanted, [])
+        else:
+            px, py = point
+            if place_grid and math.isfinite(px) and math.isfinite(py) and abs(px) <= 1e14 and abs(py) <= 1e14:
+                cx, cy = floor(px * inv_place_cell), floor(py * inv_place_cell)
+                local: list[tuple[str, str]] = list(place_oversized)
+                for nx in range(cx - 2, cx + 3):
+                    for ny in range(cy - 2, cy + 3):
+                        bucket = place_grid.get((nx, ny))
+                        if bucket is not None:
+                            local.extend(bucket)
+                if len(local) >= 2:
+                    candidates = local
+                    used_local_grid = True
+                else:
+                    candidates = all_place_keys
+            else:
+                candidates = all_place_keys
         if not candidates:
             row["state"] = "no_observed_lane_at_the_intersection"
             continue
-        near = sorted((math.dist(point, place[key]), key) for key in candidates)
-        distance, key = near[0]
+        first_hit, second_hit = _two_nearest(point, candidates)
+        # If the nearest or rival lane in the 5x5 grid lies outside reach, fall back to all_place_keys so
+        # out-of-reach rows still report the true global nearest observed lane and rival distance.
+        if used_local_grid and (
+            first_hit[0] > BESIDE_M or (second_hit is not None and second_hit[0] > place_cell)
+        ):
+            first_hit, second_hit = _two_nearest(point, all_place_keys)
+        distance, key = first_hit
+        exact_distances[-1] = distance
         row.update(intersection=key[0], observed_lane=key[1], distance_m=f"{distance:.1f}")
         leaving = exits.get(_intersection_id(key[0]), ())
         if distance > BESIDE_M:
@@ -430,7 +521,7 @@ def bind_lane_detectors(*, net_file: Path, detectors_csv: Path, movements_csv: P
             row["state"] = "nearer_to_where_a_movement_leaves"
         elif distance > FIELD_M:
             row["state"] = "beside_the_observed_lanes"
-        elif len(near) > 1 and near[1][0] - distance < FIELD_RIVAL_M:
+        elif second_hit is not None and second_hit[0] - distance < FIELD_RIVAL_M:
             row["state"] = "between_two_observed_lanes"
         elif edge_of.get(key) is None:
             row["state"] = "observed_lane_not_on_the_network"
@@ -447,27 +538,28 @@ def bind_lane_detectors(*, net_file: Path, detectors_csv: Path, movements_csv: P
                 row.update(state="lane", lane_index=lane.getIndex(),
                            pos=f"{min(max(offset, 0.1), max(lane.getLength() - 0.1, 0.1)):.2f}")
 
-    edge_of_observed = {(row["intersection"], row["observed_lane"]): row["edge_id"] for row in rows if row["state"] == "lane"}
-    with_a_detector_beside = {edge_of_observed.get((row["intersection"], row["observed_lane"]))
+    with_a_detector_beside = {edge_of.get((row["intersection"], row["observed_lane"]))
                               for row in rows if row["state"] == "beside_the_observed_lanes"} - {None}
     for row in rows:
         if row["state"] == "lane" and row["edge_id"] in with_a_detector_beside:
             row.update(state="edge_with_a_detector_beside_its_lanes", lane_index="", pos="")
-    taken: dict[tuple[str, int], list[str]] = defaultdict(list)
-    for row in rows:
+    taken: dict[tuple[str, int], list[int]] = defaultdict(list)
+    for idx, row in enumerate(rows):
         if row["state"] == "lane":
-            taken[(row["edge_id"], row["lane_index"])].append(row["detector_id"])
+            taken[(row["edge_id"], row["lane_index"])].append(idx)
     # Two detectors on one lane count the same vehicles twice for the twin: the lane keeps the one nearer its lane.
-    for (_edge_id, _lane_index), ids in taken.items():
-        if len(ids) > 1:
-            keep = min((row for row in rows if row["detector_id"] in ids), key=lambda row: (float(row["distance_m"]), row["detector_id"]))
-            for row in rows:
-                if row["detector_id"] in ids and row is not keep:
-                    row["state"] = "second_detector_on_the_lane"
+    for (_edge_id, _lane_index), indices in taken.items():
+        if len(indices) > 1:
+            keep_idx = min(indices, key=lambda idx: (exact_distances[idx], rows[idx]["detector_id"], idx))
+            for idx in indices:
+                if idx != keep_idx:
+                    rows[idx].update(state="second_detector_on_the_lane", lane_index="", pos="")
     states = {state: sum(1 for row in rows if row["state"] == state) for state in sorted({row["state"] for row in rows})}
-    kept = {row["detector_id"]: row for row in rows if row["state"] == "lane"}
+    kept_indices = {idx for idx, row in enumerate(rows) if row["state"] == "lane"}
+    kept_ids = {rows[idx]["detector_id"] for idx in kept_indices}
     by_edge: dict[str, set[int]] = defaultdict(set)
-    for row in kept.values():
+    for idx in kept_indices:
+        row = rows[idx]
         by_edge[row["edge_id"]].add(int(row["lane_index"]))
     whole = sorted(edge_id for edge_id, indices in by_edge.items()
                    if indices == {lane.getIndex() for lane in net.getEdge(edge_id).getLanes() if lane.allows("passenger")})
@@ -477,7 +569,7 @@ def bind_lane_detectors(*, net_file: Path, detectors_csv: Path, movements_csv: P
         "movements_csv": str(movements_csv), "movements_sha256": file_sha256(movements_csv),
         "bind_within_m": FIELD_M, "nearer_than_the_next_lane_by_m": FIELD_RIVAL_M, "beside_within_m": BESIDE_M,
         "intersection_column": named, "detectors": len(rows), "detector_states": states,
-        "bound_detectors": len(kept), "edges_with_a_bound_detector": len(by_edge),
+        "bound_detectors": len(kept_indices), "edges_with_a_bound_detector": len(by_edge),
         "edges_with_every_car_lane_counted": len(whole), "report_file": str(report_file),
         "claim_boundary": "A bound detector lies on the observed lane nearest to it; the lane of the network is the "
                           "one at the same place across the road. Whether that lane serves the same movements is "
@@ -489,7 +581,7 @@ def bind_lane_detectors(*, net_file: Path, detectors_csv: Path, movements_csv: P
         writer.writeheader()
         writer.writerows(rows)
     report["detector_list_file"] = str(list_file)
-    if not kept:
+    if not kept_indices:
         report.update(status="blocked", reason="no_detector_binds_to_a_lane")
         write_json_atomic(report_file, report)
         return report
@@ -497,9 +589,9 @@ def bind_lane_detectors(*, net_file: Path, detectors_csv: Path, movements_csv: P
     with bound_file.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=out_columns, extrasaction="ignore")
         writer.writeheader()
-        for detector in detectors:
-            row = kept.get((detector.get("detector_id") or "").strip())
-            if row is not None:
+        for idx, detector in enumerate(detectors):
+            if idx in kept_indices:
+                row = rows[idx]
                 writer.writerow({**detector, **{name: row[name] for name in LANE_DETECTOR_FIELDS}})
     report.update(bound_detectors_csv=str(bound_file), bound_detectors_sha256=file_sha256(bound_file))
     if counts_csv is not None:
@@ -509,15 +601,21 @@ def bind_lane_detectors(*, net_file: Path, detectors_csv: Path, movements_csv: P
         with counts_csv.open("r", encoding="utf-8", newline="") as handle:
             for count in csv.DictReader(handle):
                 detector_id = (count.get("detector_id") or "").strip()
+                if detector_id not in kept_ids:
+                    continue
                 begin, end = int(float(count["begin"])), int(float(count["end"]))
+                span = end - begin
+                if span <= 0:
+                    raise ValueError(f"count interval end ({end}) must exceed begin ({begin})")
                 first = begin if first is None else min(first, begin)
-                if detector_id in kept:
-                    lengths.add(end - begin)
-                    pairs.append((detector_id, begin, float(count["count"]), 0.0))
+                lengths.add(span)
+                pairs.append((detector_id, begin, float(count["count"]), 0.0))
         if len(lengths) > 1:
             raise ValueError("the counts of the bound detectors have more than one interval length")
         source_s = next(iter(lengths), None)
-        width = int(interval_s) if interval_s else source_s
+        if interval_s is not None and interval_s <= 0:
+            raise ValueError("interval_s must be positive")
+        width = int(interval_s) if interval_s is not None else source_s
         if source_s is not None and (width < source_s or width % source_s):
             raise ValueError(f"interval_s must be a multiple of the counts' interval ({source_s} s)")
         if source_s is not None and width != source_s:

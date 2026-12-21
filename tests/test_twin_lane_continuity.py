@@ -51,3 +51,13 @@ def test_a_chain_of_short_edges_that_lets_one_lane_through_is_named(tmp_path: Pa
     assert lane_continuity(whole, routes, {"w_a"})["chains"] == []
     assert lane_continuity(squeezed, routes, {"w_a"}, change_m=10.0)["chains"] == []
     assert lane_continuity(squeezed, [], {"w_a"})["status"] == "no_effect"
+
+
+@needs_sumo
+def test_a_route_that_comes_back_over_the_chain_counts_its_vehicles_once(tmp_path: Path) -> None:
+    squeezed = _net(tmp_path / "squeezed", '<connection from="b_c" to="c_d" fromLane="1" toLane="1"/>'
+                                           '<delete from="b_c" to="c_d" fromLane="0" toLane="0"/>')
+    # Every vehicle passes the last edge of the chain twice; the share of the counted edge's vehicles stays 1.
+    report = lane_continuity(squeezed, [(*EDGES, *EDGES[1:])] * 10, {"w_a"}, peak_flow_per_hour={"w_a": 1200.0})
+    chain = report["chains"][0]
+    assert (chain["share_of_its_vehicles"], chain["counted_peak_per_hour_per_lane_through"]) == (1.0, 1200)

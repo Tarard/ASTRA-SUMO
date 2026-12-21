@@ -1836,8 +1836,10 @@ def _coordinate_converter(root: ET.Element, net_file: Path) -> Callable[[float, 
     if location is not None:
         try:
             offset_x, offset_y = (float(value) for value in location.attrib["netOffset"].split(",", 1))
-            zone = _parse_utm_zone(location.attrib["projParameter"])
-            return lambda x, y: _utm_to_latlon(x - offset_x, y - offset_y, zone=zone, northern=True)
+            proj_parameter = location.attrib["projParameter"]
+            zone = _parse_utm_zone(proj_parameter)
+            northern = not any(tok == "+south" or tok.lower() in {"+south=true", "+south=1"} for tok in proj_parameter.split())
+            return lambda x, y: _utm_to_latlon(x - offset_x, y - offset_y, zone=zone, northern=northern)
         except (KeyError, TypeError, ValueError):
             pass
     try:

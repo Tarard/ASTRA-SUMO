@@ -99,3 +99,33 @@ def test_an_edit_of_the_plain_connections_is_what_the_next_compile_builds(tmp_pa
 def _empty(path: Path, tag: str) -> Path:
     path.write_text(f"<{tag}/>", encoding="utf-8")
     return path
+
+
+def test_remove_passenger_turns_reads_escaped_and_single_quoted_attributes(tmp_path: Path) -> None:
+    source = tmp_path / "plain.con.xml"
+    source.write_text('<connections>\n'
+                      '    <connection from="a&amp;b" to="c&amp;d" fromLane="0" toLane="0"/>\n'
+                      '    <connection from="a&amp;b" to="c&amp;d" fromLane="1" toLane="1" allow="bicycle"/>\n'
+                      "    <connection from='a&amp;b' to='e' fromLane='0' toLane='0'/>\n"
+                      '</connections>\n', encoding="utf-8")
+    report = remove_passenger_turns(source, tmp_path / "edited.con.xml", [("a&b", "c&d"), ("a&b", "e")])
+    assert (report["removed_row_count"], report["kept_rows_for_other_classes"]) == (2, 1)
+    assert (tmp_path / "edited.con.xml").read_text(encoding="utf-8").count("<connection ") == 1
+
+
+def test_compile_plain_takes_edge_patches_from_a_generator(tmp_path: Path) -> None:
+    for suffix in (".nod.xml", ".edg.xml", ".con.xml", ".tll.xml"):
+        (tmp_path / f"area{suffix}").write_text("<x/>", encoding="utf-8")
+    patch = _empty(tmp_path / "widths.edg.xml", "edges")
+    commands: list[list[str]] = []
+
+    def runner(command: list[str], **_more: object) -> dict[str, object]:
+        commands.append(command)
+        (tmp_path / "out.net.xml").write_text("<net/>", encoding="utf-8")
+        return {"returncode": 0, "stderr": ""}
+
+    report = compile_plain(netconvert="netconvert", plain=plain_files(tmp_path / "area"), net_file=tmp_path / "out.net.xml",
+                           edge_patches=(path for path in [patch]), command_runner=runner)
+    # The patch is in the command and in the inputs of the report, not used up by the first of the two.
+    assert str(patch) in commands[0][commands[0].index("--edge-files") + 1]
+    assert (report["status"], len(report["inputs"]["edge_patches"])) == ("pass", 1)

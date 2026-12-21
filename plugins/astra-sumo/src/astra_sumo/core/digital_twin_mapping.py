@@ -206,6 +206,37 @@ def bind_map_lanes_to_network(
     lane_shapes: Mapping[tuple[str, str], Sequence[tuple[float, float]]] | None = None,
 ) -> list[MapLaneBinding]:
     net, network_lanes = read_network_lanes(net_file)
+    use_grid = math.isfinite(max_distance_m) and 0.0 <= max_distance_m <= 1e14
+    cell_size = max(float(max_distance_m), 25.0) if use_grid else 25.0
+    inv_cell = 1.0 / cell_size
+    floor = math.floor
+    lane_grid: dict[tuple[int, int], list[int]] = {}
+    oversized_lanes: list[int] = []
+    lane_bboxes: list[tuple[float, float, float, float] | None] = []
+    if use_grid:
+        for lane_idx, network_lane in enumerate(network_lanes):
+            if not network_lane.shape:
+                lane_bboxes.append(None)
+                oversized_lanes.append(lane_idx)
+                continue
+            xs = [pt[0] for pt in network_lane.shape]
+            ys = [pt[1] for pt in network_lane.shape]
+            x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+            lane_bboxes.append((x0, y0, x1, y1))
+            if (
+                math.isfinite(x0) and math.isfinite(y0) and math.isfinite(x1) and math.isfinite(y1)
+                and abs(x0) <= 1e14 and abs(y0) <= 1e14 and abs(x1) <= 1e14 and abs(y1) <= 1e14
+            ):
+                cx0, cy0 = floor(x0 * inv_cell), floor(y0 * inv_cell)
+                cx1, cy1 = floor(x1 * inv_cell), floor(y1 * inv_cell)
+                if (cx1 - cx0 + 1) * (cy1 - cy0 + 1) <= 64:
+                    for cx in range(cx0, cx1 + 1):
+                        for cy in range(cy0, cy1 + 1):
+                            lane_grid.setdefault((cx, cy), []).append(lane_idx)
+                    continue
+            oversized_lanes.append(lane_idx)
+    bbox_pad = max_distance_m * (1.0 + 1e-12) + 1e-9 if use_grid else 0.0
+
     prepared: list[_PreparedMapLane] = []
     for source_index, lane in enumerate(map_lanes):
         if not lane.is_vehicle or (not lane.points_m and (lane_shapes is None or (lane.node_id, lane.lane_id) not in lane_shapes)):
@@ -213,8 +244,30 @@ def bind_map_lanes_to_network(
         map_xy = _map_lane_network_shape(net, lane, network_projection, lane_shapes)
         source_heading = _anchor_lane_heading(map_xy, ingress=lane.is_ingress)
         anchor = map_xy[0]
+        ax, ay = anchor
+        if use_grid and math.isfinite(ax) and math.isfinite(ay) and abs(ax) <= 1e14 and abs(ay) <= 1e14:
+            # Pad by 1 extra cell in each direction to cover IEEE-754 floor/division rounding at cell boundaries.
+            cx0, cy0 = floor((ax - max_distance_m) * inv_cell) - 1, floor((ay - max_distance_m) * inv_cell) - 1
+            cx1, cy1 = floor((ax + max_distance_m) * inv_cell) + 1, floor((ay + max_distance_m) * inv_cell) + 1
+            candidate_indices: Iterable[int]
+            hits: set[int] = set(oversized_lanes)
+            for cx in range(cx0, cx1 + 1):
+                for cy in range(cy0, cy1 + 1):
+                    bucket = lane_grid.get((cx, cy))
+                    if bucket is not None:
+                        hits.update(bucket)
+            candidate_indices = hits
+        else:
+            candidate_indices = range(len(network_lanes))
         candidates: list[_MapLaneCandidate] = []
-        for network_lane in network_lanes:
+        for lane_idx in candidate_indices:
+            if use_grid:
+                bbox = lane_bboxes[lane_idx]
+                if bbox is not None:
+                    x0, y0, x1, y1 = bbox
+                    if ax < x0 - bbox_pad or ax > x1 + bbox_pad or ay < y0 - bbox_pad or ay > y1 + bbox_pad:
+                        continue
+            network_lane = network_lanes[lane_idx]
             position, distance, heading = project_point_to_lane(anchor, network_lane)
             heading_error = (
                 angular_difference_degrees(source_heading, heading) if source_heading is not None else None

@@ -492,20 +492,46 @@ def validate_map_review_decisions(
     }
 
 
+def _read_location_attrib(net_file: Path) -> dict[str, str] | None:
+    """Stream the entire XML to preserve well-formedness validation, keeping the first direct ``<location>`` child."""
+    location: dict[str, str] | None = None
+    depth = 0
+    root: ET.Element | None = None
+    for event, element in ET.iterparse(net_file, events=("start", "end")):
+        if event == "start":
+            if depth == 0:
+                root = element
+            depth += 1
+        else:
+            depth -= 1
+            if depth == 1:
+                if element.tag == "location" and location is None:
+                    location = dict(element.attrib)
+                element.clear()
+                if root is not None:
+                    root.clear()
+    return location
+
+
 def _coordinate_converter(net_file: Path) -> tuple[Callable[[float, float], tuple[float, float]] | None, str]:
     try:
-        root = ET.parse(net_file).getroot()
+        location = _read_location_attrib(net_file)
     except (OSError, ET.ParseError) as exc:
         return None, f"source_net_invalid:{type(exc).__name__}"
-    location = root.find("location")
-    proj_parameter = str(location.attrib.get("projParameter", "")).strip() if location is not None else ""
+    proj_parameter = str((location or {}).get("projParameter", "")).strip()
     if proj_parameter in {"", "!", "-"}:
         return None, "unavailable_no_geo_projection"
     try:
         import sumolib.net  # type: ignore
 
-        net = sumolib.net.readNet(str(net_file))
-    except (ImportError, OSError, RuntimeError, ValueError) as exc:
+        net = sumolib.net.Net()
+        net.setLocation(
+            location["netOffset"],  # type: ignore[index]
+            location["convBoundary"],  # type: ignore[index]
+            location["origBoundary"],  # type: ignore[index]
+            location["projParameter"],  # type: ignore[index]
+        )
+    except (ImportError, KeyError, OSError, RuntimeError, ValueError) as exc:
         return None, f"unavailable_projection_loader:{type(exc).__name__}"
     return lambda x, y: _net_xy_to_latlon(net, x, y), "wgs84_from_sumo_projection"
 
