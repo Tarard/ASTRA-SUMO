@@ -45,3 +45,10 @@ def test_a_counted_flow_above_the_green_capacity_of_the_next_signal_is_named(tmp
     assert rows["busy"]["capacity_as_written_per_hour"] < 1700 and rows["busy"]["ratio_as_written"] > 1
     assert rows["quiet"]["ratio_as_written"] < 1
     assert report["above_capacity_as_written"] == 1 and report["approaches"][0]["detector_id"] == "busy"
+
+
+def test_a_link_without_a_signal_index_is_never_green() -> None:
+    # Link index -1 is a connection no signal controls; it must not read the last character of the state.
+    phases = [{"state": "rG", "duration": 30.0, "min": 30.0, "max": 30.0}, {"state": "Gr", "duration": 30.0, "min": 30.0, "max": 30.0}]
+    assert green_shares(phases, {-1}) == (0.0, 0.0)
+    assert green_shares(phases, {-1, 0}) == green_shares(phases, {0}) == (0.5, 0.5)

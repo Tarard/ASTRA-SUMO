@@ -12,7 +12,7 @@ import sumolib
 from PIL import Image
 from pyproj import Transformer
 
-from astra_sumo.core.network.aerial_junctions import render_junction_views, wms_url
+from astra_sumo.core.network.aerial_junctions import _crop, apply_aerial_edits, render_junction_views, wms_url
 from astra_sumo.tools.aerial_tools import sumo_network_aerial_edits, sumo_review_junction_views
 
 needs_sumo = pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
@@ -154,3 +154,19 @@ def test_edits_go_through_the_edit_path_one_after_the_other_and_leave_the_input_
     stale.write_text(json.dumps({"schema": "astra.aerial-edits/v1", "net_file": str(net), "net_sha256": "0" * 64, "edits": []}),
                      encoding="utf-8")
     assert sumo_network_aerial_edits(edits_file=str(stale), output_dir=str(tmp_path / "out3"))["status"] == "blocked"
+
+
+def test_an_edit_id_with_a_backslash_and_an_image_extent_without_area_are_refused(tmp_path: Path) -> None:
+    (tmp_path / "n.net.xml").write_text("<net/>", encoding="utf-8")
+    edits = tmp_path / "edits.json"
+    edits.write_text(json.dumps({"schema": "astra.aerial-edits/v1", "net_file": "n.net.xml",
+                                 "edits": [{"id": "a\\..\\outside"}]}), encoding="utf-8")
+    # On Windows a backslash leaves the output directory as a slash does.
+    with pytest.raises(ValueError, match="name a directory"):
+        apply_aerial_edits(edits_file=edits, output_dir=tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+
+    photo = _photo(tmp_path)
+    for bbox in ([10.0, 0.0, 10.0, 10.0], [float("-inf"), 0.0, float("inf"), 10.0]):
+        with pytest.raises(ValueError, match="east > west"):
+            _crop({**photo, "bbox": bbox}, (10.0, 0.0, 10.0, 10.0), (10, 10), lambda _url: b"")

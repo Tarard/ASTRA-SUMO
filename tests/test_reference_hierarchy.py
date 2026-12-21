@@ -1,6 +1,9 @@
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from astra_sumo.core.reference import reference_join_audit
 from astra_sumo.core.reference.reference_hierarchy import (
+    _coordinate_converter,
     audit_reference_hierarchy,
 )
 
@@ -35,7 +38,7 @@ def _write_named_net(path: Path, edge_specs: list[tuple[str, str, str, str, floa
 
 
 def _shape_points(shape: str) -> list[tuple[float, float]]:
-    return [tuple(float(value) for value in point.split(",")) for point in shape.split()]
+    return [tuple(float(value) for value in point.split(",")[:2]) for point in shape.split()]
 
 
 def test_reference_hierarchy_audit_classifies_high_road_gap_modes(tmp_path: Path) -> None:
@@ -425,3 +428,32 @@ def test_reference_hierarchy_audit_matches_networks_with_different_net_offsets(t
     assert report["status"] == "pass"
     assert report["candidate_cases"][0]["hierarchy_decision"] == "aligned"
     assert report["candidate_cases"][0]["nearest_same_type_reference_distance_m"] < 1.0
+
+
+def test_reference_hierarchy_audit_reads_lane_shapes_with_a_height(tmp_path: Path) -> None:
+    reference_net = tmp_path / "reference.net.xml"
+    candidate_net = tmp_path / "candidate.net.xml"
+    # The reference writes x,y,z. The candidate lies on its second leg, far from the line between its two nodes.
+    _write_net(reference_net, [("ref_primary", "ra", "rb", "highway.primary", 600.0, "0,0,12.5 0,300,12.8 300,300,13.0")])
+    _write_net(candidate_net, [("cand_primary", "ca", "cb", "highway.primary", 100.0, "10,302 110,302")])
+
+    report = audit_reference_hierarchy(
+        reference_net_file=reference_net,
+        candidate_net_file=candidate_net,
+        output_dir=tmp_path / "hierarchy",
+        prefix="height",
+        match_distance_m=10.0,
+        min_extra_edges=1,
+    )
+
+    assert report["status"] == "pass"
+    assert report["decision_counts"] == {"aligned": 1}
+
+
+def test_a_southern_utm_zone_gives_southern_latitudes() -> None:
+    root = ET.fromstring('<net><location netOffset="0.0,0.0" convBoundary="0,0,1,1" origBoundary="0,0,1,1" '
+                         'projParameter="+proj=utm +zone=56 +south +ellps=WGS84 +datum=WGS84 +units=m +no_defs"/></net>')
+    # A point in Sydney, in both converters of the reference comparison.
+    for convert in (_coordinate_converter(root), reference_join_audit._coordinate_converter(root, Path("unused.net.xml"))):
+        latitude, longitude = convert(334000.0, 6252000.0)
+        assert -34.5 < latitude < -33.0 and 150.5 < longitude < 152.0
