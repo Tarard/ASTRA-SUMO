@@ -209,8 +209,8 @@ def _split_net(folder: Path, side_road: bool = False) -> Path:
         f'<edge id="{start}_{end}" from="{start}" to="{end}" numLanes="1" speed="13.9"/>' for start, end in edges) + "</edges>",
         encoding="utf-8")
     stated = '<connection from="w_a" to="a_j"/><connection from="a_j" to="j_e"/><connection from="s_j" to="j_n"/>'
-    (folder / "c.con.xml").write_text(f"<connections>{stated}{'<connection from=\"q_j\" to=\"j_n\"/>' if side_road else ''}"
-                                      "</connections>", encoding="utf-8")
+    side = '<connection from="q_j" to="j_n"/>' if side_road else ""
+    (folder / "c.con.xml").write_text(f"<connections>{stated}{side}</connections>", encoding="utf-8")
     target = folder / "net.net.xml"
     subprocess.run(["netconvert", "--node-files", str(folder / "n.nod.xml"), "--edge-files", str(folder / "e.edg.xml"),
                     "--connection-files", str(folder / "c.con.xml"), "--proj.utm", "--no-turnarounds",
@@ -266,3 +266,42 @@ def test_a_signalled_road_from_outside_without_observed_lanes_still_keeps_the_bu
     assert report["controllers_replayed"] == 1
     assert report["controllers_left_with_their_programs"] == {"an_approach_without_observed_lanes": 1}
     assert [logic.get("id") for logic in ET.parse(report["signal_program_file"]).getroot().findall("tlLogic")] == ["a"]
+
+
+@needs_sumo
+def test_two_lanes_on_one_signal_index_cannot_show_two_signal_groups(tmp_path: Path) -> None:
+    from astra_sumo.core.lane_movements import controllers_with_lanes_on_one_signal_index
+
+    # Two lanes from the west into two lanes to the east; netconvert is told to give connections with the same
+    # states one link index, as an edit does that adds a lane and keeps the programs.
+    folder = tmp_path / "net"
+    folder.mkdir()
+    nodes = {"w": (8.5300, 47.37), "j": J, "e": (8.5366, 47.37), "s": (8.5333, 47.367), "n": (8.5333, 47.373)}
+    (folder / "n.nod.xml").write_text("<nodes>" + "".join(
+        f'<node id="{name}" x="{lon}" y="{lat}" type="{"traffic_light" if name == "j" else "priority"}"/>'
+        for name, (lon, lat) in nodes.items()) + "</nodes>", encoding="utf-8")
+    (folder / "e.edg.xml").write_text(
+        '<edges><edge id="w_j" from="w" to="j" numLanes="2" speed="13.9"/><edge id="j_e" from="j" to="e" numLanes="2" speed="13.9"/>'
+        '<edge id="s_j" from="s" to="j" numLanes="1" speed="13.9"/><edge id="j_n" from="j" to="n" numLanes="1" speed="13.9"/></edges>',
+        encoding="utf-8")
+    net_file = folder / "net.net.xml"
+    subprocess.run(["netconvert", "--node-files", str(folder / "n.nod.xml"), "--edge-files", str(folder / "e.edg.xml"),
+                    "--proj.utm", "--no-turnarounds", "--no-left-connections", "--tls.group-signals",
+                    "--output-file", str(net_file)], check=True, capture_output=True)
+    assert controllers_with_lanes_on_one_signal_index(net_file) == ["j"]
+
+    def run(name: str, right_lane_group: str) -> dict:
+        movements = _write(tmp_path / name / "movements.csv", MOVEMENTS, [
+            ["7", "1", J[0] - 0.0001, J[1] - 0.00003, 90, *EAST, right_lane_group],
+            ["7", "2", J[0] - 0.0001, J[1], 90, *EAST, "K1"], ["7", "3", J[0], J[1] - 0.0001, 0, *NORTH, "K2"]])
+        states = _write(tmp_path / name / "states.csv", ["intersection", "signal_group", "time_s", "state"], [
+            ["7", group, 0, "r"] for group in ("K1", "K2", "K3")] + [["7", "K1", 10, "G"], ["7", "K3", 20, "G"], ["7", "K1", 40, "r"],
+                                                                      ["7", "K3", 45, "r"], ["7", "K2", 50, "G"], ["7", "K2", 80, "r"]])
+        return sumo_network_observed_signals(net_file=str(net_file), movements_csv=str(movements), states_csv=str(states),
+                                             output_dir=str(tmp_path / name / "out"), begin=0, end=100)
+
+    # Both lanes under one signal group: the shared index shows it. Two groups: nothing is replayed there.
+    assert run("same", "K1")["controllers_replayed"] == 1
+    apart = run("apart", "K3")
+    assert apart["controllers_left_with_their_programs"] == {"lanes_of_two_signal_groups_on_one_signal_index": 1}
+    assert apart["status"] == "no_effect"

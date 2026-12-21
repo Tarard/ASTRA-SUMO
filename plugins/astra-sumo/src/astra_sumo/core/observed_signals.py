@@ -177,7 +177,10 @@ def link_groups(net: Any, movements: list[dict[str, Any]]) -> tuple[dict[str, di
             if link_index < 0:
                 reasons.setdefault(controller, "a_connection_without_one_signal_group")
                 continue
-            groups[controller][link_index] = (intersection, next(iter(named)))
+            group = (intersection, next(iter(named)))
+            if groups[controller].setdefault(link_index, group) != group:
+                # Two lanes on one link index would both show the signal of one of them.
+                reasons.setdefault(controller, "lanes_of_two_signal_groups_on_one_signal_index")
     return {controller: links for controller, links in groups.items() if controller not in reasons}, reasons
 
 
