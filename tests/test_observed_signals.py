@@ -171,3 +171,24 @@ def test_hamburg_signal_states_are_one_row_per_switch_of_a_car_group(tmp_path: P
                         ["7", "K2", "0", "O"], ["7", "K2", "20", "G"]]
     assert (report["signal_groups"], report["switches"], report["signal_groups_without_a_state_in_the_window"]) == (2, 6, 0)
     assert "dl-de/by-2-0" in json.loads((tmp_path / "out/source.json").read_text(encoding="utf-8"))["source"]
+
+
+@needs_sumo
+def test_a_phase_longer_than_six_digits_keeps_its_duration(net: Path, tmp_path: Path) -> None:
+    movements, _states = _tables(tmp_path / "in")
+    states = _write(tmp_path / "in/long.csv", ["intersection", "signal_group", "time_s", "state"], [
+        ["7", "K1", 0, "G"], ["7", "K1", 100000.04, "r"], ["7", "K1", 100010, "G"], ["7", "K2", 0, "r"]])
+    report = observed_signals.observed_programs(net_file=net, movements_csv=movements, states_csv=states,
+                                                output_dir=tmp_path / "out", begin=0, end=120000)
+    durations = [float(phase.get("duration")) for phase in ET.parse(report["signal_program_file"]).getroot().iter("phase")]
+    # The phases fill the window: nothing of a long phase is rounded away.
+    assert durations == pytest.approx([100000.04, 9.96, 19990.0], abs=1e-6)
+
+
+def test_blank_lines_in_the_state_table_are_skipped_and_a_time_that_is_no_number_is_refused(tmp_path: Path) -> None:
+    table = tmp_path / "states.csv"
+    table.write_text("intersection,signal_group,time_s,state\n\n1,K1,0,G\n\n1,K1,10,r\n\n", encoding="utf-8")
+    assert observed_signals.read_states(table) == {("1", "K1"): [(0.0, "G"), (10.0, "r")]}
+    table.write_text("intersection,signal_group,time_s,state\n1,K1,nan,G\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="finite"):
+        observed_signals.read_states(table)
