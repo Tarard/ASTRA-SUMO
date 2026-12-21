@@ -16,6 +16,34 @@ How the numbers here were measured:
 
 ## Open
 
+### 2026-12-22 How close is the twin away from its stations: the four numbers of `astra twin report`
+
+- Before this the manifest led with errors at sections a calibrator holds (5.8 vehicles, 96 % passed) and a skill of
+  0.62 to 0.65 at held-out lanes. That skill compared single lanes with whole cross-sections and is withdrawn.
+- Hamburg big box, OSM only with the lane rules, 1 Dec 2026, 39 stations enforced, all lane fields held out, seeds 1
+  to 5. 56 whole cross-sections are independent; 20 miss a lane, 15 lie on a station's road (upstream or
+  downstream), 2 repeat a station's series:
+
+  | hourly flow at the 56 sections | WAPE | bias | GEH < 5 |
+  |---|---|---|---|
+  | twin | 65.4 % (64.4 to 66.3) | -58.5 % (-59.8 to -56.7) | 27 % |
+  | the same sections a week later (8 Dec) | 9.7 % | +2.5 % | 95 % |
+  | guess: stations' mean per lane, by road class | 55.6 % | +32.6 % | 36 % |
+  | guess: stations' mean per lane, all stations | 75.9 % | +39.9 % | 21 % |
+
+- Which guess is taken decides whether the twin is better or worse than it: the closeness index is -0.21 (-0.77 to
+  0.17, junctions resampled) against the first and 0.16 (-0.11 to 0.39) against the second. Neither says that the
+  twin beats a guess. Seeds move the error by 2 points, the choice of junctions by 17: more seeds are not more evidence.
+- Where the flow is lost, as a share of the counted flow: the fitted routes put 69 % there without a simulation, 47 %
+  is left when a vehicle starts at its first counted section (as it does with calibrators), 42 % arrives in the
+  simulation. Most of the gap is routes and where vehicles start, not signals or lanes.
+- Correcting the network total makes it worse (54 approaches: 63.8 to 77.1 %), correcting each approach's daily total
+  brings 29.6 %: the vehicles are on the wrong roads. 10 to 13 of the 54 approaches get no vehicle at all.
+- 51.4 % (49.6 to 52.8) of the vehicles at the interior stations drove there; the rest was put there or taken out.
+- The gridlock rule is a convention (an hour of standing). Over 230 day runs the longest standing stretch takes every
+  length, so read it beside the verdict. A rule on teleports per running vehicle fired in half of the quarter hours
+  of runs that did not jam.
+
 ### 2026-12-21 Lanes that lead nowhere, end or begin, and split nodes: three rules in the build
 
 - Symptom: on the big Hamburg box one station passed 53 % of its count because, 600 m downstream, a lane led

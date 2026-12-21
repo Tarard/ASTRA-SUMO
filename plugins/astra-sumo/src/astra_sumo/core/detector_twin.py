@@ -73,7 +73,8 @@ from .twin_calibration import (
     update_offsets,
     write_vehicles,
 )
-from .twin_metrics import pairs_from, scorecard, skill
+from .twin_metrics import pairs_from, scorecard
+from .twin_report import corridor_groups, load_run, rotation_fold, twin_report
 from .twin_capacity import lane_continuity, signal_capacity_check
 from .twin_supply import (
     MAX_GREEN_S,
@@ -822,18 +823,6 @@ def _scorecards(simulated: dict[tuple[str, int], int], active: list[MappedDetect
         pairs = pairs_from(observed, simulated, members)
         if pairs:
             cards[role] = {"scope": SCOPES[role], **scorecard(pairs, begin=begin, end=end, interval_s=interval)}
-    if "holdout" in cards:
-        # Baseline without a model: each held-out interval predicted by the mean of the fitted detectors in it.
-        fitted = [detector_id for detector_id, value in roles.items() if value == "fit"]
-        mean_of = {first: [value for (detector_id, at), value in observed.items() if at == first and detector_id in fitted]
-                   for first in {at for _detector, at in observed}}
-        baseline = [(detector_id, first, value, sum(mean_of[first]) / len(mean_of[first]))
-                    for (detector_id, first), value in observed.items()
-                    if roles.get(detector_id) == "holdout" and mean_of.get(first)]
-        if baseline:
-            base = scorecard(baseline, begin=begin, end=end, interval_s=interval)["per_interval"]
-            cards["holdout"]["baseline_mean_of_fitted_detectors_MAE"] = base["MAE"]
-            cards["holdout"]["skill_vs_baseline"] = skill(cards["holdout"]["per_interval"]["MAE"], base["MAE"])
     if validation_counts_csv is not None:
         other = read_counts(validation_counts_csv, begin=begin, end=end)
         if other["interval"] != interval:
@@ -849,7 +838,6 @@ def _scorecards(simulated: dict[tuple[str, int], int], active: list[MappedDetect
             if card and persistence:
                 base = scorecard(persistence, begin=begin, end=end, interval_s=interval)["per_interval"]
                 card["baseline_fit_counts_as_prediction_MAE"] = base["MAE"]
-                card["skill_vs_baseline"] = skill(card["per_interval"]["MAE"], base["MAE"])
             cards["holdout_time"] = card or {"status": "blocked", "reason": "no common detector interval"}
     return {"scorecards": cards}
 
@@ -887,6 +875,9 @@ def _fit_metrics(comparison_csv: Path, roles: dict[str, str]) -> dict[str, Any]:
     for role, rows in by_role.items():
         metrics = summarize_comparison(rows)
         metrics["bins"] = metrics.pop("edge_rows")
+        # GEH is defined for hourly flows: the scorecards and the twin report have it, a count interval does not.
+        for key in ("GEH_lt5_percent", "GEH_basis"):
+            metrics.pop(key, None)
         result[role] = metrics
     return result
 
@@ -1044,7 +1035,8 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
                       osm_file: Path | None = None, timing_rounds: int = 2, fit_method: str = "dynamic",
                       holdout_detectors: Iterable[str] = (), validation_counts_csv: Path | None = None,
                       route_prior: dict[str, float] | None = None, supply: dict[str, Any] | None = None,
-                      ) -> dict[str, Any]:
+                      holdout_rotation: dict[str, int] | None = None,
+                      repeat_counts_csv: Path | list[Path] | None = None) -> dict[str, Any]:
     """Run the stages in order into a new directory and return the report written to ``twin.manifest.json``.
 
     ``fit_method`` ``dynamic`` (default) fits vehicles and departure times so that every counted crossing of a
@@ -1061,6 +1053,10 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     Validation that does not reuse the fitted observations: ``holdout_detectors`` are left out of the fit and
     scored on their counts; ``validation_counts_csv`` holds counts of the same detectors on another day or window,
     in the same clock as ``counts_csv``, scored against the simulated counts with the fit counts as the baseline.
+    ``holdout_rotation`` (``{"folds": 5, "fold": 1}``) holds out the fold's share of the counted sections instead of
+    named detectors, whole corridors together: one run per fold, read together by ``astra twin report``.
+    ``repeat_counts_csv`` (one table or several of one comparable day, on the clock of ``counts_csv``) is what
+    ``stages.report`` holds the twin's error against; ``twin_report`` says what the report holds.
     ``supply`` changes the run, not the network file: ``signal_timing`` ``network`` (default), ``actuated``
     (every fixed-time program run as a gap-actuated one with greens between ``min_green_s`` and ``max_green_s``),
     ``arms`` (approaches that face each other or arrive side by side share a green),
@@ -1097,6 +1093,12 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     if fit_method not in {"dynamic", "route_sampler", "calibrators"}:
         raise ValueError("fit_method must be dynamic, route_sampler or calibrators")
     holdout = {str(detector_id).strip() for detector_id in holdout_detectors}
+    if holdout and holdout_rotation:
+        raise ValueError("give holdout_detectors or holdout_rotation, not both")
+    if holdout_rotation is not None and set(holdout_rotation) != {"folds", "fold"}:
+        raise ValueError("holdout_rotation takes folds and fold")
+    repeat_tables = [] if repeat_counts_csv is None else [Path(path).resolve(strict=True) for path in (
+        repeat_counts_csv if isinstance(repeat_counts_csv, (list, tuple)) else [repeat_counts_csv])]
     validation_counts_csv = None if validation_counts_csv is None else Path(validation_counts_csv).resolve(strict=True)
     supply = dict(supply or {})
     signal_program = supply.get("signal_program_file")
@@ -1134,6 +1136,8 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
               for name, path in (("net_file", net_file), ("detectors", table),
                                  *((("counts_csv" if number == 0 else f"counts_csv_{number}"), path)
                                    for number, path in enumerate(count_tables)),
+                                 *((("repeat_counts_csv" if number == 0 else f"repeat_counts_csv_{number}"), path)
+                                   for number, path in enumerate(repeat_tables)),
                                  ("validation_counts_csv", validation_counts_csv),
                                  ("signal_program_file", signal_program))
               if path is not None}
@@ -1146,6 +1150,12 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
 
     def finish(status: str, reason: str = "") -> dict[str, Any]:
         report.update(status=status, reason=reason)
+        if status == "measured" and "comparison" in report["stages"]:
+            try:
+                report["stages"]["report"] = twin_report([load_run(output_dir, report)], repeat_counts=repeat_tables)
+            except (OSError, ValueError, KeyError, ET.ParseError) as error:
+                # The run is measured without it: the report can be made again with astra twin report.
+                report["stages"]["report"] = {"status": "blocked", "reason": f"{type(error).__name__}: {error}"}
         report["inputs_unchanged"] = all(file_sha256(Path(row["path"])) == row["sha256"] for row in inputs.values())
         report["claim_boundary"] = ("Simulated detector counts under routes fitted to the observed counts. Origins and "
                                     "destinations, signal timing and network correctness are not established.")
@@ -1213,6 +1223,14 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     net = sumolib.net.readNet(str(net_file), withInternal=False)
     lanes_of_edge = {edge_id: {lane.getIndex() for lane in _passenger_lanes(net.getEdge(edge_id))}
                      for edge_id in {item.edge_id for item in active}}
+    if holdout_rotation:
+        counted = {key[0] for key in known}
+        whole = [item for item in active if item.full_cross_section and item.detector_id in counted]
+        out = set(rotation_fold(corridor_groups(net, (item.edge_id for item in whole)),
+                                folds=int(holdout_rotation["folds"]), fold=int(holdout_rotation["fold"])))
+        # Every detector on a section left out goes with it, also one that counts a single lane there.
+        holdout = {item.detector_id for item in active if item.edge_id in out}
+        report["settings"].update(holdout_detectors=sorted(holdout), holdout_rotation=dict(holdout_rotation))
     # Held-out detectors take no part in the fit, also not in choosing candidate routes; they are only scored.
     constraints, roles = edge_constraints([item for item in active if item.detector_id not in holdout],
                                           {key: value for key, value in known.items() if key[0] not in holdout},

@@ -1,0 +1,211 @@
+from __future__ import annotations
+
+import csv
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+import sumolib
+
+from astra_sumo.core.twin_report import corridor_groups, gridlock, load_run, rotation_fold, twin_report
+from astra_sumo.tools.digital_twin_tools import sumo_twin_report
+
+pytestmark = pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
+HOURS = 6
+
+
+@pytest.fixture(scope="module")
+def net(tmp_path_factory) -> Path:
+    """An eastbound main road a-b-c-d-e that is cut at c without a side road, with a side road at b and d, its other
+    direction, and a street far away from it."""
+    folder = tmp_path_factory.mktemp("report-net")
+    nodes = {"a": (0, 0), "b": (300, 0), "c": (600, 0), "d": (900, 0), "e": (1200, 0), "bn": (300, 300), "dn": (900, 300),
+             "x": (0, 5000), "y": (300, 5000), "z": (600, 5000), "yn": (300, 5300)}
+    (folder / "n.nod.xml").write_text("<nodes>" + "".join(
+        f'<node id="{name}" x="{x}" y="{y}"/>' for name, (x, y) in nodes.items()) + "</nodes>", encoding="utf-8")
+    edges = [("a", "b", 2, "primary"), ("b", "c", 2, "primary"), ("c", "d", 2, "primary"), ("d", "e", 2, "primary"),
+             ("b", "a", 2, "primary"), ("c", "b", 2, "primary"), ("d", "c", 2, "primary"), ("e", "d", 2, "primary"),
+             ("bn", "b", 1, "residential"), ("b", "bn", 1, "residential"), ("dn", "d", 1, "residential"),
+             ("d", "dn", 1, "residential"), ("x", "y", 1, "residential"), ("y", "z", 1, "residential"),
+             ("yn", "y", 1, "residential"), ("y", "yn", 1, "residential")]
+    (folder / "e.edg.xml").write_text("<edges>" + "".join(
+        f'<edge id="{a}{b}" from="{a}" to="{b}" numLanes="{lanes}" speed="13.9" type="highway.{kind}"/>'
+        for a, b, lanes, kind in edges) + "</edges>", encoding="utf-8")
+    target = folder / "net.net.xml"
+    subprocess.run(["netconvert", "--node-files", str(folder / "n.nod.xml"), "--edge-files", str(folder / "e.edg.xml"),
+                    "--no-turnarounds", "--output-file", str(target)], check=True, capture_output=True)
+    return target
+
+
+def _table(path: Path, header: list[str], rows: list[list[object]]) -> Path:
+    with path.open("w", encoding="utf-8", newline="") as stream:
+        csv.writer(stream).writerows([header, *rows])
+    return path
+
+
+def _summary(path: Path, standing: set[int], hours: int = HOURS) -> Path:
+    """Quarter hours of a run; in the ``standing`` ones 80 of 100 vehicles stand and the rest crawl."""
+    steps = "".join(f'<step time="{900 * number}" running="100" halting="{80 if number in standing else 20}" '
+                    f'meanSpeed="{1.0 if number in standing else 10.0}"/>' for number in range(4 * hours + 1))
+    path.write_text(f"<summary>{steps}</summary>", encoding="utf-8")
+    return path
+
+
+def _run(folder: Path, net: Path, detectors: dict[str, tuple[str, str, str]], observed: dict[str, float],
+         simulated: dict[str, float], *, standing: set[int] = frozenset(), missing: set[tuple[str, int]] = frozenset(),
+         calibrators: list[dict[str, object]] | None = None, demand: str = "<routes/>", log: str = "",
+         onward: str = "") -> Path:
+    """The files of a finished run: ``detectors`` are id -> (edge, lanes, role) and count the same every quarter hour,
+    with one vehicle more in every second one so that a series is not a constant."""
+    run = folder / "run"
+    run.mkdir(parents=True)
+    times = range(0, HOURS * 3600, 900)
+    _table(folder / "map.csv", ["detector_id", "edge_id", "lane_indices", "mapping_status"],
+           [[name, edge, lanes, "active"] for name, (edge, lanes, _role) in detectors.items()])
+    wave = {at: number % 2 for number, at in enumerate(times)}
+    _table(folder / "expected.csv", ["detector_id", "edge_id", "begin", "end", "expected_total", "role"],
+           [[name, edge, at, at + 900, int(observed[name]) + wave[at], role]
+            for name, (edge, _lanes, role) in detectors.items() for at in times if (name, at) not in missing])
+    _table(run / "comparison.csv", ["detector_id", "begin", "measured_nVehContrib"],
+           [[name, at, simulated[name]] for name in detectors for at in times if (name, at) not in missing])
+    _summary(run / "summary.xml", set(standing))
+    (run / "calibrators.add.xml").write_text(f"<additional>{onward}</additional>", encoding="utf-8")
+    (run / "demand.rou.xml").write_text(demand, encoding="utf-8")
+    (run / "sumo.log").write_text(log, encoding="utf-8")
+    stage: dict[str, object] = {"vehicles": {"inserted": 1000}, "teleports": 5, "collisions": 1}
+    if calibrators is not None:
+        stage["calibrators"] = {"counted": 1000, "not_inserted": 20, "edges": calibrators,
+                                "inserted": sum(row["inserted"] for row in calibrators)}
+    (folder / "twin.manifest.json").write_text(json.dumps({
+        "status": "measured", "inputs": {"net_file": {"path": str(net)}},
+        "window": {"begin": 0, "end": HOURS * 3600, "interval": 900, "warmup_s": 0},
+        "stages": {"run": stage, "fit": {}},
+        "artifacts": {"detector_mapping": str(folder / "map.csv"), "expected_counts": str(folder / "expected.csv"),
+                      "comparison": str(run / "comparison.csv"), "sumo_config": str(run / "twin.sumocfg"),
+                      "calibrators": str(run / "calibrators.add.xml")}}), encoding="utf-8")
+    return folder
+
+
+STATION = {"station": ("ab", "0 1", "fit")}
+
+
+def test_a_section_on_the_road_of_an_input_is_no_evidence_downstream_or_upstream(net: Path, tmp_path: Path) -> None:
+    # bc and cd are one road (nothing joins at c): with an input on either, the other shows the same vehicles.
+    for number, (given, held) in enumerate((("bc", "cd"), ("cd", "bc"))):
+        run = load_run(_run(tmp_path / str(number), net, {"in": (given, "0 1", "fit"), "out": (held, "0 1", "holdout"),
+                                                         "far": ("xy", "0", "holdout")},
+                            {"in": 40, "out": 44, "far": 10}, {"in": 40, "out": 44, "far": 5}))
+        assert run.sections == {frozenset({"far"}): "xy"} and run.screened_out == {"on_the_road_of_an_input": 1}
+
+
+def test_a_section_that_repeats_an_input_series_or_misses_a_lane_is_left_out(net: Path, tmp_path: Path) -> None:
+    detectors = {**STATION, "again": ("xy", "0", "holdout"), "right": ("de", "0", "holdout"),
+                 "r": ("ed", "0", "holdout"), "l": ("ed", "1", "holdout")}
+    run = load_run(_run(tmp_path / "run", net, detectors, {"station": 40, "again": 40, "right": 9, "r": 12, "l": 14},
+                        dict.fromkeys(detectors, 10)))
+    # The two lanes of ed are one section, counted lane by lane.
+    assert run.sections == {frozenset({"r", "l"}): "ed"}
+    assert run.screened_out == {"the_same_series_as_an_input": 1, "not_every_car_lane_counted": 1}
+
+
+def test_error_references_and_index_share_sections_and_hours(net: Path, tmp_path: Path) -> None:
+    detectors = {**STATION, "held": ("ed", "0 1", "holdout")}
+    # One quarter hour of the second hour was not measured: the hour is unknown, not lower.
+    run = load_run(_run(tmp_path / "run", net, detectors, {"station": 100, "held": 80}, {"station": 100, "held": 40},
+                        missing={("held", 4500)}))
+    times = range(0, HOURS * 3600, 900)
+    other = _table(tmp_path / "other.csv", ["detector_id", "begin", "end", "count"],
+                   [["held", at, at + 900, 90] for at in times if at < 5 * 3600])
+
+    closeness = twin_report([run], repeat_counts=[other])["closeness"]
+
+    assert closeness["section_hours"] == 4  # six, without the unknown hour and the one the other day lacks
+    # 322 counted an hour: the twin has 160, the other day 360, the guess is the station's 402 on as many lanes.
+    assert closeness["twin"]["WAPE_percent"]["mean"] == pytest.approx(100 * 162 / 322, abs=0.05)
+    assert closeness["twin"]["bias_percent"]["mean"] < 0 < closeness["another_real_day"]["bias_percent"]
+    assert closeness["guess_without_simulation"]["all_inputs"]["WAPE_percent"] == pytest.approx(100 * 80 / 322, abs=0.05)
+    # Worse than the guess by more than the guess is worse than a real day: below zero and not clipped.
+    assert closeness["closeness_index"]["all_inputs"]["value"] == pytest.approx((80 - 162) / (80 - 38), abs=0.002)
+    assert closeness["closeness_index"]["all_inputs"]["95_percent_interval"]["reason"] == "fewer_than_10_junctions"
+
+
+def test_what_the_data_cannot_give_is_unknown_with_a_reason(net: Path, tmp_path: Path) -> None:
+    run = load_run(_run(tmp_path / "a", net, {**STATION, "held": ("ed", "0 1", "holdout")},
+                        {"station": 100, "held": 80}, {"station": 100, "held": 40}))
+    report = twin_report([run])
+    assert report["headline"]["hourly_flow_WAPE_percent"]["another_real_day"] == {
+        "value": "unknown", "reason": "no_counts_of_another_day"}
+    assert report["closeness"]["closeness_index"]["road_class"]["value"] == "unknown"
+    assert report["headline"]["self_driven_share"] == {"value": "unknown", "reason": "no_calibrators"}
+
+    fitted_only = twin_report([load_run(_run(tmp_path / "b", net, STATION, {"station": 100}, {"station": 100}))])
+    assert fitted_only["headline"]["hourly_flow_WAPE_percent"] == {"value": "unknown", "reason": "no_sensor_was_held_out"}
+
+
+def test_a_vehicle_counts_once_and_a_start_by_the_demand_file_is_no_arrival(net: Path, tmp_path: Path) -> None:
+    rows = [{"edge_id": "ab", "passed": 500, "inserted": 500, "removed": 0},
+            {"edge_id": "de", "passed": 380, "inserted": 100, "removed": 20}]
+    demand = ('<routes><routeDistribution id="on"><route edges="de" probability="1"/></routeDistribution>'
+              '<vehicle id="1" depart="0" route="on"/><vehicle id="2" depart="1"><route edges="de"/></vehicle></routes>')
+    run = _run(tmp_path / "run", net, {**STATION, "end": ("de", "0 1", "fit")}, {"station": 100, "end": 90},
+               {"station": 100, "end": 90}, calibrators=rows, demand=demand,
+               onward='<routeDistribution id="o"><route edges="ab bc cd de" probability="1"/></routeDistribution>',
+               log="Warning: Vehicle 'v' ends teleporting on edge 'de', time=10.00.\n")
+
+    report = twin_report([load_run(run)])
+
+    # Only de is interior: nothing is sent to ab. 400 came to de; 100 inserted, 2 started, 20 removed, 1 set down.
+    driven = report["calibrators"]["self_driven"][0]
+    assert (driven["interior_sections"], driven["vehicles"], driven["started_by_the_demand_file"]) == (1, 400, 2)
+    assert driven["self_driven_share"] == pytest.approx(1 - 123 / 400)
+    assert report["health"][0]["teleports_per_10000_trips"] == 50 and report["health"][0]["blocked_share"] == 0.02
+
+
+def test_gridlock_is_an_hour_of_standing_and_ends_the_hours_that_count(net: Path, tmp_path: Path) -> None:
+    short = gridlock(_summary(tmp_path / "short.xml", {8, 9, 10}), begin=0, end=HOURS * 3600)
+    assert (short["gridlock"], short["longest_standing_quarter_hours"]) == (False, 3)
+
+    detectors = {**STATION, "held": ("ed", "0 1", "holdout")}
+    counts = {"station": 100, "held": 80}
+    free = load_run(_run(tmp_path / "free", net, detectors, counts, counts))
+    jammed = load_run(_run(tmp_path / "jam", net, detectors, counts, counts, standing=set(range(18, 25))))
+    alone, compared = twin_report([free]), twin_report([free], baseline=[jammed])
+
+    assert alone["closeness"]["section_hours"] == HOURS
+    # The variant that stands from 04:30 on leaves four hours, for both sides.
+    assert (compared["closeness"]["section_hours"], compared["against_baseline"]["section_hours"]) == (4, 4)
+    assert compared["against_baseline"]["baseline_health"][0]["gridlock"]["onset"] == "04:30"
+    assert gridlock(_summary(tmp_path / "noon.xml", set()), begin=43200, end=46800)["value"] == "unknown"
+
+
+def test_a_rotation_leaves_out_whole_corridors_and_is_read_as_one_twin(net: Path, tmp_path: Path) -> None:
+    groups = corridor_groups(sumolib.net.readNet(str(net)), ["ab", "de", "ed", "xy", "yny", "dnd"])
+    assert ["ab", "de", "ed"] in groups and ["xy"] in groups  # the way straight on and the other direction
+    folds = [rotation_fold(groups, folds=2, fold=number) for number in (1, 2)]
+    assert sorted(folds[0] + folds[1]) == sorted(edge for group in groups for edge in group)
+    assert any({"ab", "de", "ed"} <= set(fold) for fold in folds)
+    with pytest.raises(ValueError, match="too few sections"):
+        rotation_fold(groups, folds=4, fold=1)
+
+    counts = {"east": 100, "street": 20}
+    first = load_run(_run(tmp_path / "1", net, {"east": ("ab", "0 1", "fit"), "street": ("xy", "0", "holdout")},
+                          counts, {"east": 100, "street": 10}))
+    second = load_run(_run(tmp_path / "2", net, {"east": ("ab", "0 1", "holdout"), "street": ("xy", "0", "fit")},
+                           counts, {"east": 50, "street": 20}))
+    report = twin_report([first, second])
+    assert (report["rotation_folds"], report["closeness"]["sections"]) == (2, 2)
+    # Each section is scored in the run that did not see it.
+    assert report["closeness"]["twin"]["WAPE_percent"]["mean"] == pytest.approx(100 * (402 - 200 + 82 - 40) / 484, abs=0.1)
+    assert "understates" in report["closeness"]["note"]
+
+
+def test_the_command_writes_the_report_once_and_names_what_is_wrong(net: Path, tmp_path: Path) -> None:
+    run = _run(tmp_path / "run", net, {**STATION, "held": ("ed", "0 1", "holdout")}, {"station": 100, "held": 80},
+               {"station": 100, "held": 40})
+    report = sumo_twin_report([str(run)], str(tmp_path / "out"))
+    assert report["status"] == "measured" and json.loads(Path(report["artifacts"]["report"]).read_text(encoding="utf-8")) == report
+    assert "unknown (no_counts_of_another_day)" in Path(report["artifacts"]["text"]).read_text(encoding="utf-8")
+    assert sumo_twin_report([str(run)], str(tmp_path / "out"))["status"] == "blocked"
+    assert sumo_twin_report([str(tmp_path)], str(tmp_path / "new"))["status"] == "blocked"
