@@ -3,9 +3,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from astra_sumo.core.artifact_io import write_json_atomic
 from astra_sumo.core.detector_twin import run_detector_twin
+from astra_sumo.core.digests import file_sha256
 from astra_sumo.core.route_sampler import run_route_sampler
 from astra_sumo.core.tls.tls_replay import run_tls_detector_replay
+from astra_sumo.core.twin_report import load_run, report_text, twin_report
 from astra_sumo.core.twin_vehicle_type import fit_vehicle_type
 
 
@@ -139,6 +142,9 @@ def sumo_detector_twin(
     validation_counts_csv: str | None = None,
     route_prior: dict[str, float] | None = None,
     supply: dict[str, Any] | None = None,
+    holdout_rotation: dict[str, int] | None = None,
+    repeat_counts_csv: str | list[str] | None = None,
+    zero_counts: str | list[str] = "check",
 ) -> dict[str, Any]:
     """Map detectors onto a network, fit demand to their counts, run SUMO with the detectors and compare.
 
@@ -171,8 +177,46 @@ def sumo_detector_twin(
                                    if validation_counts_csv else None),
             route_prior=route_prior,
             supply=supply,
+            holdout_rotation=holdout_rotation,
+            repeat_counts_csv=_files(repeat_counts_csv, "repeat_counts_csv"),
+            zero_counts=zero_counts,
         )
     except (OSError, ValueError) as exc:
+        return {"status": "blocked", "reason": f"invalid_request: {exc}"}
+
+
+def _files(value: str | list[str] | None, field_name: str) -> list[Path]:
+    return [_existing_file(path, field_name) for path in ([value] if isinstance(value, str) else value or [])]
+
+
+def sumo_twin_report(
+    run_dirs: list[str],
+    output_dir: str,
+    repeat_counts_csv: str | list[str] | None = None,
+    baseline_run_dirs: list[str] | None = None,
+) -> dict[str, Any]:
+    """Report how close finished twin runs are: health, closeness at independent sections, what the calibrators did
+    and how sure each number is.
+
+    ``run_dirs`` are output folders of ``astra twin build`` with one setting (seeds, or the folds of a rotation),
+    ``repeat_counts_csv`` the counts of another comparable day, ``baseline_run_dirs`` the runs of a variant to
+    compare with on identical sections and hours. Writes ``twin-report.json`` and ``twin-report.md``."""
+    try:
+        folder, nets = _output_dir(output_dir), {}
+        if (folder / "twin-report.json").exists():
+            raise ValueError("output_dir already holds a twin report")
+        inputs = [Path(path) / "twin.manifest.json" for path in (*run_dirs, *(baseline_run_dirs or []))]
+        report = twin_report([load_run(Path(path), nets=nets) for path in run_dirs],
+                             repeat_counts=_files(repeat_counts_csv, "repeat_counts_csv"),
+                             baseline=[load_run(Path(path), nets=nets) for path in baseline_run_dirs or []])
+        report["inputs"] = {"manifests": [{"path": str(path.resolve()), "sha256": file_sha256(path)} for path in inputs],
+                            "repeat_counts_csv": [{"path": str(path.resolve()), "sha256": file_sha256(path)}
+                                                  for path in _files(repeat_counts_csv, "repeat_counts_csv")]}
+        report["artifacts"] = {"report": str(folder / "twin-report.json"), "text": str(folder / "twin-report.md")}
+        (folder / "twin-report.md").write_text(report_text(report), encoding="utf-8")
+        write_json_atomic(folder / "twin-report.json", report)
+        return report
+    except (OSError, ValueError, KeyError) as exc:
         return {"status": "blocked", "reason": f"invalid_request: {exc}"}
 
 

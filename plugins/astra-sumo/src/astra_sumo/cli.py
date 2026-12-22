@@ -176,6 +176,8 @@ _REQUEST_COMMANDS: dict[tuple[str, str | None], tuple[str, str, str]] = {
                         "Map detectors, fit demand to their counts, run SUMO with the detectors and compare."),
     ("twin", "vehicle-type"): ("astra_sumo.tools.digital_twin_tools", "sumo_twin_vehicle_type",
                                "Fit a car type to cited evidence on queue spacing and discharge headway."),
+    ("twin", "report"): ("astra_sumo.tools.digital_twin_tools", "sumo_twin_report",
+                         "Report how close finished twin runs are to counts they were not given."),
     ("twin", "replay"): ("astra_sumo.tools.digital_twin_tools", "sumo_digital_twin_replay_validate",
                          "Replay demand against observed signal states and compare the detector counts."),
     ("run", "config"): ("astra_sumo.tools.run_tools", "sumo_run_config", "Run one .sumocfg with captured output."),
