@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from .artifact_io import write_json_atomic
+from .command_runner import CAN_ASK_TO_STOP
 from .detector_demand import (
     CandidateRoute,
     Detector,
@@ -1014,6 +1015,8 @@ def _complete_hours(report: dict[str, Any], run: dict[str, Any], window: dict[st
     end = min(window["end"], window["begin"] + 3600 * hours)
     report["window"]["complete_until"] = end
     report["warnings"][0] += f"; the results cover the complete hours up to {clock(end)}"
+    if "validation_counts_csv" in report["inputs"]:
+        report["warnings"].append("validation_counts_csv was not scored: the run did not reach its end")
     return {**window, "end": end}
 
 
@@ -1358,6 +1361,10 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
         raise ValueError(f"fit_method {fit_method} takes neither supply.mesoscopic nor signal_timing webster")
     if "stop_at_gridlock" in supply and (not isinstance(supply["stop_at_gridlock"], bool) or not (enforced or whole_trips)):
         raise ValueError("supply.stop_at_gridlock is true or false and belongs to fit_method calibrators and whole_trips")
+    if supply.get("stop_at_gridlock") and not CAN_ASK_TO_STOP:
+        raise ValueError("supply.stop_at_gridlock does not work on Windows: SUMO can only be killed there, and the hours before the "
+                         "gridlock would be lost. Leave it out: the run says when the gridlock begins, goes on, and its report "
+                         "covers the hours before")
     blocker_s = supply.get("ignore_junction_blocker_s")
     if blocker_s is not None and not float(blocker_s) > 0:
         raise ValueError("supply.ignore_junction_blocker_s must be positive")

@@ -34,6 +34,10 @@ _SUMO_PROGRAMS = frozenset({
 })
 
 
+# Whether a command can be asked to end and close its files. Windows has no signal that SUMO answers.
+CAN_ASK_TO_STOP = os.name != "nt"
+
+
 def _is_sumo_command(command: list[str]) -> bool:
     return Path(command[0]).stem.casefold() in _SUMO_PROGRAMS
 
@@ -94,7 +98,7 @@ def _terminate_process_tree(process: subprocess.Popen) -> None:
 
 def _ask_to_stop(process: subprocess.Popen, grace_seconds: float) -> None:
     """SIGTERM to the whole group, then wait: SUMO ends its step, closes its outputs and writes its statistics."""
-    if os.name == "nt":  # no signal SUMO would answer: the caller ends the process tree
+    if not CAN_ASK_TO_STOP:  # the caller ends the process tree
         return
     until = time.monotonic() + grace_seconds
     try:

@@ -25,7 +25,7 @@ import re
 import statistics
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, NamedTuple, Sequence
 
@@ -265,6 +265,15 @@ def load_run(folder: Path, manifest: Mapping[str, Any] | None = None, nets: dict
     return run
 
 
+def _read_up_to(run: Run, end: int) -> Run:
+    """The same run read only up to ``end``, with its sections chosen again for that part."""
+    if run.end == end:
+        return run
+    shorter = replace(run, end=end, sections={}, inputs={}, screened_out=Counter())
+    _find_sections(shorter)
+    return shorter
+
+
 def _whole_sections(run: Run, role: str) -> tuple[dict[SectionKey, str], int]:
     """Edges whose car lanes the detectors of a role count, each lane once; and the edges where they do not."""
     by_edge: dict[str, list[str]] = defaultdict(list)
@@ -475,7 +484,7 @@ def _started_by_edge(demand_file: Path) -> Counter | None:
     return started
 
 
-_TELEPORT_END = re.compile(r"ends teleporting on edge '([^']+)'")
+_TELEPORT_END = re.compile(r"ends teleporting on edge '([^']+)'(?::\d+)?(?:, time=(\d+))?")
 
 
 def _self_driven(run: Run, only: Iterable[str] | None = None) -> dict[str, Any]:
@@ -500,11 +509,13 @@ def _self_driven(run: Run, only: Iterable[str] | None = None) -> dict[str, Any]:
             reached.update(element.get("edges", "").split()[1:])
             element.clear()
     set_down: Counter = Counter()
+    # The calibrators' totals of a run that was stopped early end at its last complete hour.
+    own_end = run.manifest["window"].get("complete_until", math.inf)
     log = folder / "sumo.log"
     if log.is_file():
         with log.open(encoding="utf-8", errors="replace") as stream:
             for line in stream:
-                if match := _TELEPORT_END.search(line):
+                if (match := _TELEPORT_END.search(line)) and float(match[2] or 0) < own_end:
                     set_down[match[1]] += 1
     rows = [row for row in calibrators["edges"] if row["edge_id"] in reached and (only is None or row["edge_id"] in only)]
     came = sum(row["passed"] + row["removed"] + row.get("cleared", 0) for row in rows)
@@ -856,8 +867,14 @@ def twin_report(runs: Sequence[Run], *, repeat_counts: Any = (), baseline: Seque
     another variant on identical sections and hours. ``repeat_counts``: see ``comparable_days``."""
     if not runs:
         raise ValueError("the report needs at least one run")
-    if len({(run.begin, run.end) for run in (*runs, *baseline)}) != 1:
+    if len({(run.begin, int(run.manifest["window"]["end"])) for run in (*runs, *baseline)}) != 1:
         raise ValueError("the runs do not cover the same window")
+    # Runs that were stopped early end at different hours: all are read up to the first of them, so that every row of the
+    # report, the baseline's too, is about the same hours.
+    planned_end = int(runs[0].manifest["window"]["end"])
+    until = min(run.end for run in (*runs, *baseline))
+    own_ends = [clock(run.end) for run in runs]
+    runs, baseline = ([_read_up_to(run, until) for run in group] for group in (runs, baseline))
     for group in (runs, baseline):
         if len({run.folder for run in group}) != len(group):
             raise ValueError("a run is named twice")
@@ -908,9 +925,14 @@ def twin_report(runs: Sequence[Run], *, repeat_counts: Any = (), baseline: Seque
     screened: Counter = Counter()
     for run in side.rounds[0]:
         screened.update(run.screened_out)
+    all_hours = "all" if until == planned_end else f"all up to {clock(until)}, the last complete hour of the run that stopped first"
     labels = sorted({str(run.manifest["label"]) for run in runs if run.manifest.get("label")})
     report: dict[str, Any] = {
-        "schema": "astra.twin-report/v1", "status": "measured", **({"label": "; ".join(labels)} if labels else {}), "runs": len(runs), "rotation": {
+        "schema": "astra.twin-report/v1", "status": "measured", **({"label": "; ".join(labels)} if labels else {}), "runs": len(runs),
+        **({"read_up_to": {"hour": clock(until), "planned": clock(planned_end), "complete_hours_of_each_run": own_ends,
+                           "note": "At least one run was stopped early. Flows, total and GEH of every run are read up to the first "
+                                   "stop; self_driven_share is that of each run's own hours."}} if until < planned_end else {}),
+        "rotation": {
             "folds": planned, "missing_folds": missing,
             "sections_held_out": [len({run.edge_of[name] for name in run.held_out}) for run in side.rounds[0]],
             "of_them_with_an_input_on_the_straight_way_within_1500_m": [
@@ -929,7 +951,8 @@ def twin_report(runs: Sequence[Run], *, repeat_counts: Any = (), baseline: Seque
         closeness = unknown("no_complete_hour_before_the_gridlock" if first_onset is not None else "no_complete_hour_is_known_on_every_side")
     else:
         closeness = {
-            "hours": (f"all, not checked for gridlock ({no_verdict})" if no_verdict else "all") if first_onset is None
+            "hours": (all_hours + (f", not checked for gridlock ({no_verdict})" if no_verdict else ""))
+            if first_onset is None or until <= first_onset
             else f"before {clock(first_onset)}, the first gridlock of the runs compared",
             **_closeness(side, used, days, guesses, fitted_days), "demand_and_supply": _demand_and_supply(side, used)}
         if len(used) != len(cells):

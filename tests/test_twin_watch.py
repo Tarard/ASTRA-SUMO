@@ -6,11 +6,12 @@ import os
 import shutil
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from astra_sumo.core import osm_network, twin_calibrators
+from astra_sumo.core import detector_twin, osm_network, twin_calibrators
 from astra_sumo.core.command_runner import run_command
 from astra_sumo.core.detector_twin import run_detector_twin
 from astra_sumo.core.twin_report import gridlock, load_run, summary_steps, twin_report
@@ -110,6 +111,40 @@ def test_the_time_limit_is_named_and_keeps_the_complete_hours(jam, tmp_path, mon
     assert any(text.startswith("time limit of 3600 s reached at simulated time") for text in report["warnings"])
     assert report["window"]["complete_until"] >= 10800 and report["stages"]["comparison"]["status"] == "measured"
     assert report["stages"]["report"]["status"] == "measured"
+
+
+@needs_sumo
+@needs_signals
+def test_runs_that_stopped_at_different_hours_are_reported_up_to_the_first_stop(jam, tmp_path) -> None:
+    """Seeds and folds of a jammed day stop at different hours, and one may finish: they still belong into one report."""
+    folders = []
+    for seed, end in ((1, None), (2, 7 * 3600), (3, 6 * 3600)):
+        folder = tmp_path / f"seed-{seed}"
+        report = run_detector_twin(net_file=jam["net"], detectors_csv=jam["detectors"], counts_csv=jam["counts"], output_dir=folder,
+                                   completion_seconds=300, fit_method="calibrators", holdout_detectors=["out"], seed=seed,
+                                   supply={"signal_program_file": str(jam["signals"]), "unserved_phases": "keep"})
+        if end is not None:  # as a stop would have left it
+            report["window"]["complete_until"] = end
+        folders.append((folder, report))
+    runs = [load_run(folder, report) for folder, report in folders]
+    together = twin_report(runs)
+    assert together["read_up_to"]["hour"] == "06:00" and together["read_up_to"]["planned"] == "10:00"
+    assert together["read_up_to"]["complete_hours_of_each_run"] == ["10:00", "07:00", "06:00"]
+    assert together["headline"]["gridlock"]["runs"] == 3
+    # A baseline that stopped earliest shortens both sides; runs of another day are still refused.
+    against = twin_report([load_run(*folders[0])], baseline=[replace(runs[2], manifest={**runs[2].manifest, "settings": runs[0].manifest["settings"]})])
+    assert against["read_up_to"]["hour"] == "06:00"
+    other_day = replace(runs[1], manifest={**runs[1].manifest, "window": {**runs[1].manifest["window"], "end": 8 * 3600}})
+    with pytest.raises(ValueError, match="same window"):
+        twin_report([runs[0], other_day])
+    assert "read_up_to" not in twin_report([runs[0]])
+
+
+def test_stopping_is_refused_where_sumo_could_only_be_killed(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(detector_twin, "CAN_ASK_TO_STOP", False)
+    tables = {name: _write(tmp_path / f"{name}.csv", ["detector_id"], []) for name in ("net_file", "detectors_csv", "counts_csv")}
+    with pytest.raises(ValueError, match="Windows"):
+        run_detector_twin(**tables, output_dir=tmp_path / "twin", fit_method="calibrators", supply={"stop_at_gridlock": True})
 
 
 @needs_sumo

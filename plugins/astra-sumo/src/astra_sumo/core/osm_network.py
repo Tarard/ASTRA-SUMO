@@ -87,7 +87,7 @@ def parse_geo_boundary(value: str | None) -> str | None:
     return boundary
 
 
-# Six attempts over about five minutes. Three within ten seconds did not outlast one short outage of the public server.
+# Six attempts with pauses of about five minutes in all, plus up to timeout_seconds for each answer. Three within ten seconds did not outlast one short outage of the public server.
 OVERPASS_RETRIES = 5
 OVERPASS_FIRST_PAUSE_S = 5.0
 OVERPASS_LONGEST_PAUSE_S = 120.0
