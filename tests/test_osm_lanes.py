@@ -55,6 +55,7 @@ def test_a_cycle_lane_that_the_lane_count_leaves_out_is_taken_out_of_the_access_
         {"vehicle:lanes": "|no", "bus:lanes": "|designated", "bicycle:lanes": None}, {}, 1)
     # Where the count holds the cycle lane, the lane is there and is closed to cars.
     assert _fit(oneway="yes", lanes="2", bicycle__lanes="|designated", cycleway__right="lane") == ({}, {}, 1)
+    assert _fit(oneway="yes", lanes="2", bicycle__lanes="|designated", cycleway__right__lane="exclusive") == ({}, {}, 1)
 
 
 def test_a_lane_that_cyclists_should_take_is_no_cycle_lane() -> None:

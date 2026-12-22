@@ -128,7 +128,7 @@ def fit_lane_access(tags: Mapping[str, str]) -> dict[str, Any]:
     closed = 0
     no_car_lane: list[str] = []
     one_way = is_one_way(tags)
-    cycle_lanes = any(key.startswith("cycleway") and {"lane", "opposite_lane"} & set(value.split("|")) for key, value in tags.items())
+    cycle_lanes = any(key.startswith("cycleway") and {"lane", "opposite_lane", "exclusive"} & set(value.split("|")) for key, value in tags.items())
     if tags.get("oneway") in {"-1", "reverse"}:
         return {"tags": {}, "left_out": {}, "closed": 0, "no_car_lane": []}
     directions = [("forward", ("", ":forward"))] if one_way else [("", ("",)), ("forward", (":forward",)), ("backward", (":backward",))]
