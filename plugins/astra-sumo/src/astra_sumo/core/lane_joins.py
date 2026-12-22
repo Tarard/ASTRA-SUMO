@@ -311,8 +311,9 @@ def shared_exit_connections(net: LaneNet, banned_turns: Collection[tuple[str, st
 
     netconvert puts one lane into three lanes of a road, or into two roads, beside a lane that leads nowhere. The
     connections of the lanes from that lane to the dead one, in their order across the node, are dealt out again:
-    every lane keeps its number, the lane with several gives one away and the dead lane has one. So no turn between two
-    edges is opened or lost and nothing crosses. netconvert makes the same repair itself, but not on every edge.
+    every lane keeps its number, the lane with several gives one away and the dead lane has one. The nearest such lane
+    gives, and of two equally near the one that still leads into the road it gives away. So no turn between two edges
+    is opened or lost and nothing crosses. netconvert makes the same repair itself, but not on every edge.
 
     An approach whose connections cross already, a turn in ``banned_turns`` and a lane whose painted arrows
     (``arrows``, per edge and car lane from lane 0) name another way are left alone. A turn back stays with the lane next
@@ -337,8 +338,11 @@ def shared_exit_connections(net: LaneNet, banned_turns: Collection[tuple[str, st
                            and (edge_id, target[0]) not in banned), key=lambda target: (turn[target[0]], target[0], target[1]))
 
         def deal(dead: int) -> bool:
-            givers = [position for position in range(len(lanes)) if len(ways(position)) > 1]
-            for giver in sorted(givers, key=lambda position: (abs(position - dead), position)):
+            def cost(giver: int) -> tuple[int, bool, int]:
+                given, *kept = ways(giver) if giver > dead else ways(giver)[::-1]
+                return abs(giver - dead), given[0] not in {to_edge for to_edge, _ in kept}, giver
+
+            for giver in sorted((position for position in range(len(lanes)) if len(ways(position)) > 1), key=cost):
                 span = range(min(giver, dead), max(giver, dead) + 1)
                 dealt = [target for position in span for target in ways(position)]
                 if (any(not ways(position) for position in span if position != dead) or len(set(dealt)) < len(dealt)

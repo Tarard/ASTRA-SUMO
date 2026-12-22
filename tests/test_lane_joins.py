@@ -98,6 +98,8 @@ def _approach(path: Path, lanes: int, ahead: int, links: list[tuple[int, str, in
     (1, {0: ["right0", "ahead0"]}, {0: ["right0"], 1: ["ahead0"], 2: []}),
     # The lane between the two moves over.
     (2, {0: ["right0", "ahead0"], 1: ["ahead1"]}, {0: ["right0"], 1: ["ahead0"], 2: ["ahead1"]}),
+    # Between a lane with two roads and one with three lanes of a road, the latter gives: no turn loses its lane.
+    (3, {0: ["right0", "ahead0"], 2: ["ahead1", "ahead2"]}, {0: ["ahead0", "right0"], 1: ["ahead1"], 2: ["ahead2"]}),
 ])
 def test_a_dead_lane_takes_a_share_of_the_ways_on_near_it(tmp_path: Path, side: int, ahead: int, before: dict, after: dict) -> None:
     net = _approach(tmp_path / "n.net.xml", 3, ahead, [(lane, name[:-1], int(name[-1])) for lane, names in before.items() for name in names],
