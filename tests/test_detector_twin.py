@@ -191,7 +191,9 @@ def test_held_out_detectors_and_another_day_are_scored_apart_from_the_fit(net: P
     assert cards["holdout_time"]["per_interval"]["bins"] == 8
     left_open = stages["comparison"]["identifiability"]
     assert left_open["holdout_detectors"]["middle"]["candidate_routes"] > 0
-    assert cards["holdout"]["per_interval"]["bins"] == 2 and "skill_vs_baseline" in cards["holdout"]
+    assert cards["holdout"]["per_interval"]["bins"] == 2
+    # Ten minutes of counts hold no hour, so the report cannot say how close the twin is and says why.
+    assert stages["report"]["headline"]["hourly_flow_WAPE_percent"]["value"] == "unknown"
     assert stages["run"]["health"]["trips"] == stages["run"]["completion"]["arrived"]
     with pytest.raises(ValueError, match="fit_method"):
         run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "t2",
