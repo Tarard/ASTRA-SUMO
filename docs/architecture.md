@@ -49,6 +49,7 @@ A comparison with a reference network is a separate step after the build
   the observation model, detector mapping, demand fitting and replay of Calibrate and Twin.
 - `core/osm_lanes.py`: lane counts for one-way main roads that OSM gives none, from the roads they continue, and the
   lane access tags fitted to the lanes, and the painted arrows of the car lanes.
+- `core/osm_border.py`: the roads that go on beyond the box, and those an extract cuts off there.
 - `core/twin_capacity.py`: counted peak flow against the green capacity of the next signal, reported before the fit.
 - `core/detector_twin.py`: the detector-count twin of any network, as one list of stages behind `astra twin build`;
   `core/twin_calibration.py` fits vehicles and departures to the counts at simulated travel times,
@@ -96,6 +97,9 @@ Domain packages never import `tools` or `server`. Commands that take a JSON requ
 - A junction join stays when a turn restriction through its nodes cannot be stated on the joined junction or when
   its controller stands in series with a neighbouring signal; both are listed in the build report. Taken apart,
   the nodes stay unsignalised between the stop lines.
+- A road that leaves the box goes on for one more way beyond it, so that it leaves the network there. Without that
+  piece all its lanes would turn into a side street that comes back into the box. The download asks for these ways; an
+  extract given by the user may lack them, and the build then names the roads (`filter_stats.roads_cut_at_the_box`).
 - A lane that OSM closes to cars (a bus lane: `vehicle:lanes`, `bus:lanes`, `access:lanes` and their like) is closed to
   cars. The tags count cycle lanes that the lane count leaves out; these are taken out first, and tags that still do
   not fit the lanes are not used. `filter_stats.lane_access` in the build report counts the closed lanes and names the
