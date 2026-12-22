@@ -51,10 +51,11 @@ class RunWatch:
     """Reads the outputs of a running simulation. Called every few seconds; a returned text asks for the run to stop."""
 
     def __init__(self, run_dir: Path, *, begin: int, end: int, counts_end: int | None = None, stop_at_gridlock: bool = False,
-                 say_every_s: float = SAY_EVERY_S, tell: Callable[[str], None] = say) -> None:
+                 say_every_s: float = SAY_EVERY_S, tell: Callable[[str], None] = say, second_zero: int = 0) -> None:
         self.run_dir, self.begin, self.end = Path(run_dir), begin, end
         self.counts_end = end if counts_end is None else counts_end
         self.stop_at_gridlock, self.say_every_s, self.tell = stop_at_gridlock, say_every_s, tell
+        self.second_zero = second_zero  # the time of day of second 0 (``twin_report.clock``)
         self.said_at = time.monotonic()
         self.jammed = False
 
@@ -75,11 +76,12 @@ class RunWatch:
             # Calibrators send the vehicles of an interval in a burst at its end, and a quiet network empties in between:
             # numbers of two moments compare only when both are taken at the full quarter hour.
             seen = next((step for step in reversed(steps) if step.time % 900 == 0), last)
-            self.tell(f"{clock(last.time)} of {clock(self.end)} simulated; at {clock(seen.time)} {seen.running} vehicles drove, "
+            self.tell(f"{clock(last.time, self.second_zero)} of {clock(self.end, self.second_zero)} simulated; "
+                      f"at {clock(seen.time, self.second_zero)} {seen.running} vehicles drove, "
                       f"{seen.halting} of them stood, {seen.waiting} waited to enter; {last.teleports} teleports so far")
         if self.jammed:
             return ""
-        verdict = gridlock(summary, begin=self.begin, end=self.counts_end, unfinished=True)
+        verdict = gridlock(summary, begin=self.begin, end=self.counts_end, unfinished=True, second_zero=self.second_zero)
         if not verdict.get("gridlock"):
             return ""
         self.jammed = True

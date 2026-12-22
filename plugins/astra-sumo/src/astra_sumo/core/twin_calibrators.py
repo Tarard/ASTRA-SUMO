@@ -314,7 +314,7 @@ def run_calibrated(*, net_file: Path, run_dir: Path, additional_files: list[Path
                    sumo_binary: str = "sumo", sumo_options: tuple[str, ...] = (),
                    timeout_seconds: float = 3600.0, reroute_period_s: float | None = None,
                    route_files: tuple[Path, ...] = (), counts_end: int | None = None,
-                   stop_at_gridlock: bool = False) -> dict[str, Any]:
+                   stop_at_gridlock: bool = False, second_zero: int = 0) -> dict[str, Any]:
     """Run SUMO from a configuration in ``run_dir`` whose only vehicles come from the calibrators, or are those of
     ``route_files``.
 
@@ -323,7 +323,7 @@ def run_calibrated(*, net_file: Path, run_dir: Path, additional_files: list[Path
     a counted edge into one street; with a period shorter than a trip they leave a queue for another path.
 
     While it runs, ``twin_watch`` says on stderr how far it is and when it stands still; with ``stop_at_gridlock`` it stops
-    then. A run ended by that or by the time limit is ``blocked`` with ``simulated_until_s``, and what it wrote is complete up to
+    then; ``second_zero`` is the time of day of second 0 (``twin_report.clock``). A run ended by that or by the time limit is ``blocked`` with ``simulated_until_s``, and what it wrote is complete up to
     that time.
     """
     (run_dir / "demand.rou.xml").write_text('<?xml version="1.0" encoding="UTF-8"?>\n<routes/>\n', encoding="utf-8")
@@ -349,7 +349,8 @@ def run_calibrated(*, net_file: Path, run_dir: Path, additional_files: list[Path
         f'    <random_number>\n        <seed value="{seed}"/>\n    </random_number>\n{rerouting}</configuration>\n',
         encoding="utf-8")
     result = run_command([sumo_binary, "-c", config.name, *sumo_options], cwd=run_dir, timeout_seconds=timeout_seconds,
-                         watch=RunWatch(run_dir, begin=begin, end=end, counts_end=counts_end, stop_at_gridlock=stop_at_gridlock),
+                         watch=RunWatch(run_dir, begin=begin, end=end, counts_end=counts_end, stop_at_gridlock=stop_at_gridlock,
+                                        second_zero=second_zero),
                          watch_every_seconds=WATCH_EVERY_S, grace_seconds=60.0)
     statistics = run_dir / "statistics.xml"
     early: dict[str, Any] = {}
@@ -359,7 +360,7 @@ def run_calibrated(*, net_file: Path, run_dir: Path, additional_files: list[Path
         limit = result.status == "timeout"
         early = {"status": "blocked", "reason": "time_limit_reached" if limit else result.error, "config": str(config),
                  "message": (f"time limit of {timeout_seconds:g} s reached" if limit else "stopped at gridlock")
-                 + f" at simulated time {clock(until)} of {clock(end)}"}
+                 + f" at simulated time {clock(until, second_zero)} of {clock(end, second_zero)}"}
         if not statistics.is_file():  # killed before it closed its files
             return early
         early["simulated_until_s"] = until

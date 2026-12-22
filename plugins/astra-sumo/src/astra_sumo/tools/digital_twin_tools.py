@@ -147,6 +147,7 @@ def sumo_detector_twin(
     zero_counts: str | list[str] = "check",
     prior_volumes_csv: str | list[str] | None = None,
     counts_year: int | None = None,
+    second_zero: str | None = None,
 ) -> dict[str, Any]:
     """Map detectors onto a network, fit demand to their counts, run SUMO with the detectors and compare.
 
@@ -185,6 +186,7 @@ def sumo_detector_twin(
             prior_volumes_csv=[_existing_file(path, "prior_volumes_csv") for path in (
                 [prior_volumes_csv] if isinstance(prior_volumes_csv, str) else prior_volumes_csv or [])] or None,
             counts_year=counts_year,
+            second_zero=second_zero,
         )
     except (OSError, ValueError) as exc:
         return {"status": "blocked", "reason": f"invalid_request: {exc}"}

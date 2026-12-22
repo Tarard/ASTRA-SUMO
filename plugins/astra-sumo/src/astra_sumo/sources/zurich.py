@@ -19,7 +19,7 @@ from typing import Any
 
 from pyproj import Transformer
 
-from ..core.artifact_io import atomic_writer
+from ..core.artifact_io import atomic_writer, write_json_atomic
 from ..core.digests import file_sha256
 
 SOURCE = "Stadt Zürich Open Data, Verkehrszählung MIV Stundenwerte (CC0)"
@@ -36,7 +36,7 @@ def _bearing(lon: float, lat: float, to_lon: float, to_lat: float) -> float:
 
 def write_zurich_tables(*, counts_file: Path, output_dir: Path, window_begin: str, window_end: str,
                         bbox: str | None = None) -> dict[str, Any]:
-    """Write ``detectors.csv`` and ``counts.csv`` for the measuring points in the bbox and the hours in the window.
+    """Write ``detectors.csv``, ``counts.csv`` and ``source.json`` for the measuring points in the bbox and the hours in the window.
 
     ``window_begin`` and ``window_end`` are local times such as ``2026-10-20T06:00``; second 0 of the counts is
     ``window_begin``. ``bbox`` is ``west,south,east,north`` in WGS84.
@@ -49,7 +49,7 @@ def write_zurich_tables(*, counts_file: Path, output_dir: Path, window_begin: st
     box = None if bbox is None else [float(part) for part in bbox.split(",")]
     if box is not None and (len(box) != 4 or box[0] >= box[2] or box[1] >= box[3]):
         raise ValueError("bbox is west,south,east,north")
-    targets = [output_dir / "detectors.csv", output_dir / "counts.csv"]
+    targets = [output_dir / "detectors.csv", output_dir / "counts.csv", output_dir / "source.json"]
     if any(path.exists() for path in targets):
         raise ValueError("output_dir already holds detector or count tables")
     to_wgs84 = Transformer.from_crs(2056, 4326, always_xy=True)
@@ -91,9 +91,11 @@ def write_zurich_tables(*, counts_file: Path, output_dir: Path, window_begin: st
             writer = csv.DictWriter(handle, fieldnames=fields)
             writer.writeheader()
             writer.writerows(rows)
-    return {"status": "measured", "source": SOURCE, "source_file": str(counts_file),
+    report = {"status": "measured", "source": SOURCE, "source_file": str(counts_file),
             "source_sha256": file_sha256(counts_file), "window_begin": window_begin, "window_end": window_end,
             "bbox": bbox, "detectors": len(detectors),
             "detectors_with_heading": sum(bool(row["heading_deg"]) for row in detectors.values()),
             "count_rows": len(counts), "hours_by_status": statuses, "detectors_csv": str(targets[0]),
-            "counts_csv": str(targets[1])}
+            "counts_csv": str(targets[1]), "source_json": str(targets[2])}
+    write_json_atomic(targets[2], report)
+    return report
