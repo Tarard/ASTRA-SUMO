@@ -186,6 +186,7 @@ class Run:
     end: int
     interval: int
     warmup: int = 0
+    edge_flows: dict[tuple[str, int], float] = field(default_factory=dict)  # of a run whose model has no lanes
     sections: dict[SectionKey, str] = field(default_factory=dict)  # independent sections: detectors -> edge
     inputs: dict[SectionKey, str] = field(default_factory=dict)
     screened_out: Counter = field(default_factory=Counter)
@@ -251,6 +252,9 @@ def load_run(folder: Path, manifest: Mapping[str, Any] | None = None, nets: dict
     run = Run(folder, manifest, net, roles, {name: mapping[name]["edge_id"] for name in roles},
               {name: tuple(int(index) for index in mapping[name]["lane_indices"].split()) for name in roles},
               observed, simulated, begin, end, interval, warmup)
+    if artifacts.get("edge_flows"):
+        with Path(artifacts["edge_flows"]).open(encoding="utf-8", newline="") as stream:
+            run.edge_flows = {(row["edge_id"], int(row["begin"]) - warmup): float(row["vehicles"]) for row in csv.DictReader(stream)}
     _find_sections(run)
     return run
 
@@ -314,6 +318,16 @@ def _hourly(values: Mapping[tuple[str, int], float], keys: Iterable[SectionKey],
             if None not in parts:
                 result[(key, hour)] = sum(parts)
     return result
+
+
+def _simulated_hours(run: Run, keys: Sequence[SectionKey]) -> dict[Cell, float]:
+    """Hourly simulated flow of sections: the sum of their detectors, or the flow of the edge where the run has no lanes."""
+    window = {"begin": run.begin, "end": run.end, "interval": run.interval}
+    if not run.edge_flows:
+        return _hourly(run.simulated, keys, **window)
+    by_edge = _hourly(run.edge_flows, [SectionKey([run.sections[key]]) for key in keys], **window)
+    return {(key, hour): by_edge[(SectionKey([run.sections[key]]), hour)] for key in keys
+            for hour in range(run.begin, run.end - HOUR + 1, HOUR) if (SectionKey([run.sections[key]]), hour) in by_edge}
 
 
 # -- question 1 ------------------------------------------------------------------------------------------------------
@@ -537,7 +551,7 @@ def _side(runs: Sequence[Run]) -> _Side:
             mine = [key for key in run.sections if owner.get(key) is not None and owner[key].held_out == run.held_out]
             window = {"begin": run.begin, "end": run.end, "interval": run.interval}
             real.update(_hourly(run.observed, mine, **window))
-            twin.update(_hourly(run.simulated, mine, **window))
+            twin.update(_simulated_hours(run, mine))
         twins.append(twin)
     return _Side(rounds, real, twins, owner)
 
@@ -554,10 +568,11 @@ def _demand_and_supply(side: _Side, cells: Sequence[Cell]) -> dict[str, Any]:
         volumes["simulated"].update({cell: twin[cell] for cell in cells})
         for run in row:
             stage = run.manifest["stages"].get("fit") or {}
-            if stage.get("method") != "calibrators" or not stage.get("demand_files"):
+            if stage.get("method") not in {"calibrators", "whole_trips"} or not stage.get("demand_files"):
                 return unknown("no_fitted_route_file_to_count")
             key_of = {edge: key for key, edge in run.sections.items() if side.owner[key].held_out == run.held_out}
-            counted = {row["edge_id"] for row in run.manifest["stages"]["run"]["calibrators"]["edges"]}
+            counted = set(stage["counted_edges"]) if stage["method"] == "whole_trips" else {
+                row["edge_id"] for row in run.manifest["stages"]["run"]["calibrators"]["edges"]}
             for path in stage["demand_files"]:
                 for _event, element in ET.iterparse(path, events=("end",)):
                     if element.tag != "vehicle":
@@ -707,8 +722,9 @@ def twin_report(runs: Sequence[Run], *, repeat_counts: Sequence[Path] = (), base
     screened: Counter = Counter()
     for run in side.rounds[0]:
         screened.update(run.screened_out)
+    labels = sorted({str(run.manifest["label"]) for run in runs if run.manifest.get("label")})
     report: dict[str, Any] = {
-        "schema": "astra.twin-report/v1", "status": "measured", "runs": len(runs), "rotation": {
+        "schema": "astra.twin-report/v1", "status": "measured", **({"label": "; ".join(labels)} if labels else {}), "runs": len(runs), "rotation": {
             "folds": planned, "missing_folds": missing,
             "sections_held_out": [len({run.edge_of[name] for name in run.held_out}) for run in side.rounds[0]],
             "of_them_with_an_input_on_the_straight_way_within_1500_m": [
@@ -823,7 +839,7 @@ def report_text(report: Mapping[str, Any]) -> str:
     head, closeness = report["headline"], report["closeness"]
     flow, jam = head["hourly_flow_WAPE_percent"], head["gridlock"]
     lines = ["# Twin report", "", f"{report['runs']} run(s). Sections held out and independent: {report['sections']['independent']}.",
-             "", "| | value |", "|---|---|"]
+             *(["", f"**These runs give {report['label']}.**"] if report.get("label") else []), "", "| | value |", "|---|---|"]
     if "twin" in flow:
         lines += [f"| Hourly flow error at independent sections (WAPE); hours: {flow['hours']} | {_text(flow['twin'], ' %')}"
                   f"; 95 % interval over junctions {_range(closeness['twin_WAPE_95_percent_interval'], ' %', 1)} |",
