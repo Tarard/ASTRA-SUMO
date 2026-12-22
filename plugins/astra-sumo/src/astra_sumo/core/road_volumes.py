@@ -24,11 +24,11 @@ HOURS = 24
 # True daily volume over the volume of the source, 10th and 90th percentile, against ordinary Tuesdays of November and December 2026
 # (docs/experiment-log.md). A measured volume by the years it is older than the counts; one older still is not used.
 RANGES = {
-    "counted on the day": (0.94, 1.12),  # another Tuesday one or two weeks apart, 117 detectors in Hamburg and Paris
+    "counted on the day": (0.94, 1.13),  # another Tuesday one or two weeks apart, 74 counters in Hamburg and Paris
     "measured 0 to 3 years before": (0.83, 1.17),  # 51 values of Hamburg's gauges
     "measured 4 to 7 years before": (0.80, 1.34),  # 72 values of Hamburg's gauges
     "model": (0.46, 1.40),  # Hamburg's map of 2019: the wider side of 33 stations and 55 junction counts
-    "road class": (0.51, 1.60),  # 120 stations left out in turn and 70 junction counts, Hamburg and Paris
+    "road class": (0.52, 1.60),  # 72 counters left out in turn and 70 junction counts, Hamburg and Paris
 }
 MEASURED_YEARS = ((3, "measured 0 to 3 years before"), (7, "measured 4 to 7 years before"))
 TABLE_REACH_M = 22.0  # a road of the volume table lies this near to the edges it describes
