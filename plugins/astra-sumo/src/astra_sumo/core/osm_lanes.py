@@ -118,8 +118,9 @@ def fit_lane_access(tags: Mapping[str, str]) -> dict[str, Any]:
     """The lane access tags of a way, fitted to the lanes netconvert gives it.
 
     ``tags`` holds the tags to set (a value) or to take out (None). ``left_out`` names, per direction, why the tags of
-    that direction are not used: ``values_differ_in_length``, ``lane_count_differs`` or, for a two-way road whose tags
-    name no direction, ``no_direction``. ``closed`` counts the lanes that end up closed to cars.
+    that direction are not used: ``values_differ_in_length``, ``lane_count_differs``, ``no_lane_count`` (netconvert then
+    takes the default of the road class, which the values need not fit) or, for a two-way road whose tags name no
+    direction, ``no_direction``. ``closed`` counts the lanes that end up closed to cars.
     """
     changed: dict[str, str | None] = {}
     left_out: dict[str, str] = {}
@@ -143,8 +144,8 @@ def fit_lane_access(tags: Mapping[str, str]) -> dict[str, Any]:
             count = _lanes_towards(tags, direction == "backward")
             if len(rows) != count:
                 rows = [row for row in rows if not _is_cycle_lane(row)]
-            if count is not None and len(rows) != count:
-                reason = "lane_count_differs"
+            if len(rows) != count:
+                reason = "no_lane_count" if count is None else "lane_count_differs"
         if reason is not None:
             left_out[direction or "both"] = reason
             changed.update(old)

@@ -61,6 +61,8 @@ def test_tags_that_do_not_fit_the_lanes_are_left_out_and_named() -> None:
     assert _fit(oneway="yes", lanes="2", bus__lanes="designated|||") == ({"bus:lanes": None}, {"forward": "lane_count_differs"}, 0)
     assert _fit(oneway="yes", lanes="2", bus__lanes="|designated", vehicle__lanes="yes|no|no") == (
         {"bus:lanes": None, "vehicle:lanes": None}, {"forward": "values_differ_in_length"}, 0)
+    # Without a lane count netconvert takes the default of the road class: two lanes for three values here.
+    assert _fit(highway="primary", oneway="yes", vehicle__lanes="no|yes|yes") == ({"vehicle:lanes": None}, {"forward": "no_lane_count"}, 0)
     # On a two-way road a tag without a direction does not say whose lanes it lists; netconvert would take the forward ones.
     assert _fit(lanes="2", bus__lanes="|designated") == ({"bus:lanes": None}, {"both": "no_direction"}, 0)
 
