@@ -56,7 +56,7 @@ def _summary(path: Path, standing: set[int], hours: int = HOURS) -> Path:
 def _run(folder: Path, net: Path, detectors: dict[str, tuple[str, str, str]], observed: dict[str, float],
          simulated: dict[str, float], *, standing: set[int] = frozenset(), missing: set[tuple[str, int]] = frozenset(),
          calibrators: list[dict[str, object]] | None = None, demand: str = "<routes/>", log: str = "",
-         onward: str = "") -> Path:
+         onward: str = "", settings: dict[str, object] | None = None, warmup: int = 0) -> Path:
     """The files of a finished run: ``detectors`` are id -> (edge, lanes, role) and count the same every quarter hour,
     with one vehicle more in every second one so that a series is not a constant."""
     run = folder / "run"
@@ -69,7 +69,7 @@ def _run(folder: Path, net: Path, detectors: dict[str, tuple[str, str, str]], ob
            [[name, edge, at, at + 900, int(observed[name]) + wave[at], role]
             for name, (edge, _lanes, role) in detectors.items() for at in times if (name, at) not in missing])
     _table(run / "comparison.csv", ["detector_id", "begin", "measured_nVehContrib"],
-           [[name, at, simulated[name]] for name in detectors for at in times if (name, at) not in missing])
+           [[name, at + warmup, simulated[name]] for name in detectors for at in times if (name, at) not in missing])
     _summary(run / "summary.xml", set(standing))
     (run / "calibrators.add.xml").write_text(f"<additional>{onward}</additional>", encoding="utf-8")
     (run / "demand.rou.xml").write_text(demand, encoding="utf-8")
@@ -79,8 +79,8 @@ def _run(folder: Path, net: Path, detectors: dict[str, tuple[str, str, str]], ob
         stage["calibrators"] = {"counted": 1000, "not_inserted": 20, "edges": calibrators,
                                 "inserted": sum(row["inserted"] for row in calibrators)}
     (folder / "twin.manifest.json").write_text(json.dumps({
-        "status": "measured", "inputs": {"net_file": {"path": str(net)}},
-        "window": {"begin": 0, "end": HOURS * 3600, "interval": 900, "warmup_s": 0},
+        "status": "measured", "settings": settings or {}, "inputs": {"net_file": {"path": str(net)}},
+        "window": {"begin": 0, "end": HOURS * 3600, "interval": 900, "warmup_s": warmup},
         "stages": {"run": stage, "fit": {}},
         "artifacts": {"detector_mapping": str(folder / "map.csv"), "expected_counts": str(folder / "expected.csv"),
                       "comparison": str(run / "comparison.csv"), "sumo_config": str(run / "twin.sumocfg"),
@@ -195,7 +195,7 @@ def test_a_rotation_leaves_out_whole_corridors_and_is_read_as_one_twin(net: Path
     second = load_run(_run(tmp_path / "2", net, {"east": ("ab", "0 1", "holdout"), "street": ("xy", "0", "fit")},
                            counts, {"east": 50, "street": 20}))
     report = twin_report([first, second])
-    assert (report["rotation_folds"], report["closeness"]["sections"]) == (2, 2)
+    assert (report["rotation"]["folds"], report["closeness"]["sections"]) == (2, 2)
     # Each section is scored in the run that did not see it.
     assert report["closeness"]["twin"]["WAPE_percent"]["mean"] == pytest.approx(100 * (402 - 200 + 82 - 40) / 484, abs=0.1)
     assert "understates" in report["closeness"]["note"]
@@ -209,3 +209,56 @@ def test_the_command_writes_the_report_once_and_names_what_is_wrong(net: Path, t
     assert "unknown (no_counts_of_another_day)" in Path(report["artifacts"]["text"]).read_text(encoding="utf-8")
     assert sumo_twin_report([str(run)], str(tmp_path / "out"))["status"] == "blocked"
     assert sumo_twin_report([str(tmp_path)], str(tmp_path / "new"))["status"] == "blocked"
+
+
+def test_a_chain_of_counters_is_cut_before_it_fills_a_fold(net: Path) -> None:
+    read = sumolib.net.readNet(str(net))
+    groups = corridor_groups(read, ["ab", "de", "ed", "xy", "yny", "dnd"], max_size=2)
+    # The two directions stay together; the counter further along the road is a group of its own.
+    assert ["de", "ed"] in groups and ["ab"] in groups
+
+
+def test_an_unfinished_or_uneven_rotation_is_not_read_as_a_whole_one(net: Path, tmp_path: Path) -> None:
+    detectors, counts = {**STATION, "held": ("ed", "0 1", "holdout")}, {"station": 100, "held": 80}
+
+    def run(name: str, fold: int, seed: int, held: dict = detectors):
+        return load_run(_run(tmp_path / name, net, held, counts, counts,
+                             settings={"seed": seed, "holdout_rotation": {"folds": 3, "fold": fold}}))
+
+    alone = twin_report([run("1", 1, 1)])
+    assert alone["rotation"]["missing_folds"] == [2, 3] and "[2, 3] of 3 are missing" in alone["closeness"]["note"]
+    other = {"station": ("ab", "0 1", "holdout"), "held": ("ed", "0 1", "fit")}
+    with pytest.raises(ValueError, match="same number of runs"):
+        twin_report([run("2", 1, 1), run("3", 1, 2), run("4", 2, 1, other)])
+    with pytest.raises(ValueError, match="same seeds"):
+        twin_report([run("5", 1, 1)], baseline=[run("6", 1, 2)])
+    twice = run("7", 1, 1)
+    with pytest.raises(ValueError, match="named twice"):
+        twin_report([twice, twice])
+
+
+def test_an_unknown_gridlock_is_said_and_the_onset_is_on_the_clock_of_the_counts(net: Path, tmp_path: Path) -> None:
+    detectors, counts = {**STATION, "held": ("ed", "0 1", "holdout")}, {"station": 100, "held": 80}
+    unseen = _run(tmp_path / "a", net, detectors, counts, counts)
+    (unseen / "run" / "summary.xml").unlink()
+    assert "not checked for gridlock" in twin_report([load_run(unseen)])["headline"]["hourly_flow_WAPE_percent"]["hours"]
+
+    # The run's clock is a quarter hour ahead: standing from its 04:15 on is 04:00 for the counts.
+    ahead = load_run(_run(tmp_path / "b", net, detectors, counts, counts, standing=set(range(17, 25)), warmup=900))
+    report = twin_report([ahead])
+    assert (report["headline"]["gridlock"]["onsets"], report["closeness"]["section_hours"]) == (["04:00"], 4)
+
+
+def test_variants_are_compared_at_sections_interior_in_both(net: Path, tmp_path: Path) -> None:
+    detectors = {**STATION, "end": ("de", "0 1", "fit"), "held": ("ed", "0 1", "holdout")}
+    counts = {"station": 100, "end": 90, "held": 80}
+
+    def run(name: str, routes: str, inserted: int):
+        rows = [{"edge_id": "ab", "passed": 500, "inserted": 500, "removed": 0},
+                {"edge_id": "de", "passed": 400, "inserted": inserted, "removed": 0}]
+        return load_run(_run(tmp_path / name, net, detectors, counts, counts, calibrators=rows, onward=routes))
+
+    one = '<route edges="ab bc cd de"/>'
+    report = twin_report([run("a", one + '<route edges="de ab"/>', 100)], baseline=[run("b", one, 200)])
+    share = report["against_baseline"]["self_driven_share"]
+    assert (share["sections"], share["report"]["mean"], share["baseline"]["mean"]) == (1, 0.75, 0.5)

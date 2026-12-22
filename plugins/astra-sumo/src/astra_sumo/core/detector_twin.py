@@ -1226,8 +1226,10 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     if holdout_rotation:
         counted = {key[0] for key in known}
         whole = [item for item in active if item.full_cross_section and item.detector_id in counted]
-        out = set(rotation_fold(corridor_groups(net, (item.edge_id for item in whole)),
-                                folds=int(holdout_rotation["folds"]), fold=int(holdout_rotation["fold"])))
+        folds = int(holdout_rotation["folds"])
+        sections = {item.edge_id for item in whole}
+        out = set(rotation_fold(corridor_groups(net, sections, max_size=-(-len(sections) // max(folds, 1))),
+                                folds=folds, fold=int(holdout_rotation["fold"])))
         # Every detector on a section left out goes with it, also one that counts a single lane there.
         holdout = {item.detector_id for item in active if item.edge_id in out}
         report["settings"].update(holdout_detectors=sorted(holdout), holdout_rotation=dict(holdout_rotation))
