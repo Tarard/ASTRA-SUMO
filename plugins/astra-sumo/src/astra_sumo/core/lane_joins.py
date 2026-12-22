@@ -1,11 +1,13 @@
 """Lanes that cross, lead nowhere, end or begin at a node, and the form of a node where a carriageway splits or merges.
 
 OpenStreetMap gives the number of lanes of a way, not what each lane does where the number changes, and netconvert
-connects the lanes of an approach by rules of its own. Four things then come out in a way no road is built:
+connects the lanes of an approach by rules of its own. Five things then come out in a way no road is built:
 
 - Two lanes of one approach lead into one road in crossed order: the right lane into its left lanes, the left lane
   into one on the right. The two streams conflict inside the node, and one of them waits for every gap in the other
   (``crossed_lane_connections``). The same lanes are connected in their order across the road.
+- A car lane keeps no connection while a lane near it leads into several lanes of a road or into two roads. The lanes
+  share these ways on (``shared_exit_connections``).
 - A car lane keeps no connection while the lane beside it goes on into a road that has a car lane nobody feeds.
   Every vehicle of the approach then queues in the lanes that do go on (``dead_lane_connections``).
 - One carriageway goes on with fewer or more car lanes and nothing else joins. The ending lane keeps no connection
@@ -18,7 +20,7 @@ connects the lanes of an approach by rules of its own. Four things then come out
   their length.
 
 Each function reads a streamed view of a built net (``read_lane_net``) and returns rows; ``lane_joins`` runs the
-four and gives the connection rows and node rows for netconvert's plain files. Nothing is written to the net read.
+five and gives the connection rows and node rows for netconvert's plain files. Nothing is written to the net read.
 """
 
 from __future__ import annotations
@@ -576,8 +578,9 @@ def _car_connections(net: LaneNet) -> set[tuple[str, int, str, int]]:
 
 def lane_joins(net_file: Path, *, banned_turns: Collection[tuple[str, str]] = (),
                osm_file: Path | None = None) -> dict[str, Any]:
-    """Run the five rules on a net, with the painted arrows of ``osm_file`` where it has them. ``connections`` and ``nodes`` are the rows for netconvert's plain files and
-    ``removed_connections`` the rows of the plain connection file that they replace."""
+    """Run the five rules on a net, with the painted arrows of ``osm_file`` where it has them. ``connections`` and
+    ``nodes`` are the rows for netconvert's plain files and ``removed_connections`` the rows of the plain connection
+    file that they replace."""
     net = read_lane_net(Path(net_file))
     arrows = {} if osm_file is None else painted_arrows(osm_file, net)
     before = _car_connections(net)
