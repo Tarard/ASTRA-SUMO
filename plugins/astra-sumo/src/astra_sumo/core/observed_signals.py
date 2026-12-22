@@ -256,7 +256,8 @@ def observed_programs(*, net_file: Path, movements_csv: Path, states_csv: Path, 
             reasons[controller] = "observed_greens_of_straight_streams_that_cross"
             continue
         switches = sorted({begin, *[time for group in used for time, _state in states[group] if begin < time < end]})
-        logic = ET.SubElement(root, "tlLogic", id=controller, type="static", programID=PROGRAM_ID, offset="0")
+        logic = ET.SubElement(root, "tlLogic", id=controller, type="static", programID=PROGRAM_ID,
+                              offset=f"{begin % (end - begin):g}")  # the first phase is the state at begin
         group_events = [states[group] for group in used]
         group_index = {group: idx for idx, group in enumerate(used)}
         ptrs = [max(bisect.bisect_right(ev, (begin, "~")) - 1, 0) for ev in group_events]
