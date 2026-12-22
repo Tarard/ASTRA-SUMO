@@ -128,6 +128,29 @@ How the numbers here were measured:
   while traffic is light. The one that mattered was the long one with much flow.
 - Decided by: one connection added at that node, five seeds, 39 stations: 97.1 % to 99.0 % passed (98.9 to 99.2),
   detector MAE 4.4 to 2.2, the station 53 % to 87 %, and two stations on the next road 84 % and 96.5 % to 100 %.
+### 2026-12-21 Intersection 937 edited and on its recorded program
+
+- Question: do the edits at the city's intersection 937 (third picture pair of the README: stubs joined, junction
+  area shaped, lane counts, the city's lane connections) change the twin? 8 Dec, 39 stations enforced, seeds 1 to 5,
+  paired by seed; ± is the standard error of the paired difference:
+
+  | | ASTRA's build | with the edits and the recorded program | difference |
+  |---|---|---|---|
+  | Passed | 94.0 % (90.5 to 96.1) | 94.0 % (91.0 to 95.2) | 0.0 ± 1.0 points |
+  | Collisions in the day | 99 (52 to 130) | 179 (135 to 219) | +81 ± 20 |
+
+- The second column changes two things together: the edits, and the program the city recorded at the intersection's
+  five controllers. Neither the unchanged share nor the extra collisions can be put down to the edits alone. The
+  first column also dropped one unserved signal phase at a controller 3.2 km away; the second kept all phases.
+- No run has a collision within 100 m of 937. One junction about 370 m away (near lon 9.989 lat 53.547) goes from 22
+  to 136 a day (+114 ± 15), partly offset elsewhere; its roads, lane connections and program are the same in both
+  networks (checked for seed 1). Cause: two right turns leave from the same lane, `39978006#1` lane 0 (into
+  `1419324731` and into `22653469#0`); their paths cross inside the junction and SUMO does not list them as foes.
+  With the edits and the recorded program more traffic takes the first turn, an estimated 679 to 1,075 vehicles a
+  day against 0 to 173. Why the routes shifted is not known.
+- Next: run the edits with the built programs, same phase setting, before saying what the edits do; and look at
+  where collisions happen before blaming the place that was edited.
+
 ### 2026-12-16 Recorded signals match the counts worse than built, actuated programs
 
 - `astra source hamburg-signals` and `astra network observed-signals` turn what the city's signal groups showed
