@@ -14,6 +14,7 @@ the network, or its signals, carry less than the road did.
 """
 from __future__ import annotations
 
+import math
 import os
 import sys
 import xml.etree.ElementTree as ET
@@ -29,6 +30,7 @@ from .route_sampler import resolve_route_sampler_script
 
 RANDOM_TRIPS = 30000  # candidate routes drawn; routeSampler picks among them
 SEVERAL_COUNTED_EDGES = 2  # the first routeSampler step uses routes that cross at least this many counted edges
+TURN_BACK_DEGREES = 150.0  # a turn sharper than this between the same two junctions is a turn back
 PRIORITY_FACTOR = 5.0  # duarouter --weights.priority-factor for the candidate routes
 # SUMO's calibrator deletes every vehicle that enters its edge while a lane of the edge is slower than
 # ``jamThreshold`` times the speed limit, holds more vehicles than one per (vehicle length and gap plus one
@@ -61,15 +63,25 @@ def _counted_edges(edge_data_file: Path) -> set[str]:
     return {edge.get("id", "") for interval in ET.parse(edge_data_file).getroot() for edge in interval}
 
 
-def _edge_ends(net_file: Path) -> dict[str, tuple[str, str]]:
-    """From and to junction of every edge that is not inside a junction."""
+def _edge_ends(net_file: Path) -> dict[str, tuple[str, str, float, float]]:
+    """From and to junction of every edge that is not inside a junction, and its heading in degrees at start and end."""
     ends = {}
     for _event, element in ET.iterparse(net_file, events=("end",)):
         if element.tag == "edge":
-            if element.get("function") != "internal" and element.get("from"):
-                ends[element.get("id", "")] = (element.get("from", ""), element.get("to", ""))
+            lane = element.find("lane")
+            if element.get("function") != "internal" and element.get("from") and lane is not None:
+                points = [tuple(map(float, point.split(",")[:2])) for point in lane.get("shape", "").split()]
+                start, end = (math.degrees(math.atan2(b[1] - a[1], b[0] - a[0])) for a, b in (points[:2], points[-2:]))
+                ends[element.get("id", "")] = (element.get("from", ""), element.get("to", ""), start, end)
             element.clear()
     return ends
+
+
+def _turns_back(ends: dict[str, tuple[str, str, float, float]], first: str, second: str) -> bool:
+    """A vehicle that goes back to the junction it came from. Two edges between the same two junctions are not enough: inside a large
+    junction made of parts a road can go straight on that way."""
+    one, two = ends.get(first), ends.get(second)
+    return one is not None and two is not None and one[:2] == two[1::-1] and abs((one[3] - two[2] + 180) % 360 - 180) > TURN_BACK_DEGREES
 
 
 def _route_edges(route_file: Path) -> list[tuple[str, ...]]:
@@ -127,7 +139,7 @@ def sample_route_usage(*, net_file: Path, edge_data_file: Path, output_dir: Path
     for edges in _route_edges(random_routes):
         # A fastest path between two random border edges may turn around inside the network; traffic that
         # crosses a counter does not, and a turning vehicle blocks the lane it waits in.
-        if any(ends.get(first) == tuple(reversed(ends.get(second, ()))) for first, second in zip(edges, edges[1:])):
+        if any(_turns_back(ends, first, second) for first, second in zip(edges, edges[1:])):
             turned_back += edges not in crossing
             continue
         crossing.setdefault(edges, len(counted & set(edges)))
