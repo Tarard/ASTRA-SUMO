@@ -54,7 +54,18 @@ def test_a_cycle_lane_that_the_lane_count_leaves_out_is_taken_out_of_the_access_
     assert _fit(oneway="yes", lanes="2", vehicle__lanes="yes|no|no", bus__lanes="|designated|", bicycle__lanes="||designated") == (
         {"vehicle:lanes": "|no", "bus:lanes": "|designated", "bicycle:lanes": None}, {}, 1)
     # Where the count holds the cycle lane, the lane is there and is closed to cars.
-    assert _fit(oneway="yes", lanes="2", bicycle__lanes="|designated") == ({}, {}, 1)
+    assert _fit(oneway="yes", lanes="2", bicycle__lanes="|designated", cycleway__right="lane") == ({}, {}, 1)
+
+
+def test_a_lane_that_cyclists_should_take_is_no_cycle_lane() -> None:
+    # Calle de Guzmán el Bueno, Madrid: 30 km/h and cyclists on the left, a bus lane on the right.
+    assert _fit(oneway="yes", lanes="2", bicycle__lanes="designated|no", psv__lanes="yes|designated", maxspeed__lanes="30|50") == (
+        {"bicycle:lanes": "yes|no"}, {}, 1)
+
+
+def test_a_road_that_keeps_no_lane_for_cars_is_named() -> None:
+    tags = {"lanes": "3", "lanes:backward": "1", "bus:lanes:backward": "designated", "bus:lanes:forward": "|designated"}
+    assert fit_lane_access(tags)["no_car_lane"] == ["backward"]
 
 
 def test_tags_that_do_not_fit_the_lanes_are_left_out_and_named() -> None:

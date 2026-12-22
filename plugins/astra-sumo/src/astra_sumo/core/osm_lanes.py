@@ -122,14 +122,17 @@ def fit_lane_access(tags: Mapping[str, str]) -> dict[str, Any]:
     ``tags`` holds the tags to set (a value) or to take out (None). ``left_out`` names, per direction, why the tags of
     that direction are not used: ``values_differ_in_length``, ``lane_count_differs``, ``no_lane_count`` (netconvert then
     takes the default of the road class, which the values need not fit) or, for a two-way road whose tags name no
-    direction, ``no_direction``. ``closed`` counts the lanes that end up closed to cars.
+    direction, ``no_direction``. ``closed`` counts the lanes that end up closed to cars, and
+    ``no_car_lane`` names the directions that keep none open.
     """
     changed: dict[str, str | None] = {}
     left_out: dict[str, str] = {}
     closed = 0
+    no_car_lane: list[str] = []
     one_way = is_one_way(tags)
+    cycle_lanes = any(key.startswith("cycleway") and {"lane", "opposite_lane"} & set(value.split("|")) for key, value in tags.items())
     if tags.get("oneway") in {"-1", "reverse"}:
-        return {"tags": {}, "left_out": {}, "closed": 0}
+        return {"tags": {}, "left_out": {}, "closed": 0, "no_car_lane": []}
     directions = [("forward", ("", ":forward"))] if one_way else [("", ("",)), ("forward", (":forward",)), ("backward", (":backward",))]
     for direction, suffixes in directions:
         stated = {(name, suffix): tags[f"{name}:lanes{suffix}"].split("|") for name in (*_CAR_ACCESS, "bus", "psv", "bicycle")
@@ -157,14 +160,17 @@ def fit_lane_access(tags: Mapping[str, str]) -> dict[str, Any]:
             left_out[direction or "both"] = reason
             changed.update(old)
             continue
-        fitted = [_as_netconvert_reads(row) for row in rows]
-        closed += sum(_closed_to_cars(row) for row in fitted)
+        fitted = [_as_netconvert_reads(row, cycle_lanes=cycle_lanes) for row in rows]
+        shut = sum(_closed_to_cars(row) for row in fitted)
+        closed += shut
+        if shut == len(fitted):
+            no_car_lane.append(direction)
         suffix = suffixes[-1] if any(end == suffixes[-1] for _, end in stated) else suffixes[0]
         new = {f"{name}:lanes{suffix}": "|".join(row[name] for row in fitted) for name in _READ_BY_NETCONVERT
                if any(row[name] for row in fitted)}
         changed.update({**old, **new})
     return {"tags": {key: value for key, value in changed.items() if tags.get(key) != value}, "left_out": left_out,
-            "closed": closed}
+            "closed": closed, "no_car_lane": no_car_lane}
 
 
 def lane_arrows(tags: Mapping[str, str], backward: bool) -> list[list[str]] | None:
@@ -193,11 +199,15 @@ def _is_cycle_lane(row: Mapping[str, str]) -> bool:
             and (row.get("bicycle") == "designated" and car in {"", "no"} or row.get("bicycle") == "yes" and car == "no"))
 
 
-def _as_netconvert_reads(row: Mapping[str, str]) -> dict[str, str]:
-    """One lane in the four tags netconvert reads. A lane designated to buses or cyclists is closed to cars unless a
-    tag opens it to them in so many words; no other lane is opened."""
+def _as_netconvert_reads(row: Mapping[str, str], *, cycle_lanes: bool) -> dict[str, str]:
+    """One lane in the four tags netconvert reads. A lane designated to buses is closed to cars unless a tag opens it to
+    them in so many words, and so is one designated to cyclists on a road that has cycle lanes (``cycle_lanes``: its
+    ``cycleway`` says so). Without that the tag only marks a lane that cyclists should take: Madrid's lanes for 30 km/h
+    are ``bicycle:lanes=designated|no``, and cars drive on them. No other lane is opened."""
     car = _car_access(row)
     fitted = {name: row.get(name, "") for name in _READ_BY_NETCONVERT}
+    if fitted["bicycle"] == "designated" and not car and not cycle_lanes:
+        fitted["bicycle"] = "yes"
     if car in {"psv", "bus"} and not fitted[car]:
         fitted[car] = "designated"
     fitted["vehicle"] = ("no" if car in _CLOSED_TO_CARS else
