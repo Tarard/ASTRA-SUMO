@@ -1153,7 +1153,7 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
         if status == "measured" and "comparison" in report["stages"]:
             try:
                 report["stages"]["report"] = twin_report([load_run(output_dir, report)], repeat_counts=repeat_tables)
-            except (OSError, ValueError, KeyError, ET.ParseError) as error:
+            except Exception as error:  # noqa: BLE001 - a report that fails must not lose a finished run
                 # The run is measured without it: the report can be made again with astra twin report.
                 report["stages"]["report"] = {"status": "blocked", "reason": f"{type(error).__name__}: {error}"}
         report["inputs_unchanged"] = all(file_sha256(Path(row["path"])) == row["sha256"] for row in inputs.values())

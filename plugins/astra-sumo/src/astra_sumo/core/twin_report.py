@@ -92,6 +92,30 @@ def _heading(edge: Any, end: bool) -> float:
     return math.degrees(math.atan2(y1 - y0, x1 - x0))
 
 
+def _straight_on(net: Any, edge_id: str, reach_m: float) -> list[tuple[float, str]]:
+    """The edges of the straight way on from an edge, with the distance driven to the end of each."""
+    edge, seen, driven, found = net.getEdge(edge_id), {edge_id}, 0.0, []
+    while driven < reach_m:
+        ways = [way for way in _ways(edge, True) if way.getID() not in seen
+                and _turned(_heading(edge, True), _heading(way, False)) < 45]
+        if not ways:
+            break
+        edge = min(ways, key=lambda way: (_turned(_heading(edge, True), _heading(way, False)), way.getID()))
+        seen.add(edge.getID())
+        driven += edge.getLength()
+        found.append((driven, edge.getID()))
+    return found
+
+
+def _with_an_input_straight_on(run: Run) -> int:
+    """Independent sections with an input on the straight way before or behind them: easier to predict than others."""
+    inputs, sections = set(run.inputs.values()), set(run.sections.values())
+    near = {edge for edge in sections if any(other in inputs for _, other in _straight_on(run.net, edge, CORRIDOR_REACH_M))}
+    for edge in inputs:
+        near.update(other for _, other in _straight_on(run.net, edge, CORRIDOR_REACH_M) if other in sections)
+    return len(near)
+
+
 def corridor_groups(net: Any, edge_ids: Iterable[str], *, reach_m: float = CORRIDOR_REACH_M,
                     max_size: int | None = None) -> list[list[str]]:
     """Counted edges in groups that see much of the same traffic: one road without a choice of way, the two directions
@@ -121,17 +145,7 @@ def corridor_groups(net: Any, edge_ids: Iterable[str], *, reach_m: float = CORRI
         middle[edge_id] = (sum(p[0] for p in shape) / len(shape), sum(p[1] for p in shape) / len(shape))
         for other in road_of(net, edge_id) & parent.keys():
             join(edge_id, other)
-        seen, driven = {edge_id}, 0.0
-        while driven < reach_m:
-            ways = [way for way in _ways(edge, True) if way.getID() not in seen
-                    and _turned(_heading(edge, True), _heading(way, False)) < 45]
-            if not ways:
-                break
-            edge = min(ways, key=lambda way: (_turned(_heading(edge, True), _heading(way, False)), way.getID()))
-            seen.add(edge.getID())
-            driven += edge.getLength()
-            if edge.getID() in parent:
-                ahead.append((driven, edge_id, edge.getID()))
+        ahead += [(driven, edge_id, other) for driven, other in _straight_on(net, edge_id, reach_m) if other in parent]
     for number, first in enumerate(edge_ids):
         for second in edge_ids[number + 1:]:
             opposite = _turned(_heading(net.getEdge(first), False), _heading(net.getEdge(second), False)) > 150
@@ -651,8 +665,11 @@ def twin_report(runs: Sequence[Run], *, repeat_counts: Sequence[Path] = (), base
     for group in (runs, baseline):
         if len({run.folder for run in group}) != len(group):
             raise ValueError("a run is named twice")
-    if baseline and [run.seed for run in runs] != [run.seed for run in baseline]:
-        raise ValueError("the baseline needs the same seeds in the same order")
+    if baseline:
+        # Pairs are the runs with the same detectors held out and the same seed, in whatever order they were named.
+        runs, baseline = (sorted(group, key=_pair_key) for group in (runs, baseline))
+        if list(map(_pair_key, runs)) != list(map(_pair_key, baseline)):
+            raise ValueError("the baseline needs the same seeds with the same detectors held out")
     side, other = _side(runs), _side(baseline) if baseline else None
     health = [_health(run) for run in runs]
     other_health = [_health(run) for run in baseline]
@@ -693,7 +710,9 @@ def twin_report(runs: Sequence[Run], *, repeat_counts: Sequence[Path] = (), base
     report: dict[str, Any] = {
         "schema": "astra.twin-report/v1", "status": "measured", "runs": len(runs), "rotation": {
             "folds": planned, "missing_folds": missing,
-            "sections_held_out": [len({run.edge_of[name] for name in run.held_out}) for run in side.rounds[0]]}
+            "sections_held_out": [len({run.edge_of[name] for name in run.held_out}) for run in side.rounds[0]],
+            "of_them_with_an_input_on_the_straight_way_within_1500_m": [
+                _with_an_input_straight_on(run) for run in side.rounds[0]]}
         if rotation or folds > 1 else None,
         "health": health, "calibrators": {
             "self_driven": driven, "note": "Errors at sections a calibrator holds are a residual of the fit "
@@ -718,7 +737,9 @@ def twin_report(runs: Sequence[Run], *, repeat_counts: Sequence[Path] = (), base
                 "note": "with the hours after the gridlock"}
         if rotation or folds > 1:
             closeness["note"] = ((f"Folds {missing} of {planned} are missing: this is not the whole rotation. " if missing else "")
-                                 + "Sections left out in turn. Counting stations stand on main roads, so this understates "
+                                 + f"{sum(map(_with_an_input_straight_on, side.rounds[0]))} of the {len(side.owner)} sections have "
+                                   "an input on the same straight road within 1.5 km and are easier to predict. "
+                                   "Sections left out in turn. Counting stations stand on main roads, so this understates "
                                  "the error on roads without one.")
     report["closeness"] = closeness
     known = "twin" in closeness
@@ -749,18 +770,29 @@ def twin_report(runs: Sequence[Run], *, repeat_counts: Sequence[Path] = (), base
     return report
 
 
+def _pair_key(run: Run) -> tuple[list[str], str]:
+    return sorted(run.held_out), str(run.seed)
+
+
 def _common_share(runs: Sequence[Run], baseline: Sequence[Run]) -> dict[str, Any]:
-    """The self-driven shares of both variants at the sections that are interior in every run of both."""
-    interior = [set(row["interior_edges"]) if "interior_edges" in row else set() for row in map(_self_driven, (*runs, *baseline))]
-    common = set.intersection(*interior)
-    if not common:
-        return unknown("no_section_is_interior_in_every_run")
-    here, there = ([_self_driven(run, common)["self_driven_share"] for run in group] for group in (runs, baseline))
-    return {"sections": len(common), "report": _over(here), "baseline": _over(there)}
+    """The self-driven shares of both variants, pair by pair at the sections that are interior in both runs."""
+    here, there, sections = [], [], []
+    for run, other in zip(runs, baseline):
+        common = set.intersection(*(set(row.get("interior_edges", ())) for row in map(_self_driven, (run, other))))
+        if not common:
+            continue
+        shares = [_self_driven(side, common)["self_driven_share"] for side in (run, other)]
+        if not any(isinstance(share, dict) for share in shares):
+            here.append(shares[0])
+            there.append(shares[1])
+            sections.append(len(common))
+    if not here:
+        return unknown("no_section_with_traffic_is_interior_in_both_runs_of_a_pair")
+    return {"pairs": len(here), "sections": sections, "report": _over(here), "baseline": _over(there)}
 
 
 def _difference(side: _Side, other: _Side, cells: Sequence[Cell], other_health: list[dict[str, Any]]) -> dict[str, Any]:
-    """Report minus baseline, run by run in the order given, on the same section hours."""
+    """Report minus baseline, pair by pair, on the same section hours."""
     pairs = list(zip(side.twins, other.twins))
     here = [_error(twin, side.real, cells) for twin, _ in pairs]
     there = [_error(twin, other.real, cells) for _, twin in pairs]

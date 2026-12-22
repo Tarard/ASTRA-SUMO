@@ -253,12 +253,37 @@ def test_variants_are_compared_at_sections_interior_in_both(net: Path, tmp_path:
     detectors = {**STATION, "end": ("de", "0 1", "fit"), "held": ("ed", "0 1", "holdout")}
     counts = {"station": 100, "end": 90, "held": 80}
 
-    def run(name: str, routes: str, inserted: int):
+    def run(name: str, routes: str, inserted: int, passed: int = 400):
         rows = [{"edge_id": "ab", "passed": 500, "inserted": 500, "removed": 0},
-                {"edge_id": "de", "passed": 400, "inserted": inserted, "removed": 0}]
+                {"edge_id": "de", "passed": passed, "inserted": inserted, "removed": 0}]
         return load_run(_run(tmp_path / name, net, detectors, counts, counts, calibrators=rows, onward=routes))
 
     one = '<route edges="ab bc cd de"/>'
     report = twin_report([run("a", one + '<route edges="de ab"/>', 100)], baseline=[run("b", one, 200)])
     share = report["against_baseline"]["self_driven_share"]
-    assert (share["sections"], share["report"]["mean"], share["baseline"]["mean"]) == (1, 0.75, 0.5)
+    assert (share["sections"], share["report"]["mean"], share["baseline"]["mean"]) == ([1], 0.75, 0.5)
+    # Nobody came to the only common section: there is no share, and the report still stands.
+    empty = twin_report([run("c", one, 0, 0)], baseline=[run("d", one, 0, 0)])
+    assert empty["against_baseline"]["self_driven_share"]["value"] == "unknown"
+
+
+def test_a_rotation_is_compared_fold_by_fold_in_any_order(net: Path, tmp_path: Path) -> None:
+    onward = '<route edges="ab bc cd de"/><route edges="de ed dc cb ba"/>'
+    counts = {"ab": 100, "de": 90, "ed": 80}
+
+    def fold(name: str, number: int, held: str, inserted: int):
+        detectors = {edge: (edge, "0 1", "holdout" if edge == held else "fit") for edge in counts}
+        rows = [{"edge_id": edge, "passed": 400, "inserted": inserted, "removed": 0} for edge in counts if edge != held]
+        return load_run(_run(tmp_path / name, net, detectors, counts, counts, calibrators=rows, onward=onward,
+                             settings={"seed": 1, "holdout_rotation": {"folds": 2, "fold": number}}))
+
+    new = [fold("n1", 1, "de", 100), fold("n2", 2, "ed", 100)]
+    old = [fold("o2", 2, "ed", 200), fold("o1", 1, "de", 200)]
+    report = twin_report(new, baseline=old)
+
+    # Interior are ed in the first fold and de in the second: no section is interior in both folds.
+    share = report["against_baseline"]["self_driven_share"]
+    assert (share["pairs"], share["sections"], share["report"]["mean"], share["baseline"]["mean"]) == (2, [1, 1], 0.75, 0.5)
+    # de lies straight on from the input ab; both directions of the road are otherwise free of an input straight on.
+    assert report["rotation"]["of_them_with_an_input_on_the_straight_way_within_1500_m"] == [1, 0]
+    assert "1 of the 2 sections" in report["closeness"]["note"]
