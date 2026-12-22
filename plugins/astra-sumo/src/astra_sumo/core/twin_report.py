@@ -1180,7 +1180,7 @@ def report_text(report: Mapping[str, Any]) -> str:
         lines.append(f"| Hourly flow error at independent sections | {_text(flow)} |")
     lines += [f"| Total bias | {_text(head['total_bias_percent'], ' %')} |", *_band_lines(head, closeness),
               f"| Vehicles that drove to interior counted sections themselves | {_text(head['self_driven_share'], ' %', 100)} |",
-              "| Gridlock | " + (_text(jam) if "reason" in jam else f"{jam['runs_with_gridlock']} of {jam['runs']} runs"
+              "| Gridlock | " + (f"no verdict ({jam['reason']}); this does not say that the traffic flowed" if "reason" in jam else f"{jam['runs_with_gridlock']} of {jam['runs']} runs"
                                  + (f", onset {', '.join(at or 'none' for at in jam['onsets'])}" if jam["runs_with_gridlock"] else "")
                                  + f"; longest standing {max(jam['longest_standing_quarter_hours'])} quarter hours in a row, "
                                    f"at most {100 * max(jam['largest_standing_share']):.0f} % of the vehicles") + " |"]

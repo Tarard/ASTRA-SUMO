@@ -1512,6 +1512,9 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
             report["stages"]["run"]["gridlock"] = verdict
             if verdict.get("gridlock"):
                 report["warnings"].insert(0, gridlock_text(verdict, folder / "sumo.log", warmup_s=warmup))
+            elif "gridlock" not in verdict:
+                report["warnings"].append(f"no verdict on gridlock ({verdict['reason']}): this does not say that the traffic flowed"
+                                          + ("; stop_at_gridlock could not act" if supply.get("stop_at_gridlock") else ""))
         report["inputs_unchanged"] = all(file_sha256(Path(row["path"])) == row["sha256"] for row in inputs.values())
         report["claim_boundary"] = ("Simulated detector counts under routes fitted to the observed counts. Origins and "
                                     "destinations, signal timing and network correctness are not established.")
