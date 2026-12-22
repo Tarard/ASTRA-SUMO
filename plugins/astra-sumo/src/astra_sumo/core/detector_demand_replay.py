@@ -220,6 +220,8 @@ def run_point_detector_demand(*, net_file: Path, route_file: Path, e1_additional
     if executed.status != "pass":
         report["errors"].append(f"Native execution ended with status {executed.status}. Inspect command.json.")
     report["stall_monitor"] = json.loads(monitor_file.read_text(encoding="utf-8")) if monitor_file.is_file() else None
+    if report["stall_monitor"] and report["stall_monitor"].get("start_failure"):
+        report["errors"].append(f"{report['stall_monitor']['start_failure']}: {report['stall_monitor'].get('error')}")
     if report["stall_monitor"] and report["stall_monitor"]["status"] == "all_stopped":
         report["errors"].append("All running vehicles exceeded the standstill limit. Inspect stall-monitor.json.")
     try:

@@ -26,27 +26,66 @@ How the numbers here were measured:
 - Cause, from calibrator logs, loops and traced vehicles: queues at the next signal reach back to the counted edge
   and the calibrator finds its start occupied; the routes kept for a station all use one signal lane; a calibrator
   holds back for upstream vehicles that never come and inserts too late; some loops miss vehicles inserted on them.
-- Three steps, none of which moves or rereads a loop: a car fitted to cited queue spacing and discharge headway
-  (`astra twin vehicle-type`: 6.8 m, 1.84 s; SUMO's default car 7.5 m, 1.94 s), planned first turns
-  (`supply.passage_policy: screened`), and every fitted onward route per calibrator instead of the 60 most used.
-  Seeds 1 to 5 of fit and run, 212 lane fields held out, mean and range:
+- Three steps, none of which moves or rereads a loop: every fitted onward route per calibrator instead of the 60 most
+  used, a car fitted to cited queue spacing and discharge headway (`astra twin vehicle-type`: 6.8 m, 1.84 s; SUMO's
+  default car 7.5 m, 1.94 s), and planned first turns (`supply.passage_policy: screened`).
+  Seeds 1 to 5 of fit and run, commit 7aa912a3, mean and range; 227 lane fields held out:
 
-  | day, variant | station MAE | not inserted | teleports | held-out MAE | held-out bias |
+  | day, variant (all with every onward route) | station MAE | not inserted | teleports | held-out MAE | held-out bias |
   |---|---|---|---|---|---|
-  | 1 Dec, as before | 2.18 (2.06 to 2.31) | 0.94 % | 123 | 28.2 | -49.1 % |
-  | 1 Dec, car and `screened`, 60 routes | 1.10 (1.02 to 1.25) | 0.43 % | 19 | 28.3 | -48.3 % |
-  | 1 Dec, car and `screened`, all routes | 0.65 (0.61 to 0.72) | 0.15 % | 18 | 27.2 | -46.9 % |
-  | 8 Dec, car and `screened`, 60 routes | 1.69 (0.89 to 4.07) | 0.91 % | 696 | 28.9 | -49.3 % |
-  | 8 Dec, car and `screened`, all routes | 0.64 (0.59 to 0.67) | 0.17 % | 16 | 27.6 | -47.2 % |
+  | 1 Dec, default car | 1.32 (1.21 to 1.38) | 0.34 % | 159 | 27.2 | -47.2 % |
+  | 1 Dec, fitted car | 0.68 (0.62 to 0.80) | 0.18 % | 138 | 27.3 | -47.1 % |
+  | 1 Dec, fitted car and `screened` | 0.65 (0.61 to 0.72) | 0.15 % | 18 | 27.4 | -47.3 % |
+  | 8 Dec, default car | 1.49 (1.32 to 1.59) | 0.44 % | 177 | 27.4 | -47.2 % |
+  | 8 Dec, fitted car and `screened` | 0.64 (0.59 to 0.67) | 0.17 % | 16 | 27.6 | -47.2 % |
 
-- What it is not: every station is enforced, so this is the residual of the fit. The held-out fields still miss 47 %
-  of their flow, and 47 to 49 % of the counted vehicles start on a station's edge in every variant.
+- What decided it: the routes and the car do the work at the stations; the planner adds next to nothing there and cuts the
+  teleports to an eighth. With car and planner 38 of the 39 stations carry at least 95 % of their daily count on
+  every seed; `hh_0296982`, about 1,050 vehicles a day, stays at 87 to 92 % on 1 December.
+- What it is not: every station is enforced, so this is the residual of the fit. At the 56 independent sections the
+  hourly flow error is 61.0 % with the default car and 61.2 % with car and planner, another real day 9.7 %, a guess per
+  road class without simulation 51.9 %. 47 to 49 % of the counted vehicles start on a station's edge in every variant.
 - Tried and not kept: `paced`, which added routes around a forced signal lane, capped a shared turn and started 85 %
   of the count of quiet stations by schedule on the counted edge. With 60 routes it gave 0.59 on 1 Dec and 0.54 on
-  8 Dec; with all routes 0.52 against 0.65 on 1 Dec, nothing at the held-out fields, and its route rule never acts.
+  8 Dec; with all routes 0.52 against 0.65 on 1 Dec (measured before main was merged), nothing at the held-out fields, and its route rule never acts.
   Its cut-offs were chosen on this case and it creates 10,462 vehicles a day at three stations, which the
   calibrators' own `inserted` leaves out. Count vehicles started on a station's edge by any means.
 - Not kept either: a car of 6.3 m and 1.72 s (0.70 with 60 routes); no photo or measured headway supports it.
+
+### 2026-12-22 One count on several sections is evidence once
+
+- Symptom: 165 usable left-out sections in Paris carry the counts of only 74 counters: the city writes one station's count on
+  neighbouring arcs. 49 of these counts stand at more than one junction, so an interval that resamples junctions is too narrow.
+- Rule: sections of one junction or of one counter are drawn together (`independent_groups`), the report names the number of
+  counters, and the folds of a rotation keep the sections of one counter together (4 of 78 counts were split before; no
+  score was touched, because a section that repeats an input's count is left out).
+- What moved: the intervals. For one route fit in Paris 36.7 to 46.4 became 34.3 to 49.6 (error 41.1 %). The Paris row of
+  whole trips below is corrected, 69.6 to 93.0 before; it also named 165 sections and rests on 158, those counted on the other
+  day too. Hamburg: 39 sections, 39 counters, unchanged. The ranges of road volumes moved by 0.01.
+
+### 2026-12-22 The volume of a road without a counter: from a table, not from the simulation
+
+- Routes that carry the counts leave the other roads to the routes that happened to be drawn. At 70 junction counts in Hamburg
+  away from every station the default fit is off by 58 % a day, the mean of the counted sections of the road class by 27 %. A
+  fit with lane limits and that mean as a weak target got to 36 % (one seed) and missed the stations it was given by 18 %
+  an hour when every vehicle drives its whole trip.
+- What each source is worth, true daily volume over its value, 10th to 90th percentile, ordinary Tuesdays of 2026:
+
+  | source | range | from |
+  |---|---|---|
+  | counted one or two weeks apart | 0.94 to 1.13 | 39 counters Hamburg, 35 Paris |
+  | same place, 1 to 3 years older | 0.83 to 1.17 | 51 yearly values of Hamburg's gauges |
+  | same place, 4 to 7 years older | 0.80 to 1.34 | 72 |
+  | Hamburg's model map of 2019 | 0.46 to 1.40 | wider side of 33 stations and 55 junctions |
+  | mean of the road class | 0.52 to 1.60 | 72 left-out counters in both cities, 70 junctions |
+
+- First day with it (Hamburg big box, 39 stations, calibrators, one seed): 31 of 39 counted sections are inside their range, but
+  of the roads with an older count only a tenth, nearly all others below. A calibrator puts its vehicles on at the counter, so even
+  the same road before the counter can carry less than half. 112 of 183 km, the small roads, have no source at all.
+- So `road-volumes.csv` names the best source per road and marks where the simulation leaves its range (`RANGES` in
+  `core/road_volumes.py`). The map was probably made with the stations' counts, and at the junctions it was no closer than
+  the road class (30 against 27 %). The ranges are Hamburg's and Paris's; another city can differ.
+
 ### 2026-12-22 Lane counts: neither the photo nor the city's table is the truth alone
 
 - First test, 80 approaches in Hamburg: where two readers of an aerial photo (0.2 m) agreed and were sure, and differed from
@@ -65,7 +104,14 @@ How the numbers here were measured:
   the network, 129 of 135 counting points bound. There is no reader for Madrid; the format description was enough to write one.
 - Every run of a day jams in the morning, with calibrators and with whole trips; the one finished morning is 83 % off at
   sections left out (one seed, one fold), a guess 36 or 60 %.
-- ASTRA did not say so while it ran, and at its time limit it does not name the limit. That comes first, before the jam itself.
+- ASTRA did not say so while it ran, and at its time limit it did not name the limit. Since #80 it does both.
+- The jam: gridlock from 08:15; the first standing queue at a counted road at 07:15 (Raimundo Fernández Villaverde). Rerouting every
+  60 s does not help (8,482 teleports by 10:47 against 7,127).
+- Not the cause: the bursts in which calibrators insert, late in each count interval. At night the whole network swings between 0
+  and 340 to 500 vehicles within a quarter hour. The 15-minute counts cut into 5-minute pieces halve that and end the teleports of the night (19 to 0
+  by 06:00), but the first queue stays at 07:15 and half of the vehicles stand from 08:00 either way (one seed, same routes).
+- Look at the routes first: most of the flow at the 25 left-out sections is missing before any queue. The fitted routes hold 63 %
+  of the count, 28 % is left once a vehicle starts at its first counted section, 22 % arrives in the simulation.
 
 ### 2026-12-22 A fit that has not converged has one more setting: its number of steps
 
@@ -108,9 +154,9 @@ How the numbers here were measured:
   | | fitted routes | guess per road class | mean of all counted roads | another real day |
   |---|---|---|---|---|
   | Hamburg, 39 stations, 1 Dec | 45.7 % | 46.9 % | 44.5 % | |
-  | Paris, 24 Nov, 165 of 179 left-out sections usable | 80.2 % (69.6 to 93.0) | 39.8 % | | 10.5 % |
+  | Paris, 24 Nov, 158 left-out sections that carry the counts of 72 counters | 80.2 % (64.8 to 101.8) | 39.8 % | | 10.5 % |
 
-  In Paris the closeness index is -1.9 to -1.0, and folds 1 to 3, simulated, stood in gridlock from the morning. A road's
+  In Paris the closeness index is -2.1 to -0.8, and folds 1 to 3, simulated, stood in gridlock from the morning. A road's
   volume follows the number of drawn candidate routes that cross it: a one-lane residential street gets 54,035 vehicles
   a day against 2,947 counted, the quays about 3,000 against more than 20,000. So the fit needs volumes from data, or a
   guess, on the roads without a counter, and a limit per lane.
@@ -854,6 +900,9 @@ held; the reading did not. Read this entry before quoting any number of the entr
   networks) and the stall monitor paid it per SUMO process; so did every test that used `traci.start`.
 - `core/traci_connect.connect_when_listening` tries every 20 ms; tests start SUMO through `tests/native_sumo.py`.
   Full suite on one machine: 482 s to 184 s. Use these two instead of `traci.connect` and `traci.start`.
+- 2026-12-22: it gave up after 3 seconds, and with a load of about 30 SUMO needed 10. The twin then ended as
+  `detector_bins_missing`. It now waits 60 seconds for a living process, and the reason is `no_connection_to_sumo` or
+  `sumo_ended_at_start`.
 
 ### 2026-12-12 Half of an intersection stayed outside its junction; random routes turned around
 

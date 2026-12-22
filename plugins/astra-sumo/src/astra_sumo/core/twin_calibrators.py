@@ -23,6 +23,8 @@ from pathlib import Path
 from typing import Any
 
 from .command_runner import resolve_sumo_program, run_command
+from .twin_report import clock, summary_steps
+from .twin_watch import SUMMARY_PERIOD_S, RunWatch
 from .route_sampler import resolve_route_sampler_script
 from .twin_passage import plan_passages
 
@@ -45,6 +47,7 @@ JAM_THRESHOLD = 0.0
 # interval longer than ``LONG_INTERVAL_S`` is therefore given to the calibrator in pieces of ``FLOW_PIECE_S``.
 LONG_INTERVAL_S = 900
 FLOW_PIECE_S = 300
+WATCH_EVERY_S = 10.0  # how often a running simulation is looked at
 TIME_TO_TELEPORT_S = 300.0
 
 
@@ -238,6 +241,7 @@ def calibrator_shortfall(log_file: Path, constraints: dict[tuple[int, int, str],
     already. ``not_inserted`` is the rest of the shortfall: flow the calibrator could not put on the edge because
     the start of its lanes was occupied, which points at the junction downstream.
     """
+    until = max((last for _first, last, _edge in constraints), default=0)  # of a run that was stopped early: its complete part
     asked: dict[str, int] = defaultdict(int)
     begins: dict[str, list[int]] = defaultdict(list)
     for (first, _last, edge_id), count in sorted(constraints.items()):
@@ -248,7 +252,7 @@ def calibrator_shortfall(log_file: Path, constraints: dict[tuple[int, int, str],
         lambda: {"passed": 0, "inserted": 0, "removed": 0, "cleared": 0, "not_inserted": 0})
     full: dict[str, int] = defaultdict(int)
     for _event, element in ET.iterparse(log_file, events=("end",)):
-        if element.tag != "interval":
+        if element.tag != "interval" or float(element.get("begin") or 0) >= until:
             continue
         edge_id = (element.get("id") or "")[4:]
         row = seen[edge_id]
@@ -279,13 +283,18 @@ def run_calibrated(*, net_file: Path, run_dir: Path, additional_files: list[Path
                    step_length: float = 1.0, seed: int = 42, time_to_teleport_s: float = TIME_TO_TELEPORT_S,
                    sumo_binary: str = "sumo", sumo_options: tuple[str, ...] = (),
                    timeout_seconds: float = 3600.0, reroute_period_s: float | None = None,
-                   route_files: tuple[Path, ...] = ()) -> dict[str, Any]:
+                   route_files: tuple[Path, ...] = (), counts_end: int | None = None,
+                   stop_at_gridlock: bool = False) -> dict[str, Any]:
     """Run SUMO from a configuration in ``run_dir`` whose only vehicles come from the calibrators, or are those of
     ``route_files``.
 
     ``reroute_period_s`` lets every vehicle look for the fastest path to its destination that often (SUMO's
     rerouting device). The fitted routes follow fastest paths on an empty network and can send most vehicles of
     a counted edge into one street; with a period shorter than a trip they leave a queue for another path.
+
+    While it runs, ``twin_watch`` says on stderr how far it is and when it stands still; with ``stop_at_gridlock`` it stops
+    then. A run ended by that or by the time limit is ``blocked`` with ``simulated_until_s``, and what it wrote is complete up to
+    that time.
     """
     (run_dir / "demand.rou.xml").write_text('<?xml version="1.0" encoding="UTF-8"?>\n<routes/>\n', encoding="utf-8")
     rerouting = "" if reroute_period_s is None else (
@@ -299,7 +308,7 @@ def run_calibrated(*, net_file: Path, run_dir: Path, additional_files: list[Path
         f'        <route-files value="{",".join(["demand.rou.xml", *map(str, route_files)])}"/>\n'
         f'        <additional-files value="{",".join(path.name for path in additional_files)}"/>\n    </input>\n'
         '    <output>\n        <statistic-output value="statistics.xml"/>\n'
-        '        <summary-output value="summary.xml"/>\n        <summary-output.period value="900"/>\n'
+        '        <summary-output value="summary.xml"/>\n        <summary-output.period value="' f'{SUMMARY_PERIOD_S}' '"/>\n'
         '        <collision-output value="collisions.xml"/>\n    </output>\n    <time>\n'
         f'        <begin value="{begin}"/>\n        <end value="{end}"/>\n'
         f'        <step-length value="{step_length:g}"/>\n    </time>\n    <processing>\n'
@@ -309,11 +318,25 @@ def run_calibrated(*, net_file: Path, run_dir: Path, additional_files: list[Path
         '        <log value="sumo.log"/>\n    </report>\n'
         f'    <random_number>\n        <seed value="{seed}"/>\n    </random_number>\n{rerouting}</configuration>\n',
         encoding="utf-8")
-    result = run_command([sumo_binary, "-c", config.name, *sumo_options], cwd=run_dir, timeout_seconds=timeout_seconds)
+    result = run_command([sumo_binary, "-c", config.name, *sumo_options], cwd=run_dir, timeout_seconds=timeout_seconds,
+                         watch=RunWatch(run_dir, begin=begin, end=end, counts_end=counts_end, stop_at_gridlock=stop_at_gridlock),
+                         watch_every_seconds=WATCH_EVERY_S, grace_seconds=60.0)
     statistics = run_dir / "statistics.xml"
-    if result.status != "pass" or not statistics.is_file():
+    early: dict[str, Any] = {}
+    if result.status in {"timeout", "stopped"}:
+        steps = summary_steps(run_dir / "summary.xml", unfinished=True)
+        until = steps[-1].time if steps else float(begin)
+        limit = result.status == "timeout"
+        early = {"status": "blocked", "reason": "time_limit_reached" if limit else result.error, "config": str(config),
+                 "message": (f"time limit of {timeout_seconds:g} s reached" if limit else "stopped at gridlock")
+                 + f" at simulated time {clock(until)} of {clock(end)}"}
+        if not statistics.is_file():  # killed before it closed its files
+            return early
+        early["simulated_until_s"] = until
+    elif result.status != "pass" or not statistics.is_file():
+        errors = [line for line in result.stderr.splitlines() if line.startswith("Error")]
         return {"status": "blocked", "reason": "sumo_failed", "config": str(config),
-                "error": (result.stderr or result.error)[-800:]}
+                "error": "\n".join(errors)[:800] or (result.stderr or result.error)[-800:]}
     root = ET.parse(statistics).getroot()
 
     def numbers(tag: str) -> dict[str, float]:
@@ -326,4 +349,4 @@ def run_calibrated(*, net_file: Path, run_dir: Path, additional_files: list[Path
             "teleports": int(numbers("teleports").get("total", 0)),
             "collisions": int(numbers("safety").get("collisions", 0)),
             "emergency_braking": int(numbers("safety").get("emergencyBraking", 0)),
-            "trip_statistics": numbers("vehicleTripStatistics")}
+            "trip_statistics": numbers("vehicleTripStatistics"), **early}
