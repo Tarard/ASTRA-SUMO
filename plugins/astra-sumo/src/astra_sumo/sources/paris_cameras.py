@@ -6,7 +6,7 @@ by trajectory, the lane where they enter and leave its view. ``t`` is the begin 
 
 One detector is one direction (``sens``) of one camera with a general traffic lane; its count is the sum of cars, vans,
 heavy vehicles and buses over the general lane, the bus lane and the ``Coronapiste`` lane of that direction. The bus lane
-belongs to it: on boulevard du Palais 4,300 of 5,200 cars of 24 Nov 2026 drive there. Motorcycles go to a table of
+belongs to it: on boulevard du Palais about four of five cars drive there (24 Nov 2026). Motorcycles go to a table of
 their own, because a loop sees only some of them. ``screened.csv`` lists what is left out and why:
 
 - a camera direction whose lanes counted nothing in any class, bicycles included: the lane is not observed;
