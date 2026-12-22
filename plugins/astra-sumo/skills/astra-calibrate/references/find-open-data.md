@@ -7,10 +7,14 @@ and trip ends. The result is an inventory the user can check, before anything is
 
 ## 1. Fix the place and the day
 
-`astra place resolve "<place>" --json` gives a candidate box; confirm it with the user when the name is ambiguous. Ask
+`astra place resolve "<place>" --json` gives a candidate box; confirm it with the user when the name is ambiguous. For a
+first twin take about 2 to 3 km a side; when you make the box smaller or larger than the place, say so in the inventory. Ask
 which day matters. Several sources are kept for days or weeks only, so the day decides what can still be fetched.
 
 ## 2. Look for these tables, in this order
+
+Stop looking for a kind of data once one good source covers the box. Collect the local words first (Spanish: "aforos de
+tráfico", "intensidad de tráfico", "IMD" for the yearly daily mean, "semáforos", "ortofoto").
 
 | Data | Table | ASTRA source command | Elsewhere, search for |
 |---|---|---|---|
@@ -20,30 +24,36 @@ which day matters. Several sources are kept for days or weeks only, so the day d
 | Daily volumes of roads without a counter | road-volume table (`$astra-calibrate`, "Daily road volumes") | `astra source hamburg-volumes` | "AADT", "DTV", "TMJA", "traffic volume map"; short radar campaigns; noise, climate and planning maps |
 | Where trips begin and end | `trip-ends.csv` | `astra source osm-trip-ends` (any city), `astra source population` (Germany, France) | residents and jobs per grid cell or block, floor area per block |
 | Lanes and turns at junctions | `movements.csv` (`$astra-build`) | `astra source hamburg-lanes` | "MAP message", "lane geometry", "traffic lights" |
+| Number of lanes per street | none: a check of the network's lane counts, it does not say where lanes lead | none | "lanes", "carriles", "Fahrstreifen", "voies" |
 | Signal states of that day | `signal-states.csv` | `astra source hamburg-signals` | "SPaT", "signal phase", SensorThings services |
 | Aerial photo, 0.2 m or finer | an image service for `astra review junctions` | none | "orthophoto WMS" of the state or national survey; request one 100 x 100 m image and look at it |
 
-Look on the city's own portal first, then the state's and the national one. Portal search is often literal: try the
-local word and the English one. Many cities have a second catalogue for geodata (geoportal, WFS, STAC): list all its
+Look on the city's own portal first, then the state's and the national one; a national road agency can count inside towns
+too (Norway: hourly, by direction). Portal search is often literal: try the local word and the English one. Many portals
+run CKAN: `<portal>/api/3/action/package_search?q=<word>` lists titles, licences and files at once. Many cities have a second catalogue for geodata (geoportal, WFS, STAC): list all its
 titles and read them, because volumes hide in layers made for another purpose. Open the data itself, not only its
 description. Check the size first and ask for the box, not the whole file. A source that needs a key or an account is
-`not usable` until the user has one. Stop looking for a kind of data once one good source covers the box.
+`not usable` until the user has one.
 
 ## 3. Check each source before you list it
 
-- **Content**: read some rows inside the box. A section is one direction of one station with all its lanes added; count
+- **Content**: write a small script that prints totals for the box (rows, missing values, zeros, first and last stamp, the
+  day's total per station) and read those, not the rows. Take the table of locations that belongs to the day: some cities
+  publish it anew each month. A section is one direction of one station with all its lanes added; count
   stations and sections in the box, not in the whole city.
 - **Unit**: vehicles or bicycles, one lane or a road, one direction or the sum of both. A volume at a road is often the
   sum; compare it with a counter on the same road. A value every 15 minutes can be a rate per hour (Madrid): read the
-  format notes to the end, and check that a day's total suits the road.
+  format notes to the end, and check that a day's total suits the road. `counts.csv` takes whole vehicles: when a rate gives
+  fractions, round the running total and take differences, so that the day's total stays.
 - **Direction**: a heading, a compass word or only a place name? Take the axis from the street and the side from the
-  word. Then bind the sections to the network twice with `astra calibrate map-detectors`, as read and with every heading
-  turned round: as read, clearly more must bind. A label can contradict the carriageway its counter stands on; leave
+  word. Write the reading down as open: the test needs a network. Right after `astra build`, bind the sections twice with
+  `astra calibrate map-detectors`, as read and with every heading turned round: as read, clearly more must bind. A label can contradict the carriageway its counter stands on; leave
   such a section out.
 - **Time**: interval length, local time or UTC, whether a time stamp marks the begin or the end. When nothing says it,
   the first and last stamp of a file are a hint, not proof: write down that it is open.
-- **Gaps**: no row, an empty value or a negative value is unknown, never zero. A long run of zeros is a failed sensor or a
-  closed road; the data cannot tell, so list it.
+- **Gaps**: no row, an empty value or a negative value is unknown, never zero. A long run of zeros can be a failed sensor, a
+  closed road or a quiet night on a small street; the data often cannot tell, so list it. A quality flag helps only when
+  it differs between rows.
 - **The day itself**: count the stations of the chosen local day and of three other days with the same weekday. When
   the day has fewer, or a station reads zero all day, propose another day. Ask by the local day: a request in UTC takes
   in an hour of the next day and can hide a gap.
@@ -69,12 +79,13 @@ still needs a table counts; say which tables are to be written.
 | With | the twin can | It cannot |
 |---|---|---|
 | streets only | show a network and invented traffic | say anything about the real traffic |
-| + counts of a day | carry the counted flow at the counters | know the roads between them; expect large errors there |
-| + volumes and trip ends for other roads | spread traffic by evidence instead of by guess | prove those roads: they were an input |
+| + counts of a day | try to carry the counted flow at the counters; a dense centre can jam, which the data does not decide | know the roads between them; expect large errors there |
+| + volumes of other roads (trip ends exist for any city and do not reach this row alone) | spread traffic by evidence instead of by guess | prove those roads: they were an input |
 | + lanes and signal states of the day | approach queues and delays at junctions that have them | go beyond the junctions covered |
 
 How close a twin is comes from `astra twin report` on sections left out of the fit, never from this table. With fewer
-than about ten counted sections little can be left out: say so.
+than about ten counted sections little can be left out: say so. With many sections a whole rotation takes long: run one
+fold first and look at it.
 
 ## 5. Write the inventory
 
