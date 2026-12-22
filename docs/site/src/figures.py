@@ -1,8 +1,9 @@
 """Last step of build_page.py: the twin's figures as README.md and docs/experiment-log.md give them.
 
-The tables and the run figures of the first page came from a build that has been superseded. This step takes them out
-and writes the current ones. Every number below stands in README.md (section "Hamburg Digital Twin") or in the
-experiment log (entries of 21 and 22 December 2026); change them there first.
+The twin tables and the run figures of the first page came from a build that has been superseded. This step takes them
+out and writes the current ones; the comparison of three networks stays, marked as the earlier build, until it is
+measured again. Every number of the twin below stands in README.md (section "Hamburg Digital Twin") or in
+docs/experiment-log.md; change them there first.
 """
 import re
 
@@ -63,6 +64,9 @@ CLOSE = '\n'.join([
        '这些断面全部由校准器强制，所以这不是验证：它说明的是路网能承载多少。两行都是在校准器只取最常用的 60 条后续路径时得到的；去掉这个限制后，ASTRA 的默认构建通过 97.2 %（96.7 到 97.6 %）。', 'note'),
     '</section>'])
 
+EARLIER = _t('p', "<b>Measured on 16 December 2026, on ASTRA's build before December's three lane rules.</b> The two simulated rows are one run each with seed 42; the other rows are counted from the network files and have no seed. The build has changed since then, and this table has not been measured again.",
+             '<b>2026 年 12 月 16 日测得，用的是 12 月三条车道规则之前的 ASTRA 构建。</b>两行仿真结果各为一次运行，随机种子 42；其余各行直接从路网文件统计，与种子无关。此后构建有过改动，这张表还没有重新测量。')
+
 
 def current_figures(page: str) -> str:
     """The page with the superseded figures taken out and the current ones in."""
@@ -114,8 +118,17 @@ def current_figures(page: str) -> str:
     swap('在计数站 0296911，这次运行用的是只靠 OpenStreetMap 建出的路网，14,515 辆计数车辆里只有 8,624 辆驶上了断面，因为它进口道的中间车道没有去向。',
          '在计数站 0296911，这次运行用的是只靠 OpenStreetMap 建出的路网，它进口道的中间车道没有去向。')
 
-    # the comparison of three networks and the tables of the old build give way to the current figures
-    cut('<section class="text" style="padding-top:0">\n<div class="eyebrow" data-zh="路网质量">', '\n\n<footer>', CLOSE)
-    swap(' Hand-built network in the table: TAVF-Hamburg scenario, DLR sumo-scenarios, EPL-2.0.', '')
-    swap('表中的人工路网：TAVF-Hamburg scenario, DLR sumo-scenarios, EPL-2.0。', '')
+    # how close the twin is comes next; the comparison of three networks stays, marked as the earlier build
+    quality = '<section class="text" style="padding-top:0">\n<div class="eyebrow" data-zh="路网质量">'
+    swap(quality, CLOSE + '\n\n' + quality)
+    head = '<div class="tw"><table>\n<tr><th></th><th>ASTRA</th>'
+    swap(head, EARLIER + '\n' + head.replace('<th>ASTRA</th>', _t('th', 'ASTRA, earlier build', 'ASTRA，较早的构建')))
+    swap('What the table shows: the number of lanes', 'What the table shows for that earlier build: the number of lanes')
+    swap('这张表说明了什么：', '对这个较早的构建，这张表说明了什么：')
+    swap('they are not harmless: the one defect that cost two points on the 39 sections below sat in such a chain on a main road.',
+         'they are not harmless: one missing connection in such a chain on a main road cost two points at the 39 sections (97.1 against 99.0 % passed, five seeds, the same earlier build with the city\'s lane connections).')
+    swap('而且并非无害：下面 39 个断面上损失两个百分点的那一处缺陷，就在主干道上这样一串短路段里。',
+         '而且并非无害：主干道上这样一串短路段里缺少的一处连接，让 39 个断面损失了两个百分点（通过率 97.1 % 对 99.0 %，五个种子，同一较早的构建加上城市的车道连接数据）。')
+    # the one-seed twin table and the table of the old build at the 39 stations are superseded
+    cut('<h3 data-zh="数字孪生：同一天的计数">', '<pre>netconvert', _t('p', 'The plain import was made with this command:', '直接导入使用的命令：', 'note') + '\n')
     return page
