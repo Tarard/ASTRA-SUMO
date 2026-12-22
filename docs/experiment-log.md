@@ -16,6 +16,21 @@ How the numbers here were measured:
 
 ## Open
 
+### 2026-12-22 A detector at zero: failed, or a closed road?
+
+- Symptom: a calibrator told zero removes every vehicle of its road (test road, 100 vehicles in 15 minutes: 96 removed,
+  none passed). An unknown interval leaves the road alone (94 passed, none removed). So a failed detector that reports
+  zero closes a road in the twin.
+- A zero by day is not a failure by itself. On Saturday 12 Dec 2026 up to 12 of 39 Hamburg stations fell to almost
+  nothing between 16 and 18 h, one after the other: closed streets. Eight zero runs there stood for 78 to 403 expected
+  vehicles. Single vehicles kept coming, and no zeros lasted longer than half an hour.
+- Rule: an hour or more of exact zeros where the detector should have counted 20 vehicles or more is unknown
+  (`unlikely_zeros`), and listed. 14 days at 39 stations: none. 457 lane fields: 9 runs on 1 Dec, 3 on 8 Dec, among them
+  six fields that never counted. What closed or broke them is not known; `zero_counts: trust` keeps them.
+- Limit: the expectation uses the daily curve of the other detectors. Each of the 39 stations given a true closure every
+  night from 00 to 05 is read as unknown (39 of 39), so such detectors must be named in `zero_counts`. A detector stuck
+  except for one vehicle an hour is not found (0 of 39).
+
 ### 2026-12-22 The calibrators-off morning jams: find the head of the queue, not the first teleport
 
 - Symptom: with whole routes and no calibrators the big Hamburg box stands from 06:45. The first teleports are south

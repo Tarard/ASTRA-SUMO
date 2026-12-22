@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 import sumolib
 
+from astra_sumo.core import detector_twin
 from astra_sumo.core.twin_report import corridor_groups, gridlock, load_run, rotation_fold, twin_report
 from astra_sumo.tools.digital_twin_tools import sumo_twin_report
 
@@ -287,3 +288,20 @@ def test_a_rotation_is_compared_fold_by_fold_in_any_order(net: Path, tmp_path: P
     # de lies straight on from the input ab; both directions of the road are otherwise free of an input straight on.
     assert report["rotation"]["of_them_with_an_input_on_the_straight_way_within_1500_m"] == [1, 0]
     assert "1 of the 2 sections" in report["closeness"]["note"]
+
+
+@pytest.mark.parametrize(("settings", "expected"), [({"zero_counts": ["held"]}, ["held"]), ({"zero_counts": "check"}, "check"), ({}, "trust")])
+def test_the_repeat_day_reads_its_zeros_as_the_run_did(net: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                       settings: dict[str, object], expected: object) -> None:
+    detectors = {**STATION, "held": ("ed", "0 1", "holdout")}
+    run = load_run(_run(tmp_path / "run", net, detectors, {"station": 100, "held": 80}, {"station": 100, "held": 40},
+                        settings=settings))
+    other = _table(tmp_path / "other.csv", ["detector_id", "begin", "end", "count"],
+                   [["held", at, at + 900, 90] for at in range(0, HOURS * 3600, 900)])
+    seen, original = [], detector_twin.read_counts
+    monkeypatch.setattr(detector_twin, "read_counts",
+                        lambda path, **options: seen.append(options["zero_counts"]) or original(path, **options))
+
+    twin_report([run], repeat_counts=[other])
+
+    assert seen == [expected]  # a run made before the setting existed kept every zero
