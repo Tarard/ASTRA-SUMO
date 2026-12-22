@@ -301,11 +301,12 @@ def test_the_build_takes_the_time_of_day_from_the_source_of_the_counts(jam, tmp_
     assert report["stages"]["report"]["headline"]["gridlock"]["onsets"] == [verdict["onset"]]
     assert "driving 23:00 to 33:05" in capfd.readouterr().err
     # From 06:00 there is no night: the same jam gets no verdict, and nothing in the output may read as "no gridlock".
-    report = _twin({**jam, "counts": counts}, tmp_path / "day", second_zero="06:00", stop_at_gridlock=True)
+    report = _twin({**jam, "counts": counts}, tmp_path / "day", second_zero="06:00", stop_at_gridlock=detector_twin.CAN_ASK_TO_STOP)
     reason = "the_window_has_no_traffic_between_01_and_05_h"
     assert report["stages"]["run"]["gridlock"] == {"value": "unknown", "reason": reason} == report["stages"]["report"]["headline"]["gridlock"]
     assert f"| Gridlock | no verdict ({reason}); this does not say that the traffic flowed |" in report_text(report["stages"]["report"])
-    assert any(text.startswith("no verdict on gridlock") and text.endswith("stop_at_gridlock could not act") for text in report["warnings"])
+    assert any(text.startswith("no verdict on gridlock")
+               and text.endswith("stop_at_gridlock could not act") == detector_twin.CAN_ASK_TO_STOP for text in report["warnings"])
     read = detector_twin._second_zero
     assert read("06:00", [counts]) == (6 * 3600, "request") and read(None, [jam["counts"]]) == (0, "assumed_midnight")
     # A table that was rewritten to other seconds does not fit the window of its source.json any more.
