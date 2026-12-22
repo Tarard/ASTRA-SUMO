@@ -112,6 +112,15 @@ def _straight_on(net: Any, edge_id: str, reach_m: float) -> list[tuple[float, st
     return found
 
 
+def corridor_of(net: Any, edge_ids: Iterable[str], among: Iterable[str], *, reach_m: float = CORRIDOR_REACH_M) -> set[str]:
+    """The edges ``among`` that lie on the straight way before or behind one of ``edge_ids``, or on its road."""
+    starts, among = set(edge_ids), set(among)
+    own = set().union(*(road_of(net, edge_id) for edge_id in starts)) if starts else set()
+    ahead = {other for edge_id in starts for _, other in _straight_on(net, edge_id, reach_m)}
+    behind = {edge_id for edge_id in among if any(other in starts for _, other in _straight_on(net, edge_id, reach_m))}
+    return (own | ahead | behind) & among
+
+
 def _with_an_input_straight_on(run: Run) -> int:
     """Independent sections with an input on the straight way before or behind them: easier to predict than others."""
     inputs, sections = set(run.inputs.values()), set(run.sections.values())
@@ -994,6 +1003,8 @@ def twin_report(runs: Sequence[Run], *, repeat_counts: Any = (), baseline: Seque
     if other is not None:
         report["against_baseline"] = _difference(side, other, used, other_health) if known else closeness
         report["against_baseline"] = {**report["against_baseline"], "self_driven_share": _common_share(runs, baseline)}
+    if volumes := (runs[0].manifest.get("stages") or {}).get("road_volumes"):
+        report["road_volumes"] = volumes
     return report
 
 
@@ -1109,6 +1120,13 @@ def report_text(report: Mapping[str, Any]) -> str:
                                    f"at most {100 * max(jam['largest_standing_share']):.0f} % of the vehicles") + " |"]
     if fitted := closeness.get("fitted_counts"):
         lines += ["", f"The runs were fitted to {fitted}, which is smoother than any one day: the distances above are from that mean."]
+    if (volumes := report.get("road_volumes")) and volumes["status"] == "measured":
+        lines += ["", "**Traffic on every road** (`road-volumes.csv` of the first run): the best known daily volume, where it comes from, "
+                      "and whether the simulated one lies where 80 % of true values lay for that source.", "",
+                  "| volume from | roads | simulated inside | below | above |", "|---|---|---|---|---|"]
+        lines += [f"| {row['source']} | {row['km']:.1f} km | " + (" | ".join(
+            f"{100 * row[key] / row['compared_km']:.0f} %" for key in ("inside_km", "below_km", "above_km"))
+            if row["compared_km"] else "not compared | | ") + " |" for row in volumes["by_source"]]
     if note := closeness.get("note"):
         lines += ["", note]
     lines += ["", report["calibrators"]["note"]]

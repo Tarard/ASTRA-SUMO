@@ -19,6 +19,29 @@ How the numbers here were measured:
 
 ## Open
 
+### 2026-12-22 The volume of a road without a counter: from a table, not from the simulation
+
+- Routes that carry the counts leave the other roads to the routes that happened to be drawn. At 70 junction counts in Hamburg
+  away from every station the default fit is off by 58 % a day, the mean of the counted sections of the road class by 27 %. A
+  fit with lane limits and that mean as a weak target got to 36 % (one seed) and missed the stations it was given by 18 %
+  an hour when every vehicle drives its whole trip.
+- What each source is worth, true daily volume over its value, 10th to 90th percentile, ordinary Tuesdays of 2026:
+
+  | source | range | from |
+  |---|---|---|
+  | counted one or two weeks apart | 0.94 to 1.12 | 39 detectors Hamburg, 78 Paris |
+  | same place, 1 to 3 years older | 0.83 to 1.17 | 51 yearly values of Hamburg's gauges |
+  | same place, 4 to 7 years older | 0.80 to 1.34 | 72 |
+  | Hamburg's model map of 2019 | 0.46 to 1.40 | wider side of 33 stations and 55 junctions |
+  | mean of the road class | 0.51 to 1.60 | 120 left-out stations in both cities, 70 junctions |
+
+- First day with it (Hamburg big box, 39 stations, calibrators, one seed): 31 of 39 counted sections are inside their range, but
+  of the roads with an older count only a tenth, nearly all others below. A calibrator puts its vehicles on at the counter, so even
+  the same road before the counter can carry less than half. 112 of 183 km, the small roads, have no source at all.
+- So `road-volumes.csv` names the best source per road and marks where the simulation leaves its range (`RANGES` in
+  `core/road_volumes.py`). The map was probably made with the stations' counts, and at the junctions it was no closer than
+  the road class (30 against 27 %). The ranges are Hamburg's and Paris's; another city can differ.
+
 ### 2026-12-22 Lane counts: neither the photo nor the city's table is the truth alone
 
 - First test, 80 approaches in Hamburg: where two readers of an aerial photo (0.2 m) agreed and were sure, and differed from
