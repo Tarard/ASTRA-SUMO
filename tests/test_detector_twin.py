@@ -524,3 +524,22 @@ def test_a_detector_without_counts_does_not_take_the_edge_from_one_that_counts()
     # One lane alone does not count the road, so the detector over all lanes keeps its place.
     constraints, roles = edge_constraints([whole("a_dead"), lane(0)], {("lane0", 0, 900): 4}, passenger_lanes=lanes)
     assert constraints == {} and roles == {"a_dead": "fit", "lane0": "compare_only"}
+
+
+@needs_sumo
+def test_a_twin_whose_sumo_never_answered_says_so_and_not_that_counts_are_missing(net: Path, tmp_path: Path, monkeypatch) -> None:
+    from astra_sumo.core import detector_demand_replay
+    from astra_sumo.core.command_runner import CommandResult
+
+    def refused(command, *, cwd, timeout_seconds):
+        (cwd / "stall-monitor.json").write_text(json.dumps(
+            {"status": "failed", "start_failure": "no_connection_to_sumo", "error": "FatalTraCIError: Could not connect in 9 tries",
+             "stop": None}), encoding="utf-8")
+        return CommandResult(command=command, cwd=str(cwd), status="fail", returncode=1)
+
+    monkeypatch.setattr(detector_demand_replay, "run_command", refused)
+    detectors = _write(tmp_path / "detectors.csv", ["detector_id", "edge_id"], [["first", "w_m1"], ["last", "m2_e"]])
+    counts = _write(tmp_path / "counts.csv", ["detector_id", "begin", "end", "count"], [["first", 0, 300, 20], ["last", 0, 300, 15]])
+    report = run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "twin", completion_seconds=600)
+    assert (report["status"], report["reason"]) == ("blocked", "no_connection_to_sumo")
+    assert any("Could not connect in 9 tries" in error for error in report["stages"]["run"]["errors"])

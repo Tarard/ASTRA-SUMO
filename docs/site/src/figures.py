@@ -3,7 +3,7 @@
 The twin tables and the run figures of the first page came from a build that has been superseded. This step takes them
 out and writes the current ones; the comparison of three networks stays, marked as the earlier build, until it is
 measured again. Every number of the twin below stands in README.md (section "Hamburg Digital Twin") or in
-docs/experiment-log.md; change them there first.
+docs/hamburg-twin.md; change them there first.
 """
 import re
 
@@ -40,35 +40,37 @@ CLOSE = '\n'.join([
     '<section class="text" style="padding-top:0">',
     _t('div', 'How close is it', '有多接近', 'eyebrow'),
     _t('h2', 'How close is it where it was not told?', '在没有告诉它的地方，它有多接近？'),
-    _t('p', "The city counts 39 road sections in this area, and it also counts single lanes at signals. Those lanes were kept out of the fit; 56 whole road sections among them share nothing with a station.",
-       '城市在这片区域有 39 个计数断面，另外还统计信号路口的单条车道。这些车道没有参与拟合；其中 56 个完整的道路断面与任何计数站都没有共用的数据。'),
-    _table([('Hourly traffic at the 56 sections, 1 December 2026, five seeds', '56 个断面的每小时流量，2026 年 12 月 1 日，五个种子'),
-            ('Hourly error (WAPE)', '每小时误差（WAPE）'), ('Total', '总量')], [
-        [('Twin for traffic volumes, <code>fit_method: whole_trips</code>', '交通量孪生，<code>fit_method: whole_trips</code>'),
-         ('39.0 % (37.9 to 40.2 %)', '39.0 %（37.9 到 40.2 %）'), '-4.2 %'],
-        [('Twin with calibrators, <code>fit_method: calibrators</code>', '带校准器的孪生，<code>fit_method: calibrators</code>'),
-         ('63.0 % (62.3 to 64.0 %)', '63.0 %（62.3 到 64.0 %）'), '-57.6 %'],
-        [("A guess without a simulation: the stations' mean per lane, by road class", '不做仿真的猜测：按道路等级取计数站的每车道平均值'), '55.6 %', '+32.6 %'],
-        [('The same sections one week later', '同样的断面，一周之后'), '9.7 %', '+2.5 %']]),
-    _t('p', '<b>The volume twin beats the guess at these sections, not everywhere, and it is still far from a real day.</b> It gives volumes, not queues or travel times: junctions hold almost nobody back there. The twin with calibrators meets its stations, because a calibrator holds the count on each of them, and loses the traffic between them.',
-       '<b>交通量孪生在这些断面上比猜测更接近，但并非处处如此，而且离真实的一天仍然很远。</b>它给出的是交通量，不是排队或行程时间：在那里路口几乎不会拦住任何车。带校准器的孪生能满足计数站，是因为每个站上都有校准器强制计数；站与站之间的车流则丢失了。'),
+    _t('p', 'This is central Hamburg, about 4.0 x 3.0 km, not the whole city. The twin gets 39 counting stations. The table compares hourly traffic at 56 road sections it was not told about, on 1 December 2026; mean of five seeds.',
+       '这里是汉堡市中心，约 4.0 x 3.0 公里，不是整座城市。孪生得到 39 个计数站的数据。下表比较 56 个没有告诉过它的道路断面在 2026 年 12 月 1 日的每小时流量；五个种子的平均值。'),
+    _table(['', ('Twin for volumes', '交通量孪生'), ('Twin with calibrators', '带校准器的孪生'), ('Guess without a simulation', '不做仿真的猜测'), ('12 other real Tuesdays', '另外 12 个真实的星期二')], [
+        [('Hourly error (WAPE)', '每小时误差（WAPE）'), '39.0 %', '63.0 %', '55.6 %', ('16.2 % (single days 8.7 to 25.3 %; one week later 9.7 %)', '16.2 %（单个日子 8.7 到 25.3 %；一周之后 9.7 %）')],
+        [('Total traffic', '总交通量'), '-4.2 %', '-57.6 %', '+32.6 %', '-0.5 %'],
+        [('Hours inside the band of real days', '落在真实日子范围带内的小时'), '48.9 %', '32.8 %', ('not computed', '未计算'), ('94.5 % (lowest day 89.8 %)', '94.5 %（最低的一天 89.8 %）')],
+        [('Hours with GEH below 5', 'GEH 小于 5 的小时'), '50.3 %', '28.3 %', '35.5 %', '84.7 %'],
+        [('Vehicles that drove to a station themselves', '自己开到计数站的车辆'), ('unknown: no calibrators', '未知：没有校准器'), '50.7 %', '-', '-'],
+        [('Gridlock', '锁死'), ('none in 5 runs', '5 次运行中没有'), ('none in 5 runs', '5 次运行中没有'), '-', '-']]),
+    _t('p', 'Error: the hourly differences as a share of the counted traffic. Band: where one more real day would lie in 95 % of the hours; it is wide, 39.7 % of the mean to either side, so read it with the total. GEH below 5: the usual engineering limit for an hourly count. The vehicles that did not drive to a station themselves were put there or taken out by a calibrator.',
+       '误差：逐小时的差占计数车流的比例。范围带：再来一个真实的日子，95 % 的小时会落在其中；它很宽，向两侧各为平均值的 39.7 %，所以要和总交通量一起看。GEH 小于 5：工程上对每小时计数常用的界限。没有自己开到计数站的车辆，是由校准器放上去或移除的。', 'note'),
+    _t('p', '<b>The volume twin beats the guess here, not everywhere, and it is still far from a real day.</b> It gives volumes, not queues or travel times. The twin with calibrators meets its stations, because a calibrator holds the count on each of them, and loses the traffic between them.',
+       '<b>交通量孪生在这里比猜测更接近，但并非处处如此，而且离真实的一天仍然很远。</b>它给出的是交通量，不是排队或行程时间。带校准器的孪生能满足计数站，是因为每个站上都有校准器保持计数；站与站之间的车流则丢失了。'),
     _table([('Counting stations left out in turn: hourly error of the volumes', '把计数站轮流留出：流量的每小时误差'),
             ('Volume twin, its fitted routes', '交通量孪生（拟合路径）'), ('Guess by road class', '按道路等级的猜测')], [
         [('Hamburg, the 39 stations, 1 December 2026: no lead', '汉堡，39 个计数站，2026 年 12 月 1 日：没有领先'), '45.7 %', '46.9 %'],
         [('Paris, 24 November 2026, same settings: far worse', '巴黎，2026 年 11 月 24 日，同样的设置：差得多'), '80.2 %', '39.8 %']]),
-    _t('p', 'One seed; these are the volumes of the fitted routes, before any simulation. The mean of all counted roads together is a better guess still for Hamburg, 44.5 %. In Paris the simulated runs stood in gridlock from the morning. Do not trust the volume twin in a new city without this check. Counts of Paris: Ville de Paris, Direction de la Voirie et des Déplacements, ODbL.',
-       '一个随机种子；这里是拟合路径的流量，尚未仿真。在汉堡，把所有计数道路合在一起取平均是更好的猜测，误差 44.5 %。在巴黎，仿真从早晨起就锁死。在一个新城市里，没有做过这项检查，就不要相信交通量孪生。巴黎的计数数据：Ville de Paris, Direction de la Voirie et des Déplacements，ODbL。', 'note'),
-    _t('p', 'A microscopic run that drives the whole trips locks in the morning peak, so queues and travel times of the whole area are not available yet. These figures were made before long runs of zeros were read as unknown, which drops one of the 56 sections and the evening of another.',
-       '让车辆走完整个行程的微观仿真会在早高峰锁死，所以整片区域的排队和行程时间目前还给不出。这些数字是在“长时间连续为零按未知处理”之前得到的；那条规则会去掉 56 个断面中的一个，以及另一个断面的晚间。', 'note'),
-    _t('h3', "At the stations, with the city's open data", '在计数站上，用上城市的开放数据'),
-    _table([('All 39 counted sections of the area, 1 December 2026, five seeds', '全部 39 个计数断面，2026 年 12 月 1 日，五个种子'),
+    _t('p', 'One seed; these are the volumes of the fitted routes, before any simulation. In Paris the simulated runs stood in gridlock from the morning. Do not trust the volume twin in a new city without this check. Counts of Paris: Ville de Paris, Direction de la Voirie et des Déplacements, ODbL.',
+       '一个随机种子；这里是拟合路径的流量，尚未仿真。在巴黎，仿真从早晨起就锁死。在一个新城市里，没有做过这项检查，就不要相信交通量孪生。巴黎的计数数据：Ville de Paris, Direction de la Voirie et des Déplacements，ODbL。', 'note'),
+    _t('h3', 'At the stations: met by construction', '在计数站上：按构造就会满足'),
+    _t('p', 'A calibrator holds the count at every station: it puts vehicles in and takes them out. So these numbers are no prediction. They show what the network can carry.',
+       '每个计数站上都有校准器保持计数：它放入车辆，也移除车辆。所以这些数字不是预测，它们说明的是路网能承载多少。'),
+    _table([('39 stations, 1 December 2026, five seeds', '39 个计数站，2026 年 12 月 1 日，五个种子'),
             ('Counted vehicles that came onto their section', '驶上其计数断面的计数车辆占比'),
             ('Mean absolute error, vehicles per 15 minutes (mean count 118)', '平均绝对误差，辆 / 15 分钟（平均计数 118）')], [
-        [("ASTRA's build as it comes", 'ASTRA 的默认构建'), ('96.1 % (95.7 to 96.5 %)', '96.1 %（95.7 到 96.5 %）'), '5.8'],
-        [("with the city's lane connections", '加上汉堡市的车道连接数据'), ('99.1 % (99.0 to 99.1 %)', '99.1 %（99.0 到 99.1 %）'), '2.2']]),
-    _t('p', "Every one of these sections is enforced by a calibrator, so this is no validation: it shows what the network can carry. Both rows were made while a calibrator took only the 60 most used of its onward routes; without that limit ASTRA's build as it comes passes 97.2 % (96.7 to 97.6 %).",
-       '这些断面全部由校准器强制，所以这不是验证：它说明的是路网能承载多少。两行都是在校准器只取最常用的 60 条后续路径时得到的；去掉这个限制后，ASTRA 的默认构建通过 97.2 %（96.7 到 97.6 %）。', 'note'),
+        [('OpenStreetMap alone', '只用 OpenStreetMap'), ('97.2 % (96.7 to 97.6 %)', '97.2 %（96.7 到 97.6 %）'), '4.2'],
+        [("with the city's lane table", '加上城市的车道表'), ('99.7 % (99.6 to 99.7 %)', '99.7 %（99.6 到 99.7 %）'), '1.3']]),
+    _t('p', 'About 47 % of these vehicles are put there by the calibrators. Networks built on 21 December 2026: 183 km of car road, counted per direction, and 281 signal controllers, pedestrian crossings among them. Between the stations the lane table brings no clear gain yet: 61.0 % error, where the guess is 51.9 % (a slightly different set of 56 sections). <a href="https://github.com/Tarard/ASTRA-SUMO/blob/main/docs/hamburg-twin.md">Details and how to reproduce this</a>.',
+       '其中约 47 % 的车辆是由校准器放上去的。路网建于 2026 年 12 月 21 日：183 公里汽车道路（按方向计），281 个信号控制器，其中包括人行横道的信号灯。在计数站之间，车道表还没有带来明确的改善：误差 61.0 %，那里的猜测是 51.9 %（56 个断面的组成略有不同）。细节和复现方法见 GitHub 上的 docs/hamburg-twin.md。', 'note'),
     '</section>'])
+
 
 EARLIER = _t('p', "<b>Measured on 16 December 2026, on ASTRA's build before December's three lane rules.</b> The two simulated rows are one run each with seed 42; the other rows are counted from the network files and have no seed. The build has changed since then, and this table has not been measured again.",
              '<b>2026 年 12 月 16 日测得，用的是 12 月三条车道规则之前的 ASTRA 构建。</b>两行仿真结果各为一次运行，随机种子 42；其余各行直接从路网文件统计，与种子无关。此后构建有过改动，这张表还没有重新测量。')
@@ -109,9 +111,9 @@ def current_figures(page: str) -> str:
     swap(' GEH is taken on flows per hour.', '')
     swap('GEH 按每小时流量计算。', '')
     swap('Mean and range of five seeds, 1 December 2026, all 39 stations in the run.</p>',
-         "Mean and range of five seeds, 1 December 2026, all 39 stations in the run, on the build before December's three lane rules.</p>")
+         "Mean and range of five seeds, 1 December 2026, all 39 stations in the run, measured on 16 December 2026 with the build of that time. <b>With the build of 21 December the agreement is 67.8 % (64.7 to 70.9 %) from OpenStreetMap alone and 94.9 % (94.5 to 95.3 %) with the city's lane table, without a hand-made connection.</b></p>")
     swap('数字为五个种子的均值与范围，2026 年 12 月 1 日，全部 39 个计数站一起运行。">',
-         '数字为五个种子的均值与范围，2026 年 12 月 1 日，全部 39 个计数站一起运行，用的是 12 月三条车道规则之前的构建。">')
+         '数字为五个种子的均值与范围，2026 年 12 月 1 日，全部 39 个计数站一起运行，2026 年 12 月 16 日用当时的构建测得。<b>用 12 月 21 日的构建，只用 OpenStreetMap 的吻合度是 67.8 %（64.7 到 70.9 %），加上城市的车道表、没有任何手工连接是 94.9 %（94.5 到 95.3 %）。</b>">')
 
     # the pipeline: the steps, and the chart of that run
     swap('The numbers are those of that one run: the counts of 1 December 2026, seed 1.',

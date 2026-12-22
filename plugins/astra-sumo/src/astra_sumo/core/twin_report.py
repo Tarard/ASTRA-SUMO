@@ -25,9 +25,9 @@ import re
 import statistics
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Callable, Iterable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, NamedTuple, Sequence
 
 from .twin_metrics import geh
 
@@ -242,10 +242,11 @@ def load_run(folder: Path, manifest: Mapping[str, Any] | None = None, nets: dict
     folder = Path(folder).resolve()
     if manifest is None:
         manifest = json.loads((folder / "twin.manifest.json").read_text(encoding="utf-8"))
-        if manifest.get("status") != "measured":
+        if manifest.get("status") != "measured" and "complete_until" not in manifest.get("window", {}):
             raise ValueError(f"{folder}: the run is not measured ({manifest.get('reason')})")
     artifacts, window = manifest["artifacts"], manifest["window"]
-    begin, end, interval = int(window["begin"]), int(window["end"]), int(window["interval"])
+    # A run that was stopped early is read up to its last complete hour.
+    begin, end, interval = int(window["begin"]), int(window.get("complete_until", window["end"])), int(window["interval"])
     if HOUR % interval:
         raise ValueError(f"{folder}: counts every {interval} s do not add up to hours")
     net = _net(Path(artifacts.get("network") or manifest["inputs"]["net_file"]["path"]), {} if nets is None else nets)
@@ -271,6 +272,15 @@ def load_run(folder: Path, manifest: Mapping[str, Any] | None = None, nets: dict
             run.edge_flows = {(row["edge_id"], int(row["begin"]) - warmup): float(row["vehicles"]) for row in csv.DictReader(stream)}
     _find_sections(run)
     return run
+
+
+def _read_up_to(run: Run, end: int) -> Run:
+    """The same run read only up to ``end``, with its sections chosen again for that part."""
+    if run.end == end:
+        return run
+    shorter = replace(run, end=end, sections={}, inputs={}, screened_out=Counter())
+    _find_sections(shorter)
+    return shorter
 
 
 def _whole_sections(run: Run, role: str) -> tuple[dict[SectionKey, str], int]:
@@ -347,7 +357,7 @@ def _simulated_hours(run: Run, keys: Sequence[SectionKey]) -> dict[Cell, float]:
 # -- question 1 ------------------------------------------------------------------------------------------------------
 
 
-def _clock(seconds: float) -> str:
+def clock(seconds: float) -> str:
     return f"{int(seconds // HOUR):02d}:{int(seconds % HOUR // 60):02d}"
 
 
@@ -366,23 +376,58 @@ def _stretches(times: set[int]) -> tuple[int | None, int]:
     return onset, longest
 
 
-def gridlock(summary_file: Path, *, begin: int, end: int, warmup_s: int = 0) -> dict[str, Any]:
+class SummaryStep(NamedTuple):
+    """One record of SUMO's summary output."""
+
+    time: float
+    running: int
+    halting: int
+    waiting: int
+    speed: float
+    teleports: int
+
+
+def summary_steps(summary_file: Path, *, unfinished: bool = False) -> list[SummaryStep]:
+    """The records of a summary output. ``unfinished``: of a file that SUMO still writes or could not close, as far as it goes."""
+    if not Path(summary_file).is_file():
+        return []
+    parser = ET.XMLPullParser(events=("end",))
+    steps = []
+
+    def take() -> None:
+        for _event, step in parser.read_events():
+            if step.tag == "step":
+                steps.append(SummaryStep(float(step.get("time")), int(step.get("running")), int(step.get("halting")),
+                                         int(step.get("waiting") or 0), float(step.get("meanSpeed")),
+                                         int(step.get("teleports") or 0)))
+            step.clear()
+
+    with Path(summary_file).open("rb") as stream:
+        while block := stream.read(1 << 16):
+            parser.feed(block)
+            take()
+    if not unfinished:
+        parser.close()
+    return steps
+
+
+def gridlock(summary_file: Path, *, begin: int, end: int, warmup_s: int = 0, unfinished: bool = False) -> dict[str, Any]:
     """Whether the network stood still, and since when. The rule compares the run with its own night, so it does not
     depend on the size of the network. It also counts as gridlock when for as long more vehicles wait to enter than
-    drive: in the mesoscopic model a jammed network fills up and hardly any vehicle "stands". ``warmup_s``: how far the clock of the run is ahead of the clock of the counts."""
+    drive: in the mesoscopic model a jammed network fills up and hardly any vehicle "stands". ``warmup_s``: how far the
+    clock of the run is ahead of the clock of the counts. ``unfinished``: judge a run by the part that is written so far."""
     if not Path(summary_file).is_file():
         return unknown("no_summary_output")
     quarters: dict[int, tuple[int, int, float]] = {}
     waiting: dict[int, int] = {}
     try:
-        for _event, step in ET.iterparse(summary_file, events=("end",)):
-            if step.tag == "step":
-                time = float(step.get("time")) - warmup_s
-                if begin <= time <= end:
-                    quarters[int(time // 900) * 900] = (int(step.get("running")), int(step.get("halting")),
-                                                        float(step.get("meanSpeed")))
-                    waiting[int(time // 900) * 900] = int(step.get("waiting") or 0)
-                step.clear()
+        for step in summary_steps(summary_file, unfinished=unfinished):
+            time = step.time - warmup_s
+            quarter = int(time // 900) * 900
+            # One look per quarter hour, at its start, however often the run wrote a record.
+            if begin <= time <= end and quarter not in quarters:
+                quarters[quarter] = (step.running, step.halting, step.speed)
+                waiting[quarter] = step.waiting
     except ET.ParseError:
         return unknown("summary_output_incomplete")
     night = [speed for time, (running, _halting, speed) in quarters.items()
@@ -396,7 +441,7 @@ def gridlock(summary_file: Path, *, begin: int, end: int, warmup_s: int = 0) -> 
     backlog, backlog_longest = _stretches({time for time, count in waiting.items() if count > quarters[time][0]})
     if backlog is not None and (onset is None or backlog < onset):
         onset = backlog
-    return {"gridlock": onset is not None, "onset_s": onset, "onset": None if onset is None else _clock(onset),
+    return {"gridlock": onset is not None, "onset_s": onset, "onset": None if onset is None else clock(onset),
             "longest_standing_quarter_hours": longest, "longest_backlog_quarter_hours": backlog_longest,
             "largest_standing_share": round(max(halting / running for running, halting, _ in quarters.values() if running), 3)}
 
@@ -412,7 +457,8 @@ def _health(run: Run) -> dict[str, Any]:
 
     counted = calibrators.get("counted")
     return {"run": str(run.folder), "trips": trips if trips is not None else unknown("not_in_the_run"),
-            "gridlock": gridlock(summary, begin=run.begin, end=run.end, warmup_s=run.warmup),
+            # Of a run that was stopped early, the hour that showed the gridlock may lie after its last complete hour.
+            "gridlock": gridlock(summary, begin=run.begin, end=int(run.manifest["window"]["end"]), warmup_s=run.warmup),
             "teleports_per_10000_trips": rate("teleports"), "collisions_per_10000_trips": rate("collisions"),
             "blocked_share": round(calibrators["not_inserted"] / counted, 4) if counted else unknown("no_calibrators")}
 
@@ -447,7 +493,7 @@ def _started_by_edge(demand_file: Path) -> Counter | None:
     return started
 
 
-_TELEPORT_END = re.compile(r"ends teleporting on edge '([^']+)'")
+_TELEPORT_END = re.compile(r"ends teleporting on edge '([^']+)'(?::\d+)?(?:, time=(\d+))?")
 
 
 def _self_driven(run: Run, only: Iterable[str] | None = None) -> dict[str, Any]:
@@ -472,11 +518,13 @@ def _self_driven(run: Run, only: Iterable[str] | None = None) -> dict[str, Any]:
             reached.update(element.get("edges", "").split()[1:])
             element.clear()
     set_down: Counter = Counter()
+    # The calibrators' totals of a run that was stopped early end at its last complete hour.
+    own_end = run.manifest["window"].get("complete_until", math.inf)
     log = folder / "sumo.log"
     if log.is_file():
         with log.open(encoding="utf-8", errors="replace") as stream:
             for line in stream:
-                if match := _TELEPORT_END.search(line):
+                if (match := _TELEPORT_END.search(line)) and float(match[2] or 0) < own_end:
                     set_down[match[1]] += 1
     rows = [row for row in calibrators["edges"] if row["edge_id"] in reached and (only is None or row["edge_id"] in only)]
     came = sum(row["passed"] + row["removed"] + row.get("cleared", 0) for row in rows)
@@ -828,8 +876,14 @@ def twin_report(runs: Sequence[Run], *, repeat_counts: Any = (), baseline: Seque
     another variant on identical sections and hours. ``repeat_counts``: see ``comparable_days``."""
     if not runs:
         raise ValueError("the report needs at least one run")
-    if len({(run.begin, run.end) for run in (*runs, *baseline)}) != 1:
+    if len({(run.begin, int(run.manifest["window"]["end"])) for run in (*runs, *baseline)}) != 1:
         raise ValueError("the runs do not cover the same window")
+    # Runs that were stopped early end at different hours: all are read up to the first of them, so that every row of the
+    # report, the baseline's too, is about the same hours.
+    planned_end = int(runs[0].manifest["window"]["end"])
+    until = min(run.end for run in (*runs, *baseline))
+    own_ends = [clock(run.end) for run in runs]
+    runs, baseline = ([_read_up_to(run, until) for run in group] for group in (runs, baseline))
     for group in (runs, baseline):
         if len({run.folder for run in group}) != len(group):
             raise ValueError("a run is named twice")
@@ -880,9 +934,14 @@ def twin_report(runs: Sequence[Run], *, repeat_counts: Any = (), baseline: Seque
     screened: Counter = Counter()
     for run in side.rounds[0]:
         screened.update(run.screened_out)
+    all_hours = "all" if until == planned_end else f"all up to {clock(until)}, the last complete hour of the run that stopped first"
     labels = sorted({str(run.manifest["label"]) for run in runs if run.manifest.get("label")})
     report: dict[str, Any] = {
-        "schema": "astra.twin-report/v1", "status": "measured", **({"label": "; ".join(labels)} if labels else {}), "runs": len(runs), "rotation": {
+        "schema": "astra.twin-report/v1", "status": "measured", **({"label": "; ".join(labels)} if labels else {}), "runs": len(runs),
+        **({"read_up_to": {"hour": clock(until), "planned": clock(planned_end), "complete_hours_of_each_run": own_ends,
+                           "note": "At least one run was stopped early. Flows, total and GEH of every run are read up to the first "
+                                   "stop; self_driven_share is that of each run's own hours."}} if until < planned_end else {}),
+        "rotation": {
             "folds": planned, "missing_folds": missing,
             "sections_held_out": [len({run.edge_of[name] for name in run.held_out}) for run in side.rounds[0]],
             "of_them_with_an_input_on_the_straight_way_within_1500_m": [
@@ -901,8 +960,9 @@ def twin_report(runs: Sequence[Run], *, repeat_counts: Any = (), baseline: Seque
         closeness = unknown("no_complete_hour_before_the_gridlock" if first_onset is not None else "no_complete_hour_is_known_on_every_side")
     else:
         closeness = {
-            "hours": (f"all, not checked for gridlock ({no_verdict})" if no_verdict else "all") if first_onset is None
-            else f"before {_clock(first_onset)}, the first gridlock of the runs compared",
+            "hours": (all_hours + (f", not checked for gridlock ({no_verdict})" if no_verdict else ""))
+            if first_onset is None or until <= first_onset
+            else f"before {clock(first_onset)}, the first gridlock of the runs compared",
             **_closeness(side, used, days, guesses, fitted_days), "demand_and_supply": _demand_and_supply(side, used)}
         if len(used) != len(cells):
             closeness["whole_window"] = {
@@ -1036,7 +1096,9 @@ def report_text(report: Mapping[str, Any]) -> str:
     head, closeness = report["headline"], report["closeness"]
     flow, jam = head["hourly_flow_WAPE_percent"], head["gridlock"]
     lines = ["# Twin report", "", f"{report['runs']} run(s). Sections held out and independent: {report['sections']['independent']}.",
-             *(["", f"**These runs give {report['label']}.**"] if report.get("label") else []), "", "| | value |", "|---|---|"]
+             *(["", f"**These runs give {report['label']}.**"] if report.get("label") else []),
+             *(["", f"**All runs are read up to {cut['hour']} of {cut['planned']}**, where the first one stopped (last complete hour of "
+                    f"each run: {', '.join(cut['complete_hours_of_each_run'])})."] if (cut := report.get("read_up_to")) else []), "", "| | value |", "|---|---|"]
     if "twin" in flow:
         lines += [f"| Hourly flow error at independent sections (WAPE); hours: {flow['hours']} | {_text(flow['twin'], ' %')}"
                   f"; 95 % interval over junctions {_range(closeness['twin_WAPE_95_percent_interval'], ' %', 1)} |",

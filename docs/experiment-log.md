@@ -4,6 +4,9 @@ What went wrong, what was tried, what settled it. Newest first. One short entry 
 cause, the fix or the reason there is none yet, and the number that decided it. Add an entry when an experiment
 changes what the next person should do; leave routine runs out.
 
+Which tests a change has to pass, and in which order: [How a change is tested](testing-method.md). The short course of the
+project: [Project history](project-history.md).
+
 How the numbers here were measured:
 
 - **Exam**: 16 published SUMO networks that people cleaned by hand, each rebuilt by ASTRA from the OSM extract of its
@@ -21,7 +24,7 @@ How the numbers here were measured:
 - Routes that carry the counts leave the other roads to the routes that happened to be drawn. At 70 junction counts in Hamburg
   away from every station the default fit is off by 58 % a day, the mean of the counted sections of the road class by 27 %. A
   fit with lane limits and that mean as a weak target got to 36 % (one seed) and missed the stations it was given by 18 %
-  an hour, so it is not in the product.
+  an hour when every vehicle drives its whole trip.
 - What each source is worth, true daily volume over its value, 10th to 90th percentile, ordinary Tuesdays of 2026:
 
   | source | range | from |
@@ -32,9 +35,49 @@ How the numbers here were measured:
   | Hamburg's model map of 2019 | 0.46 to 1.40 | wider side of 33 stations and 55 junctions |
   | mean of the road class | 0.51 to 1.60 | 120 left-out stations in both cities, 70 junctions |
 
+- First day with it (Hamburg big box, 39 stations, calibrators, one seed): 31 of 39 counted sections are inside their range, but
+  of the roads with an older count only a tenth, nearly all others below. A calibrator puts its vehicles on at the counter, so even
+  the same road before the counter can carry less than half. 112 of 183 km, the small roads, have no source at all.
 - So `road-volumes.csv` names the best source per road and marks where the simulation leaves its range (`RANGES` in
   `core/road_volumes.py`). The map was probably made with the stations' counts, and at the junctions it was no closer than
   the road class (30 against 27 %). The ranges are Hamburg's and Paris's; another city can differ.
+
+### 2026-12-22 Lane counts: neither the photo nor the city's table is the truth alone
+
+- First test, 80 approaches in Hamburg: where two readers of an aerial photo (0.2 m) agreed and were sure, and differed from
+  the network, they were right 14 of 14 times by the city's table. The rule was chosen after seeing the results.
+- Second test, the rule fixed beforehand, 238 other approaches: 15 changes, 8 repaired, 6 spoilt, 1 still wrong. Not used.
+- The city's lane table was the yardstick, and it is not clean: it counts tagged bus lanes as car lanes at 4 approaches and
+  leaves them out at 7. Against further registers, where the table stands alone against network and photo it is right in 4 of 9
+  strong verdicts; where table and photo agree against the network, at least one city register confirms them in 19 of 22 cases, both
+  registers together in 6 of 6.
+- So: two sources that agree make a proposal for a person; one source alone changes nothing.
+
+### 2026-12-22 A new city by the documentation: Madrid builds, but no day finishes
+
+- An agent that knew the project but kept to the skills, `astra --help` and the documentation: 15 `astra` calls, none invalid, 7
+  completed (2 failed at the map server, 2 ended at the time limit, 4 were stopped by the session itself), 5 manual steps, no hand edit of
+  the network, 129 of 135 counting points bound. There is no reader for Madrid; the format description was enough to write one.
+- Every run of a day jams in the morning, with calibrators and with whole trips; the one finished morning is 83 % off at
+  sections left out (one seed, one fold), a guess 36 or 60 %.
+- ASTRA did not say so while it ran, and at its time limit it did not name the limit. Since #80 it does both.
+- The jam: gridlock from 08:15; the first standing queue at a counted road at 07:15 (Raimundo Fernández Villaverde). Rerouting every
+  60 s does not help (8,482 teleports by 10:47 against 7,127).
+- Not the cause: the bursts in which calibrators insert, late in each count interval. At night the whole network swings between 0
+  and 340 to 500 vehicles within a quarter hour. The 15-minute counts cut into 5-minute pieces halve that and end the teleports of the night (19 to 0
+  by 06:00), but the first queue stays at 07:15 and half of the vehicles stand from 08:00 either way (one seed, same routes).
+- Look at the routes first: most of the flow at the 25 left-out sections is missing before any queue. The fitted routes hold 63 %
+  of the count, 28 % is left once a vehicle starts at its first counted section, 22 % arrives in the simulation.
+
+### 2026-12-22 A fit that has not converged has one more setting: its number of steps
+
+- A new fit of route flows gave 29.1 % at left-out Hamburg stations after 400 steps and 30.6 % after 300; two Paris folds gave
+  44.8 to 49.2 % between 100 and 3,000 steps. Written as a convex problem it gives 31.1 % in Hamburg (guess 44.5) and 41.1 % in Paris
+  (guess 40.1), seed 1; its two weights were chosen on the same folds. At 70 Hamburg junction counts it is worse than the guess: 36.3
+  against 26.6 % (difference +3.1 to +17.5).
+- A modelled volume map seemed to bring 25.6 %. Without the map's values on the left-out corridors, and converged, it brings
+  nothing (33.1 against 31.1 %, interval of the difference -1.1 to +6.7, one seed): such maps are made from the same counters.
+- Volumes of the fitted routes, no simulation. The fit is not in the product.
 
 ### 2026-12-22 Masked command output still shows a strong model which city it is
 
@@ -152,6 +195,8 @@ How the numbers here were measured:
 - Which guess is taken decides whether the twin is better or worse than it: the closeness index is -0.21 (-0.77 to
   0.17, junctions resampled) against the first and 0.16 (-0.11 to 0.39) against the second. Neither says that the
   twin beats a guess. Seeds move the error by 2 points, the choice of junctions by 17: more seeds are not more evidence.
+- The city's lane connections change little there: with them and the lane rules 64.5 % (64.2 to 64.7), paired difference -0.9 ± 0.3
+  points, while the station error falls from 5.8 to 2.2 vehicles (`astra twin report` on the finished runs, 22 December).
 - Where the flow is lost, as a share of the counted flow: the fitted routes put 69 % there without a simulation, 47 %
   is left when a vehicle starts at its first counted section (as it does with calibrators), 42 % arrives in the
   simulation. Most of the gap is routes and where vehicles start, not signals or lanes.
@@ -811,6 +856,9 @@ held; the reading did not. Read this entry before quoting any number of the entr
   networks) and the stall monitor paid it per SUMO process; so did every test that used `traci.start`.
 - `core/traci_connect.connect_when_listening` tries every 20 ms; tests start SUMO through `tests/native_sumo.py`.
   Full suite on one machine: 482 s to 184 s. Use these two instead of `traci.connect` and `traci.start`.
+- 2026-12-22: it gave up after 3 seconds, and with a load of about 30 SUMO needed 10. The twin then ended as
+  `detector_bins_missing`. It now waits 60 seconds for a living process, and the reason is `no_connection_to_sumo` or
+  `sumo_ended_at_start`.
 
 ### 2026-12-12 Half of an intersection stayed outside its junction; random routes turned around
 
