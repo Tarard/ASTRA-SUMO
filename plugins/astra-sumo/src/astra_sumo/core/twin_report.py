@@ -2,7 +2,8 @@
 
 1. Did it run like traffic? (``health``) complete, gridlock and its onset, teleports and collisions per 10,000 trips.
 2. How close is it where it was not told? (``closeness``) hourly flow at independent cross-sections, beside two
-   references on the same sections and hours: another real day, and a guess that needs no simulation.
+   references on the same sections and hours: other real days, and a guess that needs no simulation. With four or more
+   comparable days also: how often it lies in their band, beside how often a real day does.
 3. How much did the calibrators do? (``calibrators``) the share of vehicles that drove to an interior counted section
    themselves. The error at a section a calibrator holds is a residual of the fit and never a headline.
 4. How sure is it? (``uncertainty``) the range over runs, and a 95 % interval from resampling junctions.
@@ -44,6 +45,10 @@ ROAD_CLASSES = {"motorway": "main", "trunk": "main", "primary": "main", "seconda
 MIN_SECTIONS_PER_CLASS = 3
 MIN_JUNCTIONS = 10
 RESAMPLES = 2000
+# A band of real days needs this many. With 13 Tuesdays in Hamburg and 12 in Paris, each day judged by n others, the t
+# interval for a new day held 94 % of the hourly values (6 to 20 h) from four days on, in both cities, where mean plus or
+# minus two standard deviations held 83 %. After eight days it hardly gets narrower.
+MIN_DAYS_FOR_A_BAND = 4
 CORRIDOR_REACH_M = 1500.0
 
 SectionKey = frozenset  # the detectors of a section: they stay the same when a variant renames an edge
@@ -615,7 +620,108 @@ def _demand_and_supply(side: _Side, cells: Sequence[Cell]) -> dict[str, Any]:
                for name in rows[0]}}
 
 
-def _closeness(side: _Side, cells: Sequence[Cell], repeat: Mapping[Cell, float] | None,
+def comparable_days(tables: Any) -> list[list[Path]]:
+    """The tables of each comparable day. A path, or a flat list of paths, is ONE day (tables of different detectors); a
+    list that holds a list names one day per entry: ``[["stations-1.csv", "lanes-1.csv"], ["stations-2.csv"]]``."""
+    if not tables:
+        return []
+    if isinstance(tables, (str, Path)):
+        return [[Path(tables)]]
+    if not any(isinstance(entry, (list, tuple)) for entry in tables):
+        return [[Path(path) for path in tables]]
+    days = [[Path(path) for path in entry] if isinstance(entry, (list, tuple)) else [Path(entry)] for entry in tables]
+    if not all(days):
+        raise ValueError("a comparable day names no table")
+    return days
+
+
+def _refuse_a_day_twice(real: Mapping[Cell, float], days: Sequence[Mapping[Cell, float]]) -> None:
+    """The simulated day in its own band, or one day counted as two, would make the real days look alike."""
+    named = [("the simulated day", real), *((f"comparable day {number}", day) for number, day in enumerate(days, start=1))]
+    for at, (first_name, first) in enumerate(named):
+        for second_name, second in named[at + 1:]:
+            common = [cell for cell in first.keys() & second.keys() if first[cell] or second[cell]]
+            if len(common) >= 6 and sum(first[cell] == second[cell] for cell in common) >= 0.9 * len(common):
+                raise ValueError(f"{second_name} holds the counts of {first_name}: name each day once, without the simulated one")
+
+
+def _other_days(days: Sequence[Mapping[Cell, float]], real: Mapping[Cell, float],
+                cells: Sequence[Cell]) -> tuple[dict[str, Any], Counter]:
+    """How far the comparable days are from the simulated one: the mean over the days that counted a cell, the same as
+    ``_error`` for one day; and the distance per section."""
+    off: Counter = Counter()
+    total = sum(real[cell] for cell in cells)
+    difference = near = 0.0
+    for cell in cells:
+        values = [day[cell] for day in days if cell in day]
+        off[cell[0]] += statistics.fmean(abs(value - real[cell]) for value in values)
+        difference += statistics.fmean(value - real[cell] for value in values)
+        near += statistics.fmean(geh(real[cell], value) < 5 for value in values)
+    result: dict[str, Any] = {"WAPE_percent": round(100 * sum(off.values()) / total, 1), "bias_percent": round(100 * difference / total, 1),
+                              "GEH_lt5_percent": round(100 * near / len(cells), 1), "days": len(days)}
+    if len(days) > 1:
+        alone = [_error(day, real, known) for day in days if (known := [cell for cell in cells if cell in day])
+                 and sum(real[cell] for cell in known)]
+        result["WAPE_percent_of_single_days"] = [min(row["WAPE_percent"] for row in alone), max(row["WAPE_percent"] for row in alone)]
+    return result, off
+
+
+def _band(values: Sequence[float]) -> tuple[float, float]:
+    """Mean and half-width of the 95 % t interval for one more day like these."""
+    from scipy.stats import t
+
+    n = len(values)
+    return statistics.fmean(values), float(t.ppf(0.975, n - 1)) * statistics.stdev(values) * math.sqrt(1 + 1 / n)
+
+
+def _among_real_days(side: _Side, days: Sequence[Mapping[Cell, float]], cells: Sequence[Cell]) -> dict[str, Any]:
+    """Whether the twin could be a real day. The band of a section hour comes from the comparable days that counted it.
+    The simulated day and each comparable day are judged the same way by the others, so the shares can be read side by
+    side; for GEH the median of the others stands for the model."""
+    if len(days) < MIN_DAYS_FOR_A_BAND:
+        return unknown(f"fewer_than_{MIN_DAYS_FOR_A_BAND}_comparable_days")
+
+    def judged(value_of: Mapping[Cell, float], others: Sequence[Mapping[Cell, float]]) -> list[tuple[float, float, float, float]]:
+        rows = []
+        for cell in cells:
+            values = [day[cell] for day in others if cell in day]
+            if cell in value_of and len(values) >= MIN_DAYS_FOR_A_BAND:
+                rows.append((value_of[cell], *_band(values), statistics.median(values)))
+        return rows
+
+    def inside(rows: Sequence[tuple[float, float, float, float]]) -> float:
+        return round(100 * sum(abs(value - mean) <= half + 1e-9 for value, mean, half, _ in rows) / len(rows), 1)
+
+    twins = [judged(twin, days) for twin in side.twins]
+    if not twins[0]:
+        return unknown(f"no_section_hour_is_counted_on_{MIN_DAYS_FOR_A_BAND}_comparable_days")
+    known = [cell for cell in cells if sum(cell in day for day in days) >= MIN_DAYS_FOR_A_BAND]
+    every, single = [side.real, *days], []
+    for number, day in enumerate(every):
+        if rows := judged(day, [other for other in every if other is not day]):
+            single.append({"day": "the simulated day" if number == 0 else f"comparable day {number}", "section_hours": len(rows),
+                           "inside_percent": inside(rows),
+                           "GEH_lt5_percent": round(100 * sum(geh(value, middle) < 5 for value, _, _, middle in rows) / len(rows), 1)})
+    widths = [100 * half / mean for _, mean, half, _ in twins[0] if mean]
+
+    def lowest_and_median(name: str) -> dict[str, float]:
+        return {"lowest": min(row[name] for row in single), "median": round(statistics.median(row[name] for row in single), 1)}
+
+    total = sum(side.real[cell] for cell in known)
+    return {
+        "days": len(days), "section_hours": len(known), "section_hours_counted_on_fewer_days": len(cells) - len(known),
+        "twin_inside_percent": _over([inside(rows) for rows in twins]), "real_days_inside_percent": lowest_and_median("inside_percent"),
+        "median_half_width_percent_of_the_mean": round(statistics.median(widths), 1) if widths else unknown("no_traffic"),
+        "twin_bias_percent": _over([round(100 * (sum(twin[cell] for cell in known) - total) / total, 1) for twin in side.twins])
+        if total else unknown("no_traffic"),
+        "twin_GEH_lt5_percent": _over([_error(twin, side.real, known)["GEH_lt5_percent"] for twin in side.twins])
+        if total else unknown("no_traffic"),
+        "real_days_GEH_lt5_percent": lowest_and_median("GEH_lt5_percent"), "single_days": single,
+        "meaning": "Inside: possible on a day like these, not right. A twin that is low everywhere can lie inside a wide band; read "
+                   "the width and the bias with the share."}
+
+
+def _closeness(side: _Side, cells: Sequence[Cell], days: Sequence[Mapping[Cell, float]],
                guesses: Mapping[str, Mapping[Cell, float]]) -> dict[str, Any]:
     sections = sorted({key for key, _hour in cells}, key=sorted)
     junctions: dict[str, list[SectionKey]] = defaultdict(list)
@@ -640,19 +746,20 @@ def _closeness(side: _Side, cells: Sequence[Cell], repeat: Mapping[Cell, float] 
     def ratio(over: Counter) -> Callable[[Sequence[SectionKey]], float | None]:
         return lambda drawn: 100 * sum(over[key] for key in drawn) / total if (total := sum(counted[key] for key in drawn)) else None
 
+    other_days, off_repeat = _other_days(days, side.real, cells) if days else (unknown("no_counts_of_another_day"), Counter())
     result: dict[str, Any] = {
         "sections": len(sections), "junctions": len(junctions), "section_hours": len(cells),
         "mean_hourly_flow": round(sum(counted.values()) / len(cells), 1),
         "twin": {name: _over([row[name] for row in errors]) for name in errors[0]},
         "twin_WAPE_95_percent_interval": _interval(ratio(off_twin), junctions),
-        "another_real_day": unknown("no_counts_of_another_day") if repeat is None else _error(repeat, side.real, cells),
+        "another_real_day": other_days, "real_day_band": _among_real_days(side, days, cells),
         "guess_without_simulation": {name: _error(guess, side.real, cells) for name, guess in guesses.items()}}
     index: dict[str, Any] = {}
     for name, guess in guesses.items():
-        if repeat is None:
+        if not days:
             index[name] = unknown("no_counts_of_another_day")
             continue
-        off_guess, off_repeat = by_section(guess), by_section(repeat)
+        off_guess = by_section(guess)
 
         def closeness(drawn: Sequence[SectionKey], off_guess: Counter = off_guess, off_repeat: Counter = off_repeat) -> float | None:
             room = sum(off_guess[key] - off_repeat[key] for key in drawn)
@@ -679,14 +786,15 @@ def _repeat_day(files: Sequence[Path], side: _Side) -> dict[Cell, float]:
         values = {(detector, at): float(value) for (detector, at, _end), value in table["counts"].items()}
         flows = _hourly(values, side.owner, begin=first.begin, end=first.end, interval=table["interval"])
         if flows.keys() & result.keys():
-            raise ValueError(f"{path}: counts sections that another table of the repeat day counts too; give one day")
+            raise ValueError(f"{path}: counts sections that another table of the same day counts too. For several days give a "
+                             "list of lists, one per day")
         result.update(flows)
     return result
 
 
-def twin_report(runs: Sequence[Run], *, repeat_counts: Sequence[Path] = (), baseline: Sequence[Run] = ()) -> dict[str, Any]:
+def twin_report(runs: Sequence[Run], *, repeat_counts: Any = (), baseline: Sequence[Run] = ()) -> dict[str, Any]:
     """The report of the runs of one twin (seeds, or the folds of a rotation), and with ``baseline`` the difference to
-    another variant on identical sections and hours."""
+    another variant on identical sections and hours. ``repeat_counts``: see ``comparable_days``."""
     if not runs:
         raise ValueError("the report needs at least one run")
     if len({(run.begin, run.end) for run in (*runs, *baseline)}) != 1:
@@ -721,10 +829,14 @@ def twin_report(runs: Sequence[Run], *, repeat_counts: Sequence[Path] = (), base
     if other is not None:
         every = every.intersection(other.real, *other.twins)
     dropped = 0
-    repeat = _repeat_day(repeat_counts, side) if repeat_counts else None
-    if repeat is not None:
-        common = every & repeat.keys()
-        dropped, repeat = len(every) - len(common), repeat if common else None
+    days = [_repeat_day(files, side) for files in comparable_days(repeat_counts)]
+    if len(days) > 1:
+        _refuse_a_day_twice(side.real, days)
+    if days:
+        # One day has to have counted a cell; of several days, enough for a band, or all when there are fewer.
+        needed = min(len(days), MIN_DAYS_FOR_A_BAND)
+        common = {cell for cell in every if sum(cell in day for day in days) >= needed}
+        dropped, days = len(every) - len(common), days if common else []
         every = common or every
     guesses: dict[str, dict[Cell, float]] = {"road_class": {}, "all_inputs": {}}
     for run in side.rounds[0]:
@@ -759,7 +871,7 @@ def twin_report(runs: Sequence[Run], *, repeat_counts: Sequence[Path] = (), base
         closeness = {
             "hours": (f"all, not checked for gridlock ({no_verdict})" if no_verdict else "all") if first_onset is None
             else f"before {_clock(first_onset)}, the first gridlock of the runs compared",
-            **_closeness(side, used, repeat, guesses), "demand_and_supply": _demand_and_supply(side, used)}
+            **_closeness(side, used, days, guesses), "demand_and_supply": _demand_and_supply(side, used)}
         if len(used) != len(cells):
             closeness["whole_window"] = {
                 "twin": {name: _over([_error(twin, side.real, cells)[name] for twin in side.twins])
@@ -776,11 +888,13 @@ def twin_report(runs: Sequence[Run], *, repeat_counts: Sequence[Path] = (), base
     report["headline"] = {
         "hourly_flow_WAPE_percent": {
             "twin": closeness["twin"]["WAPE_percent"], "another_real_day": closeness["another_real_day"].get(
-                "WAPE_percent", closeness["another_real_day"]),
+                "WAPE_percent", closeness["another_real_day"]), "other_real_days": closeness["another_real_day"].get("days", 0),
             "guess_per_road_class": closeness["guess_without_simulation"]["road_class"]["WAPE_percent"],
             "guess_over_all_inputs": closeness["guess_without_simulation"]["all_inputs"]["WAPE_percent"],
             "hours": closeness["hours"]} if known else closeness,
         "total_bias_percent": closeness["twin"]["bias_percent"] if known else closeness,
+        "real_day_band": _band_headline(closeness["real_day_band"]) if known else closeness,
+        "GEH_lt5_percent": _geh_headline(closeness) if known else closeness,
         "self_driven_share": _over(known_shares) if known_shares and len(known_shares) == len(shares) else next(
             (value for value in (row if "reason" in row else row.get("self_driven_share") for row in driven)
              if isinstance(value, dict)), unknown("no_calibrators")),
@@ -798,6 +912,20 @@ def twin_report(runs: Sequence[Run], *, repeat_counts: Sequence[Path] = (), base
         report["against_baseline"] = _difference(side, other, used, other_health) if known else closeness
         report["against_baseline"] = {**report["against_baseline"], "self_driven_share": _common_share(runs, baseline)}
     return report
+
+
+def _band_headline(band: Mapping[str, Any]) -> dict[str, Any]:
+    names = ("days", "twin_inside_percent", "real_days_inside_percent", "median_half_width_percent_of_the_mean", "twin_bias_percent")
+    return dict(band) if "reason" in band else {name: band[name] for name in names}
+
+
+def _geh_headline(closeness: Mapping[str, Any]) -> dict[str, Any]:
+    """GEH below 5 never alone: no fixed share is a target, because real days do not reach it everywhere."""
+    band, other = closeness["real_day_band"], closeness["another_real_day"]
+    if "reason" not in band:
+        return {"twin": band["twin_GEH_lt5_percent"], "real_days": band["real_days_GEH_lt5_percent"]}
+    return {"twin": closeness["twin"]["GEH_lt5_percent"], "real_days": unknown(band["reason"]),
+            "another_real_day": other.get("GEH_lt5_percent", other)}
 
 
 def _pair_key(run: Run) -> tuple[list[str], str]:
@@ -848,6 +976,31 @@ def _range(value: Any, unit: str, digits: int) -> str:
     return _text(value) if isinstance(value, dict) else f"{value[0]:.{digits}f} to {value[1]:.{digits}f}{unit}"
 
 
+def _days_text(other: Mapping[str, Any]) -> str:
+    if other.get("days", 1) == 1:
+        return f"another real day | {_text(other.get('WAPE_percent', other), ' %')}"
+    low, high = other["WAPE_percent_of_single_days"]
+    return f"{other['days']} other real days on average | {_text(other['WAPE_percent'], ' %')} ({low:.1f} to {high:.1f})"
+
+
+def _band_lines(head: Mapping[str, Any]) -> list[str]:
+    band, hours = head["real_day_band"], head["GEH_lt5_percent"]
+    if "reason" in band:
+        lines = [f"| Inside the band of real days | {_text(band)} |"]
+    else:
+        real = band["real_days_inside_percent"]
+        lines = [f"| Inside the band of {band['days']} real days | {_text(band['twin_inside_percent'], ' %')}; real days: median "
+                 f"{real['median']:.1f} %, lowest {real['lowest']:.1f} %. Half-width of the band "
+                 f"{_text(band['median_half_width_percent_of_the_mean'], ' %')} of the mean (median); bias of the twin there "
+                 f"{_text(band['twin_bias_percent'], ' %')} |"]
+    if "twin" in hours:
+        real = hours["real_days"]
+        beside = (f"real days: median {real['median']:.1f} %, lowest {real['lowest']:.1f} %" if "median" in real
+                  else f"another real day: {_text(hours['another_real_day'], ' %')}")
+        lines.append(f"| Hours with GEH below 5 | {_text(hours['twin'], ' %')}; {beside} |")
+    return lines
+
+
 def report_text(report: Mapping[str, Any]) -> str:
     """The report on one page of Markdown."""
     head, closeness = report["headline"], report["closeness"]
@@ -857,7 +1010,7 @@ def report_text(report: Mapping[str, Any]) -> str:
     if "twin" in flow:
         lines += [f"| Hourly flow error at independent sections (WAPE); hours: {flow['hours']} | {_text(flow['twin'], ' %')}"
                   f"; 95 % interval over junctions {_range(closeness['twin_WAPE_95_percent_interval'], ' %', 1)} |",
-                  f"| the same, another real day | {_text(flow['another_real_day'], ' %')} |",
+                  f"| the same, {_days_text(closeness['another_real_day'])} |",
                   f"| the same, guess without simulation, per road class | {_text(flow['guess_per_road_class'], ' %')} |",
                   f"| the same, guess without simulation, over all inputs | {_text(flow['guess_over_all_inputs'], ' %')} |"]
         for name, words in (("road_class", "per road class"), ("all_inputs", "over all inputs")):
@@ -867,7 +1020,7 @@ def report_text(report: Mapping[str, Any]) -> str:
                 f"{index['value']:.2f}; 95 % interval {_range(index['95_percent_interval'], '', 2)}") + " |")
     else:
         lines.append(f"| Hourly flow error at independent sections | {_text(flow)} |")
-    lines += [f"| Total bias | {_text(head['total_bias_percent'], ' %')} |",
+    lines += [f"| Total bias | {_text(head['total_bias_percent'], ' %')} |", *_band_lines(head),
               f"| Vehicles that drove to interior counted sections themselves | {_text(head['self_driven_share'], ' %', 100)} |",
               "| Gridlock | " + (_text(jam) if "reason" in jam else f"{jam['runs_with_gridlock']} of {jam['runs']} runs"
                                  + (f", onset {', '.join(at or 'none' for at in jam['onsets'])}" if jam["runs_with_gridlock"] else "")
