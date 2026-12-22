@@ -2010,7 +2010,7 @@ def _finish_master_on_plain(
     compiled next to the master and replaces it only when the compile passes.
 
     With ``lane_join_nodes`` (the path of a node file to write) the compile also states the connections of the car
-    lanes that lead nowhere, end or begin in the import master, and the type and shape of the nodes concerned
+    lanes that cross, lead nowhere, end or begin in the import master, and the type and shape of the nodes concerned
     (lane_joins.lane_joins). They are read from the import master, never for a forbidden turn. When netconvert
     does not compile the plain files with them, the master is compiled without them and the report says so.
     """
@@ -2039,13 +2039,15 @@ def _finish_master_on_plain(
 
     joins: dict[str, Any] = {"status": "not_run"}
     stated: list[dict[str, str]] = []
+    replaced: list[dict[str, str]] = []
     nodes: list[dict[str, str]] = []
     if lane_join_nodes is not None:
         lane_join_nodes = Path(lane_join_nodes).resolve()
         joins = lane_joins(net_file, banned_turns=turns)
         stated, nodes = joins.pop("connections"), joins.pop("nodes")
+        replaced = joins.pop("removed_connections")
     if stated or nodes:
-        add_connection_rows(edited_connections, stated)
+        add_connection_rows(edited_connections, stated, replaced)
         write_node_patch(lane_join_nodes, nodes)
         compiled = compile_with([lane_join_nodes] if nodes else [])
         if compiled["status"] == "pass":
