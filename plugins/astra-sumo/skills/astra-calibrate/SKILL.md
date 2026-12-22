@@ -91,10 +91,6 @@ Steps 1 to 3 are `astra calibrate route-support`, `astra calibrate count-constra
 
 State the observations and time window, what was fitted, the detector attribute and metric, the completion counts, the routeSampler deficit and identifiability, any manual step, and the remaining coverage limits.
 
-## Report
-
-State the observations and time window, what was fitted, the detector attribute and metric, the completion counts, the routeSampler deficit and identifiability, any manual step, and the remaining coverage limits.
-
 ## References
 
 - `references/detector-constrained-demand-reconstruction.md`: input file formats, detector-to-lane mapping rules, count semantics, time bins and diagnosis of a poor fit.
