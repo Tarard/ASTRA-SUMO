@@ -18,7 +18,7 @@ against a reference network when one is supplied, and keeps every open question 
 | Build | a place, a bbox or an OSM file (or a MATSim network) | master network, per-mode layers, audits, review page, project record | `astra build`, `astra network ...` |
 | Review | a built network | review page, rendered views, a NetEdit diagnostic session on a copy | `astra review ...`, `astra netedit ...` |
 | Calibrate | a frozen network and observations (detector counts, optionally signal states) | detector-to-lane mapping, fitted demand, fit report | `astra calibrate ...`, `astra demand audit` |
-| Twin | network, demand, control, detectors | runnable scenario, replay and comparison reports | `astra twin build`, `astra run ...`, `astra twin replay`, `astra network load-replay` |
+| Twin | network, demand, control, detectors | runnable scenario, replay and comparison reports | `astra twin build`, `astra twin report`, `astra run ...`, `astra twin replay`, `astra network load-replay` |
 
 The [command and MCP tool catalog](mcp-tool-catalog.md) lists every command.
 
@@ -52,7 +52,8 @@ A comparison with a reference network is a separate step after the build
 - `core/detector_twin.py`: the detector-count twin of any network, as one list of stages behind `astra twin build`;
   `core/twin_calibration.py` fits vehicles and departures to the counts at simulated travel times,
   `core/twin_calibrators.py` holds the counted flow on counted edges with SUMO calibrators (`fit_method: calibrators`),
-  `core/twin_metrics.py` scores simulated against observed counts, `core/twin_supply.py` writes run-time signal programs.
+  `core/twin_metrics.py` scores simulated against observed counts, `core/twin_report.py` says how close finished runs
+  are at sections they were not given (`astra twin report`), `core/twin_supply.py` writes run-time signal programs.
 - `sources/`: city data adapters that write the twin's detector and count tables (`hamburg.py`, `paris.py`, `zurich.py`)
   lane-movement tables (`hamburg_lanes.py`), which `core/lane_movements.py` puts on a network of any city, and
   signal-state tables (`hamburg_signals.py`), which `core/observed_signals.py` turns into programs.

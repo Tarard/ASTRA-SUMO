@@ -191,7 +191,9 @@ def test_held_out_detectors_and_another_day_are_scored_apart_from_the_fit(net: P
     assert cards["holdout_time"]["per_interval"]["bins"] == 8
     left_open = stages["comparison"]["identifiability"]
     assert left_open["holdout_detectors"]["middle"]["candidate_routes"] > 0
-    assert cards["holdout"]["per_interval"]["bins"] == 2 and "skill_vs_baseline" in cards["holdout"]
+    assert cards["holdout"]["per_interval"]["bins"] == 2
+    # Ten minutes of counts hold no hour, so the report cannot say how close the twin is and says why.
+    assert stages["report"]["headline"]["hourly_flow_WAPE_percent"]["value"] == "unknown"
     assert stages["run"]["health"]["trips"] == stages["run"]["completion"]["arrived"]
     with pytest.raises(ValueError, match="fit_method"):
         run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "t2",
@@ -319,6 +321,18 @@ def test_calibrators_leave_a_red_light_queue_alone_unless_asked(tmp_path: Path) 
                           supply={"calibrator_jam_threshold": 0})
 
 
+def test_a_calibrator_gets_every_fitted_route_onward(tmp_path: Path) -> None:
+    from astra_sumo.core.twin_calibrators import write_calibrators
+
+    # 200 fitted vehicles leave the counted edge by 100 different ways: one way took 101 of them, 99 took one each.
+    driven = [("in", "a", "out0")] * 101 + [("in", "a", f"out{number}") for number in range(1, 100)]
+    written = write_calibrators(driven=driven, constraints={(0, 900, "a"): 50}, output_file=tmp_path / "cal.add.xml")
+    routes = list(ET.parse(tmp_path / "cal.add.xml").getroot().iter("route"))
+    assert written["routes_onward"] == len(routes) == 100
+    assert {route.get("edges") for route in routes} == {f"a out{number}" for number in range(100)}
+    assert sum(float(route.get("probability")) for route in routes) == 200
+
+
 def test_a_count_over_a_long_interval_reaches_the_calibrator_in_pieces(tmp_path: Path) -> None:
     from astra_sumo.core.twin_calibrators import calibrator_shortfall, flow_pieces, write_calibrators
 
@@ -392,3 +406,21 @@ def test_programs_with_phases_that_serve_no_link_are_planned_again_for_the_netwo
     with pytest.raises(ValueError, match="replan, shorten, skip or keep"):
         run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "wrong",
                           supply={"unserved_phases": "drop"})
+
+
+def test_a_detector_without_counts_does_not_take_the_edge_from_one_that_counts() -> None:
+    def whole(name: str) -> MappedDetector:
+        return MappedDetector(name, "a", (0, 1), 5.0, True, "active", "")
+
+    def lane(index: int) -> MappedDetector:
+        return MappedDetector(f"lane{index}", "a", (index,), 5.0, False, "active", "")
+
+    lanes = {"a": {0, 1}}
+    constraints, roles = edge_constraints([whole("a_dead"), whole("b_live")], {("b_live", 0, 900): 7}, passenger_lanes=lanes)
+    assert constraints == {(0, 900, "a"): 7} and roles == {"a_dead": "compare_only", "b_live": "fit"}
+    constraints, roles = edge_constraints([whole("a_dead"), lane(0), lane(1)],
+                                          {("lane0", 0, 900): 4, ("lane1", 0, 900): 5}, passenger_lanes=lanes)
+    assert constraints == {(0, 900, "a"): 9} and roles["a_dead"] == "compare_only"
+    # One lane alone does not count the road, so the detector over all lanes keeps its place.
+    constraints, roles = edge_constraints([whole("a_dead"), lane(0)], {("lane0", 0, 900): 4}, passenger_lanes=lanes)
+    assert constraints == {} and roles == {"a_dead": "fit", "lane0": "compare_only"}

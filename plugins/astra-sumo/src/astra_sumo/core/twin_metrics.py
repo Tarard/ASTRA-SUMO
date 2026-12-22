@@ -1,4 +1,4 @@
-"""How close simulated detector counts are to observed ones, at several time scales, with the noise they cannot beat.
+"""How close simulated detector counts are to observed ones, at several time scales.
 
 Every metric compares pairs ``(detector, interval begin, observed, simulated)``. A detector interval without an
 observed count is unknown and is left out, never read as zero.
@@ -8,15 +8,16 @@ Per scale (each count interval, every hour, the whole window per detector):
 ``MAE``, ``RMSE``, ``max_abs_error``  vehicles per detector interval.
 ``WAPE``                              sum of absolute errors over sum of observed counts: the weighted error.
 ``bias``, ``bias_percent``            mean signed error, and total simulated minus total observed over observed.
-``GEH``                               on flows scaled to vehicles per hour (the definition the guidance thresholds
-                                      use): share below 5 and 10, median and 95th percentile.
+``GEH``                               on counted hours only (the definition the guidance thresholds use): share below
+                                      5 and 10, median and 95th percentile. No other interval has it.
 ``theil_U`` and its parts             Theil's inequality coefficient split into bias (``U_M``), variance
                                       (``U_S``) and covariance (``U_C``) shares, which sum to one: a fit whose
                                       error is mostly ``U_C`` has no systematic error left.
 ``noise_floor_MAE``                   the mean absolute error a perfect model of the expected count would still
                                       have against one day's counts if counts were Poisson: ``E|N - lambda|`` with
-                                      ``lambda`` the observed count. Out-of-sample error (another day, another
-                                      detector) cannot be expected below it; in-sample error can.
+                                      ``lambda`` the observed count. Real days differ by more than that (39
+                                      Hamburg stations, 10 workdays: 14.9 against 7.95), so it is no stand-in for
+                                      the error of another real day; ``twin_report`` has that one.
 """
 from __future__ import annotations
 
@@ -60,8 +61,9 @@ def count_metrics(pairs: Iterable[Pair], *, interval_s: int) -> dict[str, Any]:
     errors = [s - o for o, s in zip(observed, simulated)]
     count = len(rows)
     observed_total, simulated_total = sum(observed), sum(simulated)
-    per_hour = 3600.0 / interval_s
-    gehs = [geh(o * per_hour, s * per_hour) for o, s in zip(observed, simulated)]
+    # The thresholds for GEH are set for counted hours. A quarter hour times four is noisier: two real days pass
+    # GEH < 5 in 95 % of the hours and in 86 % of the scaled quarter hours (54 approaches, Hamburg).
+    gehs = [geh(o, s) for o, s in zip(observed, simulated)] if interval_s == 3600 else []
     mse = sum(error * error for error in errors) / count
     rmse = math.sqrt(mse)
     mean_o, mean_s = observed_total / count, simulated_total / count
@@ -88,10 +90,10 @@ def count_metrics(pairs: Iterable[Pair], *, interval_s: int) -> dict[str, Any]:
         "WAPE": sum(abs(error) for error in errors) / observed_total if observed_total > 0 else None,
         "bias": sum(errors) / count,
         "bias_percent": 100.0 * (simulated_total - observed_total) / observed_total if observed_total > 0 else None,
-        "GEH_basis": "hourly_flow",
-        "GEH_lt5_percent": 100.0 * sum(value < 5 for value in gehs) / count,
-        "GEH_lt10_percent": 100.0 * sum(value < 10 for value in gehs) / count,
-        "GEH_median": _quantile(gehs, 0.5), "GEH_p95": _quantile(gehs, 0.95),
+        **({"GEH_basis": "hourly_flow",
+            "GEH_lt5_percent": 100.0 * sum(value < 5 for value in gehs) / count,
+            "GEH_lt10_percent": 100.0 * sum(value < 10 for value in gehs) / count,
+            "GEH_median": _quantile(gehs, 0.5), "GEH_p95": _quantile(gehs, 0.95)} if gehs else {}),
         **theil,
         "noise_floor_MAE": sum(poisson_mean_absolute_deviation(o) for o in observed) / count,
     }
@@ -139,13 +141,6 @@ def scorecard(pairs: Iterable[Pair], *, begin: int, end: int, interval_s: int) -
             if key in {"bins", "observed_total", "simulated_total", "MAE", "WAPE", "bias", "GEH_lt5_percent"}}
         for detector, det_rows in sorted(by_detector.items())}
     return card
-
-
-def skill(model_mae: float | None, baseline_mae: float | None) -> float | None:
-    """``1 - MAE(model) / MAE(baseline)``: above 0 the model beats the baseline, 1 is a perfect model."""
-    if model_mae is None or not baseline_mae:
-        return None
-    return 1.0 - model_mae / baseline_mae
 
 
 def pairs_from(observed: Mapping[tuple[str, int], float], simulated: Mapping[tuple[str, int], float],
