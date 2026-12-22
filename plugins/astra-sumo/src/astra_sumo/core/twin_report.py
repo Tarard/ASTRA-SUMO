@@ -27,7 +27,7 @@ import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Iterable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, NamedTuple, Sequence
 
 from .twin_metrics import geh
 
@@ -233,10 +233,11 @@ def load_run(folder: Path, manifest: Mapping[str, Any] | None = None, nets: dict
     folder = Path(folder).resolve()
     if manifest is None:
         manifest = json.loads((folder / "twin.manifest.json").read_text(encoding="utf-8"))
-        if manifest.get("status") != "measured":
+        if manifest.get("status") != "measured" and "complete_until" not in manifest.get("window", {}):
             raise ValueError(f"{folder}: the run is not measured ({manifest.get('reason')})")
     artifacts, window = manifest["artifacts"], manifest["window"]
-    begin, end, interval = int(window["begin"]), int(window["end"]), int(window["interval"])
+    # A run that was stopped early is read up to its last complete hour.
+    begin, end, interval = int(window["begin"]), int(window.get("complete_until", window["end"])), int(window["interval"])
     if HOUR % interval:
         raise ValueError(f"{folder}: counts every {interval} s do not add up to hours")
     net = _net(Path(artifacts.get("network") or manifest["inputs"]["net_file"]["path"]), {} if nets is None else nets)
@@ -338,7 +339,7 @@ def _simulated_hours(run: Run, keys: Sequence[SectionKey]) -> dict[Cell, float]:
 # -- question 1 ------------------------------------------------------------------------------------------------------
 
 
-def _clock(seconds: float) -> str:
+def clock(seconds: float) -> str:
     return f"{int(seconds // HOUR):02d}:{int(seconds % HOUR // 60):02d}"
 
 
@@ -357,23 +358,58 @@ def _stretches(times: set[int]) -> tuple[int | None, int]:
     return onset, longest
 
 
-def gridlock(summary_file: Path, *, begin: int, end: int, warmup_s: int = 0) -> dict[str, Any]:
+class SummaryStep(NamedTuple):
+    """One record of SUMO's summary output."""
+
+    time: float
+    running: int
+    halting: int
+    waiting: int
+    speed: float
+    teleports: int
+
+
+def summary_steps(summary_file: Path, *, unfinished: bool = False) -> list[SummaryStep]:
+    """The records of a summary output. ``unfinished``: of a file that SUMO still writes or could not close, as far as it goes."""
+    if not Path(summary_file).is_file():
+        return []
+    parser = ET.XMLPullParser(events=("end",))
+    steps = []
+
+    def take() -> None:
+        for _event, step in parser.read_events():
+            if step.tag == "step":
+                steps.append(SummaryStep(float(step.get("time")), int(step.get("running")), int(step.get("halting")),
+                                         int(step.get("waiting") or 0), float(step.get("meanSpeed")),
+                                         int(step.get("teleports") or 0)))
+            step.clear()
+
+    with Path(summary_file).open("rb") as stream:
+        while block := stream.read(1 << 16):
+            parser.feed(block)
+            take()
+    if not unfinished:
+        parser.close()
+    return steps
+
+
+def gridlock(summary_file: Path, *, begin: int, end: int, warmup_s: int = 0, unfinished: bool = False) -> dict[str, Any]:
     """Whether the network stood still, and since when. The rule compares the run with its own night, so it does not
     depend on the size of the network. It also counts as gridlock when for as long more vehicles wait to enter than
-    drive: in the mesoscopic model a jammed network fills up and hardly any vehicle "stands". ``warmup_s``: how far the clock of the run is ahead of the clock of the counts."""
+    drive: in the mesoscopic model a jammed network fills up and hardly any vehicle "stands". ``warmup_s``: how far the
+    clock of the run is ahead of the clock of the counts. ``unfinished``: judge a run by the part that is written so far."""
     if not Path(summary_file).is_file():
         return unknown("no_summary_output")
     quarters: dict[int, tuple[int, int, float]] = {}
     waiting: dict[int, int] = {}
     try:
-        for _event, step in ET.iterparse(summary_file, events=("end",)):
-            if step.tag == "step":
-                time = float(step.get("time")) - warmup_s
-                if begin <= time <= end:
-                    quarters[int(time // 900) * 900] = (int(step.get("running")), int(step.get("halting")),
-                                                        float(step.get("meanSpeed")))
-                    waiting[int(time // 900) * 900] = int(step.get("waiting") or 0)
-                step.clear()
+        for step in summary_steps(summary_file, unfinished=unfinished):
+            time = step.time - warmup_s
+            quarter = int(time // 900) * 900
+            # One look per quarter hour, at its start, however often the run wrote a record.
+            if begin <= time <= end and quarter not in quarters:
+                quarters[quarter] = (step.running, step.halting, step.speed)
+                waiting[quarter] = step.waiting
     except ET.ParseError:
         return unknown("summary_output_incomplete")
     night = [speed for time, (running, _halting, speed) in quarters.items()
@@ -387,7 +423,7 @@ def gridlock(summary_file: Path, *, begin: int, end: int, warmup_s: int = 0) -> 
     backlog, backlog_longest = _stretches({time for time, count in waiting.items() if count > quarters[time][0]})
     if backlog is not None and (onset is None or backlog < onset):
         onset = backlog
-    return {"gridlock": onset is not None, "onset_s": onset, "onset": None if onset is None else _clock(onset),
+    return {"gridlock": onset is not None, "onset_s": onset, "onset": None if onset is None else clock(onset),
             "longest_standing_quarter_hours": longest, "longest_backlog_quarter_hours": backlog_longest,
             "largest_standing_share": round(max(halting / running for running, halting, _ in quarters.values() if running), 3)}
 
@@ -403,7 +439,8 @@ def _health(run: Run) -> dict[str, Any]:
 
     counted = calibrators.get("counted")
     return {"run": str(run.folder), "trips": trips if trips is not None else unknown("not_in_the_run"),
-            "gridlock": gridlock(summary, begin=run.begin, end=run.end, warmup_s=run.warmup),
+            # Of a run that was stopped early, the hour that showed the gridlock may lie after its last complete hour.
+            "gridlock": gridlock(summary, begin=run.begin, end=int(run.manifest["window"]["end"]), warmup_s=run.warmup),
             "teleports_per_10000_trips": rate("teleports"), "collisions_per_10000_trips": rate("collisions"),
             "blocked_share": round(calibrators["not_inserted"] / counted, 4) if counted else unknown("no_calibrators")}
 
@@ -893,7 +930,7 @@ def twin_report(runs: Sequence[Run], *, repeat_counts: Any = (), baseline: Seque
     else:
         closeness = {
             "hours": (f"all, not checked for gridlock ({no_verdict})" if no_verdict else "all") if first_onset is None
-            else f"before {_clock(first_onset)}, the first gridlock of the runs compared",
+            else f"before {clock(first_onset)}, the first gridlock of the runs compared",
             **_closeness(side, used, days, guesses, fitted_days), "demand_and_supply": _demand_and_supply(side, used)}
         if len(used) != len(cells):
             closeness["whole_window"] = {

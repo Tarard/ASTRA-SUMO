@@ -74,7 +74,7 @@ from .twin_calibration import (
     write_vehicles,
 )
 from .twin_metrics import pairs_from, scorecard
-from .twin_report import comparable_days, corridor_groups, load_run, rotation_fold, twin_report
+from .twin_report import clock, comparable_days, corridor_groups, gridlock, load_run, rotation_fold, twin_report
 from .twin_capacity import lane_continuity, signal_capacity_check
 from .twin_supply import (
     MAX_GREEN_S,
@@ -85,6 +85,7 @@ from .twin_supply import (
     served_programs,
     webster_programs,
 )
+from .twin_watch import gridlock_text, say
 
 SCHEMA = "astra.detector-twin/v1"
 MAPPING_FIELDS = ["detector_id", "edge_id", "lane_indices", "pos", "full_cross_section", "mapping_status",
@@ -1004,6 +1005,23 @@ def _run_signal_programs(net_file: Path, run_dir: Path, supply: dict[str, Any],
     return signal_program, supply_report
 
 
+def _complete_hours(report: dict[str, Any], run: dict[str, Any], window: dict[str, Any]) -> dict[str, Any] | None:
+    """The window of a run that was stopped early, cut to its complete hours; ``None`` when there is not one."""
+    report["warnings"].insert(0, run["message"])
+    hours = int((run.get("simulated_until_s", window["begin"]) - window["begin"]) // 3600)
+    if hours < 1:
+        return None
+    end = min(window["end"], window["begin"] + 3600 * hours)
+    report["window"]["complete_until"] = end
+    report["warnings"][0] += f"; the results cover the complete hours up to {clock(end)}"
+    return {**window, "end": end}
+
+
+def _until(values: dict[Any, int], end: int) -> dict[Any, int]:
+    """Constraints ``(begin, end, edge)`` or counts ``(detector, begin, end)`` whose interval ends by ``end``."""
+    return {key: value for key, value in values.items() if (key[2] if isinstance(key[0], str) else key[1]) <= end}
+
+
 WHOLE_TRIPS_LABEL = "volumes, not queues or travel times"
 # The mesoscopic model with junctions that hold a vehicle back only where SUMO's limited control asks for it. With full
 # junction control the whole trips of a city day lock, as they do in the microscopic model.
@@ -1018,6 +1036,7 @@ def _run_whole_trips(report: dict[str, Any], finish: Any, *, net_file: Path, out
                      validation_counts_csv: Path | None, zero_counts: str | list[str] = "check") -> dict[str, Any]:
     """Stages fit, supply, run and comparison of a twin that drives the fitted routes from their start to their end."""
     begin, end, interval = window["begin"], window["end"], window["interval"]
+    say("fitting routes to the counts; this can take many minutes for a whole day")
     usage = sample_route_usage(net_file=net_file, edge_data_file=edge_data, output_dir=output_dir / "fit", begin=begin,
                                end=end, interval=interval, seed=seed, timeout_seconds=timeout_seconds, one_step=True)
     usage.pop("driven", None)
@@ -1048,13 +1067,22 @@ def _run_whole_trips(report: dict[str, Any], finish: Any, *, net_file: Path, out
         "claim_boundary": "Junctions hold almost no vehicle back in this model: it does not test whether the network "
                           "or its signals can carry the flow."}
     report["window"].update(warmup_s=0, simulation_begin=begin, simulation_end=end + completion_seconds)
+    for warning in report["warnings"]:
+        say(warning)
+    say(f"driving {clock(begin)} to {clock(end + completion_seconds)} in SUMO")
     run = run_calibrated(net_file=net_file, run_dir=run_dir, additional_files=additional, begin=begin,
                          end=end + completion_seconds, step_length=step_length, seed=seed, time_to_teleport_s=teleport_s,
                          sumo_binary=sumo_binary, sumo_options=(*WHOLE_TRIPS_OPTIONS, *run_options),
-                         timeout_seconds=timeout_seconds, route_files=tuple(Path(path) for path in usage["demand_files"]))
+                         timeout_seconds=timeout_seconds, route_files=tuple(Path(path) for path in usage["demand_files"]),
+                         counts_end=end, stop_at_gridlock=bool(supply.get("stop_at_gridlock", False)))
     run["label"] = report["label"] = WHOLE_TRIPS_LABEL
     report["stages"]["run"] = run
-    if run["status"] != "measured":
+    stopped = run.get("reason", "") if "message" in run else ""
+    if stopped:
+        if (window := _complete_hours(report, run, window)) is None:
+            return finish("blocked", stopped)
+        end, known, validation_counts_csv = window["end"], _until(known, window["end"]), None
+    elif run["status"] != "measured":
         return finish("blocked", "simulation_failed")
     report["artifacts"]["sumo_config"] = run["config"]
     flows = {(edge_id, first): 0 for edge_id in edges for first in range(begin, end, interval)}
@@ -1087,6 +1115,8 @@ def _run_whole_trips(report: dict[str, Any], finish: Any, *, net_file: Path, out
     report["warnings"].append(f"this run gives {WHOLE_TRIPS_LABEL}")
     inserted, teleports = run["vehicles"].get("inserted", 0), run["teleports"]
     late = usage["vehicles"] - inserted
+    if stopped:
+        return finish("blocked", stopped)
     if late > 0.01 * usage["vehicles"] or teleports > 0.01 * max(inserted, 1):
         report["warnings"].append(
             f"the network did not carry the fitted trips: {late} of {usage['vehicles']} vehicles never entered and "
@@ -1104,6 +1134,7 @@ def _run_with_calibrators(report: dict[str, Any], finish: Any, *, net_file: Path
                           validation_counts_csv: Path | None, zero_counts: str | list[str] = "check") -> dict[str, Any]:
     """Stages fit, supply, run and comparison of a twin whose counted edges carry SUMO calibrators."""
     interval = window["interval"]
+    say("fitting routes to the counts; this can take many minutes for a whole day")
     usage = sample_route_usage(net_file=net_file, edge_data_file=edge_data, output_dir=output_dir / "fit",
                                begin=window["begin"], end=window["end"], interval=interval, seed=seed,
                                timeout_seconds=timeout_seconds)
@@ -1153,12 +1184,22 @@ def _run_with_calibrators(report: dict[str, Any], finish: Any, *, net_file: Path
     reroute = supply.get("reroute_period_s")
     report["stages"]["supply"]["reroute_period_s"] = None if reroute is None else float(reroute)
     report["stages"]["supply"]["calibrator_jam_threshold"] = jam_threshold
+    for warning in report["warnings"]:
+        say(warning)
+    say(f"driving {clock(window['begin'])} to {clock(simulation_end)} in SUMO")
     run = run_calibrated(reroute_period_s=None if reroute is None else float(reroute),
                          net_file=net_file, run_dir=run_dir, additional_files=additional, begin=window["begin"],
                          end=simulation_end, step_length=step_length, seed=seed, time_to_teleport_s=teleport_s,
-                         sumo_binary=sumo_binary, sumo_options=run_options, timeout_seconds=timeout_seconds)
+                         sumo_binary=sumo_binary, sumo_options=run_options, timeout_seconds=timeout_seconds,
+                         counts_end=window["end"], stop_at_gridlock=bool(supply.get("stop_at_gridlock", False)))
     report["stages"]["run"] = run
-    if run["status"] != "measured":
+    stopped = run.get("reason", "") if "message" in run else ""
+    if stopped:
+        if (cut := _complete_hours(report, run, window)) is None:
+            return finish("blocked", stopped)
+        window, validation_counts_csv = cut, None
+        constraints, known = _until(constraints, window["end"]), _until(known, window["end"])
+    elif run["status"] != "measured":
         return finish("blocked", "simulation_failed")
     report["artifacts"]["sumo_config"] = run["config"]
     shortfall = calibrator_shortfall(run_dir / "calibrators.xml", constraints)
@@ -1201,7 +1242,7 @@ def _run_with_calibrators(report: dict[str, Any], finish: Any, *, net_file: Path
         scores["scorecards"]["fit"]["scope"] = ("enforced: a calibrator on the edge of each of these detectors holds "
                                                 "the counted flow, so a small error here is not validation")
     report["stages"]["comparison"] = {"status": "measured", **_fit_metrics(comparison, roles), **scores}
-    return finish("measured")
+    return finish("blocked", stopped) if stopped else finish("measured")
 
 
 def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv: Path | list[Path] | None,
@@ -1256,6 +1297,8 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     ``twin_supply.replanned_network``; with a ``signal_program_file`` it acts as ``shorten``), ``shorten`` (such a
     phase is held at 5 s), ``skip`` (left out) or ``keep``, see ``twin_supply.served_programs``;
     ``reroute_period_s`` (calibrators only: every vehicle looks for the fastest path to its destination that often);
+    ``stop_at_gridlock`` (calibrators and whole_trips, default false: the run ends when the gridlock rule of the report is met, and
+    the hours before are compared and reported);
     ``calibrator_jam_threshold`` (calibrators only, default 0: the calibrators delete no queued vehicle; SUMO's own
     default 0.5 deletes the vehicles entering an edge whose queue reaches back to its start, which an ordinary
     red-light queue does on an edge shorter than about 200 m, see ``twin_calibrators.JAM_THRESHOLD``);
@@ -1292,10 +1335,10 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     signal_program = None if signal_program is None else Path(signal_program).resolve(strict=True)
     if set(supply) - {"signal_timing", "signal_program_file", "time_to_teleport_s", "min_green_s", "max_green_s",
                       "mesoscopic", "ignore_junction_blocker_s", "reroute_period_s", "unserved_phases",
-                      "calibrator_jam_threshold"}:
+                      "calibrator_jam_threshold", "stop_at_gridlock"}:
         raise ValueError("supply takes signal_timing, signal_program_file, time_to_teleport_s, min_green_s, "
-                         "max_green_s, mesoscopic, ignore_junction_blocker_s, reroute_period_s, unserved_phases "
-                         "and calibrator_jam_threshold")
+                         "max_green_s, mesoscopic, ignore_junction_blocker_s, reroute_period_s, unserved_phases, "
+                         "calibrator_jam_threshold and stop_at_gridlock")
     if supply.get("signal_timing", "network") not in {"network", "actuated", "arms", "webster"} or (
             signal_program is not None and supply.get("signal_timing", "network") != "network"):
         raise ValueError("supply.signal_timing must be network, actuated, arms or webster, and only network takes a "
@@ -1313,6 +1356,8 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
         raise ValueError("supply.calibrator_jam_threshold is between 0 and 1 and belongs to fit_method calibrators")
     if (enforced or whole_trips) and ("mesoscopic" in supply or supply.get("signal_timing") == "webster"):
         raise ValueError(f"fit_method {fit_method} takes neither supply.mesoscopic nor signal_timing webster")
+    if "stop_at_gridlock" in supply and (not isinstance(supply["stop_at_gridlock"], bool) or not (enforced or whole_trips)):
+        raise ValueError("supply.stop_at_gridlock is true or false and belongs to fit_method calibrators and whole_trips")
     blocker_s = supply.get("ignore_junction_blocker_s")
     if blocker_s is not None and not float(blocker_s) > 0:
         raise ValueError("supply.ignore_junction_blocker_s must be positive")
@@ -1337,12 +1382,21 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
 
     def finish(status: str, reason: str = "") -> dict[str, Any]:
         report.update(status=status, reason=reason)
-        if status == "measured" and "comparison" in report["stages"]:
+        compared = report["stages"].get("comparison", {}).get("status") == "measured"
+        if compared and (status == "measured" or "complete_until" in report["window"]):
             try:
                 report["stages"]["report"] = twin_report([load_run(output_dir, report)], repeat_counts=repeat_days)
             except Exception as error:  # noqa: BLE001 - a report that fails must not lose a finished run
                 # The run is measured without it: the report can be made again with astra twin report.
                 report["stages"]["report"] = {"status": "blocked", "reason": f"{type(error).__name__}: {error}"}
+        folder = Path(report["artifacts"].get("sumo_config") or output_dir / "run" / "twin.sumocfg").parent
+        if "run" in report["stages"] and (folder / "summary.xml").is_file():
+            window = report["window"]
+            warmup = int(window.get("warmup_s") or 0)
+            verdict = gridlock(folder / "summary.xml", begin=window["begin"], end=window["end"], warmup_s=warmup, unfinished=True)
+            report["stages"]["run"]["gridlock"] = verdict
+            if verdict.get("gridlock"):
+                report["warnings"].insert(0, gridlock_text(verdict, folder / "sumo.log", warmup_s=warmup))
         report["inputs_unchanged"] = all(file_sha256(Path(row["path"])) == row["sha256"] for row in inputs.values())
         report["claim_boundary"] = ("Simulated detector counts under routes fitted to the observed counts. Origins and "
                                     "destinations, signal timing and network correctness are not established.")

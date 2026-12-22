@@ -8,6 +8,7 @@ import math
 import os
 from importlib.util import find_spec
 import shutil
+import sys
 import tempfile
 import time
 from dataclasses import dataclass
@@ -84,6 +85,13 @@ def parse_geo_boundary(value: str | None) -> str | None:
     if any(not -90 <= coordinates[index] <= 90 for index in range(1, len(coordinates), 2)):
         raise ValueError("geo_boundary latitude outside valid range")
     return boundary
+
+
+# Six attempts over about five minutes. Three within ten seconds did not outlast one short outage of the public server.
+OVERPASS_RETRIES = 5
+OVERPASS_FIRST_PAUSE_S = 5.0
+OVERPASS_LONGEST_PAUSE_S = 120.0
+_OVERPASS_REFUSES = frozenset({400, 401, 403, 404, 405, 414})  # asking again cannot help
 
 
 def build_overpass_query(
@@ -189,11 +197,13 @@ def robust_download_osm(
     overpass_url: str,
     user_agent: str,
     max_tile_area_km2: float = 2500.0,
-    max_retries: int = 2,
-    retry_pause_seconds: float = 5.0,
+    max_retries: int = OVERPASS_RETRIES,
+    retry_pause_seconds: float = OVERPASS_FIRST_PAUSE_S,
     download_func: Callable[..., bytes] = download_osm,
     include_railway: bool = False,
 ) -> tuple[bytes, dict[str, Any]]:
+    """Download in tiles. A server that is busy is asked again after pauses that grow threefold, up to two minutes; a
+    request it calls wrong is not repeated."""
     if max_retries < 0:
         raise ValueError("max_retries must be non-negative")
 
@@ -229,13 +239,20 @@ def robust_download_osm(
                 break
             except Exception as exc:
                 last_error = f"{type(exc).__name__}: {exc}"
-                if attempt >= max_retries:
+                refused = isinstance(exc, error.HTTPError) and exc.code in _OVERPASS_REFUSES
+                if refused or attempt >= max_retries:
                     raise RuntimeError(
-                        f"Overpass tile {index}/{len(tiles)} failed after {attempt + 1} attempts: {last_error}"
+                        f"Overpass tile {index}/{len(tiles)} failed after {attempt + 1} attempts: {last_error}. "
+                        + ("The server refuses this request: check the box, and timeout_seconds." if refused else
+                           "The public map server is busy or down, not your request: run the same build again in some minutes, "
+                           "with a new output_dir, or save an extract of the box as .osm.xml(.gz) and pass it as source_osm_path.")
                     ) from exc
                 retry_count += 1
-                if retry_pause_seconds > 0:
-                    time.sleep(retry_pause_seconds)
+                pause = min(retry_pause_seconds * 3 ** attempt, OVERPASS_LONGEST_PAUSE_S)
+                if pause > 0:
+                    print(f"astra build: the map server did not answer ({last_error}); asking again in {pause:.0f} s, "
+                          f"attempt {attempt + 2} of {max_retries + 1}", file=sys.stderr, flush=True)
+                    time.sleep(pause)
     merged = merge_osm_xml_payloads(payloads)
     return merged, {
         "strategy": "tiled-retry-merge",
@@ -2544,8 +2561,8 @@ def build_osm_network(
     user_agent: str = "ASTRA local OSM builder",
     timeout_seconds: float = 240.0,
     max_tile_area_km2: float = 2500.0,
-    max_retries: int = 2,
-    retry_pause_seconds: float = 5.0,
+    max_retries: int = OVERPASS_RETRIES,
+    retry_pause_seconds: float = OVERPASS_FIRST_PAUSE_S,
     command_runner: Callable[..., Any] = run_command,
     download_func: Callable[..., bytes] = download_osm,
     netconvert_profile: str | None = "vehicle_core",
