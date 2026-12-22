@@ -386,12 +386,48 @@ def test_calibrators_leave_a_red_light_queue_alone_unless_asked(tmp_path: Path) 
                           supply={"calibrator_jam_threshold": 0})
 
 
+def _one_edge(folder: Path, length: float = 80) -> Path:
+    net = folder / "one-edge.net.xml"
+    net.write_text(f'<net><edge id="a" from="x" to="y"><lane id="a_0" length="{length}"/></edge></net>', encoding="utf-8")
+    return net
+
+
+@pytest.mark.parametrize(("length", "vehicle", "front"), [(80, None, "4.9"), (80, {"length": 4.5}, "4.4"), (2, None, "1.9")])
+def test_an_inserted_vehicle_starts_with_its_back_before_the_lane_and_never_beyond_a_short_one(tmp_path, length, vehicle, front) -> None:
+    from astra_sumo.core.twin_calibrators import write_calibrators
+
+    write_calibrators(net_file=_one_edge(tmp_path, length), driven=[("a", "b")], constraints={(0, 900, "a"): 5},
+                      output_file=tmp_path / "cal.add.xml", vehicle_type=vehicle)
+    flow = ET.parse(tmp_path / "cal.add.xml").getroot().find("calibrator/flow")
+    assert flow.get("departPos") == front and (flow.get("type") is not None) == bool(vehicle)
+
+
+@needs_sumo
+@pytest.mark.parametrize("loop_m", [0.1, 3.0])
+def test_a_loop_near_the_start_of_a_calibrated_edge_sees_every_inserted_vehicle(tmp_path, monkeypatch, loop_m) -> None:
+    from astra_sumo.core import twin_calibrators
+
+    monkeypatch.setattr(twin_calibrators, "RANDOM_TRIPS", 200)
+    nodes, edges, net = (tmp_path / name for name in ("n.nod.xml", "e.edg.xml", "road.net.xml"))
+    nodes.write_text("<nodes>" + "".join(f'<node id="{i}" x="{i * 600}" y="0"/>' for i in range(5)) + "</nodes>")
+    edges.write_text("<edges>" + "".join(f'<edge id="e{i}" from="{i}" to="{i + 1}"/>' for i in range(4)) + "</edges>")
+    subprocess.run(["netconvert", "-n", str(nodes), "-e", str(edges), "-o", str(net)], check=True, capture_output=True)
+    detectors = _write(tmp_path / "detectors.csv", ["detector_id", "edge_id", "pos"], [["loop", "e0", loop_m]])
+    counts = _write(tmp_path / "counts.csv", ["detector_id", "begin", "end", "count"], [["loop", 0, 900, 60]])
+    report = run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "twin", seed=1,
+                               fit_method="calibrators")
+    assert report["status"] == "measured", report["reason"]
+    assert report["stages"]["run"]["calibrators"]["inserted"] == 60
+    assert report["stages"]["comparison"]["scorecards"]["fit"]["per_interval"]["simulated_total"] == 60
+
+
 def test_a_calibrator_gets_every_fitted_route_onward(tmp_path: Path) -> None:
     from astra_sumo.core.twin_calibrators import write_calibrators
 
     # 200 fitted vehicles leave the counted edge by 100 different ways: one way took 101 of them, 99 took one each.
     driven = [("in", "a", "out0")] * 101 + [("in", "a", f"out{number}") for number in range(1, 100)]
-    written = write_calibrators(driven=driven, constraints={(0, 900, "a"): 50}, output_file=tmp_path / "cal.add.xml")
+    written = write_calibrators(net_file=_one_edge(tmp_path), driven=driven, constraints={(0, 900, "a"): 50},
+                                output_file=tmp_path / "cal.add.xml")
     routes = list(ET.parse(tmp_path / "cal.add.xml").getroot().iter("route"))
     assert written["routes_onward"] == len(routes) == 100
     assert {route.get("edges") for route in routes} == {f"a out{number}" for number in range(100)}
@@ -407,7 +443,8 @@ def test_a_count_over_a_long_interval_reaches_the_calibrator_in_pieces(tmp_path:
     assert [end - begin for begin, end, _ in hour] == [300] * 12 and hour[0][0] == 3600 and hour[-1][1] == 7200
     assert sum(vehicles for _, _, vehicles in hour) == 125 and {vehicles for _, _, vehicles in hour} == {10, 11}
     constraints = {(0, 3600, "a"): 125, (3600, 7200, "a"): 7}
-    written = write_calibrators(driven=[("a", "b")], constraints=constraints, output_file=tmp_path / "cal.add.xml")
+    written = write_calibrators(net_file=_one_edge(tmp_path), driven=[("a", "b")], constraints=constraints,
+                                output_file=tmp_path / "cal.add.xml")
     assert written["calibrated_edges"] == ["a"]
     flows = list(ET.parse(tmp_path / "cal.add.xml").getroot().iter("flow"))
     assert len(flows) == 24

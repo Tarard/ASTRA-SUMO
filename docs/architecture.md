@@ -52,6 +52,7 @@ A comparison with a reference network is a separate step after the build
 - `core/detector_twin.py`: the detector-count twin of any network, as one list of stages behind `astra twin build`;
   `core/twin_calibration.py` fits vehicles and departures to the counts at simulated travel times,
   `core/twin_calibrators.py` holds the counted flow on counted edges with SUMO calibrators (`fit_method: calibrators`),
+  optionally with a car fitted to cited evidence (`core/twin_vehicle_type.py`),
   `core/twin_metrics.py` scores simulated against observed counts, `core/twin_report.py` says how close finished runs
   are at sections they were not given (`astra twin report`), `core/twin_supply.py` writes run-time signal programs.
 - `core/output_mask.py`: with `ASTRA_MASK_DIR` set, masks what `cli.py` and `server.py` print and turns tokens in
