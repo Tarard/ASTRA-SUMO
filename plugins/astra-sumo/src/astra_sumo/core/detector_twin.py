@@ -1697,7 +1697,7 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
             report["stages"]["comparison"] = {"status": "blocked", "reason": "run_did_not_reach_its_end",
                                               **chosen["metrics"], **scores}
         return finish("blocked", "simulation_stopped_early" if chosen["metrics"] is not None
-                      else "detector_bins_missing")
+                      else (run.get("stall_monitor") or {}).get("start_failure") or "detector_bins_missing")
     if unfinished:
         report["warnings"].append(f"{unfinished} of {loaded} vehicles had not arrived when the run ended; "
                                   "detectors downstream of where they wait count too few")

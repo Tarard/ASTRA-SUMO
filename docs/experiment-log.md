@@ -826,6 +826,9 @@ held; the reading did not. Read this entry before quoting any number of the entr
   networks) and the stall monitor paid it per SUMO process; so did every test that used `traci.start`.
 - `core/traci_connect.connect_when_listening` tries every 20 ms; tests start SUMO through `tests/native_sumo.py`.
   Full suite on one machine: 482 s to 184 s. Use these two instead of `traci.connect` and `traci.start`.
+- 2026-12-22: it gave up after 3 seconds, and with a load of about 30 SUMO needed 10. The twin then ended as
+  `detector_bins_missing`. It now waits 60 seconds for a living process, and the reason is `no_connection_to_sumo` or
+  `sumo_ended_at_start`.
 
 ### 2026-12-12 Half of an intersection stayed outside its junction; random routes turned around
 
