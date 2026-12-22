@@ -44,6 +44,45 @@ How the numbers here were measured:
   Its cut-offs were chosen on this case and it creates 10,462 vehicles a day at three stations, which the
   calibrators' own `inserted` leaves out. Count vehicles started on a station's edge by any means.
 - Not kept either: a car of 6.3 m and 1.72 s (0.70 with 60 routes); no photo or measured headway supports it.
+### 2026-12-22 Whole trips in the mesoscopic model: closer than a guess in one of three tests
+
+- Of the counted flow at 56 independent sections the calibrated twin carries 42 to 44 %, because a vehicle starts at
+  its first counted section. The fitted routes hold more: 69 % as fitted so far, 96 % when the fit does not first prefer
+  routes over several counters (one step; error of the route volumes at stations left out in turn 46 % against 56 %).
+- `fit_method: whole_trips` fits in one step and drives every vehicle from start to end in SUMO's mesoscopic model with
+  limited junction control, no calibrators. Hamburg big box, OSM only with the lane rules, 39 stations as input, seeds
+  1 to 5, hourly flow, made before zero runs were read as unknown:
+
+  | | WAPE | bias | closeness index against the guess per road class |
+  |---|---|---|---|
+  | 1 Dec 2026 | 39.0 % (37.9 to 40.2) | -4.2 % | 0.36 (0.06 to 0.55) |
+  | 8 Dec 2026, nothing changed | 38.9 % (37.9 to 40.0) | -3.1 % | 0.37 (0.10 to 0.56) |
+  | guess per road class, 1 and 8 Dec | 55.6 and 56.4 % | | 0 |
+  | calibrated twin, 1 Dec | 63.0 % (62.3 to 64.0) | -57.6 % | -0.16 (-0.68 to 0.19) |
+
+- The lead does not carry over. Stations left out in turn (five folds by corridor, volumes of the fitted routes without a
+  simulation, one seed, hourly WAPE):
+
+  | | fitted routes | guess per road class | mean of all counted roads | another real day |
+  |---|---|---|---|---|
+  | Hamburg, 39 stations, 1 Dec | 45.7 % | 46.9 % | 44.5 % | |
+  | Paris, 24 Nov, 165 of 179 left-out sections usable | 80.2 % (69.6 to 93.0) | 39.8 % | | 10.5 % |
+
+  In Paris the closeness index is -1.9 to -1.0, and folds 1 to 3, simulated, stood in gridlock from the morning. A road's
+  volume follows the number of drawn candidate routes that cross it: a one-lane residential street gets 54,035 vehicles
+  a day against 2,947 counted, the quays about 3,000 against more than 20,000. So the fit needs volumes from data, or a
+  guess, on the roads without a counter, and a limit per lane.
+- Vehicles that wait to enter do not show among the standing ones. The gridlock check now also counts a quarter hour in
+  which more wait than drive; it finds the three Paris runs and none of 282 Hamburg runs.
+- It is volumes only. The routes alone, not simulated, give 38.9 %: the simulation adds nothing to them. Junctions act
+  only where a vehicle wants to enter a jammed queue, so at most 3 % of the vehicles stand. With full junction control
+  the same trips lock (62,953 teleports by 13:30, one seed).
+- The microscopic model does not carry whole trips through the morning. Tried on one seed each, gridlock from: OSM only
+  07:45; with rerouting 07:45; least green 15 s 07:30; the city's lane connections 08:45, with rerouting 09:00, with
+  vehicles that pass a junction blocker 08:30 to 08:45; 87 recorded controllers (8 Dec) 06:45 against 07:45 with built ones.
+- On the network with the city's connections no signalised approach is over its capacity before 08:30, so signals are
+  not what limits that peak under the demand of the stations.
+
 ### 2026-12-22 A detector at zero: failed, or a closed road?
 
 - Symptom: a calibrator told zero removes every vehicle of its road (test road, 100 vehicles in 15 minutes: 96 removed,
