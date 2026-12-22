@@ -72,8 +72,11 @@ class RunWatch:
         now, last = time.monotonic(), steps[-1]
         if now - self.said_at >= self.say_every_s:
             self.said_at = now
-            self.tell(f"{clock(last.time)} of {clock(self.end)} simulated: {last.running} vehicles driving, {last.halting} of them "
-                      f"standing, {last.waiting} waiting to enter, {last.teleports} teleports so far")
+            # Calibrators send the vehicles of an interval in a burst at its end, and a quiet network empties in between:
+            # numbers of two moments compare only when both are taken at the full quarter hour.
+            seen = next((step for step in reversed(steps) if step.time % 900 == 0), last)
+            self.tell(f"{clock(last.time)} of {clock(self.end)} simulated; at {clock(seen.time)} {seen.running} vehicles drove, "
+                      f"{seen.halting} of them stood, {seen.waiting} waited to enter; {last.teleports} teleports so far")
         if self.jammed:
             return ""
         verdict = gridlock(summary, begin=self.begin, end=self.counts_end, unfinished=True)

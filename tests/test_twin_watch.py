@@ -132,7 +132,9 @@ def test_the_watch_reads_a_file_that_is_still_written_and_warns_once(tmp_path) -
     assert watch() == "" and said == []  # nothing is written yet
     text = _records(range(0, 7 * 3600, 30), 6 * 3600)
     (tmp_path / "summary.xml").write_text(text[:text.index('time="22500.00"')], encoding="utf-8")  # cut inside a record
-    assert watch() == "" and len(said) == 1 and "standing" in said[0]
+    # The clock is that of the last record, the numbers are those of the last full quarter hour.
+    assert watch() == "" and said == ["06:14 of 10:00 simulated; at 06:00 100 vehicles drove, 80 of them stood, 0 waited to enter; "
+                                      "0 teleports so far"]
     # Three standing quarter hours are not a gridlock: many runs recover from that.
     (tmp_path / "summary.xml").write_text(_records(range(0, 6 * 3600 + 2700, 30), 6 * 3600), encoding="utf-8")
     assert watch() == "" and not any("gridlock" in line for line in said)
