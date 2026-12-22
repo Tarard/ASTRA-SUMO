@@ -9,12 +9,19 @@ import pytest
 import sumolib
 
 from astra_sumo.core.lane_joins import (crossed_lane_connections, dead_lane_connections, lane_count_connections, lane_joins,
-                                        drivable_review, painted_arrows, read_lane_net, shared_exit_connections,
-                                        thin_node_shapes, undrivable_paths)
+                                        drivable_review, painted_arrows, painted_lane_connections, read_lane_net,
+                                        shared_exit_connections, thin_node_shapes, undrivable_paths)
 
 needs_sumo = pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
 CAR, FOOT = "passenger bus", "pedestrian"
-RULES = (crossed_lane_connections, shared_exit_connections, dead_lane_connections, lane_count_connections)
+def painted_at_random(net) -> None:
+    pick = random.Random(len(net.car_links("mid")))
+    for _ in range(4):
+        arrows = {"mid": [{pick.choice("LTR")} for _ in net.car_lanes("mid")]}
+        painted_lane_connections(net, arrows, only_with_dead_lane=False)
+
+
+RULES = (painted_at_random, crossed_lane_connections, shared_exit_connections, dead_lane_connections, lane_count_connections)
 
 
 def _net(path: Path, edges: dict[str, tuple[str, str, list[str]]], links: list[tuple[str, int, str, int]],
@@ -142,6 +149,51 @@ def test_painted_arrows_decide_who_gets_a_way_on(tmp_path: Path) -> None:
     # Where one road just goes on, without a signal, its arrows speak of the next junction.
     passing = _approach(tmp_path / "passing.net.xml", 2, 2, [(0, "ahead", 0)], node_type="priority")
     assert len(dead_lane_connections(passing, (), {"in": [{"T"}, {"L"}]})) == 1
+
+
+def _ways(net) -> dict[int, list[str]]:
+    return {lane: sorted(f"{to}{at}" for to, at in targets) for lane, targets in net.car_links("in").items()}
+
+
+@pytest.mark.parametrize("side", [1, -1])
+def test_the_lanes_of_an_approach_lead_where_they_are_painted(tmp_path: Path, side: int) -> None:
+    # Painted from lane 0 at the kerb: kerb side, straight on, straight on, far side. ``side`` -1 is left-hand traffic.
+    near, far = ("R", "L") if side > 0 else ("L", "R")
+    painted = {"in": [{near}, {"T"}, {"T"}, {far}]}
+    net = _approach(tmp_path / "n.net.xml", 4, 2, [(0, "right", 0), (0, "ahead", 0), (1, "ahead", 1), (2, "left", 0)], side=side)
+
+    rows = painted_lane_connections(net, painted)
+
+    assert _ways(net) == {0: ["right0"], 1: ["ahead0"], 2: ["ahead1"], 3: ["left0"]}
+    assert {row["to"]: row["removed"] for row in rows} == {"ahead": [[0, 0], [1, 1]], "left": [[2, 0]]}
+    assert painted_lane_connections(net, painted) == []
+
+
+def test_paint_is_followed_only_where_it_is_plain(tmp_path: Path) -> None:
+    links = [(0, "right", 0), (0, "ahead", 0)]
+
+    def changed(painted: list[set[str]], *, ahead: int = 2, **options) -> bool:
+        net = _approach(tmp_path / "n.net.xml", len(painted), ahead, links, **options)
+        return bool(painted_lane_connections(net, {"in": painted}))
+
+    assert changed([{"R"}, {"T"}, {"T"}])
+    assert not changed([{"R"}, {"T"}, {"L"}])  # a side without a road
+    assert not changed([{"R"}, {"T"}, set()])  # a lane without an arrow
+    assert not changed([{"T"}, {"R"}, {"T"}])  # painted so that the ways cross
+    assert not changed([{"R"}, {"T"}, {"T"}], ahead=1)  # the road ahead has no second lane
+    assert not changed([{"R"}, {"T"}, {"T"}], right="110,10 110,110")  # two ways on, but none to the right
+    fed = ({"cross": ("e", "j", [CAR])}, [("cross", 0, "ahead", 1)])
+    assert changed([{"R"}, {"T"}, {"T"}], more=fed) and not changed([{"R"}, {"T"}, {"T"}], more=fed, node_type="priority")
+    net = _approach(tmp_path / "n.net.xml", 3, 2, links)
+    assert painted_lane_connections(net, {"in": [{"R"}, {"T"}, {"T"}]}, banned_turns=[("in", "right")]) == []
+
+
+def test_paint_alone_does_not_change_an_approach_whose_lanes_all_go_on(tmp_path: Path) -> None:
+    links = [(0, "right", 0), (0, "ahead", 0), (1, "ahead", 1)]
+    painted = {"in": [{"R"}, {"T"}]}
+    net = _approach(tmp_path / "n.net.xml", 2, 2, links)
+    assert painted_lane_connections(net, painted) == []
+    assert len(painted_lane_connections(net, painted, only_with_dead_lane=False)) == 1 and _ways(net) == {0: ["right0"], 1: ["ahead1"]}
 
 
 def test_arrows_are_read_for_the_car_lanes_of_the_edge_in_its_direction(tmp_path: Path) -> None:
@@ -334,7 +386,8 @@ def test_no_rule_takes_a_drivable_path_away(tmp_path: Path) -> None:
         edges = {name: (*ends[name], [pick.choice([CAR, CAR, CAR, BUS]) for _ in range(width[name])]) for name in width}
         links = {(one, pick.randrange(width[one]), two, pick.randrange(width[two]))
                  for one, two in (("in", "mid"), ("mid", "right"), ("mid", "ahead"), ("mid", "left")) for _ in range(pick.randint(1, 4))}
-        file = _net(tmp_path / f"{case}.net.xml", edges, sorted(links), node_types={"k": pick.choice(["priority", "traffic_light"])})
+        file = _net(tmp_path / f"{case}.net.xml", edges, sorted(links), node_types={"k": pick.choice(["priority", "traffic_light"])},
+                    shapes={name: [WAYS.get(name, WAYS["in"])] * width[name] for name in width})
         for rule in RULES:
             net = read_lane_net(file)
             before = _drivable(net, "in") | _drivable(net, "mid")

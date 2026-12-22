@@ -1,11 +1,13 @@
 """Lanes that cross, lead nowhere, end or begin at a node, and the form of a node where a carriageway splits or merges.
 
 OpenStreetMap gives the number of lanes of a way, not what each lane does where the number changes, and netconvert
-connects the lanes of an approach by rules of its own. Five things then come out in a way no road is built:
+connects the lanes of an approach by rules of its own. Six things then come out in a way no road is built:
 
 - Two lanes of one approach lead into one road in crossed order: the right lane into its left lanes, the left lane
   into one on the right. The two streams conflict inside the node, and one of them waits for every gap in the other
   (``crossed_lane_connections``). The same lanes are connected in their order across the road.
+- Where a car lane leads nowhere, the lanes of the approach follow the arrows painted on the road when these are plain,
+  connections taken away as well as added (``painted_lane_connections``).
 - A car lane keeps no connection while a lane near it leads into several lanes of a road or into two roads. The lanes
   share these ways on (``shared_exit_connections``).
 - A car lane keeps no connection while the lane beside it goes on into a road that has a car lane nobody feeds.
@@ -20,7 +22,7 @@ connects the lanes of an approach by rules of its own. Five things then come out
   their length.
 
 Each function reads a streamed view of a built net (``read_lane_net``) and returns rows; ``lane_joins`` runs the
-five and gives the connection rows and node rows for netconvert's plain files. Nothing is written to the net read.
+six and gives the connection rows and node rows for netconvert's plain files. Nothing is written to the net read.
 """
 
 from __future__ import annotations
@@ -42,6 +44,7 @@ TURN_BACK_DEG = 150.0
 # A left arrow fits a way on that bends this far to the right at most, and the other way round.
 ARROW_TOLERANCE_DEG = 10.0
 TURN_BESIDE_STRAIGHT_DEG = 25.0
+STRAIGHT_ON_DEG = 60.0
 REPORT_ROW_LIMIT = 20
 
 
@@ -301,12 +304,81 @@ def _painted_here(net: LaneNet, edge_id: str, arrows: Mapping[str, Sequence[Coll
 def _against_arrows(painted: Sequence[Collection[str]], position: int, turn_deg: float) -> bool:
     """Whether the painted arrows of a lane plainly name other ways than this one. Beside a lane painted straight on,
     a left or right arrow means a real turn; without one it may be a fork where both roads bend a little."""
-    arrows = painted[position]
-    if not arrows:
-        return False
-    least = TURN_BESIDE_STRAIGHT_DEG if any("T" in lane for lane in painted) else -ARROW_TOLERANCE_DEG
-    fits = {"L": turn_deg > least, "R": turn_deg < -least, "T": abs(turn_deg) < 60.0}
-    return not any(fits[arrow] for arrow in arrows)
+    beside_straight = any("T" in lane for lane in painted)
+    return bool(painted[position]) and not any(_fits(arrow, turn_deg, beside_straight) for arrow in painted[position])
+
+
+def _fits(arrow: str, turn_deg: float, beside_straight: bool) -> bool:
+    if arrow == "T":
+        return abs(turn_deg) < STRAIGHT_ON_DEG
+    return (turn_deg if arrow == "L" else -turn_deg) > (TURN_BESIDE_STRAIGHT_DEG if beside_straight else -ARROW_TOLERANCE_DEG)
+
+
+def painted_lane_connections(net: LaneNet, arrows: Mapping[str, Sequence[Collection[str]]],
+                             banned_turns: Collection[tuple[str, str]] = (), *, only_with_dead_lane: bool = True) -> list[dict[str, Any]]:
+    """Connect the lanes of an approach as they are painted, taking connections away as well as adding them.
+
+    Only where the paint is plain: every car lane has an arrow and the arrows name as many sides as the approach has
+    ways on (a turn back left out). Sides and ways are matched in their order across the node, and the match is dropped
+    when a way plainly bends another way than its arrow. Every way on keeps at least one lane: no turn between two edges
+    is opened or lost. An approach is left alone when a road on has fewer lanes than are painted for it, when a new
+    connection would lead into a lane that another road feeds at a node without a signal, and when its connections
+    would cross. With ``only_with_dead_lane`` only approaches with a car lane that leads nowhere are changed.
+    The new connections replace the old ones in ``net.links``.
+    """
+    banned = set(banned_turns)
+    side = -1.0 if net.left_hand else 1.0
+    rows: list[dict[str, Any]] = []
+    for edge_id, painted in sorted(arrows.items()):
+        links = net.car_links(edge_id)
+        lanes = sorted(links)
+        if len(lanes) < 2 or len(painted) != len(lanes) or not all(painted) or not any(links.values()):
+            continue
+        if only_with_dead_lane and all(links.values()):
+            continue
+        turn = {to_edge: _turn_deg(net, edge_id, to_edge) for targets in links.values() for to_edge, _ in targets}
+        ways = sorted((to_edge for to_edge, angle in turn.items() if net.edges[to_edge][1] != net.edges[edge_id][0]
+                       and abs(angle) <= TURN_BACK_DEG), key=lambda to_edge: (side * turn[to_edge], to_edge))
+        kerb_to_middle = "LTR" if net.left_hand else "RTL"
+        sides = [name for name in kerb_to_middle if any(name in lane for lane in painted)]
+        if (len(ways) < 2 or len(ways) != len(sides) or any((edge_id, to_edge) in banned for to_edge in ways)
+                or not all(_fits(name, turn[to_edge], "T" in sides) for name, to_edge in zip(sides, ways))):
+            continue
+        node_id = net.edges[edge_id][1]
+        others = set() if net.node_types.get(node_id, "").startswith("traffic_light") else {
+            target for other in net.car_edges(net.incoming.get(node_id, ())) if other != edge_id
+            for targets in net.car_links(other).values() for target in targets}
+        new: dict[str, set[tuple[int, int]]] = {}
+        for name, to_edge in zip(sides, ways):
+            wanted = [index for index, lane in zip(lanes, painted) if name in lane]
+            now = {(index, to_lane) for index, targets in links.items() for target, to_lane in targets if target == to_edge}
+            new[to_edge] = _lanes_into(wanted, now, net.car_lanes(to_edge), name == sides[-1] and name != "T")
+        old = {to_edge: {(index, to_lane) for index, targets in links.items() for target, to_lane in targets if target == to_edge}
+               for to_edge in ways}
+        order = {to_edge: at for at, to_edge in enumerate(ways)}
+        dealt = [(index, order[to_edge], to_lane) for to_edge, pairs in new.items() for index, to_lane in pairs]
+        if (old == new or not all(new.values())
+                or any((to_edge, to_lane) in others for to_edge in ways for _, to_lane in new[to_edge] - old[to_edge])
+                or any(a[0] < b[0] and a[1:] > b[1:] for a in dealt for b in dealt)):
+            continue
+        rows += _replace_all(net, edge_id, new)
+    return rows
+
+
+def _lanes_into(wanted: Sequence[int], now: Collection[tuple[int, int]], road: Sequence[int], from_the_middle: bool) -> set[tuple[int, int]]:
+    """Connections of the ``wanted`` lanes into the car lanes ``road``, or none when it has too few.
+
+    When exactly these lanes lead there already nothing changes. Otherwise the lanes go one to one into neighbouring
+    lanes of the road: those they lead into now as far as possible, else from the kerb or ``from_the_middle``."""
+    if {index for index, _ in now} == set(wanted):
+        return set(now)
+    if len(wanted) > len(road):
+        return set()
+    held = {index: min(to_lane for lane, to_lane in now if lane == index) for index, _ in now}
+    starts = range(len(road) - len(wanted) + 1)
+    outer = (lambda start: -start) if from_the_middle else (lambda start: start)
+    start = min(starts, key=lambda first: (-sum(held.get(index) == road[first + at] for at, index in enumerate(wanted)), outer(first)))
+    return {(index, road[start + at]) for at, index in enumerate(wanted)}
 
 
 def shared_exit_connections(net: LaneNet, banned_turns: Collection[tuple[str, str]] = (),
@@ -578,13 +650,14 @@ def _car_connections(net: LaneNet) -> set[tuple[str, int, str, int]]:
 
 def lane_joins(net_file: Path, *, banned_turns: Collection[tuple[str, str]] = (),
                osm_file: Path | None = None) -> dict[str, Any]:
-    """Run the five rules on a net, with the painted arrows of ``osm_file`` where it has them. ``connections`` and
+    """Run the six rules on a net, with the painted arrows of ``osm_file`` where it has them. ``connections`` and
     ``nodes`` are the rows for netconvert's plain files and ``removed_connections`` the rows of the plain connection
     file that they replace."""
     net = read_lane_net(Path(net_file))
     arrows = {} if osm_file is None else painted_arrows(osm_file, net)
     before = _car_connections(net)
     crossed = crossed_lane_connections(net, banned_turns)
+    painted = painted_lane_connections(net, arrows, banned_turns)
     shared = shared_exit_connections(net, banned_turns, arrows)
     after = _car_connections(net)
     dead = dead_lane_connections(net, banned_turns, arrows)
@@ -607,6 +680,10 @@ def lane_joins(net_file: Path, *, banned_turns: Collection[tuple[str, str]] = ()
         "status": "measured" if connections or nodes else "no_effect",
         "crossed_lanes": {"approach_count": len(crossed), "connection_count": sum(len(row["added"]) for row in crossed),
                           "rows": crossed[:REPORT_ROW_LIMIT]},
+        "painted_lanes": {"approach_count": len({row["from"] for row in painted}),
+                          "added_connection_count": sum(len(row["added"]) for row in painted),
+                          "removed_connection_count": sum(len(row["removed"]) for row in painted),
+                          "rows": painted[:REPORT_ROW_LIMIT]},
         "shared_exits": {"approach_count": len({row["from"] for row in shared}),
                          "connection_count": sum(len(row["added"]) for row in shared), "rows": shared[:REPORT_ROW_LIMIT]},
         "dead_lanes": {"connection_count": len(dead), "node_count": len({row["node"] for row in dead}),

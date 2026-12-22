@@ -80,6 +80,7 @@ def _changes(build: Mapping[str, Any]) -> dict[str, Any]:
             "plain_finish": (grouping.get("plain_finish") or {}).get("status"),
             "forbidden_turn_rows_removed": (grouping.get("plain_finish") or {}).get("removed_row_count"),
             "approaches_with_crossed_lanes": (lanes.get("crossed_lanes") or {}).get("approach_count"),
+            "approaches_connected_as_painted": (lanes.get("painted_lanes") or {}).get("approach_count"),
             "approaches_with_shared_ways_on": (lanes.get("shared_exits") or {}).get("approach_count"),
             "dead_lane_connections": (lanes.get("dead_lanes") or {}).get("connection_count"),
             "lane_count_connections": (lanes.get("lane_counts") or {}).get("connection_count"),
