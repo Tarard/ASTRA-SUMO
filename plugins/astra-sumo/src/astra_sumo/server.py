@@ -95,7 +95,7 @@ def _register_tool(
 
 
 def _register_default_tools(server: FastMCP) -> None:
-    """Register the reduced 11-tool MCP surface under stable contract names."""
+    """Register the default MCP tools under stable contract names."""
 
     _register_tool(
         server,

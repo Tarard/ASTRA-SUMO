@@ -17,7 +17,7 @@ read the photos. Nothing in ASTRA recognises road markings.
 ```
 
 - `imagery` is a WMS 1.3.0 endpoint with a projected CRS in metres, or an image file: `{"path": ..., "crs": ...,
-  "bbox": [west, south, east, north], "attribution": ..., "licence": ...}`. The example is Hamburg's leaf-off
+  "bbox": [west, south, east, north], "attribution": ..., "licence": ...}`, the bbox in metres of that CRS. The example is Hamburg's leaf-off
   orthophoto. Keep the attribution with every picture you pass on.
 - Give `resolution_m`, the ground resolution the imagery really has (Hamburg's orthophotos: 0.2). A service
   answers any picture size, so check it once: ask for a small square at 1 cm per pixel and measure how wide the

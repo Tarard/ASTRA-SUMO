@@ -141,7 +141,15 @@ Use ASTRA to build a SUMO network from this OSM area.
 Check connectivity, traffic signals, and routeability.
 ```
 
-ASTRA requires Python 3.11+ and Eclipse SUMO.
+**Without Codex, from a checkout** (Linux; on Windows the program is `.venv/Scripts/astra.exe`)
+
+```bash
+git clone https://github.com/Tarard/ASTRA-SUMO && cd ASTRA-SUMO
+uv sync --frozen --extra native
+.venv/bin/astra preflight --json
+```
+
+ASTRA requires [uv](https://docs.astral.sh/uv/), Python 3.11+ and Eclipse SUMO. `--extra native` installs the tested SUMO into `.venv`; with the plugin, SUMO has to be installed on the machine.
 
 Details and other hosts: [Codex plugin installation](docs/codex-plugin-install.md) · [MCP host configuration](docs/mcp-host-config.md) · [Ingolstadt example](examples/02_one_prompt_osm_network/README.md)
 
