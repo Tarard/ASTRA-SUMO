@@ -1,14 +1,9 @@
 """Writes the pipeline section, the quality table and the twin table of the page from the reports of the runs."""
 import json, csv, collections, pathlib, re, os
+from twin_figures import station_fit
 A = '/root/exp/next/step1/prod/big26r-j0-s1/'
 m = json.load(open(A + 'twin.manifest.json')); s = m['stages']; r = s['run']; c = r['calibrators']
-def find(d, k):
-    if isinstance(d, dict):
-        if k in d: return d[k]
-        for v in d.values():
-            x = find(v, k)
-            if x is not None: return x
-pi = find(m, 'per_interval')
+pi = station_fit(m)
 # observed and simulated counts per section and 15 minutes, for the chart
 D = collections.OrderedDict()
 for row in csv.DictReader(open(A + 'run/field-comparison.csv')):
@@ -29,8 +24,8 @@ steps = [
   f"{s['fit']['calibrated_edges']} 个计数断面各放一个 SUMO 校准器，把实测流量保持在那里；车辆得到继续穿过路网的路径（可选路径 {n(s['fit']['random_routes'])} 条）。"),
  ('Run the day', '跑完一天', f"{n(r['vehicles']['inserted'])} vehicles drive, on average {r['trip_statistics']['routeLength']/1000:.2f} km in {r['trip_statistics']['duration']/60:.1f} minutes; {n(r['teleports'])} teleports and {r['collisions']} collisions in 24 hours.",
   f"{n(r['vehicles']['inserted'])} 辆车行驶，平均 {r['trip_statistics']['routeLength']/1000:.2f} 公里、{r['trip_statistics']['duration']/60:.1f} 分钟；24 小时内 {n(r['teleports'])} 次瞬移、{r['collisions']} 次碰撞。"),
- ('Compare', '对比', f"An induction loop on every counted lane counts what passes: {c['passed_share']*100:.1f} % of the counted vehicles came onto their section, the mean absolute error is {pi['MAE']:.1f} vehicles per 15 minutes (mean count {pi['observed_mean']:.0f}), {pi['GEH_lt5_percent']:.1f} % of the intervals have GEH below 5.",
-  f"每条计数车道上的感应线圈统计通过的车辆：{c['passed_share']*100:.1f} % 的计数车辆驶上了它的断面，平均绝对误差为每 15 分钟 {pi['MAE']:.1f} 辆（平均计数 {pi['observed_mean']:.0f}），{pi['GEH_lt5_percent']:.1f} % 的区间 GEH 小于 5。"),
+ ('Compare', '对比', f"An induction loop on every counted lane counts what passes: {c['passed_share']*100:.1f} % of the counted vehicles came onto their section, the mean absolute error is {pi['MAE']:.1f} vehicles per 15 minutes (mean count {pi['observed_mean']:.0f}), {pi['hours_GEH_lt5_percent']:.1f} % of the hours have GEH below 5.",
+  f"每条计数车道上的感应线圈统计通过的车辆：{c['passed_share']*100:.1f} % 的计数车辆驶上了它的断面，平均绝对误差为每 15 分钟 {pi['MAE']:.1f} 辆（平均计数 {pi['observed_mean']:.0f}），{pi['hours_GEH_lt5_percent']:.1f} % 的小时 GEH 小于 5。"),
 ]
 pipe = '\n'.join(f'<li><span class="num">{i+1}</span><div><h3 data-zh="{zt}">{t}</h3><p data-zh=\'{zh}\'>{en}</p></div></li>' for i, (t, zt, en, zh) in enumerate(steps))
 # network quality
@@ -80,10 +75,10 @@ quality = '\n'.join([
 def col(path):
     if not os.path.exists(path): return None
     x = json.load(open(path)); assert x['status'] == 'measured' and x['window']['simulation_end'] == 88200 and 'signal_replan' in x['stages'], path
-    rr = x['stages']['run']; cc = rr['calibrators']; p = find(x, 'per_interval'); assert cc['counted'] == 296445 and len(cc['edges']) == 22 and p['bins'] == 2112
-    return [f"{cc['passed_share']*100:.1f} %", f"{p['MAE']:.1f}", f"{p['GEH_lt5_percent']:.1f} %", str(cc['edges_passing_under_90_percent']), n(rr['teleports']), n(rr['collisions']), f"{rr['trip_statistics']['routeLength']/1000:.2f} km", f"{rr['trip_statistics']['duration']/60:.1f} min"]
+    rr = x['stages']['run']; cc = rr['calibrators']; p = station_fit(x); assert cc['counted'] == 296445 and len(cc['edges']) == 22 and p['bins'] == 2112
+    return [f"{cc['passed_share']*100:.1f} %", f"{p['MAE']:.1f}", f"{p['hours_GEH_lt5_percent']:.1f} %", str(cc['edges_passing_under_90_percent']), n(rr['teleports']), n(rr['collisions']), f"{rr['trip_statistics']['routeLength']/1000:.2f} km", f"{rr['trip_statistics']['duration']/60:.1f} min"]
 cols = [col(A + 'twin.manifest.json'), col('/var/tmp/site/plainsel/twin/twin.manifest.json'), col('/var/tmp/site/human/twin/twin.manifest.json')]
-labels = [('Counted vehicles that came onto their section', '驶上其计数断面的计数车辆占比'), ('Mean absolute error at the detectors, in vehicles (mean count 140)', '检测器处的平均绝对误差，单位：辆（平均计数 140）'), ('Intervals with GEH below 5', 'GEH 小于 5 的区间占比'),
+labels = [('Counted vehicles that came onto their section', '驶上其计数断面的计数车辆占比'), ('Mean absolute error at the detectors, in vehicles (mean count 140)', '检测器处的平均绝对误差，单位：辆（平均计数 140）'), ('Hours with GEH below 5', 'GEH 小于 5 的小时占比'),
           ('Sections that pass under 90 % of their count, of 22', '通过量低于计数 90 % 的断面数（共 22 个）'), ('Teleports in the day', '全天的瞬移次数'), ('Collisions in the day', '全天的碰撞次数'), ('Mean route length of a vehicle', '车辆的平均路径长度'), ('Mean trip duration', '平均行程时间')]
 pend = '<span data-zh="仿真还没跑完">run not finished</span>'
 twin = '\n'.join(f'<tr><td data-zh="{zh}">{en}</td>' + ''.join(f'<td>{x[i] if x else pend}</td>' for x in cols) + '</tr>' for i, (en, zh) in enumerate(labels))
