@@ -37,7 +37,14 @@ How the numbers here were measured:
   the network, 129 of 135 counting points bound. There is no reader for Madrid; the format description was enough to write one.
 - Every run of a day jams in the morning, with calibrators and with whole trips; the one finished morning is 83 % off at
   sections left out (one seed, one fold), a guess 36 or 60 %.
-- ASTRA did not say so while it ran, and at its time limit it does not name the limit. That comes first, before the jam itself.
+- ASTRA did not say so while it ran, and at its time limit it did not name the limit. Since #80 it does both.
+- The jam: gridlock from 08:15; the first standing queue at a counted road at 07:15 (Raimundo Fernández Villaverde). Rerouting every
+  60 s does not help (8,482 teleports by 10:47 against 7,127).
+- Not the cause: the bursts in which calibrators insert, late in each count interval. At night the whole network swings between 0
+  and 340 to 500 vehicles within a quarter hour. The 15-minute counts cut into 5-minute pieces halve that and end the teleports of the night (19 to 0
+  by 06:00), but the first queue stays at 07:15 and half of the vehicles stand from 08:00 either way (one seed, same routes).
+- Look at the routes first: most of the flow at the 25 left-out sections is missing before any queue. The fitted routes hold 63 %
+  of the count, 28 % is left once a vehicle starts at its first counted section, 22 % arrives in the simulation.
 
 ### 2026-12-22 A fit that has not converged has one more setting: its number of steps
 
