@@ -193,10 +193,37 @@ def test_hamburg_signal_states_are_one_row_per_switch_of_a_car_group(tmp_path: P
 
 
 @needs_sumo
+def test_the_built_program_runs_where_a_group_stays_red_for_minutes(net: Path, tmp_path: Path) -> None:
+    movements, _states = _tables(tmp_path / "in")
+    rows = []
+    for at in [*range(0, 1000, 100), *range(2000, 3000, 100)]:  # nothing is recorded from 1000 to 2000 s
+        rows += [["7", "K1", at + 10, "G"], ["7", "K1", at + 40, "r"], ["7", "K2", at + 50, "G"], ["7", "K2", at + 80, "r"]]
+    states = _write(tmp_path / "in/gap.csv", ["intersection", "signal_group", "time_s", "state"],
+                    [["7", "K1", 0, "r"], ["7", "K2", 0, "r"], *rows])
+    report = observed_signals.observed_programs(net_file=net, movements_csv=movements, states_csv=states,
+                                                output_dir=tmp_path / "out", begin=0, end=3000)
+    links = _links(net)
+    east, north = links[("w_j", "j_e")], links[("s_j", "j_n")]
+    phases = [(float(phase.get("duration")), phase.get("state")) for phase in ET.parse(report["signal_program_file"]).getroot().iter("phase")]
+    assert sum(duration for duration, _state in phases) == 3000
+    at, red_since, longest = 0.0, {east: 0.0, north: 0.0}, 0.0
+    for duration, state in phases:
+        assert not (state[east] == "G" and state[north] == "G")
+        for link in red_since:
+            if state[link] in "Gg":
+                longest, red_since[link] = max(longest, at - red_since[link]), at + duration
+        at += duration
+    # Both roads get green in the gap as well, and outside it the record is shown as it is.
+    assert longest < 300
+    controller = json.loads((tmp_path / "out/observed-signals.json").read_text(encoding="utf-8"))["controllers"][0]
+    assert controller["seconds_on_the_built_program"] == 1110  # from the last recorded green at 940 s to the next of both at 2050 s
+
+
+@needs_sumo
 def test_a_phase_longer_than_six_digits_keeps_its_duration(net: Path, tmp_path: Path) -> None:
     movements, _states = _tables(tmp_path / "in")
     states = _write(tmp_path / "in/long.csv", ["intersection", "signal_group", "time_s", "state"], [
-        ["7", "K1", 0, "G"], ["7", "K1", 100000.04, "r"], ["7", "K1", 100010, "G"], ["7", "K2", 0, "r"]])
+        ["7", "K1", 0, "G"], ["7", "K1", 100000.04, "r"], ["7", "K1", 100010, "G"], ["7", "K2", 0, "O"]])
     report = observed_signals.observed_programs(net_file=net, movements_csv=movements, states_csv=states,
                                                 output_dir=tmp_path / "out", begin=0, end=120000)
     durations = [float(phase.get("duration")) for phase in ET.parse(report["signal_program_file"]).getroot().iter("phase")]

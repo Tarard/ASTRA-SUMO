@@ -46,6 +46,10 @@ CROSSING_GREEN_S = 2.0
 # the record has a fault there. Hamburg's intersection 70 on 8 Dec 2026: 7 of 1,005 greens, five of them in one stretch
 # of 14 minutes. Such seconds are replayed as amber on both.
 RECORD_FAULT_SHARE = 0.01
+# A group that shows no green for longer than this is not replayed there: nobody called it that day, or the record has a
+# gap. A simulated vehicle would stand at it until SUMO teleports it (300 s). The built program runs in its place.
+LONG_RED_S = 300.0
+CLEAR_S = 3.0
 Group = tuple[str, str]
 # A controlled edge without a stop line of its own that is fed, within this distance, only from approaches of one
 # observed intersection lies inside that intersection: the city signals it at the outer stop lines. Hamburg's
@@ -212,12 +216,12 @@ def _right_of_way(net: Any) -> tuple[dict[tuple[str, int], set[int]], dict[str, 
     return yields, crossing
 
 
-def _greens(events: list[tuple[float, str]], begin: float, end: float) -> list[tuple[float, float]]:
-    """The stretches between ``begin`` and ``end`` in which a group shows green."""
+def _greens(events: list[tuple[float, str]], begin: float, end: float, shown: str = "G") -> list[tuple[float, float]]:
+    """The stretches between ``begin`` and ``end`` in which a group shows green (or one of the states ``shown``)."""
     found: list[tuple[float, float]] = []
     for (time, state), following in zip(events, [*(time for time, _state in events[1:]), end]):
         first, last = max(time, begin), min(following, end)
-        if state == "G" and last > first:
+        if state in shown and last > first:
             if found and found[-1][1] == first:
                 found[-1] = (found[-1][0], last)
             else:
@@ -237,6 +241,54 @@ def _common_greens(first: list[tuple[float, float]], second: list[tuple[float, f
         else:
             j += 1
     return found
+
+
+def _long_reds(greens: Iterable[list[tuple[float, float]]], begin: float, end: float) -> list[tuple[float, float]]:
+    """The stretches in which any of the groups shows no green for longer than ``LONG_RED_S``, merged."""
+    reds = []
+    for rows in greens:
+        for stop, start in zip([begin, *(row[1] for row in rows)], [*(row[0] for row in rows), end]):
+            if start - stop > LONG_RED_S:
+                reds.append((stop, start))
+    merged: list[tuple[float, float]] = []
+    for start, stop in sorted(reds):
+        if merged and start <= merged[-1][1] + LONG_RED_S:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], stop))
+        else:
+            merged.append((start, stop))
+    return merged
+
+
+def _with_built_program(phases: list[tuple[float, float, str]], windows: list[tuple[float, float]],
+                        built: list[tuple[float, str]], size: int) -> list[tuple[float, float, str]]:
+    """The recorded phases with the built program, cycle after cycle, in the windows. A window begins with amber for
+    what was green and ends with amber for what the built program has green, so no stream is cut off."""
+    result: list[tuple[float, float, str]] = []
+
+    def amber(state: str) -> str:
+        return "".join("y" if signal in "Gg" else signal for signal in state)
+
+    for start, stop, state in phases:  # outside the windows
+        for first, last in windows:
+            if first < stop and last > start:
+                if start < first:
+                    result.append((start, first, state))
+                start = max(start, last)
+        if start < stop:
+            result.append((start, stop, state))
+    for first, last in windows:
+        before = next((state for start, stop, state in phases if start < first <= stop), "r" * size)
+        now = min(first + CLEAR_S, last)
+        result.append((first, now, amber(before)))
+        number = 0
+        while now < last - CLEAR_S:
+            duration, state = built[number % len(built)]
+            until = min(now + duration, last - CLEAR_S)
+            result.append((now, until, state))
+            now, number = until, number + 1
+        if now < last:
+            result.append((now, last, amber(result[-1][2])))
+    return sorted(result)
 
 
 def _state_at(events: list[tuple[float, str]], time_s: float) -> str:
@@ -344,9 +396,7 @@ def observed_programs(*, net_file: Path, movements_csv: Path, states_csv: Path, 
             )
             for link, group in links.items()
         ]
-        phases = 0
-        last_text: str | None = None
-        last_dur = 0.0
+        recorded: list[tuple[float, float, str]] = []
         for first, second in zip(switches, [*switches[1:], end]):
             for gi, ev in enumerate(group_events):
                 p = ptrs[gi]
@@ -365,17 +415,22 @@ def observed_programs(*, net_file: Path, movements_csv: Path, states_csv: Path, 
                     state = "g"
                 line[link] = state
             text = "".join(line)
-            if last_text == text:
-                last_dur += second - first
+            recorded.append((first, second, text))
+        windows = _long_reds((_greens(states[group], begin, end, "GOoy") for group in used if group[1] != INSIDE), begin, end)  # dark stops nobody
+        plan = [(float(phase.duration), phase.state) for phase in built_phases if float(phase.duration) > 0]
+        if windows and plan and all(len(state) == size for _duration, state in plan):
+            recorded = _with_built_program(recorded, windows, plan, size)
+        else:
+            windows = []
+        merged: list[list[Any]] = []
+        for first, second, text in recorded:
+            if merged and merged[-1][1] == text:
+                merged[-1][0] += second - first
             else:
-                if last_text is not None:
-                    ET.SubElement(logic, "phase", duration=f"{last_dur:.12g}", state=last_text)
-                    phases += 1
-                last_text = text
-                last_dur = second - first
-        if last_text is not None:
-            ET.SubElement(logic, "phase", duration=f"{last_dur:.12g}", state=last_text)
-            phases += 1
+                merged.append([second - first, text])
+        for duration, text in merged:
+            ET.SubElement(logic, "phase", duration=f"{duration:.12g}", state=text)
+        phases = len(merged)
         built = _built_green_shares(tls)
         shares = []
         for link, group in sorted(links.items()):
@@ -388,7 +443,8 @@ def observed_programs(*, net_file: Path, movements_csv: Path, states_csv: Path, 
         last_state = max((states[group][-1][0] for group in observed_groups), default=None)
         junctions.append({"controller": controller, "intersection": used[0][0], "car_links": len(links),
                           "signal_groups": len(observed_groups), "links_inside_the_intersection": len(inside),
-                          "phases": phases, "seconds_of_contradicting_greens_shown_amber": round(sum(
+                          "phases": phases, "seconds_on_the_built_program": round(sum(stop - start for start, stop in windows)),
+                          "seconds_of_contradicting_greens_shown_amber": round(sum(
                               stop - start for start, stop in {row for rows in faults.values() for row in rows}), 1),
                           "first_switch_s": first_state, "last_switch_s": last_state,
                           "mean_green_share_difference_to_built": round(sum(known) / len(known), 3) if known else None,
