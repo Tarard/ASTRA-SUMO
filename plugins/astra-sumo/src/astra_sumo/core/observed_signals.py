@@ -32,7 +32,7 @@ import math
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from .artifact_io import write_json_atomic
 from .candidate_contracts import file_sha256
@@ -42,6 +42,10 @@ STATES = frozenset("ruGyoO")
 STATE_FIELDS = ["intersection", "signal_group", "time_s", "state"]
 PROGRAM_ID = "observed"
 CROSSING_GREEN_S = 2.0
+# Two streams that must not be green together and are so in at most this share of their greens: the binding is right and
+# the record has a fault there. Hamburg's intersection 70 on 8 Dec 2026: 7 of 1,005 greens, five of them in one stretch
+# of 14 minutes. Such seconds are replayed as amber on both.
+RECORD_FAULT_SHARE = 0.01
 Group = tuple[str, str]
 # A controlled edge without a stop line of its own that is fed, within this distance, only from approaches of one
 # observed intersection lies inside that intersection: the city signals it at the outer stop lines. Hamburg's
@@ -208,30 +212,31 @@ def _right_of_way(net: Any) -> tuple[dict[tuple[str, int], set[int]], dict[str, 
     return yields, crossing
 
 
-def _longest_common_green(first: list[tuple[float, str]], second: list[tuple[float, str]], begin: float, end: float) -> float:
-    i = max(bisect.bisect_right(first, (begin, "~")) - 1, 0)
-    j = max(bisect.bisect_right(second, (begin, "~")) - 1, 0)
-    n1, n2 = len(first), len(second)
-    t = begin
-    longest = run = 0.0
-    while t < end:
-        while i + 1 < n1 and first[i + 1][0] <= t:
+def _greens(events: list[tuple[float, str]], begin: float, end: float) -> list[tuple[float, float]]:
+    """The stretches between ``begin`` and ``end`` in which a group shows green."""
+    found: list[tuple[float, float]] = []
+    for (time, state), following in zip(events, [*(time for time, _state in events[1:]), end]):
+        first, last = max(time, begin), min(following, end)
+        if state == "G" and last > first:
+            if found and found[-1][1] == first:
+                found[-1] = (found[-1][0], last)
+            else:
+                found.append((first, last))
+    return found
+
+
+def _common_greens(first: list[tuple[float, float]], second: list[tuple[float, float]], longer_than: float) -> list[tuple[float, float]]:
+    """The stretches longer than ``longer_than`` in which both show green."""
+    found, i, j = [], 0, 0
+    while i < len(first) and j < len(second):
+        start, stop = max(first[i][0], second[j][0]), min(first[i][1], second[j][1])
+        if stop - start > longer_than:
+            found.append((start, stop))
+        if first[i][1] <= second[j][1]:
             i += 1
-        while j + 1 < n2 and second[j + 1][0] <= t:
-            j += 1
-        next_t = end
-        if i + 1 < n1 and first[i + 1][0] < next_t:
-            next_t = first[i + 1][0]
-        if j + 1 < n2 and second[j + 1][0] < next_t:
-            next_t = second[j + 1][0]
-        if first[i][1] == "G" and second[j][1] == "G":
-            run += next_t - t
-            if run > longest:
-                longest = run
         else:
-            run = 0.0
-        t = next_t
-    return longest
+            j += 1
+    return found
 
 
 def _state_at(events: list[tuple[float, str]], time_s: float) -> str:
@@ -300,18 +305,32 @@ def observed_programs(*, net_file: Path, movements_csv: Path, states_csv: Path, 
         mutual = [(link, other) for link in links for other in yields.get((controller, link), ()) if other in links
                   and link < other and link in yields.get((controller, other), ()) and links[link] != links[other]
                   and link not in inside and other not in inside]
-        if any(_longest_common_green(states[links[link]], states[links[other]], begin, end) > 0.0
-               for link, other in mutual):
+        greens = {group: _greens(states[group], begin, end) for group in used}
+        faults: dict[Group, list[tuple[float, float]]] = defaultdict(list)
+
+        def contradicted(pairs: Iterable[tuple[int, int]], longer_than: float) -> bool:
+            """Whether two groups are green together too often to be a fault of the record; the few times go to ``faults``."""
+            for one, two in sorted({tuple(sorted((links[link], links[other]))) for link, other in pairs}):
+                common = _common_greens(greens[one], greens[two], longer_than)
+                if len(common) > RECORD_FAULT_SHARE * min(len(greens[one]), len(greens[two])):
+                    return True
+                for group in (one, two):
+                    faults[group] += common
+            return False
+
+        if contradicted(mutual, 0.0):
             reasons[controller] = "observed_greens_of_links_that_block_each_other"
             continue
         # Nor are two straight-on streams that cross ever green together for longer than the time stamps are coarse:
         # SUMO would let one of them yield and load the program without a word.
-        if any(links[link] != links[other] and _longest_common_green(states[links[link]], states[links[other]], begin, end) > CROSSING_GREEN_S
-               for link, other in crossing.get(controller, ()) if link in links and other in links
-               and link not in inside and other not in inside):
+        if contradicted([(link, other) for link, other in crossing.get(controller, ())
+                         if link in links and other in links and links[link] != links[other]
+                         and link not in inside and other not in inside], CROSSING_GREEN_S):
             reasons[controller] = "observed_greens_of_straight_streams_that_cross"
             continue
-        switches = sorted({begin, *[time for group in used for time, _state in states[group] if begin < time < end]})
+        faults = {group: sorted(set(rows)) for group, rows in faults.items() if rows}
+        switches = sorted({begin, *[time for group in used for time, _state in states[group] if begin < time < end],
+                           *[time for rows in faults.values() for row in rows for time in row if begin < time < end]})
         logic = ET.SubElement(root, "tlLogic", id=controller, type="static", programID=PROGRAM_ID, offset="0")
         group_events = [states[group] for group in used]
         group_index = {group: idx for idx, group in enumerate(used)}
@@ -336,6 +355,9 @@ def observed_programs(*, net_file: Path, movements_csv: Path, states_csv: Path, 
                     p += 1
                 ptrs[gi] = p
             now_states = [ev[p][1] for ev, p in zip(group_events, ptrs)]
+            for group, rows in faults.items():
+                if any(start <= first < stop for start, stop in rows):
+                    now_states[group_index[group]] = "y"
             line = ["r"] * size
             for link, gi, foe_gis in link_spec:
                 state = now_states[gi]
@@ -366,7 +388,9 @@ def observed_programs(*, net_file: Path, movements_csv: Path, states_csv: Path, 
         last_state = max((states[group][-1][0] for group in observed_groups), default=None)
         junctions.append({"controller": controller, "intersection": used[0][0], "car_links": len(links),
                           "signal_groups": len(observed_groups), "links_inside_the_intersection": len(inside),
-                          "phases": phases, "first_switch_s": first_state, "last_switch_s": last_state,
+                          "phases": phases, "seconds_of_contradicting_greens_shown_amber": round(sum(
+                              stop - start for start, stop in {row for rows in faults.values() for row in rows}), 1),
+                          "first_switch_s": first_state, "last_switch_s": last_state,
                           "mean_green_share_difference_to_built": round(sum(known) / len(known), 3) if known else None,
                           "links": shares})
     counts: dict[str, int] = defaultdict(int)

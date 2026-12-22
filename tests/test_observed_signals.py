@@ -135,6 +135,25 @@ def test_a_junction_keeps_its_program_when_a_link_finds_no_group_or_blocking_lin
     assert (crossing["status"], crossing["controllers_left_with_their_programs"]) == (
         "no_effect", {"observed_greens_of_straight_streams_that_cross": 1})
 
+    # The same clash in one of 200 cycles is a fault of the record: the day is replayed, those seconds amber on both.
+    rows = []
+    for cycle in range(200):
+        at, clash_at = 100 * cycle, 20 if cycle == 120 else 50
+        rows += [["7", "K1", at + 10, "G"], ["7", "K1", at + 40, "r"], ["7", "K2", at + clash_at, "G"], ["7", "K2", at + 80, "r"]]
+    movements, _states = _tables(tmp_path / "f")
+    states = _write(tmp_path / "f/states.csv", ["intersection", "signal_group", "time_s", "state"],
+                    [["7", "K1", 0, "r"], ["7", "K2", 0, "r"], *rows])
+    day = sumo_network_observed_signals(net_file=str(net), movements_csv=str(movements), states_csv=str(states),
+                                        output_dir=str(tmp_path / "out-f"), begin=0, end=20000)
+    assert (day["status"], day["controllers_replayed"]) == ("measured", 1)
+    shown, at = {}, 0.0
+    for phase in ET.parse(day["signal_program_file"]).getroot().iter("phase"):
+        shown[at] = (phase.get("state")[east], phase.get("state")[north])
+        at += float(phase.get("duration"))
+    assert ("G", "G") not in shown.values() and shown[12020.0] == ("y", "y") and shown[12040.0] == ("r", "G")
+    report = json.loads((tmp_path / "out-f/observed-signals.json").read_text(encoding="utf-8"))
+    assert report["controllers"][0]["seconds_of_contradicting_greens_shown_amber"] == 20
+
     bad = _write(tmp_path / "d/states.csv", ["intersection", "signal_group", "time_s", "state"], [["7", "K1", 0, "green"]])
     blocked = sumo_network_observed_signals(net_file=str(net), movements_csv=str(movements), states_csv=str(bad),
                                             output_dir=str(tmp_path / "out-d"))
