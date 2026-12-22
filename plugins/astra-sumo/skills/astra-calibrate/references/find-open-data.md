@@ -42,7 +42,8 @@ description. Check the size first and ask for the box, not the whole file. A sou
   such a section out.
 - **Time**: interval length, local time or UTC, whether a time stamp marks the begin or the end. When nothing says it,
   the first and last stamp of a file are a hint, not proof: write down that it is open.
-- **Gaps**: no row, an empty or negative value, or a long run of zeros. None of them is a count of zero.
+- **Gaps**: no row, an empty value or a negative value is unknown, never zero. A long run of zeros is a failed sensor or a
+  closed road; the data cannot tell, so list it.
 - **The day itself**: count the stations of the chosen local day and of three other days with the same weekday. When
   the day has fewer, or a station reads zero all day, propose another day. Ask by the local day: a request in UTC takes
   in an hour of the next day and can hide a gap.
