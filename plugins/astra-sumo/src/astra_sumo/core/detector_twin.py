@@ -1085,6 +1085,13 @@ def _run_whole_trips(report: dict[str, Any], finish: Any, *, net_file: Path, out
                          zero_counts=zero_counts)
     report["stages"]["comparison"] = {"status": "measured", **_fit_metrics(comparison, roles), **scores}
     report["warnings"].append(f"this run gives {WHOLE_TRIPS_LABEL}")
+    inserted, teleports = run["vehicles"].get("inserted", 0), run["teleports"]
+    late = usage["vehicles"] - inserted
+    if late > 0.01 * usage["vehicles"] or teleports > 0.01 * max(inserted, 1):
+        report["warnings"].append(
+            f"the network did not carry the fitted trips: {late} of {usage['vehicles']} vehicles never entered and "
+            f"{teleports} were teleported; the volumes of this run are not usable, look at how much the fit puts on "
+            "roads without a counter")
     return finish("measured")
 
 

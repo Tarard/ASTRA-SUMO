@@ -492,6 +492,7 @@ def test_whole_trips_give_labelled_volumes_at_sections_that_were_held_out(net: P
     assert (stages["supply"]["model"], stages["supply"]["junction_control"]) == ("mesoscopic", "limited")
     # Every vehicle comes from the fit, and nothing is inserted at a counter.
     assert stages["run"]["vehicles"]["inserted"] == stages["fit"]["vehicles"] and "calibrators" not in stages["run"]
+    assert not any("did not carry" in text for text in report["warnings"])
     assert stages["comparison"]["scorecards"]["fit"]["per_interval"]["WAPE"] < 0.1
     # The two lanes that were held out are one section; the model has no lanes, so it is read as an edge.
     closeness = stages["report"]["closeness"]

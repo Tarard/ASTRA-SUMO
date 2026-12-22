@@ -337,12 +337,29 @@ def _clock(seconds: float) -> str:
     return f"{int(seconds // HOUR):02d}:{int(seconds % HOUR // 60):02d}"
 
 
+def _stretches(times: set[int]) -> tuple[int | None, int]:
+    """The start of the first ``GRIDLOCK_QUARTERS`` quarter hours in a row, and the length of the longest stretch."""
+    onset, longest = None, 0
+    for time in sorted(times):
+        if time - 900 in times:
+            continue
+        length = 1
+        while time + 900 * length in times:
+            length += 1
+        longest = max(longest, length)
+        if length >= GRIDLOCK_QUARTERS and onset is None:
+            onset = time
+    return onset, longest
+
+
 def gridlock(summary_file: Path, *, begin: int, end: int, warmup_s: int = 0) -> dict[str, Any]:
     """Whether the network stood still, and since when. The rule compares the run with its own night, so it does not
-    depend on the size of the network. ``warmup_s``: how far the clock of the run is ahead of the clock of the counts."""
+    depend on the size of the network. It also counts as gridlock when for as long more vehicles wait to enter than
+    drive: in the mesoscopic model a jammed network fills up and hardly any vehicle "stands". ``warmup_s``: how far the clock of the run is ahead of the clock of the counts."""
     if not Path(summary_file).is_file():
         return unknown("no_summary_output")
     quarters: dict[int, tuple[int, int, float]] = {}
+    waiting: dict[int, int] = {}
     try:
         for _event, step in ET.iterparse(summary_file, events=("end",)):
             if step.tag == "step":
@@ -350,6 +367,7 @@ def gridlock(summary_file: Path, *, begin: int, end: int, warmup_s: int = 0) -> 
                 if begin <= time <= end:
                     quarters[int(time // 900) * 900] = (int(step.get("running")), int(step.get("halting")),
                                                         float(step.get("meanSpeed")))
+                    waiting[int(time // 900) * 900] = int(step.get("waiting") or 0)
                 step.clear()
     except ET.ParseError:
         return unknown("summary_output_incomplete")
@@ -360,18 +378,12 @@ def gridlock(summary_file: Path, *, begin: int, end: int, warmup_s: int = 0) -> 
     reference = statistics.median(night)
     standing = {time for time, (running, halting, speed) in quarters.items()
                 if running and halting / running > STANDING_SHARE and speed < SPEED_SHARE_OF_NIGHT * reference}
-    onset, longest = None, 0
-    for time in sorted(standing):
-        if time - 900 in standing:
-            continue
-        length = 1
-        while time + 900 * length in standing:
-            length += 1
-        longest = max(longest, length)
-        if length >= GRIDLOCK_QUARTERS and onset is None:
-            onset = time
+    onset, longest = _stretches(standing)
+    backlog, backlog_longest = _stretches({time for time, count in waiting.items() if count > quarters[time][0]})
+    if backlog is not None and (onset is None or backlog < onset):
+        onset = backlog
     return {"gridlock": onset is not None, "onset_s": onset, "onset": None if onset is None else _clock(onset),
-            "longest_standing_quarter_hours": longest,
+            "longest_standing_quarter_hours": longest, "longest_backlog_quarter_hours": backlog_longest,
             "largest_standing_share": round(max(halting / running for running, halting, _ in quarters.values() if running), 3)}
 
 
