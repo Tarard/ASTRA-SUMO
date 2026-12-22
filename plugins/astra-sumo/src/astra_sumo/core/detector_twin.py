@@ -74,7 +74,7 @@ from .twin_calibration import (
     write_vehicles,
 )
 from .twin_metrics import pairs_from, scorecard
-from .twin_report import corridor_groups, load_run, rotation_fold, twin_report
+from .twin_report import comparable_days, corridor_groups, load_run, rotation_fold, twin_report
 from .twin_capacity import lane_continuity, signal_capacity_check
 from .twin_supply import (
     MAX_GREEN_S,
@@ -1215,7 +1215,7 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
                       holdout_detectors: Iterable[str] = (), validation_counts_csv: Path | None = None,
                       route_prior: dict[str, float] | None = None, supply: dict[str, Any] | None = None,
                       holdout_rotation: dict[str, int] | None = None,
-                      repeat_counts_csv: Path | list[Path] | None = None,
+                      repeat_counts_csv: Path | list[Path] | list[list[Path]] | None = None,
                       zero_counts: str | list[str] = "check") -> dict[str, Any]:
     """Run the stages in order into a new directory and return the report written to ``twin.manifest.json``.
 
@@ -1238,8 +1238,9 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     in the same clock as ``counts_csv``, scored against the simulated counts with the fit counts as the baseline.
     ``holdout_rotation`` (``{"folds": 5, "fold": 1}``) holds out the fold's share of the counted sections instead of
     named detectors, whole corridors together: one run per fold, read together by ``astra twin report``.
-    ``repeat_counts_csv`` (one table or several of one comparable day, on the clock of ``counts_csv``) is what
-    ``stages.report`` holds the twin's error against; ``twin_report`` says what the report holds.
+    ``repeat_counts_csv`` (one table or several of one comparable day, on the clock of ``counts_csv``; several days as a
+    list of lists, one per day) is what ``stages.report`` holds the twin's error against; ``twin_report`` says what the
+    report holds.
     ``zero_counts`` ``check`` (default) reads an hour or more of zeros where a detector should have counted traffic as
     unknown (``unlikely_zeros``), because a calibrator told zero removes every vehicle of the road; ``trust`` keeps
     them, and a list of detector ids those of these detectors, for roads closed or turned round at fixed hours.
@@ -1284,8 +1285,7 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
         raise ValueError("give holdout_detectors or holdout_rotation, not both")
     if holdout_rotation is not None and set(holdout_rotation) != {"folds", "fold"}:
         raise ValueError("holdout_rotation takes folds and fold")
-    repeat_tables = [] if repeat_counts_csv is None else [Path(path).resolve(strict=True) for path in (
-        repeat_counts_csv if isinstance(repeat_counts_csv, (list, tuple)) else [repeat_counts_csv])]
+    repeat_days = [[path.resolve(strict=True) for path in day] for day in comparable_days(repeat_counts_csv)]
     validation_counts_csv = None if validation_counts_csv is None else Path(validation_counts_csv).resolve(strict=True)
     supply = dict(supply or {})
     signal_program = supply.get("signal_program_file")
@@ -1324,7 +1324,7 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
                                  *((("counts_csv" if number == 0 else f"counts_csv_{number}"), path)
                                    for number, path in enumerate(count_tables)),
                                  *((("repeat_counts_csv" if number == 0 else f"repeat_counts_csv_{number}"), path)
-                                   for number, path in enumerate(repeat_tables)),
+                                   for number, path in enumerate(path for day in repeat_days for path in day)),
                                  ("validation_counts_csv", validation_counts_csv),
                                  ("signal_program_file", signal_program))
               if path is not None}
@@ -1339,7 +1339,7 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
         report.update(status=status, reason=reason)
         if status == "measured" and "comparison" in report["stages"]:
             try:
-                report["stages"]["report"] = twin_report([load_run(output_dir, report)], repeat_counts=repeat_tables)
+                report["stages"]["report"] = twin_report([load_run(output_dir, report)], repeat_counts=repeat_days)
             except Exception as error:  # noqa: BLE001 - a report that fails must not lose a finished run
                 # The run is measured without it: the report can be made again with astra twin report.
                 report["stages"]["report"] = {"status": "blocked", "reason": f"{type(error).__name__}: {error}"}
