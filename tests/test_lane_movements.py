@@ -83,7 +83,8 @@ def test_an_approach_with_the_observed_lane_count_gets_the_observed_connections(
     assert report["connections_changed_outside_the_restated_approaches"] == []
     assert report["edges_with_another_lane_count_or_missing"] == []
     # The programs of the network still cover every link, so they stay, and SUMO takes the candidate.
-    assert report["signal_programs"] == {"planned_again": False, "controllers_whose_program_lacked_a_state": []}
+    assert report["signal_programs"] == {"planned_again": False, "controllers_whose_program_lacked_a_state": [],
+                                         "controllers_with_lanes_on_one_signal_index": []}
     loaded = subprocess.run(["sumo", "-n", str(candidate), "--end", "1", "--no-step-log"], capture_output=True, text=True)
     assert loaded.returncode == 0 and "Error" not in loaded.stderr
     rows = {row["edge_id"]: row for row in json.loads(Path(report["report_file"]).read_text(encoding="utf-8"))["approaches"]}

@@ -279,6 +279,22 @@ def controllers_without_a_state_for_every_link(net_file: Path) -> list[str]:
     return sorted(controller for controller, highest in links.items() if states.get(controller, 0) <= highest)
 
 
+def controllers_with_lanes_on_one_signal_index(net_file: Path) -> list[str]:
+    """Signal controllers at which connections of two lanes share one link index.
+
+    netconvert gives every connection its own index, so each lane can be signalled by itself. A lane added to an
+    edge of a network that keeps its programs takes the index of the lane beside it: the two can then only show
+    the same signal, and a movement table that gives them different signal groups cannot be laid on them.
+    """
+    lanes: dict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)
+    for _event, element in ET.iterparse(net_file, events=("end",)):
+        if element.tag == "connection" and element.get("tl") and element.get("linkIndex") is not None:
+            lanes[(element.get("tl", ""), element.get("linkIndex", ""))].add((element.get("from", ""), element.get("fromLane", "")))
+        elif element.tag in {"edge", "junction", "tlLogic"}:
+            element.clear()
+    return sorted({controller for (controller, _index), found in lanes.items() if len(found) > 1})
+
+
 def restate_connections(*, net_file: Path, movements_csv: Path, output_dir: Path,
                         timeout_seconds: float = 900.0) -> dict[str, Any]:
     """Write ``network.net.xml`` with the observed connections and ``lane-movements.json`` with what changed.
@@ -328,8 +344,11 @@ def restate_connections(*, net_file: Path, movements_csv: Path, output_dir: Path
     # junction then lacks a state for the new link and SUMO refuses the network, so every program is planned again
     # (netconvert can only do that for all of them); a network whose programs still fit keeps them.
     short = controllers_without_a_state_for_every_link(candidate)
-    signals: dict[str, Any] = {"planned_again": bool(short), "controllers_whose_program_lacked_a_state": short}
-    if short:
+    # Nor can lanes that share a link index be signalled apart (a lane added by an edit that kept the programs).
+    shared = controllers_with_lanes_on_one_signal_index(candidate)
+    signals: dict[str, Any] = {"planned_again": bool(short or shared), "controllers_whose_program_lacked_a_state": short,
+                               "controllers_with_lanes_on_one_signal_index": shared}
+    if short or shared:
         first = output_dir / "network.kept-programs.net.xml"
         candidate.replace(first)
         again = run_command(["netconvert", "--sumo-net-file", str(first), "--tls.rebuild", "true",

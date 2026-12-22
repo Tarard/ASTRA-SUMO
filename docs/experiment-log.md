@@ -16,6 +16,20 @@ How the numbers here were measured:
 
 ## Open
 
+### 2026-12-22 Recorded signals inside intersections built in pieces: 81 controllers instead of 33, no gain at the stations
+
+- 8 Dec 2026, 39 stations, calibrators, seeds 1 to 5, one network (the city's lane connections):
+
+  | signals | passed | detector MAE | teleports | collisions |
+  | --- | --- | --- | --- | --- |
+  | built, actuated | 96.0 % (93.1 to 97.6) | 5.9 | 2,247 | 117 |
+  | recorded at 33 controllers | 92.0 % (84.6 to 97.4) | 10.8 | 7,837 | 219 |
+  | recorded at 81 controllers | 92.8 % (84.2 to 96.0) | 9.8 | 4,246 | 173 |
+
+- Paired by seed the 81 controllers pass 0.8 +- 2.4 points more than the 33 and 3.2 +- 2.5 less than the built programs:
+  five seeds separate neither. More of the city's control is replayed and it costs nothing more; it does not make the
+  twin better at its stations while the routes are fitted ones.
+
 ### 2026-12-21 Lanes that lead nowhere, end or begin, and split nodes: three rules in the build
 
 - Symptom: on the big Hamburg box one station passed 53 % of its count because, 600 m downstream, a lane led
