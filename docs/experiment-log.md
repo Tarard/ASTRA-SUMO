@@ -16,6 +16,26 @@ How the numbers here were measured:
 
 ## Open
 
+### 2026-12-22 The volume of a road without a counter: from a table, not from the simulation
+
+- Routes that carry the counts leave the other roads to the routes that happened to be drawn. At 70 junction counts in Hamburg
+  away from every station the default fit is off by 58 % a day, the mean of the counted sections of the road class by 27 %. A
+  fit with lane limits and that mean as a weak target got to 36 % (one seed) and missed the stations it was given by 18 %
+  an hour, so it is not in the product.
+- What each source is worth, true daily volume over its value, 10th to 90th percentile, ordinary Tuesdays of 2026:
+
+  | source | range | from |
+  |---|---|---|
+  | counted one or two weeks apart | 0.94 to 1.12 | 39 detectors Hamburg, 78 Paris |
+  | same place, 1 to 3 years older | 0.83 to 1.17 | 51 yearly values of Hamburg's gauges |
+  | same place, 4 to 7 years older | 0.80 to 1.34 | 72 |
+  | Hamburg's model map of 2019 | 0.46 to 1.40 | wider side of 33 stations and 55 junctions |
+  | mean of the road class | 0.51 to 1.60 | 120 left-out stations in both cities, 70 junctions |
+
+- So `road-volumes.csv` names the best source per road and marks where the simulation leaves its range (`RANGES` in
+  `core/road_volumes.py`). The map was probably made with the stations' counts, and at the junctions it was no closer than
+  the road class (30 against 27 %). The ranges are Hamburg's and Paris's; another city can differ.
+
 ### 2026-12-22 Masked command output still shows a strong model which city it is
 
 - With names, ids, paths and coordinates masked (`ASTRA_MASK_DIR`), fresh readers without tools named Paris first in 9 of

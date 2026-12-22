@@ -129,6 +129,8 @@ def sumo_detector_twin(
     holdout_rotation: dict[str, int] | None = None,
     repeat_counts_csv: str | list[str] | list[list[str]] | None = None,
     zero_counts: str | list[str] = "check",
+    prior_volumes_csv: str | list[str] | None = None,
+    counts_year: int | None = None,
 ) -> dict[str, Any]:
     """Map detectors onto a network, fit demand to their counts, run SUMO with the detectors and compare.
 
@@ -164,6 +166,9 @@ def sumo_detector_twin(
             holdout_rotation=holdout_rotation,
             repeat_counts_csv=_days(repeat_counts_csv),
             zero_counts=zero_counts,
+            prior_volumes_csv=[_existing_file(path, "prior_volumes_csv") for path in (
+                [prior_volumes_csv] if isinstance(prior_volumes_csv, str) else prior_volumes_csv or [])] or None,
+            counts_year=counts_year,
         )
     except (OSError, ValueError) as exc:
         return {"status": "blocked", "reason": f"invalid_request: {exc}"}
