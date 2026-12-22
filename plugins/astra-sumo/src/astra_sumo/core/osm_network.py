@@ -6,6 +6,7 @@ import csv
 import gzip
 import math
 import os
+import re
 from importlib.util import find_spec
 import shutil
 import tempfile
@@ -86,6 +87,9 @@ def parse_geo_boundary(value: str | None) -> str | None:
     return boundary
 
 
+_CONTINUING_ROADS = "^((motorway|trunk|primary|secondary|tertiary)(_link)?|unclassified|residential|living_street)$"
+
+
 def build_overpass_query(
     bbox: Bbox,
     *,
@@ -109,7 +113,11 @@ def build_overpass_query(
             f"[out:xml][timeout:{timeout}]{historical_clause};",
             "(",
             *selectors,
-            ");",
+            ")->.box;",
+            # The car roads that meet a road of the box beyond the border: the filter keeps those that continue it.
+            f"(node(w.box); - node(w.box)({overpass_bbox});)->.beyond;",
+            f'way(bn.beyond)["highway"~"{_CONTINUING_ROADS}"]->.next;',
+            "(.box; .next;);",
             "(._;>;);",
             "out body;",
             "",
@@ -448,7 +456,12 @@ def filter_osm_by_highways(
     The source is read one top-level element at a time, so a city extract stays small in memory: a first pass
     takes node coordinates and forced construction ways, a second decides ways and relations, a third writes the
     kept elements grouped as bounds, nodes, ways and relations.
+
+    With a bbox, a road that goes straight on from the end of a selected road outside the box is kept as well, one way
+    long: the road then leaves the network there instead of turning into a side street (osm_border). A selected road
+    whose continuation the source does not hold is named in ``roads_cut_at_the_box``.
     """
+    from .osm_border import WayEnds, continuing_ways, way_ends
     from .road.road_scope import HIGHWAY_CLASS_PRESETS
 
     requested_forced_way_ids = set(forced_way_ids or ())
@@ -476,6 +489,9 @@ def filter_osm_by_highways(
     kept_railway_ways = 0
     dropped_vehicle_area_way_ids = []
     restriction_refs: list[tuple[int, set[str]]] = []
+    # The roads of the box and those beyond it, for the roads that leave the box (osm_border).
+    kept_roads: list[WayEnds] = []
+    other_roads: dict[str, tuple[int, WayEnds, list[str]]] = {}
     namespaces: list[tuple[str, str]] = []
 
     def source_ways() -> Iterator[tuple[int, ET.Element]]:
@@ -530,15 +546,29 @@ def filter_osm_by_highways(
                 dropped_ways_outside_reference_scope += 1
                 continue
             refs = _way_node_refs(way)
+            road = (bbox is not None and len(refs) >= 2 and re.match(_CONTINUING_ROADS, highway or "")
+                    and way_ends(way_id, {tag.get("k", ""): tag.get("v", "") for tag in way.findall("tag")}, refs))
             if len(refs) < 2 or (bbox is not None and not _way_intersects_bbox(refs, points_by_id, bbox)):
                 dropped_ways_outside_bbox += 1
+                if road and allowed_way_ids is None and not {refs[0], refs[-1]} <= bbox_node_refs:
+                    other_roads[way_id] = (position, road, refs)
                 continue
+            if road:
+                kept_roads.append(road)
             kept_way_positions.add(position)
             kept_way_ids.add(way.attrib["id"])
             kept_node_refs.update(refs)
             kept_railway_ways += int(keep_railway and highway is None)
         elif highway is not None:
             dropped_ways += 1
+    continued, cut = continuing_ways(kept_roads, [road for _, road, _ in other_roads.values()], points_by_id,
+                                     bbox_node_refs or set())
+    for way_id in continued:
+        position, _, refs = other_roads[way_id]
+        kept_way_positions.add(position)
+        kept_way_ids.add(way_id)
+        kept_node_refs.update(refs)
+    dropped_ways_outside_bbox -= len(continued)
     del points_by_id
     kept_relation_positions = {position for position, refs in restriction_refs if refs & kept_way_ids}
     kept_node_count = _write_kept_osm(source, target, {"node": kept_node_refs, "way": kept_way_positions,
@@ -556,6 +586,8 @@ def filter_osm_by_highways(
         stats.update(
             {
                 "bbox_selection_mode": "whole_ways_intersecting_bbox",
+                "ways_continued_beyond_the_box": continued,
+                "roads_cut_at_the_box": cut,
                 "geometry_clipped": False,
                 "trimmed_ways": 0,
                 "dropped_ways_outside_bbox": dropped_ways_outside_bbox,
@@ -2979,6 +3011,10 @@ def build_osm_network(
         warnings.append(f"{drivable['undrivable_path_count']} paths no car can follow lane by lane although every turn is there, "
                         f"{drivable['lost_turn_count']} turns lost in the final compile: "
                         "netconvert_signal_grouping.plain_finish.drivable")
+    if filter_stats.get("roads_cut_at_the_box"):
+        warnings.append("The extract ends these roads outside the box although they go on; every lane turns into the side "
+                        "street there. Use an extract that reaches further: "
+                        + ", ".join(filter_stats["roads_cut_at_the_box"][:_STOP_LINE_CENTRE_LIMIT]))
     review_reason = None
     reverted = (access_correction.get("added_class_movements") or {}).get("reverted_by_class") or {}
     if reverted:
