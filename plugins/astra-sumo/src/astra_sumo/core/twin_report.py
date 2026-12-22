@@ -1096,10 +1096,12 @@ def _difference(side: _Side, other: _Side, cells: Sequence[Cell], other_health: 
         "pairs": len(pairs), "section_hours": len(cells), "baseline_health": other_health,
         "baseline": {name: _over([row[name] for row in there]) for name in there[0]},
         "WAPE_difference_points": round(statistics.fmean(differences), 2),
-        # Over the choice of places; the standard error below is over the seeds only.
+        # Over the choice of places, for the given runs: another choice of held-out folds or of inputs is not covered. The
+        # standard error below is over the seeds only.
         "WAPE_difference_95_percent_interval": _interval(
             lambda drawn: 100 * sum(farther[key] for key in drawn) / total if (total := sum(counted[key] for key in drawn)) else None,
             _groups(side, cells)[0]),
+        "interval_covers": "the choice of places for the given runs, not the choice of the held-out folds or of the inputs",
         "standard_error": round(statistics.stdev(differences) / math.sqrt(len(differences)), 2) if len(differences) > 1
         else unknown("one_pair")}
 
