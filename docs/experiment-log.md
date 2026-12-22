@@ -16,6 +16,81 @@ How the numbers here were measured:
 
 ## Open
 
+### 2026-12-22 Whole trips in the mesoscopic model: the first volumes closer than a guess
+
+- Of the counted flow at 56 independent sections the calibrated twin carries 42 to 44 %, because a vehicle starts at
+  its first counted section. The fitted routes hold more: 69 % as fitted so far, 96 % when the fit does not first prefer
+  routes over several counters (one step; error of the route volumes at stations left out in turn 46 % against 56 %).
+- `fit_method: whole_trips` fits in one step and drives every vehicle from start to end in SUMO's mesoscopic model with
+  limited junction control, no calibrators. Hamburg big box, OSM only with the lane rules, 39 stations as input, seeds
+  1 to 5, hourly flow, made before zero runs were read as unknown:
+
+  | | WAPE | bias | closeness index against the guess per road class |
+  |---|---|---|---|
+  | 1 Dec 2026 | 39.0 % (37.9 to 40.2) | -4.2 % | 0.36 (0.06 to 0.55) |
+  | 8 Dec 2026, nothing changed | 38.9 % (37.9 to 40.0) | -3.1 % | 0.37 (0.10 to 0.56) |
+  | guess per road class, 1 and 8 Dec | 55.6 and 56.4 % | | 0 |
+  | calibrated twin, 1 Dec | 63.0 % (62.3 to 64.0) | -57.6 % | -0.16 (-0.68 to 0.19) |
+
+- It is volumes only. The routes alone, not simulated, give 38.9 %: the simulation adds nothing to them. Junctions act
+  only where a vehicle wants to enter a jammed queue, so at most 3 % of the vehicles stand. With full junction control
+  the same trips lock (62,953 teleports by 13:30, one seed).
+- The microscopic model does not carry whole trips through the morning. Tried on one seed each, gridlock from: OSM only
+  07:45; with rerouting 07:45; least green 15 s 07:30; the city's lane connections 08:45, with rerouting 09:00, with
+  vehicles that pass a junction blocker 08:30 to 08:45; 87 recorded controllers (8 Dec) 06:45 against 07:45 with built ones.
+- On the network with the city's connections no signalised approach is over its capacity before 08:30, so signals are
+  not what limits that peak under the demand of the stations.
+
+### 2026-12-22 A detector at zero: failed, or a closed road?
+
+- Symptom: a calibrator told zero removes every vehicle of its road (test road, 100 vehicles in 15 minutes: 96 removed,
+  none passed). An unknown interval leaves the road alone (94 passed, none removed). So a failed detector that reports
+  zero closes a road in the twin.
+- A zero by day is not a failure by itself. On Saturday 12 Dec 2026 up to 12 of 39 Hamburg stations fell to almost
+  nothing between 16 and 18 h, one after the other: closed streets. Eight zero runs there stood for 78 to 403 expected
+  vehicles. Single vehicles kept coming, and no zeros lasted longer than half an hour.
+- Rule: an hour or more of exact zeros where the detector should have counted 20 vehicles or more is unknown
+  (`unlikely_zeros`), and listed. 14 days at 39 stations: none. 457 lane fields: 9 runs on 1 Dec, 3 on 8 Dec, among them
+  six fields that never counted. What closed or broke them is not known; `zero_counts: trust` keeps them.
+- Limit: the expectation uses the daily curve of the other detectors. Each of the 39 stations given a true closure every
+  night from 00 to 05 is read as unknown (39 of 39), so such detectors must be named in `zero_counts`. A detector stuck
+  except for one vehicle an hour is not found (0 of 39).
+
+### 2026-12-22 The calibrators-off morning jams: find the head of the queue, not the first teleport
+
+- Symptom: with whole routes and no calibrators the big Hamburg box stands from 06:45. The first teleports are south
+  of Hauptbahnhof; an earlier note took that place for the defect.
+- Five-minute lane data followed downstream along the routes: the queue was there an hour earlier than the
+  teleports and its head is 600 m on, where Willy-Brandt-Strasse meets the tunnel exit. netconvert's import had
+  crossed the two lanes of the approach (right lane into exit lanes 0, 2, 3, left lane into 1); the left lane passed
+  2 to 3 vehicles in five minutes beside 57 to 80. The build now puts such lanes in order (`crossed_lanes` in
+  `plain_finish.lane_joins`). It is rare: 2 approaches in the big box, 1 in 11 built exam networks.
+- It delays the jam and does not cure it. Vehicles teleported after waiting too long, seeds 1 and 2: 428 and 605
+  by 07:00 before, 247 and 438 after; by 07:45 3,309 and 3,594 before, 2,165 and 3,131 after.
+- Do not go on repairing that place before the routes are right: the section behind the merge counts 1,683 vehicles
+  an hour, the fit sends 1,617 of them over the surface road and 317 through the tunnel, and no counter sees the split.
+
+### 2026-12-22 The cap on onward routes cut the calibrators' traffic off whole approaches
+
+- Symptom: 10 to 13 of 54 independent approaches got no vehicle in a day, on every seed. All of them had candidate
+  routes and fitted vehicles.
+- Cause, for 38 of the 61 cases over five seeds: a calibrator took only the 60 most used of its fitted onward routes, a
+  median of 416, and 57 % of their weight. The other 23 lie before the first counted section of the vehicles that use
+  them, where a run with calibrators drives nobody.
+- Without the cap, big Hamburg box, OSM only with the lane rules, 1 Dec 2026, 39 stations enforced, seeds 1 to 5:
+
+  | | cap of 60 | no cap |
+  |---|---|---|
+  | hourly flow error at 56 independent sections (WAPE) | 65.4 % (64.4 to 66.3) | 63.0 % (62.3 to 64.0) |
+  | bias there | -58.5 % | -57.6 % |
+  | approaches without a vehicle, of 53 | 12.2 (10 to 13) | 4.8 (3 to 7) |
+  | stations passed | 96.1 % (95.7 to 96.5) | 97.2 % (96.7 to 97.6) |
+  | teleports | 1,597 | 961 |
+  | edges on a route | 57 % | 83 % |
+
+- Paired by seed the error falls by 2.4 +- 0.1 points. The twin still misses more than half of the flow there, and the
+  guess from the stations' mean per road class (55.6 %) stays closer than the twin.
+
 ### 2026-12-22 How close is the twin away from its stations: the four numbers of `astra twin report`
 
 - Before this the manifest led with errors at sections a calibrator holds (5.8 vehicles, 96 % passed) and a skill of
@@ -128,6 +203,29 @@ How the numbers here were measured:
   while traffic is light. The one that mattered was the long one with much flow.
 - Decided by: one connection added at that node, five seeds, 39 stations: 97.1 % to 99.0 % passed (98.9 to 99.2),
   detector MAE 4.4 to 2.2, the station 53 % to 87 %, and two stations on the next road 84 % and 96.5 % to 100 %.
+### 2026-12-21 Intersection 937 edited and on its recorded program
+
+- Question: do the edits at the city's intersection 937 (third picture pair of the README: stubs joined, junction
+  area shaped, lane counts, the city's lane connections) change the twin? 8 Dec, 39 stations enforced, seeds 1 to 5,
+  paired by seed; ± is the standard error of the paired difference:
+
+  | | ASTRA's build | with the edits and the recorded program | difference |
+  |---|---|---|---|
+  | Passed | 94.0 % (90.5 to 96.1) | 94.0 % (91.0 to 95.2) | 0.0 ± 1.0 points |
+  | Collisions in the day | 99 (52 to 130) | 179 (135 to 219) | +81 ± 20 |
+
+- The second column changes two things together: the edits, and the program the city recorded at the intersection's
+  five controllers. Neither the unchanged share nor the extra collisions can be put down to the edits alone. The
+  first column also dropped one unserved signal phase at a controller 3.2 km away; the second kept all phases.
+- No run has a collision within 100 m of 937. One junction about 370 m away (near lon 9.989 lat 53.547) goes from 22
+  to 136 a day (+114 ± 15), partly offset elsewhere; its roads, lane connections and program are the same in both
+  networks (checked for seed 1). Cause: two right turns leave from the same lane, `39978006#1` lane 0 (into
+  `1419324731` and into `22653469#0`); their paths cross inside the junction and SUMO does not list them as foes.
+  With the edits and the recorded program more traffic takes the first turn, an estimated 679 to 1,075 vehicles a
+  day against 0 to 173. Why the routes shifted is not known.
+- Next: run the edits with the built programs, same phase setting, before saying what the edits do; and look at
+  where collisions happen before blaming the place that was edited.
+
 ### 2026-12-16 Recorded signals match the counts worse than built, actuated programs
 
 - `astra source hamburg-signals` and `astra network observed-signals` turn what the city's signal groups showed

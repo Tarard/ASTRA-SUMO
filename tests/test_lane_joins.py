@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 import sumolib
 
-from astra_sumo.core.lane_joins import (dead_lane_connections, lane_count_connections, lane_joins, read_lane_net,
-                                        thin_node_shapes)
+from astra_sumo.core.lane_joins import (crossed_lane_connections, dead_lane_connections, lane_count_connections, lane_joins,
+                                        read_lane_net, thin_node_shapes)
 
 needs_sumo = pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
 CAR, FOOT = "passenger bus", "pedestrian"
@@ -34,6 +34,36 @@ def _net(path: Path, edges: dict[str, tuple[str, str, list[str]]], links: list[t
     rows += [f'<connection from="{a}" to="{b}" fromLane="{i}" toLane="{j}" dir="s" state="M"/>' for a, i, b, j in links]
     path.write_text("<net>" + "".join(rows) + "</net>", encoding="utf-8")
     return path
+
+
+def test_lanes_that_cross_into_one_road_are_connected_in_their_order(tmp_path: Path) -> None:
+    edges = {"in": ("a", "j", [CAR] * 2), "out": ("j", "b", [CAR] * 4), "side": ("j", "c", [CAR])}
+    crossed = [("in", 0, "out", 0), ("in", 0, "out", 2), ("in", 0, "out", 3), ("in", 1, "out", 1), ("in", 1, "side", 0)]
+    file = _net(tmp_path / "n.net.xml", edges, crossed)
+    net = read_lane_net(file)
+
+    rows = crossed_lane_connections(net)
+
+    assert [(row["from"], row["to"], row["removed"], row["added"]) for row in rows] == [
+        ("in", "out", [[0, 3], [1, 1]], [[0, 1], [1, 3]])]
+    # The turn into the other road stays, and a second pass finds nothing that crosses.
+    assert net.car_links("in") == {0: {("out", 0), ("out", 1), ("out", 2)}, 1: {("out", 3), ("side", 0)}}
+    assert crossed_lane_connections(net) == []
+    assert crossed_lane_connections(read_lane_net(file), banned_turns=[("in", "out")]) == []
+
+
+def test_lanes_that_spread_or_merge_without_crossing_keep_their_connections(tmp_path: Path) -> None:
+    edges = {"in": ("a", "j", [CAR] * 2), "out": ("j", "b", [CAR] * 3)}
+    net = _net(tmp_path / "n.net.xml", edges, [("in", 0, "out", 0), ("in", 0, "out", 1), ("in", 1, "out", 1), ("in", 1, "out", 2)])
+
+    assert crossed_lane_connections(read_lane_net(net)) == []
+
+
+def test_a_turn_back_and_lanes_that_all_lead_everywhere_are_not_reordered(tmp_path: Path) -> None:
+    edges = {"in": ("a", "j", [CAR] * 2), "back": ("j", "a", [CAR] * 2), "out": ("j", "b", [CAR] * 2)}
+    links = [("in", 0, "back", 1), ("in", 1, "back", 0), *(("in", i, "out", j) for i in (0, 1) for j in (0, 1))]
+
+    assert crossed_lane_connections(read_lane_net(_net(tmp_path / "n.net.xml", edges, links))) == []
 
 
 def test_a_dead_lane_beside_a_lane_that_goes_on_gets_the_free_lane_next_to_that_lanes_target(tmp_path: Path) -> None:
@@ -214,6 +244,22 @@ def test_the_finished_master_lets_the_ending_lane_merge_by_turns(tmp_path: Path)
     joins = report["lane_joins"]
     assert (report["status"], joins["status"], joins["lane_counts"]["zipper_node_count"],
             joins["connections_not_in_the_master"]) == ("pass", "measured", 1, 0)
+
+
+@needs_sumo
+def test_the_finished_master_connects_crossed_lanes_in_their_order(tmp_path: Path) -> None:
+    master, plain = _import(
+        tmp_path / "build",
+        '<node id="a" x="0" y="0"/><node id="j" x="300" y="0"/><node id="b" x="600" y="0"/>',
+        '<edge id="in" from="a" to="j" numLanes="2" speed="13.9"/><edge id="out" from="j" to="b" numLanes="4" speed="13.9"/>',
+        '<connection from="in" to="out" fromLane="0" toLane="0"/><connection from="in" to="out" fromLane="0" toLane="2"/>'
+        '<connection from="in" to="out" fromLane="0" toLane="3"/><connection from="in" to="out" fromLane="1" toLane="1"/>')
+
+    report = _finish(master, plain)
+
+    lanes = sumolib.net.readNet(str(master)).getEdge("in").getLanes()
+    assert [sorted(link.getToLane().getIndex() for link in lane.getOutgoing()) for lane in lanes] == [[0, 1, 2], [3]]
+    assert (report["lane_joins"]["crossed_lanes"]["approach_count"], report["lane_joins"]["connections_not_in_the_master"]) == (1, 0)
 
 
 @needs_sumo

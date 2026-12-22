@@ -659,7 +659,9 @@ def _repeat_day(files: Sequence[Path], side: _Side) -> dict[Cell, float]:
     result: dict[Cell, float] = {}
     first = side.rounds[0][0]
     for path in files:
-        table = read_counts(path, begin=first.begin, end=first.end)
+        # A run made before the setting existed kept every zero as counted.
+        table = read_counts(path, begin=first.begin, end=first.end,
+                            zero_counts=(first.manifest.get("settings") or {}).get("zero_counts", "trust"))
         if HOUR % table["interval"]:
             raise ValueError(f"{path}: counts every {table['interval']} s do not add up to hours")
         values = {(detector, at): float(value) for (detector, at, _end), value in table["counts"].items()}
