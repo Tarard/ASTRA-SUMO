@@ -139,6 +139,16 @@ def test_an_hour_of_zeros_where_traffic_was_expected_is_unknown_and_named(tmp_pa
     assert kept["counts"][("d2", 36000, 36900)] == 0 and kept["zeros_read_as_unknown"] == []
 
 
+def test_the_zeros_of_a_named_detector_are_kept_and_the_others_still_judged(tmp_path: Path) -> None:
+    closed = _day(tmp_path, lambda number, begin, count: 0 if number in {2, 3} and 36000 <= begin < 43200 else count)
+    table = read_counts(closed, begin=None, end=None, zero_counts=["d2"])
+    assert [row["detector_id"] for row in table["zeros_read_as_unknown"]] == ["d3"]
+    assert table["counts"][("d2", 36000, 36900)] == 0 and ("d3", 36000, 36900) not in table["counts"]
+    for wrong in ("maybe", [], [2]):
+        with pytest.raises(ValueError, match="zero_counts"):
+            read_counts(closed, begin=None, end=None, zero_counts=wrong)
+
+
 def test_a_detector_that_never_counts_is_unknown(tmp_path: Path) -> None:
     dead = _day(tmp_path, lambda number, begin, count: 0 if number == 5 else count)
     table = read_counts(dead, begin=None, end=None)

@@ -455,14 +455,19 @@ def unlikely_zeros(counts: dict[tuple[str, int, int], int]) -> list[dict[str, An
     return found
 
 
-def read_counts(path: Path, *, begin: int | None, end: int | None, zero_counts: str = "check") -> dict[str, Any]:
+def _check_zero_counts(zero_counts: Any) -> None:
+    if zero_counts not in ("check", "trust") and not (
+            isinstance(zero_counts, list) and zero_counts and all(isinstance(item, str) for item in zero_counts)):
+        raise ValueError("zero_counts is check, trust or a list of the detector ids whose zeros are true")
+
+
+def read_counts(path: Path, *, begin: int | None, end: int | None, zero_counts: str | list[str] = "check") -> dict[str, Any]:
     """Observed counts per detector and bin inside the window, and the one bin width they share.
 
     ``zero_counts`` ``check`` reads the zeros of ``unlikely_zeros`` as unknown and lists them under
-    ``zeros_read_as_unknown``; ``trust`` keeps every zero as counted.
+    ``zeros_read_as_unknown``; ``trust`` keeps every zero as counted, and a list of detector ids those of these detectors.
     """
-    if zero_counts not in {"check", "trust"}:
-        raise ValueError("zero_counts is check or trust")
+    _check_zero_counts(zero_counts)
     rows: dict[tuple[str, int, int], int] = {}
     outside = 0
     for number, row in enumerate(read_csv_rows(path), start=2):
@@ -495,7 +500,8 @@ def read_counts(path: Path, *, begin: int | None, end: int | None, zero_counts: 
     if window_end <= window_begin or (window_end - window_begin) % interval \
             or any((key[1] - window_begin) % interval for key in inside):
         raise ValueError("the window must be a whole number of count intervals and every row must start on one")
-    doubtful = unlikely_zeros(inside) if zero_counts == "check" else []
+    trusted = zero_counts if isinstance(zero_counts, list) else []
+    doubtful = [] if zero_counts == "trust" else [run for run in unlikely_zeros(inside) if run["detector_id"] not in trusted]
     for run in doubtful:
         for first in range(run["begin"], run["end"], interval):
             del inside[(run["detector_id"], first, first + interval)]
@@ -877,7 +883,7 @@ def _write_trajectory_comparison(path: Path, simulated: dict[tuple[str, int], in
 
 def _scorecards(simulated: dict[tuple[str, int], int], active: list[MappedDetector],
                 roles: dict[str, str], known: dict[tuple[str, int, int], int], *,
-                window: dict[str, Any], validation_counts_csv: Path | None, zero_counts: str = "check") -> dict[str, Any]:
+                window: dict[str, Any], validation_counts_csv: Path | None, zero_counts: str | list[str] = "check") -> dict[str, Any]:
     """Metrics per role at several time scales, and against another day's counts when given."""
     raw_of = {safe_id(item.detector_id): item.detector_id for item in active}
     begin, end, interval = window["begin"], window["end"], window["interval"]
@@ -958,7 +964,7 @@ def _fit_metrics(comparison_csv: Path, roles: dict[str, str]) -> dict[str, Any]:
     return result
 
 
-def mean_counts(paths: list[Path], output: Path, *, zero_counts: str = "check") -> dict[str, Any]:
+def mean_counts(paths: list[Path], output: Path, *, zero_counts: str | list[str] = "check") -> dict[str, Any]:
     """One count table of the rounded mean of several days of the same detectors and clock (a typical day).
 
     An interval enters the mean of the days that measured it; an interval no day measured stays unknown.
@@ -985,7 +991,7 @@ def _run_with_calibrators(report: dict[str, Any], finish: Any, *, net_file: Path
                           seed: int, step_length: float, completion_seconds: int, sumo_binary: str,
                           timeout_seconds: float, supply: dict[str, Any], signal_program: Path | None,
                           teleport_s: float, run_options: tuple[str, ...],
-                          validation_counts_csv: Path | None, zero_counts: str = "check") -> dict[str, Any]:
+                          validation_counts_csv: Path | None, zero_counts: str | list[str] = "check") -> dict[str, Any]:
     """Stages fit, supply, run and comparison of a twin whose counted edges carry SUMO calibrators."""
     interval = window["interval"]
     usage = sample_route_usage(net_file=net_file, edge_data_file=edge_data, output_dir=output_dir / "fit",
@@ -1114,7 +1120,7 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
                       osm_file: Path | None = None, timing_rounds: int = 2, fit_method: str = "dynamic",
                       holdout_detectors: Iterable[str] = (), validation_counts_csv: Path | None = None,
                       route_prior: dict[str, float] | None = None, supply: dict[str, Any] | None = None,
-                      zero_counts: str = "check") -> dict[str, Any]:
+                      zero_counts: str | list[str] = "check") -> dict[str, Any]:
     """Run the stages in order into a new directory and return the report written to ``twin.manifest.json``.
 
     ``fit_method`` ``dynamic`` (default) fits vehicles and departure times so that every counted crossing of a
@@ -1133,7 +1139,7 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     in the same clock as ``counts_csv``, scored against the simulated counts with the fit counts as the baseline.
     ``zero_counts`` ``check`` (default) reads an hour or more of zeros where a detector should have counted traffic as
     unknown (``unlikely_zeros``), because a calibrator told zero removes every vehicle of the road; ``trust`` keeps
-    them, for roads known to have been closed.
+    them, and a list of detector ids those of these detectors, for roads closed or turned round at fixed hours.
     ``supply`` changes the run, not the network file: ``signal_timing`` ``network`` (default), ``actuated``
     (every fixed-time program run as a gap-actuated one with greens between ``min_green_s`` and ``max_green_s``),
     ``arms`` (approaches that face each other or arrive side by side share a green),
@@ -1169,8 +1175,7 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
         raise ValueError("completion_seconds and max_snap_distance_m must be positive")
     if fit_method not in {"dynamic", "route_sampler", "calibrators"}:
         raise ValueError("fit_method must be dynamic, route_sampler or calibrators")
-    if zero_counts not in {"check", "trust"}:
-        raise ValueError("zero_counts is check or trust")
+    _check_zero_counts(zero_counts)
     holdout = {str(detector_id).strip() for detector_id in holdout_detectors}
     validation_counts_csv = None if validation_counts_csv is None else Path(validation_counts_csv).resolve(strict=True)
     supply = dict(supply or {})
@@ -1281,6 +1286,8 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     active_ids = {item.detector_id for item in active}
     if holdout - active_ids:
         return finish("blocked", "holdout_detectors_not_active: " + " ".join(sorted(holdout - active_ids)[:10]))
+    if isinstance(zero_counts, list) and set(zero_counts) - active_ids:
+        return finish("blocked", "zero_counts_detectors_not_active: " + " ".join(sorted(set(zero_counts) - active_ids)[:10]))
     known = {key: value for key, value in counts.items() if key[0] in active_ids}
     edges, connections = read_net(net_file)
     import sumolib
@@ -1312,7 +1319,8 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
         report["warnings"].append(
             f"{len(rows)} runs of zeros at {len({row['detector_id'] for row in rows})} detectors stand where traffic was "
             f"expected (first: {rows[0]['detector_id']}, about {rows[0]['expected_about']} vehicles) and are read as "
-            "unknown; set zero_counts to trust if those lanes or roads were closed")
+            "unknown; a road that is closed or changes its direction at fixed hours looks the same: name its detectors in "
+            "zero_counts to keep their zeros")
     # Capacity before demand: a counted flow that a signal cannot pass will not be met by any routes.
     peak: dict[str, float] = {}
     for (detector_id, row_begin, row_end), value in known.items():

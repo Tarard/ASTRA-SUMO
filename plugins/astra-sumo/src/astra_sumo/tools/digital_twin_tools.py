@@ -123,7 +123,7 @@ def sumo_detector_twin(
     validation_counts_csv: str | None = None,
     route_prior: dict[str, float] | None = None,
     supply: dict[str, Any] | None = None,
-    zero_counts: str = "check",
+    zero_counts: str | list[str] = "check",
 ) -> dict[str, Any]:
     """Map detectors onto a network, fit demand to their counts, run SUMO with the detectors and compare.
 

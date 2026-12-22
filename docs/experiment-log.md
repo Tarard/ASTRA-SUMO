@@ -27,6 +27,9 @@ How the numbers here were measured:
 - Rule: an hour or more of exact zeros where the detector should have counted 20 vehicles or more is unknown
   (`unlikely_zeros`), and listed. 14 days at 39 stations: none. 457 lane fields: 9 runs on 1 Dec, 3 on 8 Dec, among them
   six fields that never counted. What closed or broke them is not known; `zero_counts: trust` keeps them.
+- Limit: the expectation uses the daily curve of the other detectors. Each of the 39 stations given a true closure every
+  night from 00 to 05 is read as unknown (39 of 39), so such detectors must be named in `zero_counts`. A detector stuck
+  except for one vehicle an hour is not found (0 of 39).
 
 ### 2026-12-21 Lanes that lead nowhere, end or begin, and split nodes: three rules in the build
 
