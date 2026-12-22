@@ -141,7 +141,7 @@ def test_error_references_and_index_share_sections_and_hours(net: Path, tmp_path
     assert closeness["guess_without_simulation"]["all_inputs"]["WAPE_percent"] == pytest.approx(100 * 80 / 322, abs=0.05)
     # Worse than the guess by more than the guess is worse than a real day: below zero and not clipped.
     assert closeness["closeness_index"]["all_inputs"]["value"] == pytest.approx((80 - 162) / (80 - 38), abs=0.002)
-    assert closeness["closeness_index"]["all_inputs"]["95_percent_interval"]["reason"] == "fewer_than_10_junctions"
+    assert closeness["closeness_index"]["all_inputs"]["95_percent_interval"]["reason"] == "fewer_than_10_independent_groups"
 
 
 def test_what_the_data_cannot_give_is_unknown_with_a_reason(net: Path, tmp_path: Path) -> None:
@@ -504,6 +504,12 @@ def test_one_count_written_on_several_sections_is_evidence_once(net: Path) -> No
     alone, shared = read(lambda number: number), read(lambda number: number // 2)
     assert (alone["counters"], alone["junctions"], alone["independent_groups"]) == (24, 24, 24)
     assert (shared["counters"], shared["junctions"], shared["independent_groups"]) == (12, 24, 12)
+    # Every counter stands on two sections here, so counting each once gives the same error; without shared ones it is not shown.
+    assert shared["twin_WAPE_each_counter_once"] == pytest.approx(shared["twin"]["WAPE_percent"]["mean"], abs=0.1)
+    assert "twin_WAPE_each_counter_once" not in alone
+    # One counter far off on six sections leads the plain error and not the other one.
+    lopsided = read(lambda number: 0 if number < 6 else number)
+    assert lopsided["twin_WAPE_each_counter_once"] != pytest.approx(lopsided["twin"]["WAPE_percent"]["mean"], abs=0.5)
 
     def width(result: dict) -> float:
         low, high = result["twin_WAPE_95_percent_interval"]

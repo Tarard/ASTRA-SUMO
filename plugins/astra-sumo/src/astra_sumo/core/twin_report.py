@@ -602,7 +602,7 @@ def _over(values: Sequence[float]) -> dict[str, float]:
 def _interval(statistic: Callable[[Sequence[SectionKey]], float | None], junctions: Mapping[str, list[SectionKey]]) -> Any:
     """95 % interval of a statistic of sections when whole groups of ``junctions`` are drawn again with replacement."""
     if len(junctions) < MIN_JUNCTIONS:
-        return unknown(f"fewer_than_{MIN_JUNCTIONS}_junctions")
+        return unknown(f"fewer_than_{MIN_JUNCTIONS}_independent_groups")
     draw, names, values = random.Random(0), sorted(junctions), []
     for _ in range(RESAMPLES):
         value = statistic([key for name in draw.choices(names, k=len(names)) for key in junctions[name]])
@@ -846,6 +846,9 @@ def _closeness(side: _Side, cells: Sequence[Cell], days: Sequence[Mapping[Cell, 
         "mean_hourly_flow": round(sum(counted.values()) / len(cells), 1),
         "twin": {name: _over([row[name] for row in errors]) for name in errors[0]},
         "twin_WAPE_95_percent_interval": _interval(ratio(off_twin), groups),
+        # The error above weighs a counter by the sections its count stands on; one bad counter on six of them would lead it.
+        **({"twin_WAPE_each_counter_once": round(100 * sum(off_twin[key] / len(counter) for counter in counters for key in counter) / once, 1)}
+           if len(counters) < len(sections) and (once := sum(counted[key] / len(counter) for counter in counters for key in counter)) else {}),
         "another_real_day": other_days, "real_day_band": _among_real_days(side, days, cells, fitted_days),
         **({"fitted_counts": f"the mean of {fitted_days} days"} if fitted_days > 1 else {}),
         "guess_without_simulation": {name: _error(guess, side.real, cells) for name, guess in guesses.items()}}
@@ -1028,7 +1031,8 @@ def twin_report(runs: Sequence[Run], *, repeat_counts: Any = (), baseline: Seque
             row["gridlock"] for row in health if "gridlock" not in row["gridlock"])}
     report["uncertainty"] = {
         "runs_per_section": len(side.rounds), "over_runs": "min and max beside each mean" if len(side.rounds) > 1 else unknown("one_run"),
-        "over_junctions": closeness.get("twin_WAPE_95_percent_interval") if known else closeness}
+        "over_independent_groups": closeness.get("twin_WAPE_95_percent_interval") if known else closeness,
+        "over_junctions": closeness.get("twin_WAPE_95_percent_interval") if known else closeness}  # the older name of the same
     if other is not None:
         report["against_baseline"] = _difference(side, other, used, other_health) if known else closeness
         report["against_baseline"] = {**report["against_baseline"], "self_driven_share": _common_share(runs, baseline)}
@@ -1132,6 +1136,8 @@ def report_text(report: Mapping[str, Any]) -> str:
     if "twin" in flow:
         lines += [f"| Hourly flow error at independent sections (WAPE); hours: {flow['hours']} | {_text(flow['twin'], ' %')}"
                   f"; 95 % interval over {closeness['independent_groups']} groups of junctions and counters {_range(closeness['twin_WAPE_95_percent_interval'], ' %', 1)} |",
+                  *([f"| the same, each counter counted once | {closeness['twin_WAPE_each_counter_once']:.1f} % |"]
+                    if "twin_WAPE_each_counter_once" in closeness else []),
                   f"| the same, {_days_text(closeness['another_real_day'])} |",
                   f"| the same, guess without simulation, per road class | {_text(flow['guess_per_road_class'], ' %')} |",
                   f"| the same, guess without simulation, over all inputs | {_text(flow['guess_over_all_inputs'], ' %')} |"]
