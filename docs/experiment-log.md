@@ -16,6 +16,15 @@ How the numbers here were measured:
 
 ## Open
 
+### 2026-12-22 Masked command output still shows a strong model which city it is
+
+- With names, ids, paths and coordinates masked (`ASTRA_MASK_DIR`), fresh readers without tools named Paris first in 9 of
+  16 readings and Hamburg first in 3 of 16. They used the structure of the data, not a leaked name. Place names removed
+  and detector figures rounded made no clear difference (four readings per model, city and version: too few for a small one).
+- By daily total and peak hour, 44 of 52 Hamburg stations are still found in the published count table (49 without rounding).
+- Do not call it privacy or anonymisation, and do not add rule after rule to it: data that must stay in the house needs
+  a model that runs there. Numbers and method: [Output masking](mcp-tool-catalog.md#output-masking).
+
 ### 2026-12-22 Whole trips in the mesoscopic model: closer than a guess in one of three tests
 
 - Of the counted flow at 56 independent sections the calibrated twin carries 42 to 44 %, because a vehicle starts at

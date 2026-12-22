@@ -46,23 +46,23 @@ def _profile_from(value: str | None) -> str:
     return profile
 
 
-def _with_privacy_filter(function: Any, name: str) -> Any:
-    """The tool behind the same filter as the command line; the tool itself unless ASTRA_PRIVACY_DIR is set."""
-    if not os.environ.get("ASTRA_PRIVACY_DIR", "").strip():
+def _with_output_mask(function: Any, name: str) -> Any:
+    """The tool behind the same mask as the command line; the tool itself unless ASTRA_MASK_DIR is set."""
+    if not os.environ.get("ASTRA_MASK_DIR", "").strip():
         return function
-    from .core.privacy_filter import filtered_error, from_environment
+    from .core.output_mask import filtered_error, from_environment
 
     @functools.wraps(function)
     def filtered(*args: Any, **kwargs: Any) -> Any:
-        privacy = None
+        mask = None
         try:
-            privacy = from_environment()
+            mask = from_environment()
             arguments = inspect.signature(function).bind(*args, **kwargs).arguments
-            result = privacy.mask_result(function(**{key: privacy.reveal(value) for key, value in arguments.items()}))
-            privacy.log_sent(name, result.model_dump_json())
+            result = mask.mask_result(function(**{key: mask.reveal(value) for key, value in arguments.items()}))
+            mask.log_sent(name, result.model_dump_json())
             return result
         except Exception as exc:  # noqa: BLE001 - the host shows the message to the model.
-            raise ValueError(filtered_error(privacy, name, exc)) from None
+            raise ValueError(filtered_error(mask, name, exc)) from None
 
     return filtered
 
@@ -80,7 +80,7 @@ def _register_tool(
     open_world: bool,
 ) -> None:
     server.add_tool(
-        _with_privacy_filter(with_checked_programs(function), name),
+        _with_output_mask(with_checked_programs(function), name),
         name=name,
         title=title,
         description=description,

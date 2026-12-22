@@ -18,9 +18,10 @@ Fit or check traffic demand on a frozen SUMO network from detector or count obse
   returns an error that names the required arguments.
 - Give every run a new output directory outside the input folders. Several commands reject an existing one.
 - MCP: the default profile has `astra.demand.audit`.
-- Tokens such as `DET_001`, `EDGE_042` or `PATH_003` in a result mean the user has turned on the privacy filter
-  (`ASTRA_PRIVACY_DIR`). Write them into the next request as they are; ASTRA turns them into the real values. Do not
-  open the data, the output files or the mapping to look behind them: the filter covers only what commands print.
+- Tokens such as `DET_001`, `EDGE_042` or `PATH_003` in a result mean the user has turned on the output mask
+  (`ASTRA_MASK_DIR`). Write them into the next request as they are; ASTRA turns them into the real values. Do not
+  open the data, the output files or the mapping to look behind them: only what commands print is masked. The output is
+  not anonymous; do not tell the user that it is.
 
 ## Choose the path
 

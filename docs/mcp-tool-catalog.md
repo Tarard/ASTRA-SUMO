@@ -119,29 +119,54 @@ same name:
 
 A tool's executable arguments may only name the SUMO program they stand for.
 
-## Privacy filter
+## Output masking
 
-Off by default. When the environment variable `ASTRA_PRIVACY_DIR` names a local folder, every command and every MCP
-tool masks what it prints, for a language model that works on a city's non-public data (for the MCP server, set it in
-the `env` of the host configuration):
+Output masking reduces what a language model is sent when it runs ASTRA (data minimisation). **It is not
+anonymisation:** a strong model may still recognise the city, and only a model that runs on your own machines keeps
+the data in the house.
+
+Off by default. When the environment variable `ASTRA_MASK_DIR` names a local folder, every command and every MCP tool
+masks what it prints (for the MCP server, set it in the `env` of the host configuration):
 
 - Names, ids and file paths become tokens: `DET_001`, `EDGE_042`, `LANE_`, `JUNCTION_`, `TLS_`, `NAME_`, `PATH_003`.
-  Lane 1 of an edge is `EDGE_042_1`. A word is printed as it is only when ASTRA's own source uses it and no file the
-  command read has it as a name.
-- Coordinates, lists of numbers and the numbers of a single time bin are withheld. Lists and tables stop after 50 entries.
+  Lane 1 of an edge is `EDGE_042_1`. A word is printed as it is only when ASTRA's own source uses it, it is not a
+  place name there, and no file the command read has it as a name.
+- Coordinates, lists of numbers and the numbers of a single time bin are withheld. The numbers of one detector are
+  rounded to two digits. Lists and tables stop after 50 entries.
 - A token in a request, an argument or a JSON file the command reads becomes the real value again before the command
   runs. `PATH_003/new-run` works. A token that was never given out is refused.
 - What SUMO programs write to the terminal goes to a local file instead.
 
-The folder holds `tokens.json` (the mapping, which a person can open to look a token up), `sent.jsonl` (everything that was printed), `local.log` and `requests/`. Keep it out of the model's reach and
-out of any repository. The first request names real files, so a person writes it.
+The folder holds `tokens.json` (the mapping, which a person can open to look a token up), `sent.jsonl` (everything
+that was printed), `local.log` and `requests/`. Keep it out of the model's reach and out of any repository. The first
+request names real files, so a person writes it.
 
-Limits:
+What still gives the data away, measured on 22 December 2026 on open data:
 
-- It filters what ASTRA's commands print, nothing else. An agent with a shell can open the input files, the output
-  files and the mapping itself, or unset the variable.
+- **The city.** Two current large models, one Claude and one GPT, read only the masked output of detector mapping, a finished twin, its report and a network
+  audit (the audit cut to its first 150,000 characters), without tools. Eight readings each per city, over two versions of the masking:
+
+  | City | Reader | Named first | Among three guesses | Probability given to it |
+  |---|---|---|---|---|
+  | Paris | Claude | 6 of 8 | 8 of 8 | 0.12 to 0.70 |
+  | Paris | GPT | 3 of 8 | 4 of 8 | 0 to 0.42 |
+  | Hamburg | Claude | 3 of 8 | 8 of 8 | 0.06 to 0.22 |
+  | Hamburg | GPT | 0 of 8 | 1 of 8 | 0 to 0.05 |
+
+  No name had leaked. The readers used the structure: the counting interval, the same counts on neighbouring road
+  sections, the number of signals and junctions, the road classes. Removing place names and rounding the detectors
+  made no clear difference. An agent that also sees the task, the files or this repository knows more than they did.
+- **Single stations.** No reader could say where a station is. But whoever holds a table of the counts can look it up: by
+  daily total and peak hour, 49 of the 52 Hamburg stations with printed figures were found without rounding and 44
+  with it.
+
+Further limits:
+
+- It masks what ASTRA's commands print, nothing else. An agent with a shell can open the input files, the output files
+  and the mapping itself, or unset the variable.
 - It does not mask images: aerial photos, rendered views and screenshots show the real place.
-- Totals, means and peaks per detector are printed as summaries. Over a few time bins they say much about the counts.
+- Rounded totals and peaks per detector are printed. The sum over a group that holds one detector is that detector's
+  exact total.
 - A name made only of words that ASTRA's source uses, from a file the command did not name, is printed as it is.
 - The SHA-256 of an input file is printed; whoever has the same file can recognise it.
 

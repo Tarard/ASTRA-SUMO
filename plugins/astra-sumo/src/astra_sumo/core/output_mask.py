@@ -1,14 +1,17 @@
 """Mask what ``astra`` prints, for a language model that works on a city's non-public data.
 
-The filter is on when ``ASTRA_PRIVACY_DIR`` names a local folder. Names, ids and paths in a result become tokens
+The mask is on when ``ASTRA_MASK_DIR`` names a local folder. Names, ids and paths in a result become tokens
 (``DET_001``, ``EDGE_042``, ``PATH_003``), and a token in a request or an argument becomes the real value again
-before the command runs. Coordinates, lists of numbers and the numbers of a single time bin are withheld.
+before the command runs. Coordinates, lists of numbers and the numbers of a single time bin are withheld,
+and the numbers of one detector are rounded to two digits.
 
 A word is printed as it is only when the package's own source uses it and no input file uses it as a name, so a
-name the filter has not met is masked too. The folder holds ``tokens.json`` (the mapping), ``sent.jsonl`` (what was
+name the mask has not met is masked too. The folder holds ``tokens.json`` (the mapping), ``sent.jsonl`` (what was
 printed) and ``local.log`` (what SUMO programs wrote to the terminal). None of them is ever printed.
 
-It filters what the commands print and nothing else: a program with a shell can still open the files themselves.
+This reduces what is sent; it does not make it anonymous. The structure of the data can still give the city away, and
+a station's total and peak can still find it in a table that holds them (measured: docs/mcp-tool-catalog.md). It masks
+what the commands print and nothing else: a program with a shell can still open the files themselves.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ import gzip
 import hashlib
 import html
 import json
+import math
 import os
 import re
 import sys
@@ -31,7 +35,7 @@ from typing import Any
 
 from .artifact_io import write_json_atomic
 
-ENVIRONMENT_VARIABLE = "ASTRA_PRIVACY_DIR"
+ENVIRONMENT_VARIABLE = "ASTRA_MASK_DIR"
 MAX_ITEMS = 50  # a longer list, table or text is cut: the reader gets a summary, not the table
 
 _TOKEN = re.compile(r"(?<![^\W_])(?:DET|EDGE|LANE|JUNCTION|TLS|NAME|PATH)_\d{3,}(?!\d)")
@@ -51,6 +55,7 @@ _DECIMAL = re.compile(r"\d+\.\d")
 _SEPARATOR = re.compile(r"[\\/]")
 _COORDINATE_KEYS = frozenset(
     "x y lon lat lng longitude latitude west south east north easting northing xmin ymin xmax ymax minx miny maxx maxy".split())
+_PLACES = frozenset("hamburg paris zurich dresden berlin ingolstadt germany german france french".split())
 _BIN_KEYS = frozenset("begin end begin_s end_s hour minute time timestamp date datetime start interval_begin".split())
 _BIN_NUMBERS = _BIN_KEYS | frozenset("interval interval_s interval_end simulation_end warmup_s seed bins".split())
 _XML_NAMES = re.compile(r"<(edge|junction|tlLogic|inductionLoop|e1Detector|instantInductionLoop|laneAreaDetector|e2Detector"
@@ -64,7 +69,7 @@ _KIND_OF_COLUMN = (("DET", ("detector", "station", "sensor")), ("LANE", ("lane",
                    ("JUNCTION", ("junction", "node", "intersection")), ("TLS", ("signal", "tls")))
 
 
-class PrivacyError(ValueError):
+class MaskError(ValueError):
     """A refusal whose message holds only what the caller wrote; it is printed as it is."""
 
 
@@ -74,7 +79,10 @@ def _vocabulary() -> frozenset[str]:
     words: set[str] = set()
     for source in Path(__file__).resolve().parents[1].rglob("*.py"):
         words.update(re.findall(r"\w+", source.read_text(encoding="utf-8")))
-    return frozenset(words)
+    # The source also names cities and streets, in its data adapters and comments: a capitalised word that is never
+    # written small is taken for such a name.
+    return frozenset(word for word in words if word.isascii() and _PLACES.isdisjoint(word.lower().split("_"))
+                     and not (re.fullmatch(r"[A-Z][a-z]+", word) and word.lower() not in words))
 
 
 @contextlib.contextmanager
@@ -109,6 +117,11 @@ def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def _rounded(value: float) -> float:
+    """Two significant digits, so the exact figure is not sent; total and peak together still tell stations apart."""
+    return type(value)(float(f"{value:.2g}")) if math.isfinite(value) else value
+
+
 def _core(name: str) -> str:
     """``name`` without the punctuation around it, so ``-E5`` and ``E5`` are ``-EDGE_001`` and ``EDGE_001``."""
     parts = list(_ALNUM.finditer(name))
@@ -122,8 +135,8 @@ def _exists(text: str) -> bool:
         return False
 
 
-class PrivacyFilter:
-    """One command's filter: ``reveal`` what it is given, run it, then ``mask`` what it returns."""
+class OutputMask:
+    """One command's mask: ``reveal`` what it is given, run it, then ``mask`` what it returns."""
 
     def __init__(self, folder: str | Path) -> None:
         self.folder = Path(folder).expanduser().resolve()
@@ -200,7 +213,7 @@ class PrivacyFilter:
 
         def real(match: re.Match[str]) -> str:
             if match[0] not in real_of:
-                raise PrivacyError(f"unknown privacy token: {match[0]}")
+                raise MaskError(f"unknown token: {match[0]}")
             return real_of[match[0]]
 
         text = _TOKEN.sub(real, value)
@@ -322,7 +335,7 @@ class PrivacyFilter:
             self._long_paths = sorted(filter(_SEPARATOR.search, self._paths), key=len, reverse=True)
             clash = next((token for token in self._issued.values() if token in self._names), None)
             if clash:
-                raise PrivacyError("an input file uses a name of the form of a token that was already given out; "
+                raise MaskError("an input file uses a name of the form of a token that was already given out; "
                                    f"start again with an empty {ENVIRONMENT_VARIABLE}")
             yield
             real_of.update((token, real) for real, token in self._issued.items())
@@ -361,8 +374,9 @@ class PrivacyFilter:
             return "[number withheld]"  # a row read from a CSV file holds its counts as text
         return self._mask_text(text)
 
-    def _mask_dict(self, mapping: dict[Any, Any], *, row: bool) -> dict[str, Any]:
+    def _mask_dict(self, mapping: dict[Any, Any], *, row: bool, station: bool = False) -> dict[str, Any]:
         bin_row = row or _is_row(mapping)
+        station = station or any("detector_id" in str(key) for key in mapping)
         items = list(mapping.items())
         if items and all(re.fullmatch(r"[\d.:\- ]+", str(key)) and _is_number(item) for key, item in items):
             return {"withheld_numbers": len(items)}  # a series keyed by time
@@ -381,7 +395,12 @@ class PrivacyFilter:
                     continue
                 while shown in masked:
                     shown += "'"
+            if isinstance(item, dict):
+                masked[shown] = self._mask_dict(item, row=row, station=station or self._names.get(key) == "DET")
+                continue
             masked[shown] = self._mask(item, key, row=bin_row if _is_number(item) else row)
+            if station and _is_number(masked[shown]) and key not in _BIN_NUMBERS:
+                masked[shown] = _rounded(masked[shown])
         if withheld:
             masked["withheld_items"] = withheld
         return masked
@@ -401,7 +420,10 @@ class PrivacyFilter:
         while position < len(text):
             piece, position = self._next_piece(text, position)
             pieces.append(piece)
-        return "".join(pieces)
+        masked = "".join(pieces)
+        if re.search(r"(?<![^\W_])DET_\d{3}", masked):  # a sentence about a detector gives its numbers like a table does
+            masked = re.sub(r"(?<![\w.:\-])\d{3,}(?:\.\d+)?(?![\w:\-])", lambda number: f"{_rounded(float(number[0])):.0f}", masked)
+        return masked
 
     def _next_piece(self, text: str, position: int) -> tuple[str, int]:
         """The masked form of what starts at ``position`` and where the rest starts."""
@@ -446,23 +468,23 @@ class PrivacyFilter:
         return best
 
 
-def from_environment() -> PrivacyFilter:
+def from_environment() -> OutputMask:
     try:
-        return PrivacyFilter(os.environ[ENVIRONMENT_VARIABLE].strip())
+        return OutputMask(os.environ[ENVIRONMENT_VARIABLE].strip())
     except (OSError, ValueError):
-        raise PrivacyError(f"{ENVIRONMENT_VARIABLE} does not name a folder that can be used") from None
+        raise MaskError(f"{ENVIRONMENT_VARIABLE} does not name a folder that can be used") from None
 
 
-def filtered_error(privacy: PrivacyFilter | None, command: str, error: Exception) -> str:
+def filtered_error(mask: OutputMask | None, command: str, error: Exception) -> str:
     """The message of ``error`` for the reader; when it cannot be masked and logged, none of it."""
-    if isinstance(error, PrivacyError):
+    if isinstance(error, MaskError):
         return str(error)
     try:
-        message = privacy.mask_text(str(error))
-        privacy.log_sent(command, message)
+        message = mask.mask_text(str(error))
+        mask.log_sent(command, message)
         return message
     except Exception:  # noqa: BLE001 - fail closed.
-        return "the command failed and the privacy filter could not mask its message"
+        return "the command failed and the output mask could not mask its message"
 
 
 def _is_row(record: dict[Any, Any]) -> bool:

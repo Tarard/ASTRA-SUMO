@@ -1,4 +1,4 @@
-"""The privacy filter: what a command prints with ASTRA_PRIVACY_DIR set, and what it does with tokens it gets back."""
+"""The output mask: what a command prints with ASTRA_MASK_DIR set, and what it does with tokens it gets back."""
 from __future__ import annotations
 
 import csv
@@ -15,7 +15,7 @@ import anyio
 import pytest
 
 from astra_sumo import cli
-from astra_sumo.core.privacy_filter import PrivacyFilter
+from astra_sumo.core.output_mask import OutputMask
 from astra_sumo.server import create_server
 
 needs_sumo = pytest.mark.skipif(not shutil.which("netconvert") or not shutil.which("sumo"), reason="SUMO required")
@@ -56,7 +56,7 @@ def city(tmp_path_factory) -> Path:
 @pytest.fixture
 def private(tmp_path, monkeypatch) -> Path:
     folder = tmp_path / "private"
-    monkeypatch.setenv("ASTRA_PRIVACY_DIR", str(folder))
+    monkeypatch.setenv("ASTRA_MASK_DIR", str(folder))
     return folder
 
 
@@ -141,7 +141,7 @@ def test_an_mcp_tool_takes_and_returns_tokens(city, tmp_path, private) -> None:
     mapping = json.loads((private / "tokens.json").read_text(encoding="utf-8"))
     token, = (token for token, real in mapping.items() if real == str(Path(net).resolve()))
     assert token in text and token in anyio.run(call, token)
-    with pytest.raises(Exception, match="unknown privacy token: PATH_999") as refused:
+    with pytest.raises(Exception, match="unknown token: PATH_999") as refused:
         anyio.run(call, "PATH_999")
     assert str(city) not in str(refused.value)
 
@@ -154,18 +154,18 @@ def _stage(monkeypatch, function) -> None:
 def test_an_unknown_token_is_refused_before_the_command_runs(tmp_path, private, monkeypatch, capsys) -> None:
     _stage(monkeypatch, lambda **request: pytest.fail("the command ran"))
     code, text = _run(capsys, tmp_path, ["twin", "build"], {"holdout_detectors": ["DET_007"]})
-    assert code == 3 and json.loads(text) == {"status": "error", "error": "unknown privacy token: DET_007"}
+    assert code == 3 and json.loads(text) == {"status": "error", "error": "unknown token: DET_007"}
 
     ledger = tmp_path / "ledger.json"  # a file the command reads itself
     ledger.write_text('{"edge_id": "EDGE_042"}', encoding="utf-8")
     assert cli.main(["network", "verify-edit", str(ledger), str(tmp_path / "out"), "--json"]) == 3
-    assert json.loads(capsys.readouterr().out)["error"] == "unknown privacy token: EDGE_042"
+    assert json.loads(capsys.readouterr().out)["error"] == "unknown token: EDGE_042"
     assert not (tmp_path / "out").exists()
 
 
 def test_tokens_in_a_file_the_command_reads_itself_are_revealed_in_a_copy(tmp_path, private, monkeypatch, capsys) -> None:
     (tmp_path / "near.txt").write_text("x", encoding="utf-8")
-    token = PrivacyFilter(private).mask({"name": "Quai#7"})["name"]
+    token = OutputMask(private).mask({"name": "Quai#7"})["name"]
     request = tmp_path / "request.json"
     request.write_text(json.dumps({"edge": f"-{token}", "beside": "near.txt"}), encoding="utf-8")
     before, seen = request.read_bytes(), {}
@@ -202,9 +202,9 @@ def test_errors_and_program_output_are_masked_and_the_log_holds_what_was_printed
 
 def test_rows_series_and_coordinates_are_withheld_and_long_lists_cut(tmp_path) -> None:
     table = _table(tmp_path / "detectors.csv", ["detector_id", "station_name"], ["12", "Am Quai"], ["fit", "Tor 4"])
-    privacy = PrivacyFilter(tmp_path / "private")
-    privacy.reveal({"detectors_csv": str(table)})
-    masked = privacy.mask({
+    mask = OutputMask(tmp_path / "private")
+    mask.reveal({"detectors_csv": str(table)})
+    masked = mask.mask({
         "status": "measured", "fit": {"MAE": 2.5, "vehicles": 12}, "12": {"bins": 96, "observed_total": 5000},
         "rows": [{"detector_id": "12", "begin": 0, "end": 900, "count": 41, "measured": "43", "more": {"flow": 164}}],
         "holdout": {"bins": 1, "observed_total": 41}, "rounds": [41, 43, None], "hours": {"0": 41, "900": 43},
@@ -222,45 +222,60 @@ def test_rows_series_and_coordinates_are_withheld_and_long_lists_cut(tmp_path) -
     assert not re.search(r"41|43|164|47\.|[1-4]\.50|123456789|Quai|Tor 4\b", json.dumps({**masked, "edges": []}))
     assert masked["note"].startswith(f"{detector} is 2.5 m from NAME_")
     assert len(masked["edges"]) == 51 and masked["edges"][-1] == {"withheld_items": 30}
-    assert privacy.reveal(detector) == "12"
+    assert mask.reveal(detector) == "12"
 
 
 @pytest.mark.parametrize("path", [
     "/data/koblenz/net.xml", "file:///data/koblenz/net.xml", "C:\\data\\koblenz\\net.xml", "C:\\\\data\\\\koblenz\\\\net.xml",
     "c:/data/koblenz/net.xml", "file:///C:/data/koblenz/net.xml", "\\\\server\\koblenz\\net.xml", "~/koblenz/net.xml"])
 def test_every_form_of_a_path_inside_a_message_is_one_token(tmp_path, path) -> None:
-    privacy = PrivacyFilter(tmp_path / "private")
-    assert privacy.mask_text(f"cannot open '{path}': no edge") == "cannot open 'PATH_001': no edge"
-    assert privacy.reveal("PATH_001") == path
+    mask = OutputMask(tmp_path / "private")
+    assert mask.mask_text(f"cannot open '{path}': no edge") == "cannot open 'PATH_001': no edge"
+    assert mask.reveal("PATH_001") == path
+
+
+def test_the_numbers_of_one_detector_are_rounded_and_place_names_of_the_source_are_masked(tmp_path) -> None:
+    table = _table(tmp_path / "detectors.csv", ["detector_id"], ["Q7"])
+    mask = OutputMask(tmp_path / "private")
+    mask.reveal(str(table))
+    masked = mask.mask({"per_detector": {"Q7": {"bins": 96, "observed_total": 27494.0, "WAPE": 0.1234}},
+                        "approaches": [{"detector_id": "Q7", "counted_peak_per_hour": 2144}], "observed_total": 912345,
+                        "warnings": ["worst: 1847 vehicles an hour at Q7 against 1478, after 96 bins"],
+                        "note": "Freie und Hansestadt Hamburg, Baumwall, Paris; hamburg"})
+    assert masked["per_detector"] == {"DET_001": {"bins": 96, "observed_total": 27000.0, "WAPE": 0.12}}
+    assert masked["approaches"] == [{"detector_id": "DET_001", "counted_peak_per_hour": 2100}]
+    assert masked["observed_total"] == 912345
+    assert masked["warnings"] == ["worst: 1800 vehicles an hour at DET_001 against 1500, after 96 bins"]
+    assert not re.search("hamburg|hansestadt|baumwall|paris", masked["note"], re.IGNORECASE)
 
 
 def test_a_real_name_that_looks_like_a_token_is_never_confused_with_one(tmp_path) -> None:
     table = _table(tmp_path / "detectors.csv", ["detector_id"], ["DET_001"], ["DET_002"])
-    privacy = PrivacyFilter(tmp_path / "private")
-    privacy.reveal(str(table))
-    masked = privacy.mask({"detectors": ["DET_001", "DET_002"]})["detectors"]
-    assert masked == ["DET_003", "DET_004"] and privacy.reveal(masked) == ["DET_001", "DET_002"]
-    late = PrivacyFilter(tmp_path / "private")
+    mask = OutputMask(tmp_path / "private")
+    mask.reveal(str(table))
+    masked = mask.mask({"detectors": ["DET_001", "DET_002"]})["detectors"]
+    assert masked == ["DET_003", "DET_004"] and mask.reveal(masked) == ["DET_001", "DET_002"]
+    late = OutputMask(tmp_path / "private")
     late.reveal(str(_table(tmp_path / "late.csv", ["detector_id"], ["DET_003"])))
     with pytest.raises(ValueError, match="form of a token"):
         late.mask({"detector": "DET_003"})
 
 
 def test_commands_that_run_at_once_never_share_a_token(tmp_path) -> None:
-    code = ("import sys; from astra_sumo.core.privacy_filter import PrivacyFilter\n"
-            "for number in range(15): PrivacyFilter(sys.argv[1]).mask_text(f'Weg{sys.argv[2]}x{number}')")
+    code = ("import sys; from astra_sumo.core.output_mask import OutputMask\n"
+            "for number in range(15): OutputMask(sys.argv[1]).mask_text(f'Weg{sys.argv[2]}x{number}')")
     runs = [subprocess.Popen([sys.executable, "-c", code, str(tmp_path), str(run)]) for run in range(4)]
     assert [run.wait(timeout=120) for run in runs] == [0] * 4
     mapping = json.loads((tmp_path / "tokens.json").read_text(encoding="utf-8"))
     assert len(mapping) == 60 == len(set(mapping.values()))
 
 
-def test_the_filter_leaves_libsumo_loadable(tmp_path) -> None:
+def test_the_mask_leaves_libsumo_loadable(tmp_path) -> None:
     """On Windows a DLL that Python loads first, such as sqlite3.dll, is used by SUMO's library in place of its own."""
     pytest.importorskip("libsumo")
     code = ("import sys; from astra_sumo.server import create_server; create_server('default')\n"
-            "assert 'astra_sumo.core.privacy_filter' in sys.modules; import libsumo")
-    run = subprocess.run([sys.executable, "-c", code], env={**os.environ, "ASTRA_PRIVACY_DIR": str(tmp_path)},
+            "assert 'astra_sumo.core.output_mask' in sys.modules; import libsumo")
+    run = subprocess.run([sys.executable, "-c", code], env={**os.environ, "ASTRA_MASK_DIR": str(tmp_path)},
                          capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
 
@@ -268,9 +283,9 @@ def test_the_filter_leaves_libsumo_loadable(tmp_path) -> None:
 @pytest.mark.parametrize("setting", [None, ""])
 def test_off_the_output_is_unchanged_and_nothing_is_written(tmp_path, monkeypatch, capsys, setting) -> None:
     if setting is None:
-        monkeypatch.delenv("ASTRA_PRIVACY_DIR", raising=False)
+        monkeypatch.delenv("ASTRA_MASK_DIR", raising=False)
     else:
-        monkeypatch.setenv("ASTRA_PRIVACY_DIR", setting)
+        monkeypatch.setenv("ASTRA_MASK_DIR", setting)
     monkeypatch.chdir(tmp_path)
     result = {"status": "measured", "rows": [{"detector_id": "MQ 0815", "begin": 0, "count": 41}],
               "x": 8.5361, "path": str(tmp_path / "net.net.xml"), "token": "DET_001"}
