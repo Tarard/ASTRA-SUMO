@@ -473,6 +473,41 @@ def test_programs_with_phases_that_serve_no_link_are_planned_again_for_the_netwo
                           supply={"unserved_phases": "drop"})
 
 
+@needs_sumo
+def test_whole_trips_give_labelled_volumes_at_sections_that_were_held_out(net: Path, tmp_path: Path) -> None:
+    detectors = _write(tmp_path / "detectors.csv", ["detector_id", "edge_id", "lane_index"],
+                       [["first", "w_m1", ""], ["side", "n_m1", ""], ["right", "m1_m2", "0"], ["left", "m1_m2", "1"]])
+    rows = [[name, begin, begin + 900, count + begin // 900 % 3]
+            for name, count in (("first", 90), ("side", 30), ("right", 60), ("left", 50)) for begin in range(0, 7200, 900)]
+    counts = _write(tmp_path / "counts.csv", ["detector_id", "begin", "end", "count"], rows)
+    before = {path: path.read_bytes() for path in (net, detectors, counts)}
+
+    report = run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "twin",
+                               completion_seconds=600, fit_method="whole_trips", holdout_detectors=["right", "left"])
+
+    assert report["status"] == "measured", report
+    assert all(path.read_bytes() == content for path, content in before.items()) and report["inputs_unchanged"]
+    assert report["label"] == "volumes, not queues or travel times" == report["stages"]["report"]["label"]
+    stages = report["stages"]
+    assert (stages["supply"]["model"], stages["supply"]["junction_control"]) == ("mesoscopic", "limited")
+    # Every vehicle comes from the fit, and nothing is inserted at a counter.
+    assert stages["run"]["vehicles"]["inserted"] == stages["fit"]["vehicles"] and "calibrators" not in stages["run"]
+    assert not any("did not carry" in text for text in report["warnings"])
+    assert stages["comparison"]["scorecards"]["fit"]["per_interval"]["WAPE"] < 0.1
+    # The two lanes that were held out are one section; the model has no lanes, so it is read as an edge.
+    closeness = stages["report"]["closeness"]
+    assert (closeness["sections"], closeness["section_hours"]) == (1, 2)
+    flows = {(row["edge_id"], int(row["begin"])): int(row["vehicles"])
+             for row in csv.DictReader(Path(report["artifacts"]["edge_flows"]).open(encoding="utf-8"))}
+    simulated, counted = sum(flows["m1_m2", at] for at in range(0, 7200, 900)), sum(row[3] for row in rows if row[0] in {"right", "left"})
+    assert closeness["twin"]["bias_percent"]["mean"] == pytest.approx(100 * (simulated - counted) / counted, abs=0.1)
+    assert "holdout" not in stages["comparison"]["scorecards"]
+    assert "from_the_first_counted_section" in closeness["demand_and_supply"]
+    with pytest.raises(ValueError, match="whole_trips takes neither"):
+        run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "t2",
+                          fit_method="whole_trips", supply={"mesoscopic": True})
+
+
 def test_a_detector_without_counts_does_not_take_the_edge_from_one_that_counts() -> None:
     def whole(name: str) -> MappedDetector:
         return MappedDetector(name, "a", (0, 1), 5.0, True, "active", "")

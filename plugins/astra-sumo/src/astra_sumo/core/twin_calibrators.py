@@ -86,8 +86,14 @@ def _route_edges(route_file: Path) -> list[tuple[str, ...]]:
 
 
 def sample_route_usage(*, net_file: Path, edge_data_file: Path, output_dir: Path, begin: int, end: int,
-                       interval: int, seed: int = 42, timeout_seconds: float = 3600.0) -> dict[str, Any]:
-    """Routes fitted to the edge counts by randomTrips and a two-step routeSampler; nothing is simulated."""
+                       interval: int, seed: int = 42, timeout_seconds: float = 3600.0,
+                       one_step: bool = False) -> dict[str, Any]:
+    """Routes fitted to the edge counts by randomTrips and a two-step routeSampler; nothing is simulated.
+
+    ``one_step`` leaves out the first step, the preference for routes over several counted edges. That step gives fewer
+    vehicles for the same counts, and too few on the roads between the counters: at 39 Hamburg stations left out in
+    turn the hourly error of the route volumes is 56 % with it and 46 % without (five seeds).
+    """
     output_dir.mkdir(parents=True, exist_ok=True)
     sampler = resolve_route_sampler_script()
     trips_script = None if sampler is None else sampler.with_name("randomTrips.py")
@@ -134,7 +140,7 @@ def sample_route_usage(*, net_file: Path, edge_data_file: Path, output_dir: Path
 
     # Counts leave open how many vehicles there are: one vehicle over three counted edges and three vehicles over
     # one each give the same counts. Routes over several counted edges are fitted first, so the fewer vehicles.
-    several, several_count = candidates("routes-several-counts.rou.xml", SEVERAL_COUNTED_EDGES, 2)
+    several, several_count = (None, 0) if one_step else candidates("routes-several-counts.rou.xml", SEVERAL_COUNTED_EDGES, 2)
     every, every_count = candidates("routes-any-count.rou.xml", 1, 0)
     if not every_count:
         return {"status": "blocked", "reason": "no_random_route_crosses_a_counted_edge", "random_routes": len(crossing)}
@@ -262,8 +268,10 @@ def calibrator_shortfall(log_file: Path, constraints: dict[tuple[int, int, str],
 def run_calibrated(*, net_file: Path, run_dir: Path, additional_files: list[Path], begin: int, end: int,
                    step_length: float = 1.0, seed: int = 42, time_to_teleport_s: float = TIME_TO_TELEPORT_S,
                    sumo_binary: str = "sumo", sumo_options: tuple[str, ...] = (),
-                   timeout_seconds: float = 3600.0, reroute_period_s: float | None = None) -> dict[str, Any]:
-    """Run SUMO from a configuration in ``run_dir`` whose only vehicles come from the calibrators.
+                   timeout_seconds: float = 3600.0, reroute_period_s: float | None = None,
+                   route_files: tuple[Path, ...] = ()) -> dict[str, Any]:
+    """Run SUMO from a configuration in ``run_dir`` whose only vehicles come from the calibrators, or are those of
+    ``route_files``.
 
     ``reroute_period_s`` lets every vehicle look for the fastest path to its destination that often (SUMO's
     rerouting device). The fitted routes follow fastest paths on an empty network and can send most vehicles of
@@ -277,7 +285,8 @@ def run_calibrated(*, net_file: Path, run_dir: Path, additional_files: list[Path
     config = run_dir / "twin.sumocfg"
     config.write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n<configuration>\n    <input>\n'
-        f'        <net-file value="{net_file}"/>\n        <route-files value="demand.rou.xml"/>\n'
+        f'        <net-file value="{net_file}"/>\n'
+        f'        <route-files value="{",".join(["demand.rou.xml", *map(str, route_files)])}"/>\n'
         f'        <additional-files value="{",".join(path.name for path in additional_files)}"/>\n    </input>\n'
         '    <output>\n        <statistic-output value="statistics.xml"/>\n'
         '        <summary-output value="summary.xml"/>\n        <summary-output.period value="900"/>\n'
