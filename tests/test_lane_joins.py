@@ -9,8 +9,8 @@ import pytest
 import sumolib
 
 from astra_sumo.core.lane_joins import (crossed_lane_connections, dead_lane_connections, lane_count_connections, lane_joins,
-                                        drivable_review, painted_arrows, painted_lane_connections, read_lane_net,
-                                        shared_exit_connections, thin_node_shapes, undrivable_paths)
+                                        drivable_review, lanes_without_a_way, painted_arrows, painted_lane_connections,
+                                        read_lane_net, shared_exit_connections, thin_node_shapes, undrivable_paths)
 
 needs_sumo = pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
 CAR, FOOT = "passenger bus", "pedestrian"
@@ -96,6 +96,10 @@ def _approach(path: Path, lanes: int, ahead: int, links: list[tuple[int, str, in
     return read_lane_net(file)
 
 
+def _ways(net) -> dict[int, list[str]]:
+    return {lane: sorted(f"{to}{at}" for to, at in targets) for lane, targets in net.car_links("in").items()}
+
+
 @pytest.mark.parametrize("side", [1, -1])
 @pytest.mark.parametrize("ahead, before, after", [
     # One lane leads into three lanes of a road, the two beside it nowhere.
@@ -114,7 +118,28 @@ def test_a_dead_lane_takes_a_share_of_the_ways_on_near_it(tmp_path: Path, side: 
 
     shared_exit_connections(net)
 
-    assert {lane: sorted(f"{to}{at}" for to, at in targets) for lane, targets in net.car_links("in").items()} == after
+    assert _ways(net) == after
+
+
+def test_the_giving_lane_keeps_a_way_that_has_room_for_both_unless_its_paint_names_another(tmp_path: Path) -> None:
+    links = [(0, "right", 0), (0, "ahead", 0)]
+
+    def dealt(painted: list[set[str]] | None) -> dict[int, list[str]]:
+        net = _approach(tmp_path / "n.net.xml", 2, 2, links)
+        arrows = {} if painted is None else {"in": painted}
+        shared_exit_connections(net, (), arrows)
+        dead_lane_connections(net, (), arrows)
+        return _ways(net)
+
+    both = {0: ["ahead0", "right0"], 1: ["ahead1"]}
+    assert dealt(None) == both and dealt([{"R", "T"}, {"T"}]) == both
+    assert dealt([{"R"}, {"T"}]) == {0: ["right0"], 1: ["ahead0"]}
+
+
+def test_lanes_that_still_lead_nowhere_are_listed_with_their_paint(tmp_path: Path) -> None:
+    net = _approach(tmp_path / "n.net.xml", 3, 1, [(1, "ahead", 0)])
+    assert lanes_without_a_way(net, {"in": [set(), {"T"}, {"L"}]}) == [
+        {"edge": "in", "lane": 2, "arrows": "L"}, {"edge": "in", "lane": 0, "arrows": ""}]
 
 
 def test_no_share_is_dealt_across_a_forbidden_turn_or_from_connections_that_cross(tmp_path: Path) -> None:
@@ -149,10 +174,6 @@ def test_painted_arrows_decide_who_gets_a_way_on(tmp_path: Path) -> None:
     # Where one road just goes on, without a signal, its arrows speak of the next junction.
     passing = _approach(tmp_path / "passing.net.xml", 2, 2, [(0, "ahead", 0)], node_type="priority")
     assert len(dead_lane_connections(passing, (), {"in": [{"T"}, {"L"}]})) == 1
-
-
-def _ways(net) -> dict[int, list[str]]:
-    return {lane: sorted(f"{to}{at}" for to, at in targets) for lane, targets in net.car_links("in").items()}
 
 
 @pytest.mark.parametrize("side", [1, -1])
