@@ -132,14 +132,26 @@ A whole day on a network ASTRA built from OpenStreetMap, against the city's open
 
 | | 15-minute intervals |
 |---|---|
-| Counted vehicles that came onto their section (the calibrators' own count) | 97.0 % (96.5 to 97.8 % over five seeds) |
-| Mean absolute error at the detectors | 5.4 vehicles (mean count 144) |
-| Intervals with GEH below 5 at the detectors | 95 % |
-| Counted vehicles that could not be put on their section | 3.0 % |
-| Sections that pass under 90 % of their count | 1 or 2 of 15 (the lowest 68 to 78 %) |
-| Teleports and collisions in the day | 79 (10 to 193) and 4 (0 to 9) |
+| Counted vehicles that came onto their section (the calibrators' own count) | 98.5 % (98.0 to 99.0 % over five seeds) |
+| Mean absolute error at the detectors | 3.4 vehicles (mean count 144) |
+| Hours with GEH below 5 at the detectors | 98 % (97 to 99 %) |
+| Counted vehicles that could not be put on their section | 1.5 % |
+| Counted vehicles that a calibrator put there itself, and that it took out | 60 % and 0.8 % |
+| Sections that pass under 90 % of their count | 1 of 15 (72 to 88 %) |
+| Teleports and collisions in the day | 18 (13 to 32) and 6 (3 to 11) |
 
-`astra twin build` with `fit_method: calibrators` puts a SUMO calibrator on every counted section: it inserts the counted flow there and removes what is too much. Every vehicle of this run comes from a calibrator and drives about a kilometre; no vehicle is deleted out of a queue. The figure (one of the five seeds) therefore shows where the network can take the counted flow and where it cannot; the stations are enforced, so it is not a prediction and not a validation. Stations left out of the calibration are not reproduced, and there is no out-of-sample result yet. The signal programs are netconvert's, planned for this passenger network by the twin, not observed ones. On the larger area around this one the city counts 39 sections. With all of them, the network ASTRA builds from the map of December 2026 passes 92.6 % (86.1 to 94.9 % over five seeds; detector error 9.8 vehicles at a mean count of 118, GEH below 5 in 92 % of the intervals, 4 to 15 sections under 90 %). On the 22 of them that also lie on a network a person cleaned by hand in 2020, ASTRA's network passes 96.7 % (96.5 to 96.9 %) and the hand-cleaned one 96.0 % (94.9 to 98.0 %), five seeds each; built from the map of 2020 and with the signal programs of its multimodal master, ASTRA's network passed 83.6 % there. Counts: Freie und Hansestadt Hamburg, dl-de/by-2-0.
+`astra twin build` with `fit_method: calibrators` puts a SUMO calibrator on every counted section: it inserts the counted flow there and removes what is too much. Every vehicle of this run comes from a calibrator and drives about a kilometre; no vehicle is deleted out of a queue. The table therefore shows where the network can take the counted flow and where it cannot. The stations are enforced, so it is not a prediction and not a validation. The signal programs are netconvert's, planned for this passenger network by the twin, not observed ones. The figure is one seed of the build before December's three lane rules. The table was made with those rules, and before the calibrators got all their fitted routes and the build put crossed lanes in order.
+
+**How close is it where it was not told?** On the larger area around this one the city counts 39 sections, and it also counts single lanes at signals. Those lanes were kept out of the fit; 56 whole road sections among them share nothing with a station. Hourly traffic there, 1 December 2026, five seeds:
+
+| | hourly error (WAPE) | total |
+|---|---|---|
+| Twin for traffic volumes, `fit_method: whole_trips` | 39.0 % (37.9 to 40.2 %) | -4.2 % |
+| Twin with calibrators, `fit_method: calibrators` | 63.0 % (62.3 to 64.0 %) | -57.6 % |
+| A guess without a simulation: the stations' mean per lane, by road class | 55.6 % | +32.6 % |
+| The same sections one week later | 9.7 % | +2.5 % |
+
+**The volume twin beats the guess at these sections, not everywhere, and it is still far from a real day.** With Hamburg's 39 stations left out in turn, its route volumes are off by 45.7 % and the two guesses by 46.9 % (by road class) and 44.5 % (all roads together): no lead. In Paris, with the same settings, they are off by 80.2 % and the guess by 39.8 %, and the simulated runs stood in gridlock from the morning (one seed; the percentages are the volumes of the fitted routes, before any simulation). So do not trust it in a new city without this check: `holdout_rotation` leaves stations out in turn, and the report compares with the guess. At the 56 sections, on 8 December, with nothing changed, its error is 38.9 %. It drives every vehicle from the start of its trip to its end in SUMO's mesoscopic model and gives volumes, not queues or travel times: junctions hold almost nobody back there. The error is mostly traffic on the wrong roads, the same ones on every seed and on both days: if each section's daily total were right, 12.9 % would be left. The twin with calibrators meets its stations (97.2 % of the counted vehicles, no gridlock in five seeds) because a calibrator holds the count on each of them, and loses the traffic between them. A microscopic run that drives the whole trips locks in the morning peak, so queues and travel times of the whole area are not available yet. Counts: Freie und Hansestadt Hamburg, dl-de/by-2-0; Paris: Ville de Paris, Direction de la Voirie et des Déplacements, ODbL.
 
 <details>
 <summary>Reproduce these numbers</summary>
@@ -157,9 +169,10 @@ astra twin build twin.json --json         # {"net_file": "<networks.passenger.pa
 ```
 
 - The table is the mean of `seed` 1 to 5, every station the source command returns for the box (15 with counts), all defaults otherwise. `twin.manifest.json` records the seed and the settings of each run.
-- In `twin.manifest.json` the passed share is `stages.run.calibrators.passed_share`, the detector error `stages.comparison.scorecards.fit.per_interval.MAE` and the GEH figure `GEH_lt5_percent` beside it, computed on hourly flows (`GEH_basis: hourly_flow`). `stages.comparison.fit` holds a GEH of the 15-minute counts as they are (`GEH_basis: interval_count`), which is higher; teleports and collisions are in `stages.run`.
+- The sections between the stations: `astra source hamburg-lane-counts` and `astra source hamburg-lanes` for the larger area and the same day, `astra calibrate lane-detectors` with `interval_s: 900` on the built network, then one detector table with the station rows and the bound lane rows, both count files in `counts_csv`, and the bound lane ids in `holdout_detectors`. The volume twin is the same `astra twin build` request with `fit_method: whole_trips`. `astra twin report` with the five output folders as `run_dirs` and the lane counts of 8 December as `repeat_counts_csv` prints the table above; it leaves out lanes that share a road or a measurement with a station and says how many. These figures were made before long runs of zeros were read as unknown, which drops one of the 56 sections and the evening of another.
+- In `twin.manifest.json` the passed share is `stages.run.calibrators.passed_share`, the detector error `stages.comparison.scorecards.fit.per_interval.MAE` and the GEH figure `stages.comparison.scorecards.fit.per_hour.GEH_lt5_percent`; teleports and collisions are in `stages.run`.
 - `astra build --json` prints its whole report, tens of megabytes: send it to a file. It ends with exit code 1 and `status: review_required`, because the signals wait for a person's review; the network to use is named in `network-handoff.json`.
-- The larger area is the box `9.951371,53.542665,10.011227,53.569989` (39 stations with counts): put it in place of the `bbox` of the first two requests. The 22 stations of the comparison with the hand-cleaned network are those that lie on that network; keep their rows of both tables: `hh_0259921`, `hh_0264961`, `hh_0272981`, `hh_0273981`, `hh_0274921`, `hh_0285941`, `hh_0296911`, `hh_0296951`, `hh_0296981`, `hh_0297981`, `hh_0300981`, and the same ids ending in `2` (the other direction).
+- The larger area is the box `9.951371,53.542665,10.011227,53.569989` (39 stations with counts): put it in place of the `bbox` of the first two requests.
 - The map is OpenStreetMap as downloaded in December 2026, and the build ends `review_required`; a build from a later map differs. The city's count service serves about the last two weeks, so for a later day change the window: the numbers of another day differ.
 
 </details>

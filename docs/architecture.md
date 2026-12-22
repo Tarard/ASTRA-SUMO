@@ -56,7 +56,9 @@ A comparison with a reference network is a separate step after the build
   are at sections they were not given (`astra twin report`), `core/twin_supply.py` writes run-time signal programs.
 - `core/privacy_filter.py`: with `ASTRA_PRIVACY_DIR` set, masks what `cli.py` and `server.py` print and turns tokens in
   requests back into real values. It does not guard the files; the [catalog](mcp-tool-catalog.md#privacy-filter) states the limits.
-- `sources/`: city data adapters that write the twin's detector and count tables (`hamburg.py`, `paris.py`, `zurich.py`)
+- `sources/`: city data adapters that write the twin's detector and count tables (`hamburg.py`, `paris.py`,
+  `paris_cameras.py`, `zurich.py`),
+  road-volume tables (`hamburg_volumes.py`), trip-end tables for any city or country (`osm_trip_ends.py`, `population.py`),
   lane-movement tables (`hamburg_lanes.py`), which `core/lane_movements.py` puts on a network of any city, and
   signal-state tables (`hamburg_signals.py`), which `core/observed_signals.py` turns into programs.
   City-specific code lives only here; `core` never imports an adapter.
