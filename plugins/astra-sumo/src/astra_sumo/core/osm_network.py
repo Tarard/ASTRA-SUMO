@@ -419,6 +419,7 @@ def _state_lane_tags(osm_file: Path) -> dict[str, Any]:
             tree.write(handle, encoding="unicode", xml_declaration=True)
         os.replace(staged, osm_file)
     closed = {way_id: row["closed"] for way_id, row in access.items() if row["closed"]}
+    no_car_lane = sorted(way_id for way_id, row in access.items() if row["no_car_lane"])
     left_out = {way_id: row["left_out"] for way_id, row in access.items() if row["left_out"]}
     return {
         "lane_inference": {"status": "measured" if inferred else "no_effect", "ways_given_a_lane_count": len(inferred),
@@ -426,6 +427,7 @@ def _state_lane_tags(osm_file: Path) -> dict[str, Any]:
         if _INFER_MISSING_LANE_COUNTS else {"status": "not_run"},
         "lane_access": {"status": "measured" if closed or left_out else "no_effect",
                         "ways_with_a_lane_closed_to_cars": len(closed), "lanes_closed_to_cars": sum(closed.values()),
+                        "ways_without_a_car_lane": no_car_lane[:_STOP_LINE_CENTRE_LIMIT],
                         "ways_with_fitted_tags": len(fitted), "ways_with_tags_left_out": len(left_out),
                         "left_out": dict(sorted(left_out.items())[:_STOP_LINE_CENTRE_LIMIT])}}
 
