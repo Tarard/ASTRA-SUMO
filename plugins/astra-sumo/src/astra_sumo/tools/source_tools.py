@@ -12,6 +12,7 @@ from astra_sumo.sources.hamburg_signals import write_hamburg_signal_states
 from astra_sumo.sources.hamburg_volumes import write_hamburg_volumes
 from astra_sumo.sources.osm_trip_ends import write_osm_trip_ends
 from astra_sumo.sources.paris import write_paris_tables
+from astra_sumo.sources.paris_cameras import write_paris_camera_tables
 from astra_sumo.sources.population import write_population
 from astra_sumo.sources.zurich import write_zurich_tables
 
@@ -159,4 +160,13 @@ def sumo_source_population(country: str, output_dir: str, bbox: str, grid_file: 
         return write_population(country=country, output_dir=Path(output_dir), bbox=bbox,
                                 grid_file=None if grid_file is None else Path(grid_file))
     except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
+        return {"status": "blocked", "reason": f"invalid_request_or_service_error: {exc}"}
+
+
+def sumo_source_paris_camera_tables(output_dir: str, bbox: str, window_begin: str, window_end: str) -> dict[str, Any]:
+    """Write detector and count tables from Paris's thermal cameras, hourly motor vehicles (fetched online)."""
+    try:
+        return write_paris_camera_tables(output_dir=Path(output_dir), bbox=bbox, window_begin=window_begin,
+                                         window_end=window_end)
+    except (OSError, ValueError, KeyError) as exc:
         return {"status": "blocked", "reason": f"invalid_request_or_service_error: {exc}"}
