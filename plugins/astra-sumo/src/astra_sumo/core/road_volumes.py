@@ -18,20 +18,23 @@ from typing import Any
 from xml.etree import ElementTree as ET
 
 from .detector_demand import write_csv
-from .twin_report import MIN_SECTIONS_PER_CLASS, corridor_of, road_class, road_of
+from .twin_report import MIN_SECTIONS_PER_CLASS, _straight_on, corridor_of, road_class, road_of
 
 HOURS = 24
 # True daily volume over the volume of the source, 10th and 90th percentile, against ordinary Tuesdays of November and December 2026
 # (docs/experiment-log.md). A measured volume by the years it is older than the counts; one older still is not used.
 RANGES = {
     "counted on the day": (0.94, 1.13),  # another Tuesday one or two weeks apart, 74 counters in Hamburg and Paris
-    "measured 0 to 3 years before": (0.83, 1.17),  # 51 values of Hamburg's gauges
-    "measured 4 to 7 years before": (0.80, 1.34),  # 72 values of Hamburg's gauges
-    "model": (0.46, 1.40),  # Hamburg's map of 2019: the wider side of 33 stations and 55 junction counts
+    "measured 0 to 3 years before": (0.73, 1.25),  # 102 values: half of a two-way yearly value of Hamburg's gauges against one direction
+    "measured 4 to 7 years before": (0.68, 1.40),  # 144 values, the same way
+    "model": (0.46, 1.38),  # Hamburg's map of 2019, per direction: the wider side of 33 stations and 59 junction counts
     "road class": (0.52, 1.60),  # 72 counters left out in turn and 70 junction counts, Hamburg and Paris
 }
 MEASURED_YEARS = ((3, "measured 0 to 3 years before"), (7, "measured 4 to 7 years before"))
 TABLE_REACH_M = 22.0  # a road of the volume table lies this near to the edges it describes
+ROAD_REACH_M = 600.0  # how far a road is followed to see whether it has another direction
+WIDE_REACH_M = 100.0  # an opposite road of the same class within this reach may be the other direction, or another street
+LANE_VOLUME_PER_DAY = 20000.0  # more than a city lane carries: 1800 an hour at half green, all day long, is 21,600
 CARRIAGEWAY_REACH_M = 40.0  # the other direction of a divided road lies this near
 NEAR_HELD_OUT_M = 150.0  # a measured point this near to a held-out section counts the same traffic
 PARALLEL = 0.9  # cosine of the angle between two lines that run the same way
@@ -47,8 +50,15 @@ def _direction(line: Any, along: float) -> tuple[float, float]:
     return (last.x - first.x) / length, (last.y - first.y) / length
 
 
+def _same_flow(net: Any, edge: str) -> set[str]:
+    """The edges that carry the traffic of an edge and no other. ``road_of`` alone also follows a side street into the main road
+    it can only join: that road has other feeders."""
+    return {edge, *(other for other in road_of(net, edge) if edge in road_of(net, other))}
+
+
 def volumes_by_edge(net: Any, table: Path, *, without_stations: Collection[str] = (),
-                    away_from: Collection[str] = (), counts_year: int | None = None) -> dict[str, tuple[float, str, str]]:
+                    away_from: Collection[str] = (), counts_year: int | None = None,
+                    not_used: dict[str, str] | None = None) -> dict[str, tuple[float, str, str]]:
     """Vehicles a day of each edge from a table of volumes per road, the kind of source, a key of ``RANGES``, and its
     name with the year.
 
@@ -56,7 +66,10 @@ def volumes_by_edge(net: Any, table: Path, *, without_stations: Collection[str] 
     of the drawn one), ``vehicles_per_day`` and optionally ``stations`` (the counting stations a volume comes from; a row
     that names one of ``without_stations`` is left out), ``kind`` and ``year``: a row of kind ``measured`` is judged by
     its age in ``counts_year`` (``MEASURED_YEARS``), every other one is a ``model``. Two parallel lines of a divided road each repeat the total, so
-    an edge gets half of it when an edge of the other direction runs beside it. A point is a count at one place: it
+    an edge gets half of it when its road has another direction: beside the edge, or beside at least half of the straight
+    road before and behind it, for the opposite side can be cut off at the border or lie far off. A one-way street keeps the
+    whole volume. Where only a farther road of the same class runs the other way it cannot be told, and where a volume is
+    more than the lanes carry it cannot be right: such an edge gets none, and ``not_used`` receives the reason. A point is a count at one place: it
     holds for the nearest road up to the next junctions, goes before a line there. No edge on the corridor of the edges
     ``away_from`` gets a volume, in either direction, and no point within ``NEAR_HELD_OUT_M`` of them is read: a map made
     with counts knows the traffic there. Roads below tertiary are left out: a parallel side street would get
@@ -110,6 +123,31 @@ def volumes_by_edge(net: Any, table: Path, *, without_stations: Collection[str] 
         return sorted((name for name, back in others if ahead[0] * back[0] + ahead[1] * back[1] < -PARALLEL),
                       key=lambda name: shapes[name].distance(at))
 
+    beside: dict[str, bool] = {}
+
+    def has_side(edge: str) -> bool:
+        if edge not in beside:
+            beside[edge] = bool(opposite(edge, shapes[edge].interpolate(0.5, normalized=True), CARRIAGEWAY_REACH_M))
+        return beside[edge]
+
+    before: dict[str, list[str]] = defaultdict(list)
+    after = {edge: [name for _, name in _straight_on(net, edge, ROAD_REACH_M) if name in shapes] for edge in shapes}
+    for edge, others in after.items():
+        for other in others:
+            before[other].append(edge)
+
+    def directions(edge: str) -> int:
+        """2 when the road of the edge has another direction, 1 for a one-way street, 0 when it cannot be told."""
+        if has_side(edge):
+            return 2
+        road = {*after[edge], *before[edge]} - {edge}
+        length = sum(shapes[name].length for name in road)
+        if length and sum(shapes[name].length for name in road if has_side(name)) >= 0.5 * length:
+            return 2
+        far = opposite(edge, shapes[edge].interpolate(0.5, normalized=True), WIDE_REACH_M)
+        return 0 if any(road_class(net.getEdge(name)) == road_class(net.getEdge(edge)) for name in far) else 1
+
+    doubts = {} if not_used is None else not_used
     volumes: dict[str, tuple[float, str, str]] = {}
     tree = STRtree([road[0] for road in roads])
     found = {}
@@ -132,9 +170,11 @@ def volumes_by_edge(net: Any, table: Path, *, without_stations: Collection[str] 
         if votes and votes.most_common(1)[0][1] >= 0.5 * points:
             found[edge] = roads[votes.most_common(1)[0][0]]
     for edge, (_line, volume, both, source, origin) in found.items():
-        middle = shapes[edge].interpolate(0.5, normalized=True)
-        divided = both and any(other in found for other in opposite(edge, middle, CARRIAGEWAY_REACH_M))
-        volumes[edge] = (volume / 2 if divided else volume, source, origin)
+        ways = directions(edge) if both else 1
+        if ways:
+            volumes[edge] = (volume / ways, source, origin)
+        else:
+            doubts[edge] = "direction_of_a_two_way_volume_unknown"
     # Where several points describe a road the nearest one holds, and a point beside the road before one that only
     # reached it as the other direction: the small arm of a junction must not speak for the main road next to it.
     counted: dict[str, tuple[bool, float, float, str, str]] = {}
@@ -146,10 +186,20 @@ def volumes_by_edge(net: Any, table: Path, *, without_stations: Collection[str] 
         edge = min(close, key=lambda name: (shapes[name].distance(place), name))
         back = opposite(edge, place, CARRIAGEWAY_REACH_M)[:1]
         for direction in (edge, *back):
-            held = (direction != edge, shapes[direction].distance(place), volume / (1 + len(back)), source, origin)
-            for part in road_of(net, direction):
+            ways = 2 if back else directions(direction)
+            if not ways:
+                doubts[direction] = "direction_of_a_two_way_volume_unknown"
+                continue
+            held = (direction != edge, shapes[direction].distance(place), volume / ways, source, origin)
+            for part in _same_flow(net, direction):
                 counted[part] = min(counted.get(part, held), held)
     volumes.update({edge: (volume, source, origin) for edge, (_other, _distance, volume, source, origin) in counted.items()})
+    for edge, (volume, _source, _origin) in list(volumes.items()):
+        if volume > LANE_VOLUME_PER_DAY * _lanes(net.getEdge(edge)):
+            doubts[edge] = "more_than_the_lanes_carry"
+            del volumes[edge]
+        else:
+            doubts.pop(edge, None)
     starts = {edge for edge in away_from if net.hasEdge(edge)}
     for edge in sorted(starts & shapes.keys()):
         starts.update(opposite(edge, shapes[edge].interpolate(0.5, normalized=True), CARRIAGEWAY_REACH_M)[:1])
@@ -178,8 +228,9 @@ def road_volumes(net: Any, counted: Mapping[str, Sequence[float]], tables: Seque
     ``counted`` holds the 24 hourly counts of every edge that was counted all day. What is held out must not be in it; the
     tables then say nothing about the corridor of a held-out section either (``volumes_by_edge``).
     """
-    known = [volumes_by_edge(net, table, without_stations=without_stations, away_from=away_from, counts_year=counts_year)
-             for table in tables]
+    not_used: dict[str, str] = {}
+    known = [volumes_by_edge(net, table, without_stations=without_stations, away_from=away_from, counts_year=counts_year,
+                             not_used=not_used) for table in tables]
     of_day = {edge: sum(hours) for edge, hours in counted.items()}
     # A yearly mean becomes the day of the counts by what the counted sections say of the same table.
     scales = []
@@ -193,7 +244,7 @@ def road_volumes(net: Any, counted: Mapping[str, Sequence[float]], tables: Seque
     same_road: dict[str, str] = {}
     for edge, hours in sorted(counted.items()):
         per_lane[road_class(net.getEdge(edge))].append([value / max(1, _lanes(net.getEdge(edge))) for value in hours])
-        for other in road_of(net, edge):
+        for other in _same_flow(net, edge):
             same_road.setdefault(other, edge)
     same_road.update({edge: edge for edge in counted})
 
@@ -222,7 +273,8 @@ def road_volumes(net: Any, counted: Mapping[str, Sequence[float]], tables: Seque
         lon, lat = net.convertXY2LonLat(*edge.getShape()[len(edge.getShape()) // 2]) if net.hasGeoProj() else ("", "")
         days.append({"edge_id": name, "lon": lon and round(lon, 6), "lat": lat and round(lat, 6), "road_class": road_class(edge),
                      "lanes": lanes, "length_m": round(edge.getLength(), 1), "vehicles_per_day": round(sum(hours)) if hours else "",
-                     "source": source, "origin": origin, "range_low": low, "range_high": high,
+                     "source": source, "origin": origin,
+                     "note": not_used.get(name, "") if source in {"road class", "unknown"} else "", "range_low": low, "range_high": high,
                      "simulated_per_day": "" if driven is None else round(sum(driven)), "simulated_is": mark})
         by_hour += [{"edge_id": name, "hour": hour, "vehicles": round(hours[hour]) if hours else "",
                      "simulated": "" if driven is None else round(driven[hour])} for hour in range(HOURS)]
@@ -236,5 +288,6 @@ def road_volumes(net: Any, counted: Mapping[str, Sequence[float]], tables: Seque
                            "range": RANGES.get(source), **{key: round(summary[source][key], 2) for key in (
                                "km", "compared_km", "inside_km", "below_km", "above_km")}}
                           for source in (*RANGES, "unknown") if source in summary],
+            "volumes_not_used": dict(Counter(row["note"] for row in days if row["note"])),
             "claim_boundary": "The volume of a road without a count is an estimate; its range holds 80 % of the true values found "
                               "for that source in Hamburg and Paris. The simulated volume is not evidence for it."}

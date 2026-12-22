@@ -102,3 +102,34 @@ def test_a_day_with_calibrators_writes_the_table_and_the_report_names_it(net_fil
     report = sumo_twin_report(run_dirs=[str(tmp_path / "twin")], output_dir=str(tmp_path / "report"))
     assert report["road_volumes"]["by_source"] == json.loads(Path(run["artifacts"]["manifest"]).read_text())["stages"]["road_volumes"]["by_source"]
     assert "| counted on the day |" in Path(report["artifacts"]["text"]).read_text(encoding="utf-8")
+
+
+def test_a_two_way_volume_is_shared_by_the_road_and_not_by_the_piece(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sumolib.net.Net, "convertLonLat2XY", lambda self, x, y: (x, y))
+    nodes = {**{f"a{i}": (300 * i, 0) for i in range(4)}, **{f"b{i}": (300 * i, 10) for i in range(3)},  # divided, its other side cut off in the last piece
+             "c0": (0, 600), "c1": (900, 600),  # one-way street, alone
+             "d0": (0, 1200), "d1": (900, 1200), "e0": (0, 1270), "e1": (900, 1270),  # 70 m apart: one road or two streets?
+             "f0": (0, 1800), "f1": (900, 1800), "g0": (0, 1810), "g1": (900, 1810),  # divided, with an impossible volume
+             "h0": (0, 2400), "h1": (450, 2400), "h2": (900, 2400), "k": (450, 2150)}  # a side street that can only join the main road
+    edges = [("east0", "a0", "a1"), ("east1", "a1", "a2"), ("cut", "a2", "a3"), ("west1", "b2", "b1"), ("west0", "b1", "b0"), ("single", "c0", "c1"),
+             ("near", "d0", "d1"), ("far", "e1", "e0"), ("much", "f0", "f1"), ("muchback", "g1", "g0"), ("main0", "h0", "h1"), ("main1", "h1", "h2"), ("side", "k", "h1")]
+    (tmp_path / "n.nod.xml").write_text("<nodes>" + "".join(f'<node id="{n}" x="{x}" y="{y}"/>' for n, (x, y) in nodes.items()) + "</nodes>", encoding="utf-8")
+    (tmp_path / "n.edg.xml").write_text("<edges>" + "".join(
+        f'<edge id="{e}" from="{a}" to="{b}" numLanes="2" speed="13.9" type="highway.{"tertiary" if e == "side" else "primary"}"/>' for e, a, b in edges) + "</edges>", encoding="utf-8")
+    subprocess.run([resolve_sumo_program("netconvert"), "-n", str(tmp_path / "n.nod.xml"), "-e", str(tmp_path / "n.edg.xml"), "-o", str(tmp_path / "n.net.xml"),
+                    "--no-turnarounds"], check=True, capture_output=True)
+    net = sumolib.net.readNet(str(tmp_path / "n.net.xml"))
+    lines = _table(tmp_path / "lines.csv", [
+        {"geometry": f"LINESTRING (0 {y}, 900 {y})", "directions": "both", "vehicles_per_day": volume, "kind": "modelled", "year": 2019}
+        for y, volume in ((0, 24000), (600, 15000), (1200, 18000), (1800, 90000))])
+    doubts: dict[str, str] = {}
+    found = {edge: values[0] for edge, values in volumes_by_edge(net, lines, not_used=doubts).items()}
+    assert found["east0"] == found["west0"] == found["cut"] == 12000 and found["single"] == 15000
+    assert "near" not in found and doubts["near"] == "direction_of_a_two_way_volume_unknown"
+    assert "much" not in found and doubts["much"] == "more_than_the_lanes_carry"
+    # The count of a side street says nothing about the main road it joins.
+    point = _table(tmp_path / "side.csv", [{"geometry": "POINT (450 2250)", "directions": "both", "vehicles_per_day": 900, "kind": "measured", "year": 2025}])
+    assert set(volumes_by_edge(net, point, counts_year=2026)) == {"side"}
+    rows = road_volumes(net, {}, [lines], output_dir=tmp_path)
+    assert rows["volumes_not_used"]["direction_of_a_two_way_volume_unknown"] >= 1
+    assert _rows(tmp_path / "road-volumes.csv")["much"]["note"] == "more_than_the_lanes_carry"
