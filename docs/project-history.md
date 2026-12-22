@@ -49,5 +49,5 @@ So that nobody starts them again without a new reason. Numbers and conditions ar
 ## Open at the end of 22 December 2026
 
 - Traffic on roads without a counter: volumes per road first, routes that carry them after.
-- Whole trips in the microscopic model lock in the morning peak; dense city centres (Paris, Madrid) jam in every form. The runs of Paris had the route fault fixed in [PR #92](https://github.com/Tarard/ASTRA-SUMO/pull/92); its effect on them is not known yet.
+- Whole trips in the microscopic model lock in the morning peak; dense city centres (Paris, Madrid) jam in every form. The runs of Paris had the route fault fixed in [PR #92](https://github.com/Tarard/ASTRA-SUMO/pull/92); in one pair of runs with calibrators the fix did not help.
 - Basel is kept unread as the clean city.

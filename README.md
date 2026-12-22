@@ -58,7 +58,7 @@
 **4. Repeatable tests in several cities.**
 - *Exam on hand-made networks:* ASTRA rebuilt 16 published networks from OpenStreetMap and drove the same trips on them, ten seeds each. In 12 of them at least 99.9 % of the trips arrive; the weakest are Brunswick (87 %) and Luxembourg (84 %). [All cases and limits](docs/hamburg-twin.md#the-exam-on-hand-made-networks).
 - *Hamburg:* measured below.
-- *Paris:* poor so far. At counting stations left out in turn the volume twin is off by 80.2 %, a guess without a simulation by 39.8 %, and the simulated runs jam. Note: this was measured with a software fault that dropped 10,281 good routes of the 28,148 drawn for Paris (100 of 29,561 for Hamburg). The fault is fixed in [PR #92](https://github.com/Tarard/ASTRA-SUMO/pull/92). The effect on the simulated runs is not known yet; Paris will be run again. Counts: Ville de Paris, Direction de la Voirie et des Déplacements, ODbL.
+- *Paris:* poor so far. At counting stations left out in turn the volume twin is off by 80.2 %, a guess without a simulation by 39.8 %, and the simulated runs jam. Note: this was measured with a software fault that dropped 10,281 good routes of the 28,148 drawn for Paris (100 of 29,561 for Hamburg). The fault is fixed in [PR #92](https://github.com/Tarard/ASTRA-SUMO/pull/92). These runs have not been repeated with the fix yet. In one pair of runs with calibrators the fix did not help: the jam came earlier (07:00 instead of 08:00). Paris will be run again with the final version. Counts: Ville de Paris, Direction de la Voirie et des Déplacements, ODbL.
 - *Zurich:* ASTRA reads the counts; there is no result yet.
 
 ## Hamburg Digital Twin
