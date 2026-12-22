@@ -22,7 +22,7 @@ tráfico", "intensidad de tráfico", "IMD" for the yearly daily mean, "semáforo
 | Counts per section and hour or finer, one full day | `detectors.csv`, `counts.csv` | `astra source hamburg`, `astra source paris`, `astra source zurich` | "traffic counts", "Verkehrszählung", "comptage routier" on the portals of the city, the region and the state |
 | A second comparable day of the same counters | same tables | same commands | same source, same weekday, no holiday |
 | Daily volumes of roads without a counter | road-volume table (`$astra-calibrate`, "Daily road volumes") | `astra source hamburg-volumes` | "AADT", "DTV", "TMJA", "traffic volume map"; short radar campaigns; noise, climate and planning maps |
-| Where trips begin and end | `trip-ends.csv` | `astra source osm-trip-ends` (any city), `astra source population` (Germany, France) | residents and jobs per grid cell or block, floor area per block |
+| Where trips begin and end | `trip-ends.csv` | `astra source osm-trip-ends` (any city), `astra source population` (Germany, France) | residents and jobs per grid cell or block, floor area per block. No command reads this table yet: collect it only when the user asks for it |
 | Lanes and turns at junctions | `movements.csv` (`$astra-build`) | `astra source hamburg-lanes` | "MAP message", "lane geometry", "traffic lights" |
 | Number of lanes per street | none: a check of the network's lane counts, it does not say where lanes lead | none | "lanes", "carriles", "Fahrstreifen", "voies" |
 | Signal states of that day | `signal-states.csv` | `astra source hamburg-signals` | "SPaT", "signal phase", SensorThings services |

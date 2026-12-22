@@ -26,7 +26,7 @@ steps in order and read the named outputs. Open a reference only when a step nee
 
 | Request | Steps, in order | Read |
 |---|---|---|
-| Network for a place or bbox from OSM | `astra place resolve "<place>" --json` when only a name is given (check `payload.candidate_display_name`, take `payload.candidate_bbox`); write the build request; `astra build <request.json> --json` | `status`, `review_required_gates`, `net_file`, `network_layers`, `workflow_review_html_file`, `network_handoff_file`; request and gates in `references/osm-to-sumo-workflow.md` |
+| Network for a place or bbox from OSM | `astra place resolve "<place>" --json` when only a name is given (check `payload.candidate_display_name`, take `payload.candidate_bbox`); write the build request; `astra build <request.json> --json > build.json` (the report can be tens of megabytes) | `status`, `review_required_gates`, `net_file`, `network_layers`, `workflow_review_html_file`, `network_handoff_file`; request and gates in `references/osm-to-sumo-workflow.md` |
 | Network from a MATSim `network.xml` | `astra network import-matsim <network.xml[.gz]> <new-dir> --name <stem> --json`; then `astra network audit` and `astra network routeability` on it | `status`, the round-trip check; `references/matsim-to-sumo-import.md` |
 | Check an existing network | `astra network audit <net.xml> <new-dir> --json` (`--profile quick` checks topology only); `astra network routeability <net.xml> <new-dir> --json`; `astra network boundary-completeness <net.xml> <new-dir> --json` | findings per audit, completion counts, boundary endpoints |
 | Compare a source and a candidate | `astra network compare <source.net.xml> <candidate.net.xml> <new-dir> --json`; `astra network routeability` on the candidate | Connection Mode changes the candidate introduces |
@@ -84,3 +84,4 @@ a finished network belongs to `$astra-calibrate`. Report the source basis, the c
 - `references/review-images.md`: the `astra review render` request, image colours, schematic review page, NetEdit
   options.
 - `references/matsim-to-sumo-import.md`: the MATSim import and its round-trip check.
+- `references/aerial-junction-edits.md`: junctions compared with aerial photos, and the edit file.

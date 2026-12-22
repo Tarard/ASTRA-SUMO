@@ -110,7 +110,8 @@ Domain packages never import `tools` or `server`. Commands that take a JSON requ
 - A network with traffic lights cannot reach `pass`: the signal reality gate stays `review_required` until a
   person has looked at the signals.
 - `astra twin build` carries any network from two tables (detectors and counts) to a run compared with the counts.
-  It uses the network's own signal programs; observed signal states enter only through `astra twin replay`.
+  It uses the network's own signal programs unless `supply` says otherwise. Observed signal states enter through
+  `astra twin replay`, or as a `supply.signal_program_file` written by `astra network observed-signals`.
 - A detector given by coordinates without a direction of travel is not bound when both directions of a road are
   near it; it waits in `detector-mapping.csv` as `needs_review`.
 
