@@ -26,9 +26,10 @@ from .command_runner import resolve_sumo_program, run_command
 from .twin_report import clock, summary_steps
 from .twin_watch import SUMMARY_PERIOD_S, RunWatch
 from .route_sampler import resolve_route_sampler_script
-from .twin_passage import plan_passages
 
 RANDOM_TRIPS = 30000  # candidate routes drawn; routeSampler picks among them
+VEHICLE_TYPE_ID = "evidence_car"
+DEFAULT_LENGTH_M = 5.0  # SUMO's passenger car
 SEVERAL_COUNTED_EDGES = 2  # the first routeSampler step uses routes that cross at least this many counted edges
 PRIORITY_FACTOR = 5.0  # duarouter --weights.priority-factor for the candidate routes
 # SUMO's calibrator deletes every vehicle that enters its edge while a lane of the edge is slower than
@@ -185,10 +186,26 @@ def flow_pieces(first: int, last: int, count: int) -> list[tuple[int, int, int]]
              count * (number + 1) // pieces - count * number // pieces) for number in range(pieces)]
 
 
+def _shortest_lanes(net_file: Path) -> dict[str, float]:
+    lengths = {}
+    for _, node in ET.iterparse(net_file):
+        if node.tag == "edge" and node.get("from"):
+            lengths[node.attrib["id"]] = min(float(lane.attrib["length"]) for lane in node.findall("lane"))
+        if node.tag != "lane":
+            node.clear()
+    return lengths
+
+
+def _start_position(lane_length: float, car_length: float) -> str:
+    """Where the front of an inserted vehicle starts: just short of one car length, so that its back is still before the
+    lane and a loop at the very start of the lane sees it pass. SUMO's own choice has the back 0.1 m inside the lane."""
+    return f"{min(car_length - 0.1, max(0.0, lane_length - 0.1)):g}"
+
+
 def write_calibrators(*, driven: list[tuple[str, ...]], constraints: dict[tuple[int, int, str], int],
                       output_file: Path, log_name: str = "calibrators.xml",
-                      jam_threshold: float = JAM_THRESHOLD, passage_policy: str | None = None,
-                      vehicle_type: dict[str, float] | None = None, net_file: Path | None = None) -> dict[str, Any]:
+                      jam_threshold: float = JAM_THRESHOLD, vehicle_type: dict[str, float] | None = None,
+                      net_file: Path | None = None) -> dict[str, Any]:
     """One calibrator per counted edge with the counted flow of each interval and the fitted routes onward.
 
     ``constraints`` maps (begin, end, edge) to a count. An interval without a count gets no flow: the calibrator
@@ -196,8 +213,8 @@ def write_calibrators(*, driven: list[tuple[str, ...]], constraints: dict[tuple[
     A long counted interval is written as several flows (``flow_pieces``).
     ``jam_threshold`` is the calibrators' ``jamThreshold``: 0 (default) never deletes a queued vehicle, a value
     up to 1 deletes the vehicles that enter while a lane is that much slower than its limit and full to its start.
-    ``passage_policy`` and ``vehicle_type`` (both need ``net_file``) change the routes onward, the first turns and
-    the car that is inserted, see ``twin_passage.plan_passages``; the flows themselves stay the counted ones.
+    ``vehicle_type`` holds ``length``, ``minGap`` and ``sigma`` of the car that is inserted (``twin_vehicle_type``) and
+    needs ``net_file``; None keeps SUMO's default car.
     """
     counted = {edge_id for _begin, _end, edge_id in constraints}
     onward: dict[str, Counter[tuple[str, ...]]] = defaultdict(Counter)
@@ -222,11 +239,15 @@ def write_calibrators(*, driven: list[tuple[str, ...]], constraints: dict[tuple[
     result = {"file": str(output_file), "calibrated_edges": sorted(onward),
               "counted_edges_without_route": sorted(counted - set(onward)),
               "routes_onward": sum(len(routes) for routes in onward.values())}
-    if passage_policy is not None or vehicle_type:
+    if vehicle_type:
         if net_file is None:
-            raise ValueError("passage_policy and vehicle_type need the simulation network")
-        plan = plan_passages(root, net_file, policy=passage_policy, vehicle_type=vehicle_type)
-        result.update(passage_plan=plan, routes_onward=plan["routes_onward"])
+            raise ValueError("vehicle_type needs the simulation network")
+        root.insert(0, ET.Element("vType", id=VEHICLE_TYPE_ID, **{key: f"{value:g}" for key, value in sorted(vehicle_type.items())}))
+        lengths = _shortest_lanes(net_file)
+        for calibrator in root.findall("calibrator"):
+            for flow in calibrator.findall("flow"):
+                flow.set("departPos", _start_position(lengths[calibrator.attrib["edge"]], float(vehicle_type.get("length", DEFAULT_LENGTH_M))))
+                flow.set("type", VEHICLE_TYPE_ID)
     _write(root, output_file)
     return result
 

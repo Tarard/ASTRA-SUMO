@@ -76,7 +76,6 @@ from .twin_calibration import (
 )
 from .twin_metrics import pairs_from, scorecard
 from .road_volumes import road_volumes, simulated_hours
-from .twin_passage import POLICIES as PASSAGE_POLICIES
 from .twin_report import clock, comparable_days, corridor_groups, gridlock, load_run, rotation_fold, same_counter, twin_report
 from .twin_vehicle_type import read_vehicle_type
 from .twin_capacity import lane_continuity, signal_capacity_check
@@ -1165,13 +1164,8 @@ def _run_with_calibrators(report: dict[str, Any], finish: Any, *, net_file: Path
     jam_threshold = float(supply.get("calibrator_jam_threshold", JAM_THRESHOLD))
     vehicle = read_vehicle_type(Path(supply["vehicle_type_file"])) if supply.get("vehicle_type_file") else None
     written = write_calibrators(driven=driven, constraints=constraints, output_file=run_dir / "calibrators.add.xml",
-                                jam_threshold=jam_threshold, passage_policy=supply.get("passage_policy"),
+                                jam_threshold=jam_threshold,
                                 vehicle_type=None if vehicle is None else vehicle["vtype"], net_file=net_file)
-    if "passage_plan" in written:
-        report["stages"]["fit"]["passage_plan"] = written["passage_plan"]
-        if supply.get("passage_policy"):
-            report["warnings"].append("passage_policy leaves out fitted routes and sets dominant first turns by "
-                                      "lane counts: an assumption about turns, not a measurement of them")
     if vehicle is None:
         report["stages"]["fit"]["vehicle_type"] = {
             "basis": "sumo_default", "queue_spacing_m": 7.5,
@@ -1367,11 +1361,7 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     ``twin_supply.replanned_network``; with a ``signal_program_file`` it acts as ``shorten``), ``shorten`` (such a
     phase is held at 5 s), ``skip`` (left out) or ``keep``, see ``twin_supply.served_programs``;
     ``reroute_period_s`` (calibrators only: every vehicle looks for the fastest path to its destination that often);
-    ``passage_policy`` (calibrators only, off by default): ``local`` leaves out fitted routes that end on a counted
-    edge or turn around and, where one first turn takes at least 85 % of a counted edge's route weight, sets the
-    first turns mostly by their connection lanes; ``screened`` also drops the less used of two movements whose
-    paths cross under a simultaneous green; both start inserted vehicles with their back before the lane start,
-    see ``twin_passage``; ``vehicle_type_file`` (calibrators only): the ``vehicle-type.json`` of
+    ``vehicle_type_file`` (calibrators only): the ``vehicle-type.json`` of
     ``twin_vehicle_type.fit_vehicle_type``, a car fitted to cited evidence on queue spacing and discharge headway;
     ``stop_at_gridlock`` (calibrators and whole_trips, default false: the run ends when the gridlock rule of the report is met, and
     the hours before are compared and reported);
@@ -1413,17 +1403,15 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     signal_program = None if signal_program is None else Path(signal_program).resolve(strict=True)
     if set(supply) - {"signal_timing", "signal_program_file", "time_to_teleport_s", "min_green_s", "max_green_s",
                       "mesoscopic", "ignore_junction_blocker_s", "reroute_period_s", "unserved_phases",
-                      "calibrator_jam_threshold", "stop_at_gridlock", "passage_policy", "vehicle_type_file"}:
+                      "calibrator_jam_threshold", "stop_at_gridlock", "vehicle_type_file"}:
         raise ValueError("supply takes signal_timing, signal_program_file, time_to_teleport_s, min_green_s, "
                          "max_green_s, mesoscopic, ignore_junction_blocker_s, reroute_period_s, unserved_phases, "
-                         "calibrator_jam_threshold, stop_at_gridlock, passage_policy and vehicle_type_file")
+                         "calibrator_jam_threshold, stop_at_gridlock and vehicle_type_file")
     if supply.get("signal_timing", "network") not in {"network", "actuated", "arms", "webster"} or (
             signal_program is not None and supply.get("signal_timing", "network") != "network"):
         raise ValueError("supply.signal_timing must be network, actuated, arms or webster, and only network takes a "
                          "signal_program_file")
     enforced, whole_trips = fit_method == "calibrators", fit_method == "whole_trips"
-    if "passage_policy" in supply and (not enforced or supply["passage_policy"] not in PASSAGE_POLICIES):
-        raise ValueError("supply.passage_policy is local or screened and belongs to fit_method calibrators")
     if "vehicle_type_file" in supply:
         if not enforced:
             raise ValueError("supply.vehicle_type_file belongs to fit_method calibrators")

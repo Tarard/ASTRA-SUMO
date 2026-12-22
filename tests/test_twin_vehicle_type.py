@@ -109,7 +109,6 @@ def test_twin_inserts_the_evidence_car_and_records_its_sources(tmp_path, monkeyp
     fit = report["stages"]["fit"]
     assert fit["vehicle_type"]["vtype"] == {"length": 4.5, "minGap": 2.3, "sigma": 0.4}
     assert fit["vehicle_type"]["evidence"]["queue_spacing_m"]["source"] == "photo A"
-    assert fit["passage_plan"]["policy"] is None
     # a loop 0.1 m from the lane start sees every inserted vehicle pass
     assert report["stages"]["comparison"]["scorecards"]["fit"]["per_interval"]["MAE"] == 0
 
