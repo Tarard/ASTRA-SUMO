@@ -43,6 +43,38 @@ routeSampler edgeData (`edge_data_file` of `astra calibrate fit`):
 - Add an `<edge>` only when every passenger lane of that edge is observed at one cross-section; its count is the sum of those lanes in the bin. Keep partly observed edges as validation detectors only.
 - `astra calibrate count-constraints` writes this file from an expected counts CSV that has an `edge_id` column. It sums the rows of each edge and bin, so give it only complete cross-sections. Its `route_sampler_interval` is the `interval` to pass; `null` means a bin is missing or the widths differ, and calibration will reject the file.
 
+Detector file and configuration for step 4 of the fit, for a detector `S1` that counts both lanes of `E12` in 15-minute bins. One loop per lane; `period` is the bin width:
+
+```xml
+<additional>
+    <inductionLoop id="S1_0" lane="E12_0" pos="40" period="900" file="field-counts.xml"/>
+    <inductionLoop id="S1_1" lane="E12_1" pos="40" period="900" file="field-counts.xml"/>
+</additional>
+```
+
+```xml
+<configuration>
+    <input>
+        <net-file value="net.net.xml"/>
+        <route-files value="step3/detector_demand_demand.rou.xml"/>
+        <additional-files value="loops.add.xml"/>
+    </input>
+    <output>
+        <summary-output value="summary.xml"/>
+        <tripinfo-output value="tripinfo.xml"/>
+    </output>
+    <time>
+        <begin value="0"/>
+        <end value="3600"/>
+    </time>
+</configuration>
+```
+
+- Paths are relative to the file they stand in. Let `end` lie after the last bin, so that the last vehicles arrive.
+- The expected counts for step 5 need one row per loop id and bin: `S1_0,0,900,21` and `S1_1,0,900,20`.
+- The fit places vehicles on edges, not on lanes. In a test with these files on three edges in a row, the two loops together came close to the count while nearly every vehicle drove on lane 0, and the audit still said `pass`. Read `MAE`, not only `status`, and judge the sum of the lanes.
+- A vehicle crosses the loop later than it departs, so a few move into the next bin. `astra twin build` retimes them; this path does not.
+
 ## Detector-to-lane mapping
 
 Field, paper and agency detector points are usually directional or lane-specific. Nearest-lane projection alone is not a mapping.
