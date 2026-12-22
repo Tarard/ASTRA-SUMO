@@ -52,6 +52,8 @@ A comparison with a reference network is a separate step after the build
 - `core/detector_twin.py`: the detector-count twin of any network, as one list of stages behind `astra twin build`;
   `core/twin_calibration.py` fits vehicles and departures to the counts at simulated travel times,
   `core/twin_calibrators.py` holds the counted flow on counted edges with SUMO calibrators (`fit_method: calibrators`),
+  optionally with a car fitted to cited evidence (`core/twin_vehicle_type.py`) and planned routes and departures
+  after a counted edge (`core/twin_passage.py`, `core/twin_turn_conflicts.py`, `core/twin_loading.py`),
   `core/twin_metrics.py` scores simulated against observed counts, `core/twin_supply.py` writes run-time signal programs.
 - `sources/`: city data adapters that write the twin's detector and count tables (`hamburg.py`, `paris.py`, `zurich.py`)
   lane-movement tables (`hamburg_lanes.py`), which `core/lane_movements.py` puts on a network of any city, and

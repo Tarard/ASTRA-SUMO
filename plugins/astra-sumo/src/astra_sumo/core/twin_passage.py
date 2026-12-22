@@ -11,6 +11,8 @@ no loop output or held-out count enters the plan. Three things change:
   stand-in for turn capacity, not a measurement of turns, green time or discharge.
 - ``screened`` first drops the less used of two movements whose paths cross under a simultaneous green
   (``twin_turn_conflicts``).
+- ``paced`` also recovers fitted bypasses of forced single-lane movements, caps the share of a short
+  approach's shared turn and schedules part of the low-volume source traffic (``twin_loading``).
 
 Inserted vehicles start with their back just before the start of the lane, so a loop at the very start of a
 counted edge sees them pass.
@@ -18,11 +20,11 @@ counted edge sees them pass.
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
-POLICIES = ("local", "screened")
+POLICIES = ("local", "screened", "paced")
 DOMINANT_SHARE = 0.85
 FITTED_WEIGHT = 0.15
 LANE_WEIGHT = 1 - FITTED_WEIGHT
@@ -74,7 +76,8 @@ def _balance(routes: ET.Element, lanes: dict[Movement, set[str]]) -> int:
 
 
 def plan_passages(root: ET.Element, net_file: Path, *, policy: str | None,
-                  vehicle_type: dict[str, float] | None = None) -> dict[str, Any]:
+                  vehicle_type: dict[str, float] | None = None,
+                  onward: dict[str, Counter[tuple[str, ...]]] | None = None) -> dict[str, Any]:
     """Adjust a new calibrator tree in memory: routes and first turns by ``policy``, vehicles by ``vehicle_type``.
 
     ``policy`` None leaves the routes as fitted. ``vehicle_type`` holds ``length``, ``minGap`` and ``sigma`` of an
@@ -88,6 +91,7 @@ def plan_passages(root: ET.Element, net_file: Path, *, policy: str | None,
     excluded = splits = 0
     fallback = []
     screen = None
+    loading = {}
     if policy is not None:
         for distribution in root.findall("routeDistribution"):
             rejected = []
@@ -101,13 +105,20 @@ def plan_passages(root: ET.Element, net_file: Path, *, policy: str | None,
                 for route in rejected:
                     distribution.remove(route)
                 excluded += len(rejected)
-        if policy == "screened":
+        if policy == "paced":
+            from .twin_loading import limit_shared_turns, restore_alternatives, signal_lanes
+
+            signals = signal_lanes(net_file)
+            loading["bypasses"] = restore_alternatives(root, onward or {}, lengths, signals, reversals, limit=60)
+        if policy in {"screened", "paced"}:
             from .twin_turn_conflicts import screen_turns
 
             screen = screen_turns(root, net_file)
             excluded += screen["excluded_routes"]
         for distribution in root.findall("routeDistribution"):
             splits += _balance(distribution, lanes)
+        if policy == "paced":
+            loading["shared_turns"] = limit_shared_turns(root, lengths, signals)
 
     if vehicle_type:
         root.insert(0, ET.Element("vType", id=VEHICLE_TYPE_ID,
@@ -124,7 +135,7 @@ def plan_passages(root: ET.Element, net_file: Path, *, policy: str | None,
 
     routes = root.findall("routeDistribution/route")
     support = {edge for route in routes for edge in route.attrib["edges"].split()} & lengths.keys()
-    return {"policy": policy, "vehicle_type": dict(vehicle_type) if vehicle_type else None,
+    return {**loading, "policy": policy, "vehicle_type": dict(vehicle_type) if vehicle_type else None,
             "lane_weight": LANE_WEIGHT, "dominant_share": DOMINANT_SHARE, "turn_screen": screen,
             "excluded_routes": excluded, "balanced_splits": splits, "fallback_distributions": fallback,
             "routes_onward": len(routes), "edges_on_route": len(support), "network_edges": len(lengths),

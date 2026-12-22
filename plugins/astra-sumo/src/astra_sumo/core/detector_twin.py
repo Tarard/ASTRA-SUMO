@@ -1005,7 +1005,8 @@ def _run_with_calibrators(report: dict[str, Any], finish: Any, *, net_file: Path
     reroute = supply.get("reroute_period_s")
     report["stages"]["supply"]["reroute_period_s"] = None if reroute is None else float(reroute)
     report["stages"]["supply"]["calibrator_jam_threshold"] = jam_threshold
-    run = run_calibrated(reroute_period_s=None if reroute is None else float(reroute),
+    run = run_calibrated(pace_sources=supply.get("passage_policy") == "paced",
+                         reroute_period_s=None if reroute is None else float(reroute),
                          net_file=net_file, run_dir=run_dir, additional_files=additional, begin=window["begin"],
                          end=simulation_end, step_length=step_length, seed=seed, time_to_teleport_s=teleport_s,
                          sumo_binary=sumo_binary, sumo_options=run_options, timeout_seconds=timeout_seconds)
@@ -1023,6 +1024,14 @@ def _run_with_calibrators(report: dict[str, Any], finish: Any, *, net_file: Path
         "edges_passing_under_90_percent": sum(1 for row in shortfall if (row["shortfall_share"] or 0) > 0.1),
         "edges": shortfall}
     totals = run["calibrators"]
+    if "pacing" in run:
+        report["artifacts"]["scheduled_demand"] = run["pacing"]["file"]
+        run["pacing"]["departed"] = run["vehicles"]["inserted"] - totals["inserted"]
+        report["warnings"].append(f"paced started {run['pacing']['departed']} vehicles on counted edges by schedule; "
+                                  "the calibrators' inserted share leaves them out, quote started_at_stations_share")
+    totals["started_at_stations"] = run["vehicles"]["inserted"]
+    totals["started_at_stations_share"] = (round(totals["started_at_stations"] / counted_total, 4)
+                                           if counted_total else None)
     for key in ("inserted", "removed", "not_inserted"):
         totals[f"{key}_share"] = round(totals[key] / counted_total, 4) if counted_total else None
     totals["passed_share"] = round(totals["passed"] / counted_total, 4) if counted_total else None
@@ -1099,7 +1108,9 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     ``passage_policy`` (calibrators only, off by default): ``local`` leaves out fitted routes that end on a counted
     edge or turn around and, where one first turn takes at least 85 % of a counted edge's route weight, sets the
     first turns mostly by their connection lanes; ``screened`` also drops the less used of two movements whose
-    paths cross under a simultaneous green; both start inserted vehicles with their back before the lane start,
+    paths cross under a simultaneous green; ``paced`` also adds fitted bypasses of a forced single signal lane,
+    caps a shared turn behind a signal and starts 85 % of the count of low-volume stations that nothing drives to
+    by schedule on the counted edge (``twin_loading``); all start vehicles with their back before the lane start,
     see ``twin_passage``; ``vehicle_type_file`` (calibrators only): the ``vehicle-type.json`` of
     ``twin_vehicle_type.fit_vehicle_type``, a car fitted to cited evidence on queue spacing and discharge headway;
     ``calibrator_jam_threshold`` (calibrators only, default 0: the calibrators delete no queued vehicle; SUMO's own
@@ -1142,7 +1153,7 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
                          "signal_program_file")
     enforced = fit_method == "calibrators"
     if "passage_policy" in supply and (not enforced or supply["passage_policy"] not in PASSAGE_POLICIES):
-        raise ValueError("supply.passage_policy is local or screened and belongs to fit_method calibrators")
+        raise ValueError("supply.passage_policy is local, screened or paced and belongs to fit_method calibrators")
     if "vehicle_type_file" in supply:
         if not enforced:
             raise ValueError("supply.vehicle_type_file belongs to fit_method calibrators")
