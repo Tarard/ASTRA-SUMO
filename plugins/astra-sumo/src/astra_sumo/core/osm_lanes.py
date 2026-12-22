@@ -39,6 +39,11 @@ def is_one_way(tags: Mapping[str, str]) -> bool:
             or tags.get("highway", "").startswith("motorway"))
 
 
+def is_reversed(tags: Mapping[str, str]) -> bool:
+    """Whether the traffic of a one-way road runs against the direction of its way: its lanes are the backward ones."""
+    return tags.get("oneway") in {"-1", "reverse"}
+
+
 def _count(value: str | None) -> int | None:
     try:
         return int(float(value)) if value is not None else None
@@ -104,6 +109,8 @@ _CLOSED_TO_CARS = frozenset({"no", "private", "psv", "bus"})
 def _lanes_towards(tags: Mapping[str, str], backward: bool) -> int | None:
     """The lane count netconvert takes from the tags for one direction, or None when it takes a default."""
     total, ahead, back = (_count(tags.get(key)) for key in ("lanes", "lanes:forward", "lanes:backward"))
+    if is_reversed(tags):
+        return (back or total) if backward else None
     if is_one_way(tags):
         return ahead or total
     own, other = (back, ahead) if backward else (ahead, back)
@@ -121,19 +128,20 @@ def fit_lane_access(tags: Mapping[str, str]) -> dict[str, Any]:
 
     ``tags`` holds the tags to set (a value) or to take out (None). ``left_out`` names, per direction, why the tags of
     that direction are not used: ``values_differ_in_length``, ``lane_count_differs``, ``no_lane_count`` (netconvert then
-    takes the default of the road class, which the values need not fit) or, for a two-way road whose tags name no
-    direction, ``no_direction``. ``closed`` counts the lanes that end up closed to cars, and
+    takes the default of the road class, which the values need not fit) or, for a two-way road or one against its way
+    direction whose tags name no direction, ``no_direction``. ``closed`` counts the lanes that end up closed to cars, and
     ``no_car_lane`` names the directions that keep none open.
     """
     changed: dict[str, str | None] = {}
     left_out: dict[str, str] = {}
     closed = 0
     no_car_lane: list[str] = []
-    one_way = is_one_way(tags)
     cycle_lanes = any(key.startswith("cycleway") and {"lane", "opposite_lane", "exclusive"} & set(value.split("|")) for key, value in tags.items())
-    if tags.get("oneway") in {"-1", "reverse"}:
-        return {"tags": {}, "left_out": {}, "closed": 0, "no_car_lane": []}
-    directions = [("forward", ("", ":forward"))] if one_way else [("", ("",)), ("forward", (":forward",)), ("backward", (":backward",))]
+    directions = [("", ("",)), ("forward", (":forward",)), ("backward", (":backward",))]
+    if is_reversed(tags):
+        directions = [("", ("",)), ("backward", (":backward",))]
+    elif is_one_way(tags):
+        directions = [("forward", ("", ":forward"))]
     for direction, suffixes in directions:
         stated = {(name, suffix): tags[f"{name}:lanes{suffix}"].split("|") for name in (*_CAR_ACCESS, "bus", "psv", "bicycle")
                   for suffix in suffixes if tags.get(f"{name}:lanes{suffix}")}

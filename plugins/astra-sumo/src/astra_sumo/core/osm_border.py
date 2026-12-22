@@ -10,9 +10,10 @@ and the roads that an extract cuts off this way.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Collection, Iterable, Mapping, Sequence
+from typing import Collection, Iterable, Iterator, Mapping, Sequence
 
-from .osm_lanes import _CAR_ACCESS, _CLOSED_TO_CARS, STRAIGHT_ON_DEG, _bearing, _lanes_towards, _turn, is_one_way
+from .osm_lanes import (_CAR_ACCESS, _CLOSED_TO_CARS, STRAIGHT_ON_DEG, _bearing, _lanes_towards, _turn, is_one_way,
+                        is_reversed)
 
 # The road classes that go on beyond the box, as a pattern Overpass and Python both read.
 CONTINUING_ROADS = "^((motorway|trunk|primary|secondary|tertiary)(_link)?|unclassified|residential|living_street)$"
@@ -20,31 +21,35 @@ CONTINUING_ROADS = "^((motorway|trunk|primary|secondary|tertiary)(_link)?|unclas
 
 @dataclass(frozen=True)
 class WayEnds:
-    """What the search needs of a way: its two outer pieces and the lanes for each direction (0: no cars that way)."""
+    """What the search needs of a way: its nodes and the lanes for each direction (0: no cars that way)."""
 
     way_id: str
-    first: tuple[str, str]  # the end node and the node next to it
-    last: tuple[str, str]
+    refs: tuple[str, ...]
     forward: int
     backward: int
 
 
 def way_ends(way_id: str, tags: Mapping[str, str], refs: Sequence[str]) -> WayEnds:
-    """The ends of a way. A road closed to cars has no lane either way: it neither goes on for them nor is it cut off."""
-    against = tags.get("oneway") in {"-1", "reverse"}
+    """A way for the search. A road closed to cars has no lane either way: it neither goes on for them nor is it cut off."""
     lanes = [_lanes_towards(tags, backward) or 1 for backward in (False, True)]
-    if against:
-        lanes = [0, lanes[0]]
+    if is_reversed(tags):
+        lanes[0] = 0
     elif is_one_way(tags):
         lanes[1] = 0
     if next((tags[key] for key in _CAR_ACCESS if tags.get(key)), "") in _CLOSED_TO_CARS | {"agricultural", "forestry"}:
         lanes = [0, 0]
-    return WayEnds(way_id, (refs[0], refs[1]), (refs[-1], refs[-2]), *lanes)
+    return WayEnds(way_id, tuple(refs), *lanes)
 
 
-def _at(way: WayEnds) -> list[tuple[str, str, int, int]]:
-    """Each end of a way: end node, node next to it, the lanes that arrive at the end and those that leave from it."""
-    return [(*way.first, way.backward, way.forward), (*way.last, way.forward, way.backward)]
+def _at(way: WayEnds, nodes: Collection[str]) -> Iterator[tuple[str, str, int, int]]:
+    """The pieces of a way at the given nodes, two at a node inside the way: the node, the one next to it, the lanes that
+    arrive at the node on this piece and those that leave on it."""
+    for at, node in enumerate(way.refs):
+        if node in nodes:
+            if at + 1 < len(way.refs):
+                yield node, way.refs[at + 1], way.backward, way.forward
+            if at:
+                yield node, way.refs[at - 1], way.forward, way.backward
 
 
 def continuing_ways(kept: Iterable[WayEnds], others: Iterable[WayEnds], positions: Mapping[str, tuple[float, ...] | None],
@@ -52,22 +57,24 @@ def continuing_ways(kept: Iterable[WayEnds], others: Iterable[WayEnds], position
     """The ways of ``others`` that go straight on from an end of a ``kept`` way outside the box, and the kept ways that
     are cut off there.
 
-    A way goes on when it bends by ``STRAIGHT_ON_DEG`` or less and cars can drive from one way into the other. A kept
+    A way goes on when it bends by ``STRAIGHT_ON_DEG`` or less and cars can drive from one way into the other; the end
+    may be a node inside it, for a way need not begin where another ends. A kept
     way is cut off when nothing goes on from an end where its cars arrive while other kept ways leave from there with
     fewer lanes: all its lanes would turn into those. A road that really ends at a cross street has room for its lanes
     there, and an end where nothing leaves is an ordinary exit of the network.
     """
-    ends: dict[str, list[tuple[WayEnds, str, int, int, bool]]] = {}
+    kept = list(kept)
+    ends: dict[str, list[tuple[WayEnds, str, int, int, bool]]] = {
+        node: [] for way in kept for node in (way.refs[0], way.refs[-1]) if node not in inside}
     for is_kept, ways in ((True, kept), (False, others)):
         for way in ways:
-            for node, beside, arrives, leaves in _at(way):
-                if node not in inside:
-                    ends.setdefault(node, []).append((way, beside, arrives, leaves, is_kept))
+            for node, beside, arrives, leaves in _at(way, ends):
+                ends[node].append((way, beside, arrives, leaves, is_kept))
     continued: set[str] = set()
     cut: set[str] = set()
     for node, rows in ends.items():
         for way, beside, arrives, leaves, is_kept in rows:
-            if not is_kept:
+            if not is_kept or node not in (way.refs[0], way.refs[-1]):
                 continue
             onward = [row for row in rows if row[0] is not way and _straight(positions, beside, node, row[1])]
             continued.update(row[0].way_id for row in onward if not row[4] and (arrives and row[3] or leaves and row[2]))

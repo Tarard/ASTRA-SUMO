@@ -84,6 +84,7 @@ def _changes(build: Mapping[str, Any]) -> dict[str, Any]:
             "approaches_with_shared_ways_on": (lanes.get("shared_exits") or {}).get("approach_count"),
             "dead_lane_connections": (lanes.get("dead_lanes") or {}).get("connection_count"),
             "lane_count_connections": (lanes.get("lane_counts") or {}).get("connection_count"),
+            "connections_across_a_closed_lane": (lanes.get("parted_roads") or {}).get("connection_count"),
             "zipper_nodes": (lanes.get("lane_counts") or {}).get("zipper_node_count"),
             "thin_split_or_merge_nodes": (lanes.get("thin_nodes") or {}).get("node_count"),
             "turns_lost_in_the_final_compile": drivable.get("lost_turn_count"),

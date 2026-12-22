@@ -51,6 +51,22 @@ def test_a_road_whose_next_piece_is_missing_is_named(tmp_path: Path) -> None:
     assert _filter(tmp_path, {**ways, "street": ({**STREET, "lanes": "1"}, ["a", "x"])}) == ({"street", "side"}, [])
 
 
+def test_a_next_piece_that_only_passes_the_end_of_the_road_continues_it(tmp_path: Path) -> None:
+    # The way that goes on begins one node earlier, at n: the end of the street is a node inside it.
+    ways = {"street": (STREET, ["a", "x"]), "side": (SIDE, ["x", "s", "back"]), "next": (STREET, ["n", "x", "far"])}
+    assert _filter(tmp_path, ways) == ({"street", "side", "next"}, [])
+    # The other way round it leads away from the direction of the street, and a way that only crosses there does not go on.
+    ways["next"] = (STREET, ["far", "x", "n"])
+    assert _filter(tmp_path, ways) == ({"street", "side"}, ["street"])
+    ways["next"] = (STREET, ["s", "x", "n"])
+    assert _filter(tmp_path, ways) == ({"street", "side"}, ["street"])
+
+
+def test_a_road_against_its_way_direction_arrives_with_all_its_lanes(tmp_path: Path) -> None:
+    ways = {"street": ({**STREET, "oneway": "-1", "lanes": "2"}, ["x", "a"]), "side": (SIDE, ["x", "s", "back"])}
+    assert _filter(tmp_path, ways) == ({"street", "side"}, ["street"])
+
+
 @pytest.mark.parametrize("closed", [{"motor_vehicle": "no"}, {"access": "private"}, {"access": "no", "bus": "yes"}])
 def test_a_next_piece_that_is_closed_to_cars_does_not_continue_the_road(tmp_path: Path, closed: dict[str, str]) -> None:
     ways = {"street": (STREET, ["a", "x"]), "side": (SIDE, ["x", "s", "back"]), "next": ({**STREET, **closed}, ["x", "far"])}

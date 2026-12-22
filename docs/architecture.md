@@ -105,8 +105,10 @@ Domain packages never import `tools` or `server`. Commands that take a JSON requ
   not fit the lanes are not used. `filter_stats.lane_access` in the build report counts the closed lanes and names the
   ways left out.
 - A car can follow every way through the network lane by lane. A bus lane that begins between the car lanes can put a
-  turn out of reach although every single turn is there. `plain_finish.drivable` in the build report names such paths
-  and the turns the final compile lost, and the build warns.
+  turn out of reach although every single turn is there; the road before it then leads into the lanes on both sides.
+  `plain_finish.drivable` in the build report names the paths that stay out of reach and the turns the final compile
+  lost, and the build warns. In a network without grouped traffic lights the lane rules do not run: the build says so
+  and names the paths.
 - Lanes keep going where the road does, and in their order: where two lanes of an approach lead into one road
   crossed, the same lanes are connected in the order they lie in. A car lane that leads nowhere takes over one of the
   ways of the nearest lane that has several, or gets the free lane next to its neighbour's target, unless its painted

@@ -1,6 +1,7 @@
 """One-way main roads without a lane count take the count of the roads they continue; lanes closed to cars are closed."""
 from __future__ import annotations
 
+import gzip
 from pathlib import Path
 import shutil
 
@@ -91,15 +92,27 @@ def test_access_tags_netconvert_does_not_read_are_carried_over() -> None:
     assert _fit(oneway="yes", lanes="2", motor_vehicle__lanes="yes|yes", bus__lanes="|designated") == ({"vehicle:lanes": "|yes"}, {}, 0)
 
 
+def test_the_lanes_of_a_road_against_its_way_direction_are_the_backward_ones() -> None:
+    against = {"oneway": "-1", "lanes": "2"}
+    assert _fit(**against, motor_vehicle__lanes__backward="yes|no") == ({"vehicle:lanes:backward": "|no"}, {}, 1)
+    # The cycle lane is out of the count, and out of the arrows with it.
+    assert _fit(**against, bicycle__lanes__backward="|designated|", turn__lanes__backward="left||right") == (
+        {"bicycle:lanes:backward": None, "turn:lanes:backward": "left|right"}, {}, 0)
+    # Without a direction the values do not say from which end of the way they are read; netconvert ignores them too.
+    assert _fit(**against, bus__lanes="|designated") == ({"bus:lanes": None}, {"both": "no_direction"}, 0)
+
+
 LANE_ACCESS_OSM = """<osm version="0.6">
   <node id="1" lat="51.000" lon="13.700"/><node id="2" lat="51.000" lon="13.702"/><node id="3" lat="51.000" lon="13.704"/>
-  <node id="4" lat="51.001" lon="13.704"/>
+  <node id="4" lat="51.001" lon="13.704"/><node id="5" lat="51.001" lon="13.706"/>
   <way id="10"><nd ref="1"/><nd ref="2"/><tag k="highway" v="primary"/><tag k="oneway" v="yes"/><tag k="lanes" v="3"/>
     <tag k="bicycle:lanes" v="||designated|"/><tag k="access:lanes" v="yes|yes|no|yes"/></way>
   <way id="20"><nd ref="2"/><nd ref="3"/><tag k="highway" v="primary"/><tag k="oneway" v="yes"/><tag k="lanes" v="3"/>
     <tag k="bus:lanes" v="||designated"/></way>
   <way id="30"><nd ref="3"/><nd ref="4"/><tag k="highway" v="primary"/><tag k="oneway" v="yes"/><tag k="lanes" v="2"/>
     <tag k="access:lanes" v="psv|yes"/></way>
+  <way id="40"><nd ref="5"/><nd ref="4"/><tag k="highway" v="primary"/><tag k="oneway" v="-1"/><tag k="lanes" v="2"/>
+    <tag k="motor_vehicle:lanes:backward" v="yes|no"/></way>
 </osm>"""
 
 
@@ -117,6 +130,48 @@ def test_a_built_network_closes_bus_lanes_to_cars_and_no_other_lane(tmp_path: Pa
     from_left = {edge.getID(): [(lane.allows("passenger"), lane.allows("bus")) for lane in
                                 (edge.getLanes() if side == "left" else edge.getLanes()[::-1])] for edge in net.getEdges()}
     both, bus_only = (True, True), (False, True)
-    assert from_left == {"10": [both] * 3, "20": [both, both, bus_only], "30": [bus_only, both]}
-    assert report["filter_stats"]["lane_access"]["lanes_closed_to_cars"] == 2
+    assert from_left == {"10": [both] * 3, "20": [both, both, bus_only], "30": [bus_only, both], "-40": [both, bus_only]}
+    assert report["filter_stats"]["lane_access"]["lanes_closed_to_cars"] == 3
     assert source.read_bytes() == before
+
+
+@pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
+@pytest.mark.parametrize("name", ["lanes-demo_filtered.osm.xml.gz", "demo_filtered.osm.xml.gz"])
+def test_a_build_never_writes_over_its_source(tmp_path: Path, name: str) -> None:
+    source = tmp_path / "build/osm" / name
+    source.parent.mkdir(parents=True)
+    source.write_bytes(gzip.compress(LANE_ACCESS_OSM.encode()))
+    before = source.read_bytes()
+
+    report = build_osm_network(bbox="13.6,50.9,13.9,51.1", output_dir=tmp_path / "build", prefix="demo", source_osm_path=source,
+                               allowed_highways={"primary"})
+
+    assert source.is_file() and source.read_bytes() == before
+    # A source at the place of the filtered extract cannot be kept and built from: the build says so.
+    assert (report["status"] == "fail") == (name == "demo_filtered.osm.xml.gz")
+    assert sorted(path.name for path in source.parent.iterdir()) == sorted({name, "demo_filtered.osm.xml.gz"})
+
+
+# The bus lane on the right of way 10 goes on left of a new right-turn lane, before a junction without a signal. netconvert
+# feeds that lane from the bus lane only: no car turns right.
+UNSIGNALISED_OSM = """<osm version="0.6">
+  <node id="1" lat="51.000" lon="13.700"/><node id="2" lat="51.000" lon="13.702"/><node id="3" lat="51.000" lon="13.704"/>
+  <node id="4" lat="51.000" lon="13.706"/><node id="5" lat="50.999" lon="13.704"/>
+  <way id="10"><nd ref="1"/><nd ref="2"/><tag k="highway" v="primary"/><tag k="oneway" v="yes"/><tag k="lanes" v="3"/>
+    <tag k="bus:lanes" v="||designated"/></way>
+  <way id="20"><nd ref="2"/><nd ref="3"/><tag k="highway" v="primary"/><tag k="oneway" v="yes"/><tag k="lanes" v="4"/>
+    <tag k="bus:lanes" v="||designated|"/><tag k="turn:lanes" v="through|through|through|right"/></way>
+  <way id="30"><nd ref="3"/><nd ref="4"/><tag k="highway" v="primary"/><tag k="oneway" v="yes"/><tag k="lanes" v="3"/></way>
+  <way id="40"><nd ref="3"/><nd ref="5"/><tag k="highway" v="primary"/><tag k="oneway" v="yes"/><tag k="lanes" v="1"/></way>
+</osm>"""
+
+
+@pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
+def test_a_build_without_grouped_signals_says_that_the_lane_rules_did_not_run(tmp_path: Path) -> None:
+    source = tmp_path / "input.osm.xml"
+    source.write_text(UNSIGNALISED_OSM, encoding="utf-8")
+    report = build_osm_network(bbox="13.6,50.9,13.9,51.1", output_dir=tmp_path / "build", prefix="demo", source_osm_path=source,
+                               allowed_highways={"primary"}, netconvert_profile="multimodal")
+    finish = report["netconvert_signal_grouping"]["plain_finish"]
+    assert (finish["status"], finish["drivable"]["undrivable_paths"]) == ("not_run", [["10", "20", "40"]])
+    assert any("did not run" in warning for warning in report["warnings"])

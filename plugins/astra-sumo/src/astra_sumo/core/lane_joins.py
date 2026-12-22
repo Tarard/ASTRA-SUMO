@@ -1,7 +1,7 @@
 """Lanes that cross, lead nowhere, end or begin at a node, and the form of a node where a carriageway splits or merges.
 
 OpenStreetMap gives the number of lanes of a way, not what each lane does where the number changes, and netconvert
-connects the lanes of an approach by rules of its own. Six things then come out in a way no road is built:
+connects the lanes of an approach by rules of its own. Seven things then come out in a way no road is built:
 
 - Two lanes of one approach lead into one road in crossed order: the right lane into its left lanes, the left lane
   into one on the right. The two streams conflict inside the node, and one of them waits for every gap in the other
@@ -16,13 +16,16 @@ connects the lanes of an approach by rules of its own. Six things then come out 
   and vehicles in it stand until they are let into the neighbour lane, or the new lane is fed by nobody
   (``lane_count_connections``). The ending lane gets a connection into its neighbour's lane and the node
   becomes a ``zipper`` node; the new lane is fed by the lane that feeds the one beside it.
+- A road is fed on one side of a bus or cycle lane between its car lanes while a turn leaves it from the other side: no
+  car gets there. The road that feeds it leads into the nearest car lane of the other side as well
+  (``parted_road_connections``).
 - One carriageway splits in two or two merge into one, and because the two edges run side by side for a while
   netconvert makes the whole overlap one junction: an area tens of metres long with edge stubs under a metre
   (``thin_node_shapes``). The node gets a band a few metres deep across the single edge, so the two edges keep
   their length.
 
 Each function reads a streamed view of a built net (``read_lane_net``) and returns rows; ``lane_joins`` runs the
-six and gives the connection rows and node rows for netconvert's plain files. Nothing is written to the net read.
+seven and gives the connection rows and node rows for netconvert's plain files. Nothing is written to the net read.
 """
 
 from __future__ import annotations
@@ -143,12 +146,13 @@ def _car_lane_groups(net: LaneNet, edge_id: str) -> dict[int, int]:
     return groups
 
 
-def undrivable_paths(net: LaneNet, *, max_roads: int = 6) -> list[tuple[str, ...]]:
+def undrivable_paths(net: LaneNet) -> list[tuple[str, ...]]:
     """Roads in a row that no car can drive although every turn between two of them is there.
 
     A bus lane that begins between the car lanes parts them: a car that comes in on its left never reaches the right
     turn on its other side and waits at the junction for good. Lists of turns do not show it, only the lanes followed
-    from road to road do. Every path named here is as short as it can be: it runs through roads with parted car lanes.
+    from road to road do. Every path named here is as short as it can be: it runs through roads with parted car lanes and
+    ends its search where a car can be in any of them, for what comes after does not depend on what came before.
     """
     groups = {edge_id: _car_lane_groups(net, edge_id) for edge_id in net.edges}
     parted = {edge_id for edge_id, lanes in groups.items() if len(set(lanes.values())) > 1}
@@ -168,7 +172,7 @@ def undrivable_paths(net: LaneNet, *, max_roads: int = 6) -> list[tuple[str, ...
                 there = {place for at in reached for place in onward.get(at, ()) if place[0] == to_edge}
                 if not there:
                     found.append((*path, to_edge))
-                elif to_edge in parted and len(path) + 1 < max_roads:
+                elif len(there) < len(set(groups[to_edge].values())):
                     paths.append(((*path, to_edge), there))
     # A path that holds a shorter one says nothing new.
     known = set(found)
@@ -460,9 +464,12 @@ def shared_exit_connections(net: LaneNet, banned_turns: Collection[tuple[str, st
                 if any(_against_arrows(painted, position, side * turn[to_edge]) for position in span
                        for to_edge, _ in new[position] - set(ways(position))):
                     continue
-                turning_back = {target for position in span for target in links[lanes[position]] if target[0] in back}
+                turning_back = {target for position in span for target in links[lanes[position]]
+                                if target[0] in back and (edge_id, target[0]) not in banned}
                 for position in span:
-                    links[lanes[position]] = new[position] | (turning_back if position == span[-1] else set())
+                    # The build takes a forbidden turn out where it is: it must not come up at another lane.
+                    forbidden = {target for target in links[lanes[position]] if (edge_id, target[0]) in banned}
+                    links[lanes[position]] = new[position] | forbidden | (turning_back if position == span[-1] else set())
                 return True
             return False
 
@@ -619,6 +626,36 @@ def lane_count_connections(net: LaneNet, banned_turns: Collection[tuple[str, str
     return rows
 
 
+def parted_road_connections(net: LaneNet, banned_turns: Collection[tuple[str, str]] = ()) -> list[dict[str, Any]]:
+    """Connections across a lane closed to cars, where a turn behind it cannot be driven (``undrivable_paths``).
+
+    A road that is fed on one side of a bus lane only has turns on the other side that no car reaches; drivers cross the
+    bus lane there. For three roads in a row the lane of the first that leads nearest to a car lane from which the
+    third is reached leads into that lane as well. Nothing is taken away, no turn between two edges is opened that was not
+    there, and the order of the lanes across the road stays. A turn in ``banned_turns`` needs no way to it. Longer paths
+    are left to the review. The connections are entered in ``net.links``.
+    """
+    banned = set(banned_turns)
+    rows: list[dict[str, Any]] = []
+    for path in undrivable_paths(net):
+        if len(path) != 3 or banned & {path[:2], path[1:]}:
+            continue
+        first, road, onward = path
+        groups = _car_lane_groups(net, road)
+        leading = {groups[lane] for lane, targets in net.car_links(road).items() if any(to_edge == onward for to_edge, _ in targets)}
+        fed = [(lane, to_lane) for lane, targets in net.car_links(first).items() for to_edge, to_lane in targets if to_edge == road]
+        if leading & {groups[to_lane] for _, to_lane in fed}:
+            continue  # An earlier row of the same road leads there.
+        _, from_lane, to_lane = min((abs(target - to_lane), lane if target < to_lane else -lane, target)
+                                    for lane, to_lane in fed for target in groups if groups[target] in leading)
+        from_lane = abs(from_lane)
+        net.links[first][from_lane].add((road, to_lane))
+        node_id = net.edges[first][1]
+        rows.append({"node": node_id, "node_type": net.node_types.get(node_id, ""), "from": first, "from_lane": from_lane,
+                     "to": road, "to_lane": to_lane, "reaches": onward})
+    return rows
+
+
 def _points(shape: str) -> list[tuple[float, float]]:
     return [(float(x), float(y)) for x, y, *_ in (point.split(",") for point in shape.split())]
 
@@ -688,7 +725,7 @@ def _car_connections(net: LaneNet) -> set[tuple[str, int, str, int]]:
 
 def lane_joins(net_file: Path, *, banned_turns: Collection[tuple[str, str]] = (),
                osm_file: Path | None = None) -> dict[str, Any]:
-    """Run the six rules on a net, with the painted arrows of ``osm_file`` where it has them. ``connections`` and
+    """Run the seven rules on a net, with the painted arrows of ``osm_file`` where it has them. ``connections`` and
     ``nodes`` are the rows for netconvert's plain files and ``removed_connections`` the rows of the plain connection
     file that they replace."""
     net = read_lane_net(Path(net_file))
@@ -700,6 +737,7 @@ def lane_joins(net_file: Path, *, banned_turns: Collection[tuple[str, str]] = ()
     after = _car_connections(net)
     dead = dead_lane_connections(net, banned_turns, arrows)
     counts = lane_count_connections(net, banned_turns)
+    reached = parted_road_connections(net, banned_turns)
     shapes = thin_node_shapes(net)
     left = lanes_without_a_way(net, arrows)
 
@@ -709,7 +747,7 @@ def lane_joins(net_file: Path, *, banned_turns: Collection[tuple[str, str]] = ()
 
     connections = rows_of(after - before)
     connections += [{"from": row["from"], "to": row["to"], "fromLane": str(row["from_lane"]), "toLane": str(row["to_lane"])}
-                    for row in dead]
+                    for row in (*dead, *reached)]
     connections += [{"from": row["from"], "to": row["to"], "fromLane": str(from_lane), "toLane": str(to_lane)}
                     for row in counts for from_lane, to_lane in (*row["merges"], *row["feeders"])]
     zipper = sorted({row["node"] for row in counts if row["zipper"]})
@@ -732,6 +770,7 @@ def lane_joins(net_file: Path, *, banned_turns: Collection[tuple[str, str]] = ()
                         "ending_lane_count": sum(len(row["merges"]) for row in counts),
                         "beginning_lane_count": sum(len(row["feeders"]) for row in counts),
                         "rows": counts[:REPORT_ROW_LIMIT]},
+        "parted_roads": {"connection_count": len(reached), "rows": reached[:REPORT_ROW_LIMIT]},
         "lanes_without_a_way": {"lane_count": len(left), "painted_lane_count": sum(bool(row["arrows"]) for row in left),
                                 "rows": left[:REPORT_ROW_LIMIT]},
         "undone": {"approach_count": len(set(net.undone)), "approaches": sorted(set(net.undone))[:REPORT_ROW_LIMIT]},
