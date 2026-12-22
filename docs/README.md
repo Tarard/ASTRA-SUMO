@@ -7,6 +7,7 @@ Product behaviour and claims are defined by the top-level [`README.md`](../READM
 |---|---|
 | Install ASTRA | [Codex plugin installation](codex-plugin-install.md), [MCP host configuration](mcp-host-config.md) |
 | Understand the system and its claim boundary | [Architecture](architecture.md) |
+| See the Hamburg results in detail and reproduce them | [The Hamburg twin](hamburg-twin.md) |
 | Find a command or an MCP tool | [Command and MCP tool catalog](mcp-tool-catalog.md), [Skill integration](skill-integration.md) |
 | Build a network from OSM | [OSM source patterns](osm-source-patterns.md), [Road hierarchy and selection](road-hierarchy.md), [OSM way fragments and road axes](osm-way-fragmentation.md), [Ingolstadt example](../examples/02_one_prompt_osm_network/README.md) |
 | Edit a network | [Scoped road-network edits](network-edit-operations.md), [Local edit applicability](edit-specific-applicability.md) |
