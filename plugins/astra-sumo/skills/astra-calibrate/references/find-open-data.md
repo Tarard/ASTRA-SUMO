@@ -34,15 +34,24 @@ description. Check the size first and ask for the box, not the whole file. A sou
 - **Content**: read some rows inside the box. A section is one direction of one station with all its lanes added; count
   stations and sections in the box, not in the whole city.
 - **Unit**: vehicles or bicycles, one lane or a road, one direction or the sum of both. A volume at a road is often the
-  sum; compare it with a counter on the same road.
-- **Direction**: a heading, or only a place name? Without a heading every section needs a check on the map.
-- **Time**: interval length, local time or UTC, whether a time stamp marks the begin or the end, what a gap looks like.
+  sum; compare it with a counter on the same road. A value every 15 minutes can be a rate per hour (Madrid): read the
+  format notes to the end, and check that a day's total suits the road.
+- **Direction**: a heading, a compass word or only a place name? Take the axis from the street and the side from the
+  word. Then bind the sections to the network twice with `astra calibrate map-detectors`, as read and with every heading
+  turned round: as read, clearly more must bind. A label can contradict the carriageway its counter stands on; leave
+  such a section out.
+- **Time**: interval length, local time or UTC, whether a time stamp marks the begin or the end. When nothing says it,
+  the first and last stamp of a file are a hint, not proof: write down that it is open.
+- **Gaps**: no row, an empty or negative value, or a long run of zeros. None of them is a count of zero.
 - **The day itself**: count the stations of the chosen local day and of three other days with the same weekday. When
   the day has fewer, or a station reads zero all day, propose another day. Ask by the local day: a request in UTC takes
   in an hour of the next day and can hide a gap.
-- **Measured or modelled**: a volume map usually comes from a traffic model that has seen the counters.
+- **Measured or modelled**: a volume map usually comes from a traffic model that was calibrated on the counters. Look for
+  the model's description. When such a map goes into the fit, a counter left out is no clean test unless the map's
+  segments around it are left out too.
 - **Same sensor twice**: yearly means, junction counts and regional collections often repeat the city's permanent
   counters. Compare ids and positions. Such a table adds nothing beside the counters and must not serve as a check.
+  Two ids on one road are not always the same sensor: compare their series before you drop or add one.
 - **Kept how long, complete how late**: fetch at once what the service will drop; the last days can still be incomplete.
 - **Licence**: name and link as the publisher states them. Without a stated licence, list the source as not usable
   until the user has cleared it.
