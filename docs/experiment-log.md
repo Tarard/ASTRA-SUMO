@@ -16,7 +16,7 @@ How the numbers here were measured:
 
 ## Open
 
-### 2026-12-22 Whole trips in the mesoscopic model: the first volumes closer than a guess
+### 2026-12-22 Whole trips in the mesoscopic model: closer than a guess in one of three tests
 
 - Of the counted flow at 56 independent sections the calibrated twin carries 42 to 44 %, because a vehicle starts at
   its first counted section. The fitted routes hold more: 69 % as fitted so far, 96 % when the fit does not first prefer
@@ -32,6 +32,20 @@ How the numbers here were measured:
   | guess per road class, 1 and 8 Dec | 55.6 and 56.4 % | | 0 |
   | calibrated twin, 1 Dec | 63.0 % (62.3 to 64.0) | -57.6 % | -0.16 (-0.68 to 0.19) |
 
+- The lead does not carry over. Stations left out in turn (five folds by corridor, volumes of the fitted routes without a
+  simulation, one seed, hourly WAPE):
+
+  | | fitted routes | guess per road class | mean of all counted roads | another real day |
+  |---|---|---|---|---|
+  | Hamburg, 39 stations, 1 Dec | 45.7 % | 46.9 % | 44.5 % | |
+  | Paris, 24 Nov, 165 of 179 left-out sections usable | 80.2 % (69.6 to 93.0) | 39.8 % | | 10.5 % |
+
+  In Paris the closeness index is -1.9 to -1.0, and folds 1 to 3, simulated, stood in gridlock from the morning. A road's
+  volume follows the number of drawn candidate routes that cross it: a one-lane residential street gets 54,035 vehicles
+  a day against 2,947 counted, the quays about 3,000 against more than 20,000. So the fit needs volumes from data, or a
+  guess, on the roads without a counter, and a limit per lane.
+- Vehicles that wait to enter do not show among the standing ones. The gridlock check now also counts a quarter hour in
+  which more wait than drive; it finds the three Paris runs and none of 282 Hamburg runs.
 - It is volumes only. The routes alone, not simulated, give 38.9 %: the simulation adds nothing to them. Junctions act
   only where a vehicle wants to enter a jammed queue, so at most 3 % of the vehicles stand. With full junction control
   the same trips lock (62,953 teleports by 13:30, one seed).
