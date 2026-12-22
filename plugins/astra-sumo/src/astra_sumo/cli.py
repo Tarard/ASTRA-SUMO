@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import argparse
 import codecs
+import contextlib
+import io
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -20,7 +23,11 @@ from typing import TYPE_CHECKING, Any
 from .core.json_stream import write_json
 
 if TYPE_CHECKING:
+    from .core.privacy_filter import PrivacyFilter
     from .mcp_contract_tools import AstraToolResult
+
+# The filter between this command and the program that reads its output; None unless ASTRA_PRIVACY_DIR is set.
+_privacy: PrivacyFilter | None = None
 
 # What the commands call, imported when a command first needs it: ``astra --help`` and a usage error start without
 # the MCP SDK, the tool models, sumolib or pyproj, and every other command without the MCP SDK. The names are
@@ -110,6 +117,9 @@ def _print_json(result: dict[str, Any]) -> None:
 
 
 def _emit(result: AstraToolResult | dict[str, Any], *, json_output: bool) -> int:
+    exit_code = _exit_code(result)
+    if _privacy is not None:
+        result = _privacy.mask_result(result)
     if json_output:
         if _is_tool_result(result):
             print(result.model_dump_json(indent=2))
@@ -123,7 +133,7 @@ def _emit(result: AstraToolResult | dict[str, Any], *, json_output: bool) -> int
                     print(f"next: {action}")
         else:
             print(str(result))
-    return _exit_code(result)
+    return exit_code
 
 
 def _add_output_argument(parser: argparse.ArgumentParser) -> None:
@@ -205,7 +215,7 @@ def _load_request(path: str) -> dict[str, Any]:
     payload = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(payload, dict):
         raise ValueError("workflow request must be a JSON object")
-    return payload
+    return payload if _privacy is None else _privacy.reveal(payload)
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -653,9 +663,42 @@ def _dispatch(args: argparse.Namespace) -> int:
     return 2
 
 
+def _main_filtered(args: argparse.Namespace) -> int:
+    """Run the command with tokens revealed on the way in and its output masked on the way out."""
+    from .core.privacy_filter import filtered_error, from_environment
+
+    global _privacy
+    name = " ".join(str(value) for key, value in vars(args).items() if key == "command" or key.endswith("_command"))
+    json_output = bool(getattr(args, "json", False))
+    privacy, printed = None, io.StringIO()
+    try:
+        privacy = _privacy = from_environment()
+        is_request = _request_command(args) is not None
+        with privacy.program_output_withheld(), contextlib.redirect_stdout(printed):
+            for key, value in vars(args).items():
+                if key != "command" and not key.endswith("_command"):
+                    # A request command reads its own request file, in _load_request.
+                    setattr(args, key, privacy.reveal(value, files=not (is_request and key == "request_file")))
+            exit_code = _dispatch(args)
+        privacy.log_sent(name, printed.getvalue())
+        sys.stdout.write(printed.getvalue())
+        return exit_code
+    except Exception as exc:  # noqa: BLE001 - as in main, and nothing unmasked may be printed.
+        error = filtered_error(privacy, name, exc)
+        if json_output:
+            print(json.dumps({"status": "error", "error": error}, ensure_ascii=False))
+        else:
+            print(f"error: {error}", file=sys.stderr)
+        return 3
+    finally:
+        _privacy = None
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
+    if os.environ.get("ASTRA_PRIVACY_DIR", "").strip() and args.command != "mcp":  # the server filters its own tools
+        return _main_filtered(args)
     try:
         return _dispatch(args)
     except Exception as exc:  # noqa: BLE001 - CLI boundary must not leak tracebacks.

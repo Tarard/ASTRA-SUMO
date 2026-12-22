@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import functools
+import inspect
 import os
 from typing import Any
 
@@ -7,6 +9,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
+from .core.privacy_filter import ENVIRONMENT_VARIABLE, filtered_error, from_environment
 from .core.sumo_commands import with_checked_programs
 
 from .mcp_contract_tools import (
@@ -44,6 +47,26 @@ def _profile_from(value: str | None) -> str:
     return profile
 
 
+def _with_privacy_filter(function: Any, name: str) -> Any:
+    """The tool behind the same filter as the command line; the tool itself unless ASTRA_PRIVACY_DIR is set."""
+    if not os.environ.get(ENVIRONMENT_VARIABLE, "").strip():
+        return function
+
+    @functools.wraps(function)
+    def filtered(*args: Any, **kwargs: Any) -> Any:
+        privacy = None
+        try:
+            privacy = from_environment()
+            arguments = inspect.signature(function).bind(*args, **kwargs).arguments
+            result = privacy.mask_result(function(**{key: privacy.reveal(value) for key, value in arguments.items()}))
+            privacy.log_sent(name, result.model_dump_json())
+            return result
+        except Exception as exc:  # noqa: BLE001 - the host shows the message to the model.
+            raise ValueError(filtered_error(privacy, name, exc)) from None
+
+    return filtered
+
+
 def _register_tool(
     server: FastMCP,
     function: Any,
@@ -57,7 +80,7 @@ def _register_tool(
     open_world: bool,
 ) -> None:
     server.add_tool(
-        with_checked_programs(function),
+        _with_privacy_filter(with_checked_programs(function), name),
         name=name,
         title=title,
         description=description,

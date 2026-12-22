@@ -115,6 +115,33 @@ same name:
 
 A tool's executable arguments may only name the SUMO program they stand for.
 
+## Privacy filter
+
+Off by default. When the environment variable `ASTRA_PRIVACY_DIR` names a local folder, every command and every MCP
+tool masks what it prints, for a language model that works on a city's non-public data (for the MCP server, set it in
+the `env` of the host configuration):
+
+- Names, ids and file paths become tokens: `DET_001`, `EDGE_042`, `LANE_`, `JUNCTION_`, `TLS_`, `NAME_`, `PATH_003`.
+  Lane 1 of an edge is `EDGE_042_1`. A word is printed as it is only when ASTRA's own source uses it and no file the
+  command read has it as a name.
+- Coordinates, lists of numbers and the numbers of a single time bin are withheld. Lists and tables stop after 50 entries.
+- A token in a request, an argument or a JSON file the command reads becomes the real value again before the command
+  runs. `PATH_003/new-run` works. A token that was never given out is refused.
+- What SUMO programs write to the terminal goes to a local file instead.
+
+The folder holds `tokens.db` (the mapping; `python -m sqlite3 tokens.db "SELECT * FROM tokens"` lists it for a
+person), `sent.jsonl` (everything that was printed), `local.log` and `requests/`. Keep it out of the model's reach and
+out of any repository. The first request names real files, so a person writes it.
+
+Limits:
+
+- It filters what ASTRA's commands print, nothing else. An agent with a shell can open the input files, the output
+  files and the mapping itself, or unset the variable.
+- It does not mask images: aerial photos, rendered views and screenshots show the real place.
+- Totals, means and peaks per detector are printed as summaries. Over a few time bins they say much about the counts.
+- A name made only of words that ASTRA's source uses, from a file the command did not name, is printed as it is.
+- The SHA-256 of an input file is printed; whoever has the same file can recognise it.
+
 ## What is no longer here
 
 The legacy MCP profile, the `astra workflow` allowlist and scenario catalog, the intersection and signal-device

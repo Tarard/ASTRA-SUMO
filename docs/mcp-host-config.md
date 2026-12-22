@@ -30,4 +30,7 @@ Example host configuration:
 If the package is installed in the host's Python environment, the installed
 `astra-sumo` console script is also available.
 
+To mask names, paths, coordinates and count rows in what the tools return, add `ASTRA_PRIVACY_DIR` with a local folder
+to `env`; see [Privacy filter](mcp-tool-catalog.md#privacy-filter) for what it does and does not cover.
+
 The server communicates with the MCP host through stdio. SUMO subprocess stdout and stderr are captured by the tool code and returned to the host as structured fields.
