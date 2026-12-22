@@ -19,6 +19,8 @@ with ``lanes=3`` and ``bicycle:lanes=||designated|`` (a cycle lane between the s
 third car lane would become the cycle lane and the turn would be closed. So the values of cycle lanes are taken out
 where that makes the counts equal, and tags that still do not fit the lanes are left out and reported.
 ``motorcar:lanes``, ``motor_vehicle:lanes`` and ``access:lanes``, which netconvert does not read, are carried over.
+
+**Painted arrows** (``lane_arrows``) for the lanes cars may use: ``turn:lanes`` lists the cycle and bus lanes as well.
 """
 from __future__ import annotations
 
@@ -143,9 +145,14 @@ def fit_lane_access(tags: Mapping[str, str]) -> dict[str, Any]:
             rows = [{name: row[index] for name, row in values.items()} for index in range(lengths.pop())]
             count = _lanes_towards(tags, direction == "backward")
             if len(rows) != count:
-                rows = [row for row in rows if not _is_cycle_lane(row)]
-            if len(rows) != count:
-                reason = "no_lane_count" if count is None else "lane_count_differs"
+                on_the_ground = rows
+                rows = [row for row in on_the_ground if not _is_cycle_lane(row)]
+                if len(rows) != count:
+                    reason = "no_lane_count" if count is None else "lane_count_differs"
+                for key in (f"turn:lanes{suffix}" for suffix in suffixes) if reason is None else ():
+                    arrows = tags.get(key, "").split("|")
+                    if len(on_the_ground) == len(arrows):
+                        changed[key] = "|".join(arrow for arrow, row in zip(arrows, on_the_ground) if not _is_cycle_lane(row))
         if reason is not None:
             left_out[direction or "both"] = reason
             changed.update(old)
@@ -158,6 +165,22 @@ def fit_lane_access(tags: Mapping[str, str]) -> dict[str, Any]:
         changed.update({**old, **new})
     return {"tags": {key: value for key, value in changed.items() if tags.get(key) != value}, "left_out": left_out,
             "closed": closed}
+
+
+def lane_arrows(tags: Mapping[str, str], backward: bool) -> list[list[str]] | None:
+    """The painted arrows (``turn:lanes``) of the lanes cars may use in one direction, from the left, or None.
+
+    ``tags`` are those of the filtered extract: cycle lanes are out of them where they are out of the lane count."""
+    suffixes = (":backward",) if backward else ("", ":forward") if is_one_way(tags) else (":forward",)
+    stated = {name: tags[f"{name}:lanes{suffix}"].split("|") for name in ("turn", *_READ_BY_NETCONVERT) for suffix in suffixes
+              if tags.get(f"{name}:lanes{suffix}")}
+    arrows = stated.pop("turn", None)
+    if arrows is None:
+        return None
+    if stated and {len(row) for row in stated.values()} == {len(arrows)}:
+        arrows = [arrow for index, arrow in enumerate(arrows)
+                  if not _closed_to_cars({name: stated.get(name, [""] * len(arrows))[index] for name in _READ_BY_NETCONVERT})]
+    return [[part for part in arrow.split(";") if part and part != "none"] for arrow in arrows]
 
 
 def _car_access(row: Mapping[str, str]) -> str:
