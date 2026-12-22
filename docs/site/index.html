@@ -170,7 +170,13 @@ nav.dark{background:rgba(10,14,12,.5);border-bottom-color:rgba(255,255,255,.1)}n
 <tr><td data-zh="不做仿真的猜测：按道路等级取计数站的每车道平均值">A guess without a simulation: the stations' mean per lane, by road class</td><td>55.6 %</td><td>+32.6 %</td></tr>
 <tr><td data-zh="同样的断面，一周之后">The same sections one week later</td><td>9.7 %</td><td>+2.5 %</td></tr>
 </table></div>
-<p data-zh="<b>交通量孪生比猜测更接近，但离真实的一天仍然很远。</b>它给出的是交通量，不是排队或行程时间：在那里路口几乎不会拦住任何车。误差主要来自车流走错了路。带校准器的孪生能满足计数站，是因为每个站上都有校准器强制计数；站与站之间的车流则丢失了。"><b>The volume twin beats the guess, and it is still far from a real day.</b> It gives volumes, not queues or travel times: junctions hold almost nobody back there. The error is mostly traffic on the wrong roads. The twin with calibrators meets its stations, because a calibrator holds the count on each of them, and loses the traffic between them.</p>
+<p data-zh="<b>交通量孪生在这些断面上比猜测更接近，但并非处处如此，而且离真实的一天仍然很远。</b>它给出的是交通量，不是排队或行程时间：在那里路口几乎不会拦住任何车。带校准器的孪生能满足计数站，是因为每个站上都有校准器强制计数；站与站之间的车流则丢失了。"><b>The volume twin beats the guess at these sections, not everywhere, and it is still far from a real day.</b> It gives volumes, not queues or travel times: junctions hold almost nobody back there. The twin with calibrators meets its stations, because a calibrator holds the count on each of them, and loses the traffic between them.</p>
+<div class="tw"><table>
+<tr><th data-zh="把计数站轮流留出：流量的每小时误差">Counting stations left out in turn: hourly error of the volumes</th><th data-zh="交通量孪生（拟合路径）">Volume twin, its fitted routes</th><th data-zh="按道路等级的猜测">Guess by road class</th></tr>
+<tr><td data-zh="汉堡，39 个计数站，2026 年 12 月 1 日：没有领先">Hamburg, the 39 stations, 1 December 2026: no lead</td><td>45.7 %</td><td>46.9 %</td></tr>
+<tr><td data-zh="巴黎，2026 年 11 月 24 日，同样的设置：差得多">Paris, 24 November 2026, same settings: far worse</td><td>80.2 %</td><td>39.8 %</td></tr>
+</table></div>
+<p class="note" data-zh="一个随机种子；这里是拟合路径的流量，尚未仿真。在汉堡，把所有计数道路合在一起取平均是更好的猜测，误差 44.5 %。在巴黎，仿真从早晨起就锁死。在一个新城市里，没有做过这项检查，就不要相信交通量孪生。巴黎的计数数据：Ville de Paris, Direction de la Voirie et des Déplacements，ODbL。">One seed; these are the volumes of the fitted routes, before any simulation. The mean of all counted roads together is a better guess still for Hamburg, 44.5 %. In Paris the simulated runs stood in gridlock from the morning. Do not trust the volume twin in a new city without this check. Counts of Paris: Ville de Paris, Direction de la Voirie et des Déplacements, ODbL.</p>
 <p class="note" data-zh="让车辆走完整个行程的微观仿真会在早高峰锁死，所以整片区域的排队和行程时间目前还给不出。这些数字是在“长时间连续为零按未知处理”之前得到的；那条规则会去掉 56 个断面中的一个，以及另一个断面的晚间。">A microscopic run that drives the whole trips locks in the morning peak, so queues and travel times of the whole area are not available yet. These figures were made before long runs of zeros were read as unknown, which drops one of the 56 sections and the evening of another.</p>
 <h3 data-zh="在计数站上，用上城市的开放数据">At the stations, with the city's open data</h3>
 <div class="tw"><table>
