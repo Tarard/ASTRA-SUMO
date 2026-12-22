@@ -19,6 +19,17 @@ How the numbers here were measured:
 
 ## Open
 
+### 2026-12-22 One count on several sections is evidence once
+
+- Symptom: 165 usable left-out sections in Paris carry the counts of only 74 counters: the city writes one station's count on
+  neighbouring arcs. 49 of these counts stand at more than one junction, so an interval that resamples junctions is too narrow.
+- Rule: sections of one junction or of one counter are drawn together (`independent_groups`), the report names the number of
+  counters, and the folds of a rotation keep the sections of one counter together (4 of 78 counts were split before; no
+  score was touched, because a section that repeats an input's count is left out).
+- What moved: the intervals. For one route fit in Paris 36.7 to 46.4 became 34.3 to 49.6 (error 41.1 %). The Paris row of
+  whole trips below is corrected, 69.6 to 93.0 before; it also named 165 sections and rests on 158, those counted on the other
+  day too. Hamburg: 39 sections, 39 counters, unchanged. The ranges of road volumes moved by 0.01.
+
 ### 2026-12-22 The volume of a road without a counter: from a table, not from the simulation
 
 - Routes that carry the counts leave the other roads to the routes that happened to be drawn. At 70 junction counts in Hamburg
@@ -29,11 +40,11 @@ How the numbers here were measured:
 
   | source | range | from |
   |---|---|---|
-  | counted one or two weeks apart | 0.94 to 1.12 | 39 detectors Hamburg, 78 Paris |
+  | counted one or two weeks apart | 0.94 to 1.13 | 39 counters Hamburg, 35 Paris |
   | same place, 1 to 3 years older | 0.83 to 1.17 | 51 yearly values of Hamburg's gauges |
   | same place, 4 to 7 years older | 0.80 to 1.34 | 72 |
   | Hamburg's model map of 2019 | 0.46 to 1.40 | wider side of 33 stations and 55 junctions |
-  | mean of the road class | 0.51 to 1.60 | 120 left-out stations in both cities, 70 junctions |
+  | mean of the road class | 0.52 to 1.60 | 72 left-out counters in both cities, 70 junctions |
 
 - First day with it (Hamburg big box, 39 stations, calibrators, one seed): 31 of 39 counted sections are inside their range, but
   of the roads with an older count only a tenth, nearly all others below. A calibrator puts its vehicles on at the counter, so even
@@ -110,9 +121,9 @@ How the numbers here were measured:
   | | fitted routes | guess per road class | mean of all counted roads | another real day |
   |---|---|---|---|---|
   | Hamburg, 39 stations, 1 Dec | 45.7 % | 46.9 % | 44.5 % | |
-  | Paris, 24 Nov, 165 of 179 left-out sections usable | 80.2 % (69.6 to 93.0) | 39.8 % | | 10.5 % |
+  | Paris, 24 Nov, 158 left-out sections that carry the counts of 72 counters | 80.2 % (64.8 to 101.8) | 39.8 % | | 10.5 % |
 
-  In Paris the closeness index is -1.9 to -1.0, and folds 1 to 3, simulated, stood in gridlock from the morning. A road's
+  In Paris the closeness index is -2.1 to -0.8, and folds 1 to 3, simulated, stood in gridlock from the morning. A road's
   volume follows the number of drawn candidate routes that cross it: a one-lane residential street gets 54,035 vehicles
   a day against 2,947 counted, the quays about 3,000 against more than 20,000. So the fit needs volumes from data, or a
   guess, on the roads without a counter, and a limit per lane.
