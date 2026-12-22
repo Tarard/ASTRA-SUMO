@@ -21,7 +21,7 @@ SHAPE = [0.01] * 6 + [0.06] * 12 + [0.04] * 5 + [0.02]
 
 def _table(path: Path, rows: list[dict[str, object]]) -> Path:
     with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, ["geometry", "directions", "vehicles_per_day", "stations", "kind", "year"])
+        writer = csv.DictWriter(handle, ["geometry", "directions", "vehicles_per_day", "stations", "kind", "year", "source"])
         writer.writeheader()
         writer.writerows(rows)
     return path
@@ -60,7 +60,7 @@ def test_a_road_gets_the_best_source_and_a_mark_where_the_simulation_leaves_its_
         {"geometry": f"POINT (100 {y})", "directions": "both", "vehicles_per_day": volume, "kind": "measured", "year": year}
         for y, volume, year in ((0, 5000, 2025), (900, 20000, 2025), (1200, 9000, 2010))])
     model = _table(tmp_path / "model.csv", [
-        {"geometry": f"LINESTRING (0 {y}, 1200 {y})", "directions": "both", "vehicles_per_day": 30000, "kind": "modelled", "year": 2019}
+        {"geometry": f"LINESTRING (0 {y}, 1200 {y})", "directions": "both", "vehicles_per_day": 30000, "kind": "modelled", "year": 2019, "source": "city model"}
         for y in (900, 1500, 1520)])
     counted = {f"r{number}": [share * volume for share in SHAPE] for number, volume in ((0, 8000), (1, 10000), (2, 12000))}
     simulated = {"r0": [350.0] * 24, "r3": [100.0] * 24, "r4": [900.0] * 24, "r5": [600.0] * 24}
@@ -72,6 +72,7 @@ def test_a_road_gets_the_best_source_and_a_mark_where_the_simulation_leaves_its_
     # a divided road shares the volume of both directions.
     assert found == {"r0": ("counted on the day", "8000", "inside"), "r3": ("measured 0 to 3 years before", "20000", "below"),
                      "r4": ("road class", "10000", "above"), "r5": ("model", "15000", "inside"), "side": ("unknown", "", "")}
+    assert (rows["r5"]["origin"], rows["r3"]["origin"], rows["r4"]["origin"]) == ("city model 2019", "2025", "")
     assert int(rows["r4"]["range_low"]) == 10000 * RANGES["road class"][0]
     hourly = [row for row in csv.DictReader((tmp_path / "road-volumes-hourly.csv").open(encoding="utf-8")) if row["edge_id"] == "r3"]
     assert len(hourly) == 24 and sum(int(row["vehicles"]) for row in hourly) == pytest.approx(20000, abs=24)

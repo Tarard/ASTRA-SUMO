@@ -48,8 +48,9 @@ def _direction(line: Any, along: float) -> tuple[float, float]:
 
 
 def volumes_by_edge(net: Any, table: Path, *, without_stations: Collection[str] = (),
-                    away_from: Collection[str] = (), counts_year: int | None = None) -> dict[str, tuple[float, str]]:
-    """Vehicles a day of each edge from a table of volumes per road, and the kind of source, a key of ``RANGES``.
+                    away_from: Collection[str] = (), counts_year: int | None = None) -> dict[str, tuple[float, str, str]]:
+    """Vehicles a day of each edge from a table of volumes per road, the kind of source, a key of ``RANGES``, and its
+    name with the year.
 
     Columns: ``geometry`` (WKT, lon lat), ``directions`` (``both``: the volume is the sum of both directions, ``along``:
     of the drawn one), ``vehicles_per_day`` and optionally ``stations`` (the counting stations a volume comes from; a row
@@ -82,6 +83,7 @@ def volumes_by_edge(net: Any, table: Path, *, without_stations: Collection[str] 
                 source = next((name for years, name in MEASURED_YEARS if age <= years), "")
                 if not source:
                     continue
+            origin = " ".join(text for text in (row.get("source"), row.get("year")) if text)
             volume = float(row["vehicles_per_day"])
             if not math.isfinite(volume) or volume < 0:
                 raise ValueError("vehicles_per_day must be a number of vehicles; leave a road without a volume out")
@@ -90,10 +92,10 @@ def volumes_by_edge(net: Any, table: Path, *, without_stations: Collection[str] 
                     raise ValueError("a point has no drawn direction: directions must be both")
                 place = Point(net.convertLonLat2XY(shape.x, shape.y))
                 if all(line.distance(place) > NEAR_HELD_OUT_M for line in held_out):
-                    points_counted.append((place, volume, source))
+                    points_counted.append((place, volume, source, origin))
                 continue
             line = LineString([net.convertLonLat2XY(*point[:2]) for point in shape.coords])
-            roads.append((line, volume, row["directions"] == "both", source))
+            roads.append((line, volume, row["directions"] == "both", source, origin))
     if not roads and not points_counted:
         return {}
     shapes = {edge.getID(): LineString(edge.getShape()) for edge in net.getEdges()
@@ -108,7 +110,7 @@ def volumes_by_edge(net: Any, table: Path, *, without_stations: Collection[str] 
         return sorted((name for name, back in others if ahead[0] * back[0] + ahead[1] * back[1] < -PARALLEL),
                       key=lambda name: shapes[name].distance(at))
 
-    volumes: dict[str, tuple[float, str]] = {}
+    volumes: dict[str, tuple[float, str, str]] = {}
     tree = STRtree([road[0] for road in roads])
     found = {}
     for edge, line in shapes.items() if roads else ():
@@ -118,7 +120,7 @@ def volumes_by_edge(net: Any, table: Path, *, without_stations: Collection[str] 
             along = (number + 0.5) / points * line.length
             point, ahead, nearest = line.interpolate(along), _direction(line, along), None
             for index in tree.query(point.buffer(TABLE_REACH_M)):
-                road, _volume, both, _source = roads[index]
+                road, _volume, both, _source, _origin = roads[index]
                 other = _direction(road, road.project(point))
                 cosine = ahead[0] * other[0] + ahead[1] * other[1]
                 distance = road.distance(point)
@@ -129,14 +131,14 @@ def volumes_by_edge(net: Any, table: Path, *, without_stations: Collection[str] 
                 votes[nearest[1]] += 1
         if votes and votes.most_common(1)[0][1] >= 0.5 * points:
             found[edge] = roads[votes.most_common(1)[0][0]]
-    for edge, (_line, volume, both, source) in found.items():
+    for edge, (_line, volume, both, source, origin) in found.items():
         middle = shapes[edge].interpolate(0.5, normalized=True)
         divided = both and any(other in found for other in opposite(edge, middle, CARRIAGEWAY_REACH_M))
-        volumes[edge] = (volume / 2 if divided else volume, source)
+        volumes[edge] = (volume / 2 if divided else volume, source, origin)
     # Where several points describe a road the nearest one holds, and a point beside the road before one that only
     # reached it as the other direction: the small arm of a junction must not speak for the main road next to it.
-    counted: dict[str, tuple[bool, float, float, str]] = {}
-    for place, volume, source in points_counted:
+    counted: dict[str, tuple[bool, float, float, str, str]] = {}
+    for place, volume, source, origin in points_counted:
         close = [names[index] for index in near.query(place.buffer(TABLE_REACH_M))
                  if shapes[names[index]].distance(place) <= TABLE_REACH_M]
         if not close:
@@ -144,10 +146,10 @@ def volumes_by_edge(net: Any, table: Path, *, without_stations: Collection[str] 
         edge = min(close, key=lambda name: (shapes[name].distance(place), name))
         back = opposite(edge, place, CARRIAGEWAY_REACH_M)[:1]
         for direction in (edge, *back):
-            held = (direction != edge, shapes[direction].distance(place), volume / (1 + len(back)), source)
+            held = (direction != edge, shapes[direction].distance(place), volume / (1 + len(back)), source, origin)
             for part in road_of(net, direction):
                 counted[part] = min(counted.get(part, held), held)
-    volumes.update({edge: (volume, source) for edge, (_other, _distance, volume, source) in counted.items()})
+    volumes.update({edge: (volume, source, origin) for edge, (_other, _distance, volume, source, origin) in counted.items()})
     starts = {edge for edge in away_from if net.hasEdge(edge)}
     for edge in sorted(starts & shapes.keys()):
         starts.update(opposite(edge, shapes[edge].interpolate(0.5, normalized=True), CARRIAGEWAY_REACH_M)[:1])
@@ -203,14 +205,14 @@ def road_volumes(net: Any, counted: Mapping[str, Sequence[float]], tables: Seque
         number = next((number for number, table in enumerate(known) if name in table), None)
         of_class = per_lane.get(road_class(edge), [])
         if name in same_road:
-            hours, source = list(counted[same_road[name]]), "counted on the day"
+            hours, source, origin = list(counted[same_road[name]]), "counted on the day", ""
         elif number is not None and shape:
-            volume, source = known[number][name]
+            volume, source, origin = known[number][name]
             hours = [volume * scales[number] * share for share in shape]
         elif len(of_class) >= MIN_SECTIONS_PER_CLASS:
-            hours, source = [statistics.fmean(row[hour] for row in of_class) * lanes for hour in range(HOURS)], "road class"
+            hours, source, origin = [statistics.fmean(row[hour] for row in of_class) * lanes for hour in range(HOURS)], "road class", ""
         else:
-            hours, source = [], "unknown"
+            hours, source, origin = [], "unknown", ""
         driven = None if simulated is None else list(simulated.get(name, [0.0] * HOURS))
         low, high, mark = "", "", ""
         if hours:
@@ -220,7 +222,7 @@ def road_volumes(net: Any, counted: Mapping[str, Sequence[float]], tables: Seque
         lon, lat = net.convertXY2LonLat(*edge.getShape()[len(edge.getShape()) // 2]) if net.hasGeoProj() else ("", "")
         days.append({"edge_id": name, "lon": lon and round(lon, 6), "lat": lat and round(lat, 6), "road_class": road_class(edge),
                      "lanes": lanes, "length_m": round(edge.getLength(), 1), "vehicles_per_day": round(sum(hours)) if hours else "",
-                     "source": source, "range_low": low, "range_high": high,
+                     "source": source, "origin": origin, "range_low": low, "range_high": high,
                      "simulated_per_day": "" if driven is None else round(sum(driven)), "simulated_is": mark})
         by_hour += [{"edge_id": name, "hour": hour, "vehicles": round(hours[hour]) if hours else "",
                      "simulated": "" if driven is None else round(driven[hour])} for hour in range(HOURS)]
