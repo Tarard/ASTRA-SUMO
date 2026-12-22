@@ -54,6 +54,9 @@ A comparison with a reference network is a separate step after the build
   `core/twin_calibrators.py` holds the counted flow on counted edges with SUMO calibrators (`fit_method: calibrators`),
   `core/twin_metrics.py` scores simulated against observed counts, `core/twin_report.py` says how close finished runs
   are at sections they were not given (`astra twin report`), `core/twin_supply.py` writes run-time signal programs.
+- `core/output_mask.py`: with `ASTRA_MASK_DIR` set, masks what `cli.py` and `server.py` print and turns tokens in
+  requests back into real values. It reduces what is sent and is not anonymisation; the
+  [catalog](mcp-tool-catalog.md#output-masking) states the limits and what was measured.
 - `sources/`: city data adapters that write the twin's detector and count tables (`hamburg.py`, `paris.py`,
   `paris_cameras.py`, `zurich.py`),
   road-volume tables (`hamburg_volumes.py`), trip-end tables for any city or country (`osm_trip_ends.py`, `population.py`),
