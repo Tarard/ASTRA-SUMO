@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import csv
 import json
+import re
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -108,3 +110,42 @@ def test_count_fields_become_lane_detectors_with_5_minute_counts(tmp_path: Path)
     with pytest.raises(ValueError, match="5-minute"):
         write_hamburg_lane_tables(output_dir=tmp_path / "other", bbox="9.9,53.5,10.1,53.6",
                                   window_begin="2026-12-01T06:02", window_end="2026-12-01T06:15", client=service)
+
+
+class _WholeDay:
+    """One station and one count field that have an observation in every interval the request asks for."""
+
+    def __init__(self, seconds: int, stream: dict[str, object]) -> None:
+        self.seconds, self.stream = seconds, stream
+
+    def collection(self, path: str, *, params: dict[str, object]):
+        if path == "Datastreams":
+            return [self.stream], [], []
+        first, last = (datetime.fromisoformat(text) for text in re.findall(r"phenomenonTime (?:ge|lt) (\S+)", str(params["$filter"])))
+        values = []
+        while first < last:
+            stop = first + timedelta(seconds=self.seconds - 1)
+            values.append({"phenomenonTime": f"{first:%Y-%m-%dT%H:%M:%SZ}/{stop:%Y-%m-%dT%H:%M:%SZ}", "result": 3})
+            first += timedelta(seconds=self.seconds)
+        return values, [], []
+
+
+@pytest.mark.parametrize(("day", "after", "hours"), [
+    ("2026-10-25", "2026-10-26", 25), ("2026-03-29", "2026-03-30", 23), ("2026-12-01", "2026-12-02", 24)])
+def test_a_day_on_which_the_clock_changes_keeps_every_station_interval(tmp_path: Path, day: str, after: str, hours: int) -> None:
+    stream = {"@iot.id": 1, "observedArea": {"type": "Point", "coordinates": [9.99, 53.55]},
+              "properties": {"knotenarm": "2"}, "Thing": {"properties": {"assetID": "0100921", "richtung": "Nord nach Süd"}}}
+    report = write_hamburg_tables(output_dir=tmp_path / "out", bbox="9.9,53.5,10.1,53.6", window_begin=f"{day}T00:00",
+                                  window_end=f"{after}T00:00", client=_WholeDay(900, stream))
+    rows = list(csv.DictReader((tmp_path / "out/counts.csv").open(encoding="utf-8")))
+    assert (len(rows), report["unknown_intervals"]) == (4 * hours, 0)
+    assert rows[-1]["end"] == str(3600 * hours)
+
+
+def test_a_day_on_which_the_clock_changes_keeps_every_count_field_interval(tmp_path: Path) -> None:
+    stream = {"@iot.id": 7, "observedArea": {"type": "Point", "coordinates": [9.99, 53.55]},
+              "properties": {"knotenName": "0333", "assetID": "Z.1", "fahrspur": None}}
+    report = write_hamburg_lane_tables(output_dir=tmp_path / "out", bbox="9.9,53.5,10.1,53.6", window_begin="2026-10-25T00:00",
+                                       window_end="2026-10-26T00:00", client=_WholeDay(300, stream))
+    rows = list(csv.DictReader((tmp_path / "out/counts.csv").open(encoding="utf-8")))
+    assert (len(rows), report["unknown_intervals"], rows[-1]["end"]) == (12 * 25, 0, "90000")

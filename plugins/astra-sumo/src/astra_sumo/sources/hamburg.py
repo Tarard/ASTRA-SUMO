@@ -48,7 +48,8 @@ def write_hamburg_tables(*, output_dir: Path, bbox: str, window_begin: str, wind
     zone = ZoneInfo("Europe/Berlin")
     begin = datetime.fromisoformat(window_begin).replace(tzinfo=zone)
     end = datetime.fromisoformat(window_end).replace(tzinfo=zone)
-    seconds = (end - begin).total_seconds()
+    # Elapsed seconds: two times of one zone subtract as wall clock, an hour off on the days the clock changes.
+    seconds = (end.astimezone(UTC) - begin.astimezone(UTC)).total_seconds()
     if seconds <= 0 or seconds % INTERVAL_S or begin.minute % 15 or begin.second:
         raise ValueError("the window must start on a quarter hour and be a whole number of 15-minute intervals")
     box = [float(part) for part in bbox.split(",")]
@@ -137,7 +138,8 @@ def write_hamburg_lane_tables(*, output_dir: Path, bbox: str, window_begin: str,
     zone = ZoneInfo("Europe/Berlin")
     begin = datetime.fromisoformat(window_begin).replace(tzinfo=zone)
     end = datetime.fromisoformat(window_end).replace(tzinfo=zone)
-    seconds = (end - begin).total_seconds()
+    # Elapsed seconds: two times of one zone subtract as wall clock, an hour off on the days the clock changes.
+    seconds = (end.astimezone(UTC) - begin.astimezone(UTC)).total_seconds()
     if seconds <= 0 or seconds % FIELD_INTERVAL_S or begin.minute % 5 or begin.second:
         raise ValueError("the window must start on a 5-minute mark and be a whole number of 5-minute intervals")
     box = [float(part) for part in bbox.split(",")]

@@ -448,16 +448,21 @@ def edge_constraints(mapped: list[MappedDetector], counts: dict[tuple[str, int, 
     for item in mapped:
         if item.mapping_status == "active":
             by_edge[item.edge_id].append(item)
+    bins_of: dict[str, int] = defaultdict(int)
+    for detector_id, _begin, _end in counts:
+        bins_of[detector_id] += 1
     roles: dict[str, str] = {}
     members_by_edge: dict[str, list[str]] = {}
     for edge_id, items in by_edge.items():
-        items = sorted(items, key=lambda item: item.detector_id)
+        # The detector with the most counts first: one without any must not take the edge from one that counts.
+        items = sorted(items, key=lambda item: (-bins_of[item.detector_id], item.detector_id))
         full = [item for item in items if item.full_cross_section]
         partial = [item for item in items if not item.full_cross_section]
         covered = [index for item in partial for index in item.lane_indices]
-        if full:
+        lanes_cover = len(covered) == len(set(covered)) and set(covered) == passenger_lanes[edge_id]
+        if full and (bins_of[full[0].detector_id] or not lanes_cover):
             members = [full[0].detector_id]
-        elif len(covered) == len(set(covered)) and set(covered) == passenger_lanes[edge_id]:
+        elif lanes_cover:
             members = [item.detector_id for item in partial]
         else:
             members = []
@@ -1230,6 +1235,8 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
         "fit_detectors": sum(role == "fit" for role in roles.values()),
         "compare_only_detectors": sum(role == "compare_only" for role in roles.values()),
         "holdout_detectors": sum(role == "holdout" for role in roles.values()),
+        "fit_detectors_without_counts": sum(role == "fit" and detector_id not in {key[0] for key in known}
+                                            for detector_id, role in roles.items()),
         "constrained_edges": len({key[2] for key in constraints}), "edge_constraints": len(constraints)}
     # Capacity before demand: a counted flow that a signal cannot pass will not be met by any routes.
     peak: dict[str, float] = {}
