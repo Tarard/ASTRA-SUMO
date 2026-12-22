@@ -1,6 +1,6 @@
 ---
 name: astra-calibrate
-description: Use when traffic demand must be fitted to, or checked against, detector or count observations on a fixed SUMO network - detector count audits, detector-to-lane mapping, route support, routeSampler demand fitting, and signal and detector replay.
+description: Use when traffic demand must be fitted to, or checked against, detector or count observations on a fixed SUMO network - finding the open data of a city, detector count audits, detector-to-lane mapping, route support, routeSampler demand fitting, and signal and detector replay.
 ---
 
 # ASTRA Calibrate
@@ -23,6 +23,7 @@ Fit or check traffic demand on a frozen SUMO network from detector or count obse
 
 | Request | Run, in order | Read |
 |---|---|---|
+| A city or a box is named but no data, or the question is what data there is | no command: follow `references/find-open-data.md`, then the row below | the inventory you write |
 | Compare a finished run's E1 output with observed counts | `astra demand audit <expected_counts.csv> <e1-output.xml> <new-dir> --json` | under `payload`: `matched_rows`, `missing_measurement_rows`, `metric_scope`, `MAE`, `RMSE`, `GEH_lt5_percent`, `signed_bias` |
 | A detector-count twin of any network, from a detector table and a count table | `astra twin build <request.json> --json` (below) | `status`, `reason`, each entry of `stages`, `artifacts` |
 | Fit demand to detector counts step by step, with your own mapping and edge counts | the five steps below | each step's fields |
