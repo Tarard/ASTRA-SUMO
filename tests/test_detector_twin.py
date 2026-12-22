@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from astra_sumo.core.detector_twin import build_local_routes, edge_constraints, map_detectors, read_counts, run_detector_twin
+from astra_sumo.core.detector_twin import build_local_routes, edge_constraints, map_detectors, mean_counts, read_counts, run_detector_twin
 from astra_sumo.core.detector_twin import MappedDetector
 
 needs_sumo = pytest.mark.skipif(not shutil.which("netconvert") or not shutil.which("sumo"), reason="SUMO required")
@@ -115,6 +115,61 @@ def test_counts_need_one_interval_length_inside_the_window(tmp_path: Path) -> No
     twice = _write(tmp_path / "d.csv", ["detector_id", "begin", "end", "count"], [["a", 0, 300, 5], ["a", 0, 300, 6]])
     with pytest.raises(ValueError, match="second row"):
         read_counts(twice, begin=None, end=None)
+
+
+def _day(tmp_path: Path, change) -> Path:
+    """Six detectors over a day of quarter hours: quiet nights, 100 vehicles a quarter hour by day."""
+    rows = []
+    for number in range(6):
+        for begin in range(0, 86400, 900):
+            count = 100 + number if 6 * 3600 <= begin < 22 * 3600 else 1
+            rows.append([f"d{number}", begin, begin + 900, change(number, begin, count)])
+    return _write(tmp_path / "day.csv", ["detector_id", "begin", "end", "count"], rows)
+
+
+def test_an_hour_of_zeros_where_traffic_was_expected_is_unknown_and_named(tmp_path: Path) -> None:
+    stuck = _day(tmp_path, lambda number, begin, count: 0 if number == 2 and 36000 <= begin < 43200 else count)
+    table = read_counts(stuck, begin=None, end=None)
+    run, = table["zeros_read_as_unknown"]
+    assert (run["detector_id"], run["begin"], run["end"]) == ("d2", 36000, 43200)
+    assert 700 < run["expected_about"] < 900
+    assert not any(key[0] == "d2" and 36000 <= key[1] < 43200 for key in table["counts"])
+    assert ("d2", 35100, 36000) in table["counts"] and ("d2", 43200, 44100) in table["counts"]
+    kept = read_counts(stuck, begin=None, end=None, zero_counts="trust")
+    assert kept["counts"][("d2", 36000, 36900)] == 0 and kept["zeros_read_as_unknown"] == []
+
+
+def test_a_detector_that_never_counts_is_unknown(tmp_path: Path) -> None:
+    dead = _day(tmp_path, lambda number, begin, count: 0 if number == 5 else count)
+    table = read_counts(dead, begin=None, end=None)
+    assert [(row["detector_id"], row["begin"], row["end"]) for row in table["zeros_read_as_unknown"]] == [("d5", 0, 86400)]
+    assert not any(key[0] == "d5" for key in table["counts"])
+
+
+@pytest.mark.parametrize("change", [
+    lambda number, begin, count: 0 if number == 2 and begin < 5 * 3600 else count,  # a quiet night
+    lambda number, begin, count: 0 if number == 2 and 36000 <= begin < 37800 else count,  # half an hour
+    # a closed road: single vehicles keep coming
+    lambda number, begin, count: (begin // 900) % 3 == 0 if number == 2 and 36000 <= begin < 50400 else count,
+], ids=["night", "half_an_hour", "closed_road"])
+def test_zeros_that_can_be_true_stay_counted(tmp_path: Path, change) -> None:
+    table = read_counts(_day(tmp_path, lambda *cell: int(change(*cell))), begin=None, end=None)
+    assert table["zeros_read_as_unknown"] == [] and len(table["counts"]) == 6 * 96
+
+
+def test_zeros_are_not_judged_against_too_few_detectors(tmp_path: Path) -> None:
+    rows = [[name, begin, begin + 900, 0 if name == "a" else 100] for name in ("a", "b", "c") for begin in range(0, 14400, 900)]
+    table = read_counts(_write(tmp_path / "few.csv", ["detector_id", "begin", "end", "count"], rows), begin=None, end=None)
+    assert table["zeros_read_as_unknown"] == [] and table["counts"][("a", 0, 900)] == 0
+
+
+def test_a_typical_day_leaves_doubtful_zeros_of_one_day_out(tmp_path: Path) -> None:
+    (tmp_path / "one").mkdir()
+    good = _day(tmp_path / "one", lambda number, begin, count: count)
+    stuck = _day(tmp_path, lambda number, begin, count: 0 if number == 2 and 36000 <= begin < 43200 else count)
+    result = mean_counts([good, stuck], tmp_path / "mean.csv")
+    assert result["zeros_read_as_unknown"][0]["table"] == str(stuck)
+    assert read_counts(tmp_path / "mean.csv", begin=None, end=None)["counts"][("d2", 36000, 36900)] == 102
 
 
 @needs_sumo
@@ -232,7 +287,7 @@ def test_calibrators_hold_the_counted_flow_and_held_out_detectors_are_scored_apa
     assert all(path.read_bytes() == content for path, content in before.items()) and report["inputs_unchanged"]
     # What the run was asked for stands in the manifest, so that it can be run again: the seed too.
     assert report["settings"] == {"fit_method": "calibrators", "seed": 42, "step_length": 1.0, "completion_seconds": 300,
-                                  "supply": {}, "holdout_detectors": ["middle"]}
+                                  "supply": {}, "zero_counts": "check", "holdout_detectors": ["middle"]}
     stages = report["stages"]
     assert stages["fit"]["method"] == "calibrators" and stages["fit"]["calibrated_edges"] == 2
     # The road on from each counted edge was followed; this small network squeezes no lanes.

@@ -108,6 +108,11 @@ MINOR_STREET_MPS = 30.0 / 3.6 + 0.01
 # Queue-based edges with junction control: no lane-level deadlocks, for demand the microscopic junctions jam on.
 MESOSCOPIC_OPTIONS = ("--mesosim", "true", "--meso-junction-control", "true")
 LOCAL_ROUTES_PER_DETECTOR = 40
+# A detector that reads exactly zero this long while it should have counted this many is doubted. Over 14 days at 39
+# Hamburg stations no zeros lasted an hour, and no zero run at night stood for more than 15 vehicles.
+ZERO_RUN_S = 3600
+ZERO_RUN_EXPECTED = 20.0
+ZERO_RUN_DETECTORS = 5
 
 
 @dataclass(frozen=True)
@@ -399,8 +404,65 @@ def _check_mapping(net_file: Path, mapped: list[MappedDetector]) -> None:
             raise ValueError(f"detector {item.detector_id!r}: pos is outside its lanes")
 
 
-def read_counts(path: Path, *, begin: int | None, end: int | None) -> dict[str, Any]:
-    """Observed counts per detector and bin inside the window, and the one bin width they share."""
+def unlikely_zeros(counts: dict[tuple[str, int, int], int]) -> list[dict[str, Any]]:
+    """Runs of zeros at which a detector would have counted at least ``ZERO_RUN_EXPECTED`` vehicles.
+
+    A run is at least an hour and two intervals of exact zeros. What it should have counted is the detector's own
+    level outside the run times the share of the other detectors' traffic that falls into it, so quiet night hours
+    give little. A detector that never counts has no level of its own: it takes that of the quietest tenth of the
+    others. With fewer than ``ZERO_RUN_DETECTORS`` others nothing is judged.
+
+    The run says that the reading is doubtful, not why: a failed detector, a closed lane and a closed road look the
+    same. On a day of street closures in Hamburg (12 Dec 2026, up to 12 of 39 stations at once) single vehicles kept
+    coming, and no zeros lasted longer than half an hour.
+    """
+    series: dict[str, dict[int, int]] = defaultdict(dict)
+    width = 0
+    for (detector_id, begin, end), count in counts.items():
+        series[detector_id][begin] = count
+        width = end - begin
+    totals = {detector_id: sum(row.values()) for detector_id, row in series.items()}
+    counting = [detector_id for detector_id in series if totals[detector_id] > 0]
+    found = []
+    for detector_id, row in sorted(series.items()):
+        others = [other for other in counting if other != detector_id]
+        if len(others) < ZERO_RUN_DETECTORS:
+            continue
+        runs: list[list[int]] = []
+        for begin in sorted(begin for begin, count in row.items() if count == 0):
+            if runs and begin == runs[-1][-1] + width:
+                runs[-1].append(begin)
+            else:
+                runs.append([begin])
+        runs = [run for run in runs if len(run) >= 2 and len(run) * width >= ZERO_RUN_S]
+        if not runs:
+            continue
+        shares = {}
+        for begin in row:
+            known = sorted(series[other][begin] / totals[other] for other in others if begin in series[other])
+            shares[begin] = known[len(known) // 2] if known else 0.0
+        for run in runs:
+            inside = set(run)
+            outside = sum(share for begin, share in shares.items() if begin not in inside)
+            if totals[detector_id]:
+                level = totals[detector_id] / outside if outside > 0 else 0.0
+            else:
+                level = sorted(totals[other] for other in others)[len(others) // 10]
+            expected = level * sum(shares[begin] for begin in run)
+            if expected >= ZERO_RUN_EXPECTED:
+                found.append({"detector_id": detector_id, "begin": run[0], "end": run[-1] + width,
+                              "expected_about": round(expected)})
+    return found
+
+
+def read_counts(path: Path, *, begin: int | None, end: int | None, zero_counts: str = "check") -> dict[str, Any]:
+    """Observed counts per detector and bin inside the window, and the one bin width they share.
+
+    ``zero_counts`` ``check`` reads the zeros of ``unlikely_zeros`` as unknown and lists them under
+    ``zeros_read_as_unknown``; ``trust`` keeps every zero as counted.
+    """
+    if zero_counts not in {"check", "trust"}:
+        raise ValueError("zero_counts is check or trust")
     rows: dict[tuple[str, int, int], int] = {}
     outside = 0
     for number, row in enumerate(read_csv_rows(path), start=2):
@@ -433,8 +495,12 @@ def read_counts(path: Path, *, begin: int | None, end: int | None) -> dict[str, 
     if window_end <= window_begin or (window_end - window_begin) % interval \
             or any((key[1] - window_begin) % interval for key in inside):
         raise ValueError("the window must be a whole number of count intervals and every row must start on one")
+    doubtful = unlikely_zeros(inside) if zero_counts == "check" else []
+    for run in doubtful:
+        for first in range(run["begin"], run["end"], interval):
+            del inside[(run["detector_id"], first, first + interval)]
     return {"counts": inside, "begin": window_begin, "end": window_end, "interval": interval,
-            "rows_outside_window": outside}
+            "rows_outside_window": outside, "zeros_read_as_unknown": doubtful}
 
 
 def edge_constraints(mapped: list[MappedDetector], counts: dict[tuple[str, int, int], int], *,
@@ -811,7 +877,7 @@ def _write_trajectory_comparison(path: Path, simulated: dict[tuple[str, int], in
 
 def _scorecards(simulated: dict[tuple[str, int], int], active: list[MappedDetector],
                 roles: dict[str, str], known: dict[tuple[str, int, int], int], *,
-                window: dict[str, Any], validation_counts_csv: Path | None) -> dict[str, Any]:
+                window: dict[str, Any], validation_counts_csv: Path | None, zero_counts: str = "check") -> dict[str, Any]:
     """Metrics per role at several time scales, and against another day's counts when given."""
     raw_of = {safe_id(item.detector_id): item.detector_id for item in active}
     begin, end, interval = window["begin"], window["end"], window["interval"]
@@ -835,7 +901,7 @@ def _scorecards(simulated: dict[tuple[str, int], int], active: list[MappedDetect
             cards["holdout"]["baseline_mean_of_fitted_detectors_MAE"] = base["MAE"]
             cards["holdout"]["skill_vs_baseline"] = skill(cards["holdout"]["per_interval"]["MAE"], base["MAE"])
     if validation_counts_csv is not None:
-        other = read_counts(validation_counts_csv, begin=begin, end=end)
+        other = read_counts(validation_counts_csv, begin=begin, end=end, zero_counts=zero_counts)
         if other["interval"] != interval:
             cards["holdout_time"] = {"status": "blocked", "reason": "validation counts have another interval length"}
         else:
@@ -843,6 +909,7 @@ def _scorecards(simulated: dict[tuple[str, int], int], active: list[MappedDetect
                      if detector_id in raw_of.values()}
             pairs = pairs_from(again, simulated)
             card: dict[str, Any] = {"scope": SCOPES["holdout_time"], "counts_csv": str(validation_counts_csv),
+                                    "zeros_read_as_unknown": other["zeros_read_as_unknown"],
                                     **scorecard(pairs, begin=begin, end=end, interval_s=interval)} if pairs else {}
             persistence = [(detector_id, first, value, float(observed[(detector_id, first)]))
                            for (detector_id, first), value in sorted(again.items()) if (detector_id, first) in observed]
@@ -891,12 +958,12 @@ def _fit_metrics(comparison_csv: Path, roles: dict[str, str]) -> dict[str, Any]:
     return result
 
 
-def mean_counts(paths: list[Path], output: Path) -> dict[str, Any]:
+def mean_counts(paths: list[Path], output: Path, *, zero_counts: str = "check") -> dict[str, Any]:
     """One count table of the rounded mean of several days of the same detectors and clock (a typical day).
 
     An interval enters the mean of the days that measured it; an interval no day measured stays unknown.
     """
-    tables = [read_counts(path, begin=None, end=None) for path in paths]
+    tables = [read_counts(path, begin=None, end=None, zero_counts=zero_counts) for path in paths]
     if len({table["interval"] for table in tables}) != 1:
         raise ValueError("the count tables of a typical day must share one interval length")
     values: dict[tuple[str, int, int], list[int]] = defaultdict(list)
@@ -907,7 +974,9 @@ def mean_counts(paths: list[Path], output: Path) -> dict[str, Any]:
             for key, found in sorted(values.items())]
     write_csv(output, rows, ["detector_id", "begin", "end", "count"])
     return {"days": len(paths), "rows": len(rows), "file": str(output),
-            "rows_measured_on_every_day": sum(len(found) == len(paths) for found in values.values())}
+            "rows_measured_on_every_day": sum(len(found) == len(paths) for found in values.values()),
+            "zeros_read_as_unknown": [{"table": str(path), **run} for path, table in zip(paths, tables)
+                                      for run in table["zeros_read_as_unknown"]]}
 
 
 def _run_with_calibrators(report: dict[str, Any], finish: Any, *, net_file: Path, output_dir: Path, edge_data: Path,
@@ -916,7 +985,7 @@ def _run_with_calibrators(report: dict[str, Any], finish: Any, *, net_file: Path
                           seed: int, step_length: float, completion_seconds: int, sumo_binary: str,
                           timeout_seconds: float, supply: dict[str, Any], signal_program: Path | None,
                           teleport_s: float, run_options: tuple[str, ...],
-                          validation_counts_csv: Path | None) -> dict[str, Any]:
+                          validation_counts_csv: Path | None, zero_counts: str = "check") -> dict[str, Any]:
     """Stages fit, supply, run and comparison of a twin whose counted edges carry SUMO calibrators."""
     interval = window["interval"]
     usage = sample_route_usage(net_file=net_file, edge_data_file=edge_data, output_dir=output_dir / "fit",
@@ -1026,7 +1095,8 @@ def _run_with_calibrators(report: dict[str, Any], finish: Any, *, net_file: Path
     comparison = _write_trajectory_comparison(run_dir / "field-comparison.csv", simulated, known, edge_of, warmup=0,
                                               attribute="e1_nVehContrib")
     report["artifacts"]["comparison"] = str(comparison)
-    scores = _scorecards(simulated, active, roles, known, window=window, validation_counts_csv=validation_counts_csv)
+    scores = _scorecards(simulated, active, roles, known, window=window, validation_counts_csv=validation_counts_csv,
+                         zero_counts=zero_counts)
     if "fit" in scores["scorecards"]:
         scores["scorecards"]["fit"]["scope"] = ("enforced: a calibrator on the edge of each of these detectors holds "
                                                 "the counted flow, so a small error here is not validation")
@@ -1044,7 +1114,7 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
                       osm_file: Path | None = None, timing_rounds: int = 2, fit_method: str = "dynamic",
                       holdout_detectors: Iterable[str] = (), validation_counts_csv: Path | None = None,
                       route_prior: dict[str, float] | None = None, supply: dict[str, Any] | None = None,
-                      ) -> dict[str, Any]:
+                      zero_counts: str = "check") -> dict[str, Any]:
     """Run the stages in order into a new directory and return the report written to ``twin.manifest.json``.
 
     ``fit_method`` ``dynamic`` (default) fits vehicles and departure times so that every counted crossing of a
@@ -1061,6 +1131,9 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     Validation that does not reuse the fitted observations: ``holdout_detectors`` are left out of the fit and
     scored on their counts; ``validation_counts_csv`` holds counts of the same detectors on another day or window,
     in the same clock as ``counts_csv``, scored against the simulated counts with the fit counts as the baseline.
+    ``zero_counts`` ``check`` (default) reads an hour or more of zeros where a detector should have counted traffic as
+    unknown (``unlikely_zeros``), because a calibrator told zero removes every vehicle of the road; ``trust`` keeps
+    them, for roads known to have been closed.
     ``supply`` changes the run, not the network file: ``signal_timing`` ``network`` (default), ``actuated``
     (every fixed-time program run as a gap-actuated one with greens between ``min_green_s`` and ``max_green_s``),
     ``arms`` (approaches that face each other or arrive side by side share a green),
@@ -1096,6 +1169,8 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
         raise ValueError("completion_seconds and max_snap_distance_m must be positive")
     if fit_method not in {"dynamic", "route_sampler", "calibrators"}:
         raise ValueError("fit_method must be dynamic, route_sampler or calibrators")
+    if zero_counts not in {"check", "trust"}:
+        raise ValueError("zero_counts is check or trust")
     holdout = {str(detector_id).strip() for detector_id in holdout_detectors}
     validation_counts_csv = None if validation_counts_csv is None else Path(validation_counts_csv).resolve(strict=True)
     supply = dict(supply or {})
@@ -1139,7 +1214,7 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
               if path is not None}
     report: dict[str, Any] = {"schema": SCHEMA, "status": "blocked", "reason": "", "inputs": inputs,
                               "settings": {"fit_method": fit_method, "seed": seed, "step_length": step_length,
-                                           "completion_seconds": completion_seconds, "supply": dict(supply),
+                                           "completion_seconds": completion_seconds, "supply": dict(supply), "zero_counts": zero_counts,
                                            "holdout_detectors": sorted(holdout)},
                               "stages": {}, "artifacts": {}, "warnings": []}
     manifest = output_dir / "twin.manifest.json"
@@ -1198,10 +1273,10 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     # Stage 2: counts into edge constraints.
     if len(count_tables) > 1:
         # Several days: fit their mean, which carries less day-to-day noise than any one day.
-        typical = mean_counts(count_tables, output_dir / "counts-typical-day.csv")
+        typical = mean_counts(count_tables, output_dir / "counts-typical-day.csv", zero_counts=zero_counts)
         report["stages"]["typical_day"] = {"status": "measured", **typical}
         counts_csv = Path(typical["file"])
-    window = read_counts(counts_csv, begin=begin, end=end)
+    window = read_counts(counts_csv, begin=begin, end=end, zero_counts=zero_counts)
     counts, interval = window["counts"], window["interval"]
     active_ids = {item.detector_id for item in active}
     if holdout - active_ids:
@@ -1225,12 +1300,19 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
         "status": "measured" if constraints else "blocked", "rows_in_window": len(counts),
         "rows_outside_window": window["rows_outside_window"],
         "rows_of_detectors_not_active": len(counts) - len(known),
+        "zeros_read_as_unknown": window["zeros_read_as_unknown"],
         "detectors_with_counts": len({key[0] for key in known}),
         "unknown_detector_bins": len(active) * bins - len(known),
         "fit_detectors": sum(role == "fit" for role in roles.values()),
         "compare_only_detectors": sum(role == "compare_only" for role in roles.values()),
         "holdout_detectors": sum(role == "holdout" for role in roles.values()),
         "constrained_edges": len({key[2] for key in constraints}), "edge_constraints": len(constraints)}
+    if window["zeros_read_as_unknown"]:
+        rows = window["zeros_read_as_unknown"]
+        report["warnings"].append(
+            f"{len(rows)} runs of zeros at {len({row['detector_id'] for row in rows})} detectors stand where traffic was "
+            f"expected (first: {rows[0]['detector_id']}, about {rows[0]['expected_about']} vehicles) and are read as "
+            "unknown; set zero_counts to trust if those lanes or roads were closed")
     # Capacity before demand: a counted flow that a signal cannot pass will not be met by any routes.
     peak: dict[str, float] = {}
     for (detector_id, row_begin, row_end), value in known.items():
@@ -1262,7 +1344,7 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
             active=active, roles=roles, known=known, window=window, seed=seed, step_length=step_length,
             completion_seconds=completion_seconds, sumo_binary=sumo_binary, timeout_seconds=timeout_seconds,
             supply=supply, signal_program=signal_program, teleport_s=teleport_s, run_options=run_options,
-            validation_counts_csv=validation_counts_csv)
+            validation_counts_csv=validation_counts_csv, zero_counts=zero_counts)
 
     # Stage 3: candidate routes through the detectors.
     seen_by_fit = [item for item in active if roles.get(item.detector_id) != "holdout"]
@@ -1469,7 +1551,8 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
             "blocked_lanes": (stop.get("blocked_lanes") or [])[:20], "state": (stop.get("state") or {}).get("path")}
     simulated = _simulated_counts(run_dir, groups, active, warmup=warmup, window=window, mesoscopic=mesoscopic)
     scores = ({"scorecards": None, "scorecards_reason": simulated} if isinstance(simulated, str) else
-              _scorecards(simulated, active, roles, known, window=window, validation_counts_csv=validation_counts_csv))
+              _scorecards(simulated, active, roles, known, window=window, validation_counts_csv=validation_counts_csv,
+                          zero_counts=zero_counts))
     scores["identifiability"] = _what_counts_leave_open(identifiability, routes, active, roles)
     if not measured:
         if chosen["metrics"] is not None:
