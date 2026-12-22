@@ -217,7 +217,7 @@ def write_calibrators(*, driven: list[tuple[str, ...]], constraints: dict[tuple[
     if passage_policy is not None or vehicle_type:
         if net_file is None:
             raise ValueError("passage_policy and vehicle_type need the simulation network")
-        plan = plan_passages(root, net_file, policy=passage_policy, vehicle_type=vehicle_type, onward=onward)
+        plan = plan_passages(root, net_file, policy=passage_policy, vehicle_type=vehicle_type)
         result.update(passage_plan=plan, routes_onward=plan["routes_onward"])
     _write(root, output_file)
     return result
@@ -273,22 +273,14 @@ def calibrator_shortfall(log_file: Path, constraints: dict[tuple[int, int, str],
 def run_calibrated(*, net_file: Path, run_dir: Path, additional_files: list[Path], begin: int, end: int,
                    step_length: float = 1.0, seed: int = 42, time_to_teleport_s: float = TIME_TO_TELEPORT_S,
                    sumo_binary: str = "sumo", sumo_options: tuple[str, ...] = (),
-                   timeout_seconds: float = 3600.0, reroute_period_s: float | None = None,
-                   pace_sources: bool = False) -> dict[str, Any]:
-    """Run SUMO from a configuration in ``run_dir`` with calibrators and optional scheduled source traffic.
+                   timeout_seconds: float = 3600.0, reroute_period_s: float | None = None) -> dict[str, Any]:
+    """Run SUMO from a configuration in ``run_dir`` whose only vehicles come from the calibrators.
 
     ``reroute_period_s`` lets every vehicle look for the fastest path to its destination that often (SUMO's
     rerouting device). The fitted routes follow fastest paths on an empty network and can send most vehicles of
     a counted edge into one street; with a period shorter than a trip they leave a queue for another path.
     """
-    demand = run_dir / "demand.rou.xml"
-    pacing = None
-    if pace_sources:
-        from .twin_loading import paced_demand
-
-        pacing = paced_demand(run_dir / "calibrators.add.xml", demand)
-    else:
-        demand.write_text('<?xml version="1.0" encoding="UTF-8"?>\n<routes/>\n', encoding="utf-8")
+    (run_dir / "demand.rou.xml").write_text('<?xml version="1.0" encoding="UTF-8"?>\n<routes/>\n', encoding="utf-8")
     rerouting = "" if reroute_period_s is None else (
         '    <routing>\n        <device.rerouting.probability value="1"/>\n'
         f'        <device.rerouting.period value="{reroute_period_s:g}"/>\n'
@@ -321,7 +313,7 @@ def run_calibrated(*, net_file: Path, run_dir: Path, additional_files: list[Path
         return {} if element is None else {key: float(value) for key, value in element.attrib.items()}
 
     vehicles = numbers("vehicles")
-    return {**({"pacing": pacing} if pacing is not None else {}), "status": "measured", "config": str(config),
+    return {"status": "measured", "config": str(config),
             "vehicles": {key: int(value) for key, value in vehicles.items()},
             "teleports": int(numbers("teleports").get("total", 0)),
             "collisions": int(numbers("safety").get("collisions", 0)),

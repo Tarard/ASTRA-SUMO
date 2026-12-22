@@ -25,31 +25,25 @@ How the numbers here were measured:
   holds back for upstream vehicles that never come and inserts too late; some loops miss vehicles inserted on them.
 - Three steps, none of which moves or rereads a loop: a car fitted to cited queue spacing and discharge headway
   (`astra twin vehicle-type`: 6.8 m, 1.84 s; SUMO's default car 7.5 m, 1.94 s), planned first turns
-  (`supply.passage_policy: screened`), and `paced`, which adds routes around a forced signal lane, caps a shared
-  turn and starts part of the count of quiet stations by schedule on the counted edge. Seeds 1 to 5 of fit and run,
-  212 lane fields held out, mean and range:
+  (`supply.passage_policy: screened`), and every fitted onward route per calibrator instead of the 60 most used.
+  Seeds 1 to 5 of fit and run, 212 lane fields held out, mean and range:
 
   | day, variant | station MAE | not inserted | teleports | held-out MAE | held-out bias |
   |---|---|---|---|---|---|
   | 1 Dec, as before | 2.18 (2.06 to 2.31) | 0.94 % | 123 | 28.2 | -49.1 % |
-  | 1 Dec, evidence car, `screened` | 1.10 (1.02 to 1.25) | 0.43 % | 19 | 28.3 | -48.3 % |
-  | 1 Dec, evidence car, `paced` | 0.59 (0.50 to 0.72) | 0.07 % | 13 | 27.9 | -49.6 % |
-  | 8 Dec, evidence car, `screened` | 1.69 (0.89 to 4.07) | 0.91 % | 696 | 28.9 | -49.3 % |
-  | 8 Dec, evidence car, `paced` | 0.54 (0.49 to 0.59) | 0.07 % | 26 | 28.3 | -50.1 % |
+  | 1 Dec, car and `screened`, 60 routes | 1.10 (1.02 to 1.25) | 0.43 % | 19 | 28.3 | -48.3 % |
+  | 1 Dec, car and `screened`, all routes | 0.65 (0.61 to 0.72) | 0.15 % | 18 | 27.2 | -46.9 % |
+  | 8 Dec, car and `screened`, 60 routes | 1.69 (0.89 to 4.07) | 0.91 % | 696 | 28.9 | -49.3 % |
+  | 8 Dec, car and `screened`, all routes | 0.64 (0.59 to 0.67) | 0.17 % | 16 | 27.6 | -47.2 % |
 
-- What it is not: every station is enforced, so this is the residual of the fit. The held-out fields still miss half
-  of their flow, and 47 to 49 % of the counted vehicles start on a station's edge in every variant. Count the
-  scheduled ones too (`started_at_stations_share`): the calibrators' own `inserted` drops by 2 points with `paced`
-  only because it leaves them out.
-- One rule of `paced` off at a time, 1 Dec, seed 1 (all three on: 0.50): no schedule 0.70, no bypass 0.65, no turn cap
-  0.51. One seed does not rank them, but the turn cap shows no effect.
-- The cut-offs were chosen on this day and network. Bypass and turn cap act at one place each, the schedule at two
-  to four stations: on one seed a station with 10.7 % inflow misses the 10 % limit and that seed is the worst (0.72).
-- A car of 6.3 m and 1.72 s gave 0.70 with the same planning and was dropped: no photo or measured headway supports it.
-- All of the above kept the 60 most used onward routes per calibrator. With every fitted onward route kept, 1 Dec,
-  same seeds, both with the evidence car: `screened` 0.65 (0.61 to 0.72), held-out MAE 27.2, bias -46.9 %; `paced`
-  0.52 (0.48 to 0.57), 27.2, -46.8 %. The bypass rule then never acts. Keep all routes first: that brings `screened`
-  below 1 on every seed, and what `paced` still adds is 0.13 at the stations and nothing between them.
+- What it is not: every station is enforced, so this is the residual of the fit. The held-out fields still miss 47 %
+  of their flow, and 47 to 49 % of the counted vehicles start on a station's edge in every variant.
+- Tried and not kept: `paced`, which added routes around a forced signal lane, capped a shared turn and started 85 %
+  of the count of quiet stations by schedule on the counted edge. With 60 routes it gave 0.59 on 1 Dec and 0.54 on
+  8 Dec; with all routes 0.52 against 0.65 on 1 Dec, nothing at the held-out fields, and its route rule never acts.
+  Its cut-offs were chosen on this case and it creates 10,462 vehicles a day at three stations, which the
+  calibrators' own `inserted` leaves out. Count vehicles started on a station's edge by any means.
+- Not kept either: a car of 6.3 m and 1.72 s (0.70 with 60 routes); no photo or measured headway supports it.
 
 ### 2026-12-21 Lanes that lead nowhere, end or begin, and split nodes: three rules in the build
 
