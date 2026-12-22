@@ -14,7 +14,7 @@ import pytest
 from astra_sumo.core import detector_twin, osm_network, twin_calibrators
 from astra_sumo.core.command_runner import run_command
 from astra_sumo.core.detector_twin import run_detector_twin
-from astra_sumo.core.twin_report import gridlock, load_run, summary_steps, twin_report
+from astra_sumo.core.twin_report import gridlock, load_run, report_text, summary_steps, twin_report
 from astra_sumo.core.twin_watch import RunWatch, teleport_places
 
 needs_sumo = pytest.mark.skipif(not shutil.which("netconvert") or not shutil.which("sumo"), reason="SUMO required")
@@ -131,6 +131,7 @@ def test_runs_that_stopped_at_different_hours_are_reported_up_to_the_first_stop(
     assert together["read_up_to"]["hour"] == "06:00" and together["read_up_to"]["planned"] == "10:00"
     assert together["read_up_to"]["complete_hours_of_each_run"] == ["10:00", "07:00", "06:00"]
     assert together["headline"]["gridlock"]["runs"] == 3
+    assert "read up to 06:00 of 10:00" in report_text(together) and "10:00, 07:00, 06:00" in report_text(together)
     # A baseline that stopped earliest shortens both sides; runs of another day are still refused.
     against = twin_report([load_run(*folders[0])], baseline=[replace(runs[2], manifest={**runs[2].manifest, "settings": runs[0].manifest["settings"]})])
     assert against["read_up_to"]["hour"] == "06:00"
