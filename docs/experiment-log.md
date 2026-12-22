@@ -4,6 +4,9 @@ What went wrong, what was tried, what settled it. Newest first. One short entry 
 cause, the fix or the reason there is none yet, and the number that decided it. Add an entry when an experiment
 changes what the next person should do; leave routine runs out.
 
+Which tests a change has to pass, and in which order: [How a change is tested](testing-method.md). The short course of the
+project: [Project history](project-history.md).
+
 How the numbers here were measured:
 
 - **Exam**: 16 published SUMO networks that people cleaned by hand, each rebuilt by ASTRA from the OSM extract of its
@@ -15,6 +18,32 @@ How the numbers here were measured:
   arrived on three seeds of one network. Use ten seeds before reading a difference of a few points.
 
 ## Open
+
+### 2026-12-22 Lane counts: neither the photo nor the city's table is the truth alone
+
+- First test, 80 approaches in Hamburg: where two readers of an aerial photo (0.2 m) agreed and were sure, and differed from
+  the network, they were right 14 of 14 times. The rule was chosen after seeing the results.
+- Second test, the rule fixed beforehand, 238 other approaches: 15 changes, 8 repaired, 6 spoilt, 1 still wrong. Not used.
+- The city's lane table was the yardstick, and it is not clean: it counts tagged bus lanes as car lanes at 5 approaches and
+  leaves them out at 7. Against further registers, where the table stands alone against network and photo it is right in 4 of 9
+  strong verdicts; where table and photo agree against the network, the network was wrong in 19 of 22 checked cases.
+- So: two sources that agree make a proposal for a person; one source alone changes nothing.
+
+### 2026-12-22 A new city from the documentation alone: Madrid builds, but no day finishes
+
+- An agent with the skills, `astra --help` and the documentation only: 15 `astra` calls, none invalid, network built, no hand
+  edit, 129 of 135 counting points bound. There is no reader for Madrid; the format description was enough to write one.
+- Every run of a day jams in the morning, with calibrators and with whole trips; the one finished morning is 83 % off at
+  sections left out (one seed, one fold), a guess 36 or 60 %.
+- ASTRA did not say so while it ran, and at its time limit it does not name the limit. That comes first, before the jam itself.
+
+### 2026-12-22 A fit that has not converged has one more setting: its number of steps
+
+- A new fit of route flows gave 29.1 % at left-out Hamburg stations after 400 steps and 30.6 % after 300; two Paris folds gave
+  44.8 to 49.2 % between 100 and 3,000 steps. Written as a convex problem with one optimum it gives 31.0 and 40.9 %.
+- A modelled volume map seemed to bring 25.6 %. Without the map's values on the left-out corridors, and converged, it brings
+  nothing (33.1 against 31.1 %, interval of the difference -1.1 to +6.7, one seed): such maps are made from the same counters.
+- Volumes of the fitted routes, no simulation. The fit is not in the product.
 
 ### 2026-12-22 Masked command output still shows a strong model which city it is
 
