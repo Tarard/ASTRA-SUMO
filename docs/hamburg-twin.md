@@ -30,7 +30,7 @@ other real days are the 12 Tuesdays 8, 15, 22, 29 September, 6, 13 October, 3, 1
   75.9 %, and 70.7 % at the sections of the lane-table network. Those are 56 sections too, but not all the same ones.
 - Single real days differ from 1 December by 8.7 to 25.3 %, and meet GEH below 5 in 77.1 to 96.3 % of the hours. A fixed
   target of 85 % would fail some of them.
-- The choice of sections matters more than the seed: over junctions, the 95 % interval of the volume twin's error is 32.4 to 47.3 %.
+- The choice of sections matters more than the seed: over junctions, the 95 % interval of the volume twin's error is 32.4 to 47.3 %. Each of these sections has its own counter.
 
 ## Where the volume twin fails
 

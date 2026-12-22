@@ -543,3 +543,15 @@ def test_a_twin_whose_sumo_never_answered_says_so_and_not_that_counts_are_missin
     report = run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "twin", completion_seconds=600)
     assert (report["status"], report["reason"]) == ("blocked", "no_connection_to_sumo")
     assert any("Could not connect in 9 tries" in error for error in report["stages"]["run"]["errors"])
+
+
+@needs_sumo
+def test_a_rotation_keeps_the_sections_of_one_counter_together(net: Path, tmp_path: Path) -> None:
+    detectors = _write(tmp_path / "detectors.csv", ["detector_id", "edge_id"], [["first", "w_m1"], ["middle", "m1_m2"], ["side", "n_m1"], ["last", "m2_e"]])
+    # The city writes one count on the main road and on the side road.
+    rows = [[name, 900 * number, 900 * number + 900, 20 + number + extra] for name, extra in (("first", 0), ("middle", 9), ("side", 0), ("last", 5)) for number in range(8)]
+    counts = _write(tmp_path / "counts.csv", ["detector_id", "begin", "end", "count"], rows)
+    held = [set(run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / f"fold{fold}", completion_seconds=300,
+                                  fit_method="whole_trips", holdout_rotation={"folds": 2, "fold": fold})["settings"]["holdout_detectors"]) for fold in (1, 2)]
+    assert {"first", "side"} <= held[0] or {"first", "side"} <= held[1]
+    assert held[0] | held[1] == {"first", "middle", "side", "last"} and not held[0] & held[1]

@@ -6,7 +6,8 @@
    comparable days also: how often it lies in their band, beside how often a real day does.
 3. How much did the calibrators do? (``calibrators``) the share of vehicles that drove to an interior counted section
    themselves. The error at a section a calibrator holds is a residual of the fit and never a headline.
-4. How sure is it? (``uncertainty``) the range over runs, and a 95 % interval from resampling junctions.
+4. How sure is it? (``uncertainty``) the range over runs, and a 95 % interval from resampling junctions. Junctions with
+   sections of one counter are drawn together: a city may write one count on several sections, and it is evidence once.
 
 A number that the data at hand cannot give is ``{"value": "unknown", "reason": ...}``, never zero and never left out.
 
@@ -131,11 +132,11 @@ def _with_an_input_straight_on(run: Run) -> int:
 
 
 def corridor_groups(net: Any, edge_ids: Iterable[str], *, reach_m: float = CORRIDOR_REACH_M,
-                    max_size: int | None = None) -> list[list[str]]:
+                    max_size: int | None = None, one_counter: Iterable[Iterable[str]] = ()) -> list[list[str]]:
     """Counted edges in groups that see much of the same traffic: one road without a choice of way, the two directions
     of a road, and the straight way on within ``reach_m``. The nearest are grouped first; a group does not grow beyond
     ``max_size`` along the straight way, or a chain of counters across a city would be one group. One road and its
-    two directions always stay together."""
+    two directions always stay together, and so do the edges of each group in ``one_counter`` (``same_counter``)."""
     edge_ids = sorted(set(edge_ids))
     parent = {edge_id: edge_id for edge_id in edge_ids}
     size = dict.fromkeys(edge_ids, 1)
@@ -165,6 +166,10 @@ def corridor_groups(net: Any, edge_ids: Iterable[str], *, reach_m: float = CORRI
             opposite = _turned(_heading(net.getEdge(first), False), _heading(net.getEdge(second), False)) > 150
             if opposite and math.dist(middle[first], middle[second]) < 60:
                 join(first, second)
+    for group in one_counter:
+        first, *others = sorted(group)
+        for other in others:
+            join(first, other)
     for _distance, first, second in sorted(ahead):
         join(first, second, max_size)
     groups: dict[str, list[str]] = defaultdict(list)
@@ -306,6 +311,18 @@ def _same_series(first: Mapping[int, float], second: Mapping[int, float], interv
     common = first.keys() & second.keys()
     return (len(common) >= max(4, 0.9 * intervals) and any(first[at] for at in common)
             and all(abs(first[at] - second[at]) < 0.5 for at in common))
+
+
+def same_counter(series: Mapping[Any, Mapping[int, float]], intervals: int) -> list[list[Any]]:
+    """Names whose counts are one series: the city writes the count of one counter on several sections."""
+    groups: list[list[Any]] = []
+    for name, values in series.items():
+        home = next((group for group in groups if _same_series(series[group[0]], values, intervals)), None)
+        if home is None:
+            groups.append([name])
+        else:
+            home.append(name)
+    return groups
 
 
 def _find_sections(run: Run) -> None:
@@ -583,9 +600,9 @@ def _over(values: Sequence[float]) -> dict[str, float]:
 
 
 def _interval(statistic: Callable[[Sequence[SectionKey]], float | None], junctions: Mapping[str, list[SectionKey]]) -> Any:
-    """95 % interval of a statistic of sections when whole junctions are drawn again with replacement."""
+    """95 % interval of a statistic of sections when whole groups of ``junctions`` are drawn again with replacement."""
     if len(junctions) < MIN_JUNCTIONS:
-        return unknown(f"fewer_than_{MIN_JUNCTIONS}_junctions")
+        return unknown(f"fewer_than_{MIN_JUNCTIONS}_independent_groups")
     draw, names, values = random.Random(0), sorted(junctions), []
     for _ in range(RESAMPLES):
         value = statistic([key for name in draw.choices(names, k=len(names)) for key in junctions[name]])
@@ -786,13 +803,31 @@ def _among_real_days(side: _Side, days: Sequence[Mapping[Cell, float]], cells: S
                    "or median value."}
 
 
-def _closeness(side: _Side, cells: Sequence[Cell], days: Sequence[Mapping[Cell, float]],
-               guesses: Mapping[str, Mapping[Cell, float]], fitted_days: int = 1) -> dict[str, Any]:
+def _groups(side: _Side, cells: Sequence[Cell]) -> tuple[dict[str, list[SectionKey]], list[list[SectionKey]], int]:
+    """The sections in groups that are one piece of evidence each, the sections of each counter, and the number of junctions."""
     sections = sorted({key for key, _hour in cells}, key=sorted)
     junctions: dict[str, list[SectionKey]] = defaultdict(list)
     for key in sections:
         run = side.owner[key]
         junctions[run.net.getEdge(run.sections[key]).getToNode().getID()].append(key)
+    hours: dict[SectionKey, dict[int, float]] = defaultdict(dict)
+    for key, hour in cells:
+        hours[key][hour] = side.real[(key, hour)]
+    counters = same_counter({key: hours[key] for key in sections}, max(len(row) for row in hours.values()))
+    # Sections of one junction and sections of one counter are one piece of evidence each; what they link is drawn together.
+    groups: dict[str, list[SectionKey]] = dict(junctions)
+    for counter in counters:
+        linked = [name for name, members in groups.items() if set(members) & set(counter)]
+        groups[linked[0]] = [key for name in linked for key in groups[name]]
+        for name in linked[1:]:
+            del groups[name]
+    return groups, counters, len(junctions)
+
+
+def _closeness(side: _Side, cells: Sequence[Cell], days: Sequence[Mapping[Cell, float]],
+               guesses: Mapping[str, Mapping[Cell, float]], fitted_days: int = 1) -> dict[str, Any]:
+    sections = sorted({key for key, _hour in cells}, key=sorted)
+    groups, counters, junctions = _groups(side, cells)
     errors = [_error(twin, side.real, cells) for twin in side.twins]
 
     def by_section(model: Mapping[Cell, float]) -> Counter:
@@ -813,10 +848,14 @@ def _closeness(side: _Side, cells: Sequence[Cell], days: Sequence[Mapping[Cell, 
 
     other_days, off_repeat = _other_days(days, side.real, cells) if days else (unknown("no_counts_of_another_day"), Counter())
     result: dict[str, Any] = {
-        "sections": len(sections), "junctions": len(junctions), "section_hours": len(cells),
+        "sections": len(sections), "counters": len(counters), "junctions": junctions,
+        "independent_groups": len(groups), "section_hours": len(cells),
         "mean_hourly_flow": round(sum(counted.values()) / len(cells), 1),
         "twin": {name: _over([row[name] for row in errors]) for name in errors[0]},
-        "twin_WAPE_95_percent_interval": _interval(ratio(off_twin), junctions),
+        "twin_WAPE_95_percent_interval": _interval(ratio(off_twin), groups),
+        # The error above weighs a counter by the sections its count stands on; one bad counter on six of them would lead it.
+        **({"twin_WAPE_each_counter_once": round(100 * sum(off_twin[key] / len(counter) for counter in counters for key in counter) / once, 1)}
+           if len(counters) < len(sections) and (once := sum(counted[key] / len(counter) for counter in counters for key in counter)) else {}),
         "another_real_day": other_days, "real_day_band": _among_real_days(side, days, cells, fitted_days),
         **({"fitted_counts": f"the mean of {fitted_days} days"} if fitted_days > 1 else {}),
         "guess_without_simulation": {name: _error(guess, side.real, cells) for name, guess in guesses.items()}}
@@ -833,7 +872,7 @@ def _closeness(side: _Side, cells: Sequence[Cell], days: Sequence[Mapping[Cell, 
 
         value = closeness(sections)
         index[name] = unknown("the_guess_is_no_worse_than_another_day") if value is None else {
-            "value": round(value, 3), "95_percent_interval": _interval(closeness, junctions)}
+            "value": round(value, 3), "95_percent_interval": _interval(closeness, groups)}
     result["closeness_index"] = {"meaning": "0 as far off as the guess, 1 as close as another real day; not clipped", **index}
     return result
 
@@ -999,7 +1038,8 @@ def twin_report(runs: Sequence[Run], *, repeat_counts: Any = (), baseline: Seque
             row["gridlock"] for row in health if "gridlock" not in row["gridlock"])}
     report["uncertainty"] = {
         "runs_per_section": len(side.rounds), "over_runs": "min and max beside each mean" if len(side.rounds) > 1 else unknown("one_run"),
-        "over_junctions": closeness.get("twin_WAPE_95_percent_interval") if known else closeness}
+        "over_independent_groups": closeness.get("twin_WAPE_95_percent_interval") if known else closeness,
+        "over_junctions": closeness.get("twin_WAPE_95_percent_interval") if known else closeness}  # the older name of the same
     if other is not None:
         report["against_baseline"] = _difference(side, other, used, other_health) if known else closeness
         report["against_baseline"] = {**report["against_baseline"], "self_driven_share": _common_share(runs, baseline)}
@@ -1048,10 +1088,20 @@ def _difference(side: _Side, other: _Side, cells: Sequence[Cell], other_health: 
     here = [_error(twin, side.real, cells) for twin, _ in pairs]
     there = [_error(twin, other.real, cells) for _, twin in pairs]
     differences = [a["WAPE_percent"] - b["WAPE_percent"] for a, b in zip(here, there)]
+    farther, counted = Counter(), Counter()  # by how much the report is farther from the count than the baseline
+    for cell in cells:
+        counted[cell[0]] += side.real[cell]
+        farther[cell[0]] += sum(abs(twin[cell] - side.real[cell]) - abs(base[cell] - other.real[cell]) for twin, base in pairs) / len(pairs)
     return {
         "pairs": len(pairs), "section_hours": len(cells), "baseline_health": other_health,
         "baseline": {name: _over([row[name] for row in there]) for name in there[0]},
         "WAPE_difference_points": round(statistics.fmean(differences), 2),
+        # Over the choice of places, for the given runs: another choice of held-out folds or of inputs is not covered. The
+        # standard error below is over the seeds only.
+        "WAPE_difference_95_percent_interval": _interval(
+            lambda drawn: 100 * sum(farther[key] for key in drawn) / total if (total := sum(counted[key] for key in drawn)) else None,
+            _groups(side, cells)[0]),
+        "interval_covers": "the choice of places for the given runs, not the choice of the held-out folds or of the inputs",
         "standard_error": round(statistics.stdev(differences) / math.sqrt(len(differences)), 2) if len(differences) > 1
         else unknown("one_pair")}
 
@@ -1095,13 +1145,16 @@ def report_text(report: Mapping[str, Any]) -> str:
     """The report on one page of Markdown."""
     head, closeness = report["headline"], report["closeness"]
     flow, jam = head["hourly_flow_WAPE_percent"], head["gridlock"]
-    lines = ["# Twin report", "", f"{report['runs']} run(s). Sections held out and independent: {report['sections']['independent']}.",
+    lines = ["# Twin report", "", f"{report['runs']} run(s). Sections held out and independent: {report['sections']['independent']}"
+             + (f", with the counts of {closeness['counters']} different counters" if "counters" in closeness else "") + ".",
              *(["", f"**These runs give {report['label']}.**"] if report.get("label") else []),
              *(["", f"**All runs are read up to {cut['hour']} of {cut['planned']}**, where the first one stopped (last complete hour of "
                     f"each run: {', '.join(cut['complete_hours_of_each_run'])})."] if (cut := report.get("read_up_to")) else []), "", "| | value |", "|---|---|"]
     if "twin" in flow:
         lines += [f"| Hourly flow error at independent sections (WAPE); hours: {flow['hours']} | {_text(flow['twin'], ' %')}"
-                  f"; 95 % interval over junctions {_range(closeness['twin_WAPE_95_percent_interval'], ' %', 1)} |",
+                  f"; 95 % interval over {closeness['independent_groups']} groups of junctions and counters {_range(closeness['twin_WAPE_95_percent_interval'], ' %', 1)} |",
+                  *([f"| the same, each counter counted once | {closeness['twin_WAPE_each_counter_once']:.1f} % |"]
+                    if "twin_WAPE_each_counter_once" in closeness else []),
                   f"| the same, {_days_text(closeness['another_real_day'])} |",
                   f"| the same, guess without simulation, per road class | {_text(flow['guess_per_road_class'], ' %')} |",
                   f"| the same, guess without simulation, over all inputs | {_text(flow['guess_over_all_inputs'], ' %')} |"]
