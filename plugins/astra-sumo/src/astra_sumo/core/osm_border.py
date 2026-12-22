@@ -3,8 +3,8 @@
 An extract for a box holds the ways that touch the box, each of them whole. A way that crosses the border therefore
 ends at a node outside the box, and the way that goes on from there is not in the extract. Where a side street at
 that node comes back into the box it is, and netconvert then connects every lane of the road to that side street,
-the only way left: on a five-lane street in Madrid all five lanes turned right into one residential lane, and
-vehicles teleported there with almost no traffic. ``continuing_ways`` finds the ways that go straight on from such an
+the only way left: on a five-lane street in Madrid all five lanes turned right into one residential lane.
+``continuing_ways`` finds the ways that go straight on from such an
 end, so that the road leaves the network there, and the roads that an extract cuts off this way.
 """
 from __future__ import annotations
