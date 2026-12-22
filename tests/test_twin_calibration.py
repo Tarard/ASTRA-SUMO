@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from astra_sumo.core import twin_calibration as tc
-from astra_sumo.core.twin_metrics import aggregate, count_metrics, poisson_mean_absolute_deviation, scorecard, skill
+from astra_sumo.core.twin_metrics import aggregate, count_metrics, poisson_mean_absolute_deviation, scorecard
 from astra_sumo.core.twin_supply import actuated_programs, arm_programs, served_programs
 
 # A chain a -> b -> c of 1000 m edges driven at 10 m/s: 100 s per edge. Detectors halfway along a and c.
@@ -91,14 +91,15 @@ def test_count_metrics_cover_error_bias_geh_theil_and_the_noise_floor() -> None:
     assert (metrics["bins"], metrics["MAE"], metrics["max_abs_error"]) == (4, 1.75, 3)
     assert metrics["WAPE"] == pytest.approx(7 / 100) and metrics["bias"] == pytest.approx(0.75)
     assert metrics["bias_percent"] == pytest.approx(3.0)
-    # GEH uses hourly flows: 10 against 12 per quarter hour is 40 against 48 vehicles per hour.
-    assert metrics["GEH_median"] > 0 and metrics["GEH_lt5_percent"] == 100.0 and metrics["GEH_basis"] == "hourly_flow"
+    # GEH belongs to counted hours: a quarter hour has none, the same pairs as hours do.
+    assert not any(key.startswith("GEH") for key in metrics)
+    hours = count_metrics(pairs, interval_s=3600)
+    assert hours["GEH_median"] > 0 and hours["GEH_lt5_percent"] == 100.0 and hours["GEH_basis"] == "hourly_flow"
     assert metrics["U_M"] + metrics["U_S"] + metrics["U_C"] == pytest.approx(1.0)
     assert poisson_mean_absolute_deviation(1.0) == pytest.approx(2 * math.exp(-1))
     assert count_metrics(pairs[:1], interval_s=900)["noise_floor_MAE"] == pytest.approx(
         poisson_mean_absolute_deviation(10.0))
     assert count_metrics([], interval_s=900) == {"bins": 0}
-    assert skill(1.0, 4.0) == 0.75 and skill(None, 4.0) is None
 
 
 def test_aggregation_never_reads_an_unknown_interval_as_zero() -> None:
@@ -283,11 +284,11 @@ def test_phases_that_serve_only_links_the_network_lacks_are_left_out(tmp_path: P
 def test_the_two_geh_figures_of_a_twin_say_what_they_are_computed_on() -> None:
     from astra_sumo.core.detector_demand import summarize_comparison
 
-    # 60 counted against 45 in a quarter hour: GEH 2.1 on the counts, 4.1 on hourly flows; 60 against 40 is 2.8 and 5.7.
-    rows = [{"expected_total": 60, "measured_nVehEntered": 45}, {"expected_total": 60, "measured_nVehEntered": 40}]
-    raw = summarize_comparison(rows)
-    hourly = count_metrics([("d", 0, 60.0, 45.0), ("d", 900, 60.0, 40.0)], interval_s=900)
+    # Four quarter hours of 60 counted against 40: GEH 2.8 on each count, 5.7 on the hour.
+    raw = summarize_comparison([{"expected_total": 60, "measured_nVehEntered": 40}] * 4)
+    card = scorecard([("d", 900 * number, 60.0, 40.0) for number in range(8)], begin=0, end=7200, interval_s=900)
 
     assert (raw["GEH_basis"], raw["GEH_lt5_percent"]) == ("interval_count", 100.0)
-    assert (hourly["GEH_basis"], hourly["GEH_lt5_percent"]) == ("hourly_flow", 50.0)
+    assert (card["per_hour"]["GEH_basis"], card["per_hour"]["GEH_lt5_percent"]) == ("hourly_flow", 0.0)
+    assert "GEH_lt5_percent" not in card["per_interval"]
     assert summarize_comparison([])["GEH_basis"] == "interval_count"
