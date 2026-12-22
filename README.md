@@ -58,7 +58,7 @@
 **4. Repeatable tests in several cities.**
 - *Exam on hand-made networks:* ASTRA rebuilt 16 published networks from OpenStreetMap and drove the same trips on them, ten seeds each. In 12 of them at least 99.9 % of the trips arrive; the weakest are Brunswick (87 %) and Luxembourg (84 %). [All cases and limits](docs/hamburg-twin.md#the-exam-on-hand-made-networks).
 - *Hamburg:* measured below.
-- *Paris:* poor so far. At counting stations left out in turn the volume twin is off by 80.2 %, a guess without a simulation by 39.8 %, and the simulated runs jam.
+- *Paris:* poor so far. At counting stations left out in turn the volume twin is off by 80.2 %, a guess without a simulation by 39.8 %, and the simulated runs jam. Counts: Ville de Paris, Direction de la Voirie et des Déplacements, ODbL.
 - *Zurich:* ASTRA reads the counts; there is no result yet.
 
 ## Hamburg Digital Twin
@@ -78,7 +78,7 @@ Central Hamburg, about 4.0 x 3.0 km, not the whole city: 183 km of car road, cou
 - **Band:** where one more real day would lie in 95 % of the hours. It is wide, 39.7 % of the mean to either side, so it is easy to hit; read it with the total. **GEH below 5:** the usual engineering limit for an hourly count.
 - **Drove there themselves:** the rest was put there or taken out by a calibrator. **Gridlock:** an hour in which most vehicles stand.
 
-**The volume twin beats the guess here, not everywhere, and it is still far from a real day.** It gives volumes, not queues or travel times. At Hamburg stations left out in turn it has no lead (45.7 % against 46.9 %), and in Paris it is far worse than the guess. So check it in every new city: `holdout_rotation` does that. With the city's lane table the twin with calibrators gives 61.0 % and -55.9 %, where the guess is 51.9 % (a slightly different set of 56 sections).
+**The volume twin beats the guess here, not everywhere, and it is still far from a real day.** It gives volumes, not queues or travel times. At Hamburg stations left out in turn it has no lead (45.7 % against 46.9 %), and in Paris it is far worse than the guess. So check it in every new city: `holdout_rotation` does that. The twin with calibrators is further off than the guess, also with the city's lane table: 61.0 % against 51.9 %, on a slightly different set of 56 sections.
 
 ### At the Stations: Met by Construction
 
