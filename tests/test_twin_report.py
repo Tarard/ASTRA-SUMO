@@ -14,6 +14,7 @@ import sumolib
 from astra_sumo.core import detector_twin
 from astra_sumo.core.twin_report import (
     _closeness,
+    _difference,
     comparable_days,
     corridor_groups,
     gridlock,
@@ -523,3 +524,32 @@ def test_one_count_written_on_several_sections_is_evidence_once(net: Path) -> No
     assert any({"ab", "yny"} <= set(group) for group in corridor_groups(read_net, ["ab", "xy", "yny"], max_size=1, one_counter=[{"ab", "yny"}, {"xy"}]))
     day = {hour: 50.0 + hour for hour in range(24)}
     assert same_counter({"a": day, "b": {**day, 3: 60.0}, "c": dict(day)}, 24) == [["a", "c"], ["b"]]
+
+
+def test_two_variants_differ_only_as_far_as_the_places_agree() -> None:
+    class Edge(str):
+        def getToNode(self) -> Edge:  # noqa: N802
+            return self
+
+        def getID(self) -> str:  # noqa: N802
+            return str(self)
+
+    keys = [frozenset({f"d{number:02}"}) for number in range(20)]
+    road = SimpleNamespace(net=SimpleNamespace(getEdge=Edge), sections={key: next(iter(key)) for key in keys}, held_out=frozenset())
+    cells = [(key, hour) for key in keys for hour in range(HOURS)]
+    real = {(key, hour): 100.0 + number + hour for number, key in enumerate(keys) for hour in range(HOURS)}
+
+    def against(gain: Callable[[int], float]) -> dict:
+        base = {cell: 1.4 * value for cell, value in real.items()}
+        better = {(key, hour): (1.4 - gain(number)) * real[key, hour] for number, key in enumerate(keys) for hour in range(HOURS)}
+        side, other = (SimpleNamespace(real=real, twins=[twin, twin], owner=dict.fromkeys(keys, road)) for twin in (better, base))
+        return _difference(side, other, cells, [])
+
+    everywhere, one_place = against(lambda number: 0.1), against(lambda number: 2.0 * (number == 0) * 0.4)
+    low, high = everywhere["WAPE_difference_95_percent_interval"]
+    assert everywhere["WAPE_difference_points"] == pytest.approx(-10, abs=0.1) and low <= -9.9 and high < -9.8
+    # The two seeds agree fully, so their standard error is zero, but the gain comes from places that may not be drawn.
+    split = against(lambda number: 0.3 if number % 2 else -0.25)
+    low, high = split["WAPE_difference_95_percent_interval"]
+    assert split["standard_error"] == 0 and low < 0 < high
+    assert one_place["WAPE_difference_points"] == 0  # from 40 % too much to 40 % too little is no gain
