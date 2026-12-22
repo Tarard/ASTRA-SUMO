@@ -700,6 +700,32 @@ held; the reading did not. Read this entry before quoting any number of the entr
 
 ## Settled
 
+### 2026-12-22 Stated priorities where SUMO misses a crossing: more collisions, not fewer
+
+- Symptom: 65 pairs of car streams in the big Hamburg box cross inside a junction and are not registered as conflicting.
+- Cause: netconvert compares the order in which the four roads lie around the junction's centre, never the driven
+  curves (`NBRequest::setBlocking`). In 46 of the 52 pairs between two roads the roads do not interleave around the
+  centre and the curves cross all the same; in 33 of them one turn is sharper than 100 degrees.
+- Tried: `<prohibition>` entries for 45 pairs of streams (straight on before a turn, then the higher road class, then the
+  smaller bend). The unregistered pairs fall from 65 to 16. With random trips and junction collisions checked, seeds 1 to
+  3, vehicles that collide go from 23, 8 and 9 to 23, 31 and 25: one junction (cluster_16738072) has 7, 18 and 14 where
+  the control has 1, 0 and 0, and the places meant to gain do not change. Why that junction gets worse was not traced.
+- Not kept. Most collisions (28 of 35 in the network without the entries) happen at junctions that have no such pair.
+
+### 2026-12-22 Comparing turns does not show a turn that no car can reach
+
+- Symptom: closing the bus lanes cut a right turn at Steintorwall in Hamburg off for every car. All road-to-road
+  turns were still there, the city's lane table agreed, and the exams with ten seeds were clean. One of 100 test trips
+  that never arrived showed it.
+- Cause: the bus lane began between the car lanes. All cars came in on its left and the turn lay on its right.
+- Follow the lanes over several roads: `lane_joins.undrivable_paths`, in every build report as `plain_finish.drivable`. It found
+  a second case in Dublin M50 at once.
+- Lane tags mislead in two more ways. `--osm.lane-access` gives the first value to the leftmost lane whatever the count, and
+  the values count cycle lanes that `lanes` leaves out: 28 edges of a raw Hamburg conversion lost a real car lane.
+  And `bicycle:lanes=designated` closes nothing by itself: Madrid marks its 30 km/h lanes with it.
+- netconvert's own `--osm.turn-lanes` follows painted arrows, adding and removing, but loses turns that nobody painted: 11
+  more of the 642 turns of the city's table were missing. The build uses its own rule for that reason.
+
 ### 2026-12-16 A reproduction by another vendor's model: preflight named another SUMO, two GEH figures had one name
 
 - A model of another vendor reproduced the 39-station Hamburg row from a fresh clone with the README and `astra`
