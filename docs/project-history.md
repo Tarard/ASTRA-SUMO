@@ -30,7 +30,7 @@ Build, Calibrate, Twin, with a review at each step.
 | 21 Dec | Three general lane rules in the build | 92.6 to 96.1 % from OpenStreetMap alone |
 | 21 to 22 Dec | Code audit and new measures: independent sections, a guess and real days as yardsticks | The twin was no closer than a guess between the stations |
 | 22 Dec | Lost routes restored; whole trips as a volume model | 65.4 to 63.0 %, and 39.0 % with whole trips, at 56 independent sections |
-| 22 Dec | The volume model fails in Paris; from here every claim names all tests | 80.2 % against 39.8 % for the guess |
+| 22 Dec | The volume model fails in Paris; from here every claim names all tests | 80.2 % against 39.8 % for the guess, measured with the route fault fixed in [PR #92](https://github.com/Tarard/ASTRA-SUMO/pull/92); Paris will be run again |
 | 22 Dec | Lanes and turns measured against the city's data; the city's table found to have errors too | 30 to 38 % of 318 approaches have a fault in the build before the bus-lane rule; the lower figure counts only wrong lane numbers a photo confirms |
 | 22 Dec | Open data for demand: road volumes, junction counts, trip ends; a guide to a new city's data | An agent listed Basel's data from the guide alone |
 | 22 Dec | First end-to-end walk in a new city, Madrid, by an agent that knew the project but kept to the documentation | 15 commands, none invalid; no full day finished |
@@ -49,5 +49,5 @@ So that nobody starts them again without a new reason. Numbers and conditions ar
 ## Open at the end of 22 December 2026
 
 - Traffic on roads without a counter: volumes per road first, routes that carry them after.
-- Whole trips in the microscopic model lock in the morning peak; dense city centres (Paris, Madrid) jam in every form.
+- Whole trips in the microscopic model lock in the morning peak; dense city centres (Paris, Madrid) jam in every form. The runs of Paris had the route fault fixed in [PR #92](https://github.com/Tarard/ASTRA-SUMO/pull/92); in one pair of runs with calibrators the fix did not help.
 - Basel is kept unread as the clean city.
