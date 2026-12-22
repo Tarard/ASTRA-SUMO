@@ -321,6 +321,18 @@ def test_calibrators_leave_a_red_light_queue_alone_unless_asked(tmp_path: Path) 
                           supply={"calibrator_jam_threshold": 0})
 
 
+def test_a_calibrator_gets_every_fitted_route_onward(tmp_path: Path) -> None:
+    from astra_sumo.core.twin_calibrators import write_calibrators
+
+    # 200 fitted vehicles leave the counted edge by 100 different ways: one way took 101 of them, 99 took one each.
+    driven = [("in", "a", "out0")] * 101 + [("in", "a", f"out{number}") for number in range(1, 100)]
+    written = write_calibrators(driven=driven, constraints={(0, 900, "a"): 50}, output_file=tmp_path / "cal.add.xml")
+    routes = list(ET.parse(tmp_path / "cal.add.xml").getroot().iter("route"))
+    assert written["routes_onward"] == len(routes) == 100
+    assert {route.get("edges") for route in routes} == {f"a out{number}" for number in range(100)}
+    assert sum(float(route.get("probability")) for route in routes) == 200
+
+
 def test_a_count_over_a_long_interval_reaches_the_calibrator_in_pieces(tmp_path: Path) -> None:
     from astra_sumo.core.twin_calibrators import calibrator_shortfall, flow_pieces, write_calibrators
 

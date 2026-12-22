@@ -16,6 +16,27 @@ How the numbers here were measured:
 
 ## Open
 
+### 2026-12-22 The cap on onward routes cut the calibrators' traffic off whole approaches
+
+- Symptom: 10 to 13 of 54 independent approaches got no vehicle in a day, on every seed. All of them had candidate
+  routes and fitted vehicles.
+- Cause, for 38 of the 61 cases over five seeds: a calibrator took only the 60 most used of its fitted onward routes, a
+  median of 416, and 57 % of their weight. The other 23 lie before the first counted section of the vehicles that use
+  them, where a run with calibrators drives nobody.
+- Without the cap, big Hamburg box, OSM only with the lane rules, 1 Dec 2026, 39 stations enforced, seeds 1 to 5:
+
+  | | cap of 60 | no cap |
+  |---|---|---|
+  | hourly flow error at 56 independent sections (WAPE) | 65.4 % (64.4 to 66.3) | 63.0 % (62.3 to 64.0) |
+  | bias there | -58.5 % | -57.6 % |
+  | approaches without a vehicle, of 53 | 12.2 (10 to 13) | 4.8 (3 to 7) |
+  | stations passed | 96.1 % (95.7 to 96.5) | 97.2 % (96.7 to 97.6) |
+  | teleports | 1,597 | 961 |
+  | edges on a route | 57 % | 83 % |
+
+- Paired by seed the error falls by 2.4 +- 0.1 points. The twin still misses more than half of the flow there, and the
+  guess from the stations' mean per road class (55.6 %) stays closer than the twin.
+
 ### 2026-12-22 How close is the twin away from its stations: the four numbers of `astra twin report`
 
 - Before this the manifest led with errors at sections a calibrator holds (5.8 vehicles, 96 % passed) and a skill of
