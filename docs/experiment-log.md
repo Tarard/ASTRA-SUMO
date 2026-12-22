@@ -46,8 +46,10 @@ How the numbers here were measured:
 - The cut-offs were chosen on this day and network. Bypass and turn cap act at one place each, the schedule at two
   to four stations: on one seed a station with 10.7 % inflow misses the 10 % limit and that seed is the worst (0.72).
 - A car of 6.3 m and 1.72 s gave 0.70 with the same planning and was dropped: no photo or measured headway supports it.
-- Measured with 60 onward routes kept per calibrator. Without that limit the bypass rule has little left to do, and
-  the numbers have to be measured again.
+- All of the above kept the 60 most used onward routes per calibrator. With every fitted onward route kept, 1 Dec,
+  same seeds, both with the evidence car: `screened` 0.65 (0.61 to 0.72), held-out MAE 27.2, bias -46.9 %; `paced`
+  0.52 (0.48 to 0.57), 27.2, -46.8 %. The bypass rule then never acts. Keep all routes first: that brings `screened`
+  below 1 on every seed, and what `paced` still adds is 0.13 at the stations and nothing between them.
 
 ### 2026-12-21 Lanes that lead nowhere, end or begin, and split nodes: three rules in the build
 
