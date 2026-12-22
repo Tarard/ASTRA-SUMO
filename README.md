@@ -52,7 +52,7 @@
 |---|---|---|---|
 | 0 | OpenStreetMap | whether the network builds, connects and runs | 183 km of car road built and running; open questions are listed for a person |
 | 1 | + counting stations | whether the network can carry the counted traffic | 97.2 % of the counted vehicles came onto their section |
-| 2 | + the city's lane table; counts of single lanes, kept out of the fit | which lane leads where; how close the twin is between the stations | 99.7 % came onto their section; no clear gain between the stations yet |
+| 2 | + the city's lane table; counts of single lanes, kept out of the fit | which lane leads where; how close the twin is between the stations | 99.7 % came onto their section; no clear gain between the stations yet. More counted sections improve the road volume table, not the simulated volumes between the counters |
 | 3 | + recorded signals | whether the traffic runs under the real signal times | runs as an option; no gain shown (92.0 % against 96.0 % with built programs), and the record covers 33 of 281 signal controllers |
 
 **4. Repeatable tests in several cities.**
@@ -73,6 +73,8 @@ Central Hamburg, about 4.0 x 3.0 km, not the whole city: 183 km of car road, cou
 | Hours with GEH below 5 | 50.3 % | 28.3 % | 35.5 % | 84.7 % |
 | Vehicles that drove to a station themselves | unknown: no calibrators, nothing to compare | 50.7 % | - | - |
 | Gridlock | none in 5 runs | none in 5 runs | - | - |
+
+**More counters do not help this twin yet.** With 76 or 77 counted sections as input instead of 39, the guess by road class improves from 55.6 to 38.3 %, while the volume twin gets worse, from 39.0 to 44.0 %, and 7 of its 15 runs jam ([log](docs/experiment-log.md)). Where a city counts many roads, use the road volume table (`road-volumes.csv`): for each road it takes a count, an older volume or that guess, not the simulation.
 
 - **Hourly error:** the differences between twin and count, hour by hour, as a share of the counted traffic. **Total traffic:** too much or too little overall.
 - **Band:** where one more real day would lie in 95 % of the hours. It is wide, 39.7 % of the mean to either side, so it is easy to hit; read it with the total. **GEH below 5:** the usual engineering limit for an hourly count.
