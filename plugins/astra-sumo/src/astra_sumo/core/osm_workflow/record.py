@@ -65,6 +65,8 @@ def _changes(build: Mapping[str, Any]) -> dict[str, Any]:
     joins = grouping.get("split_junction_joins") or {}
     widening = grouping.get("lane_widening") or {}
     lanes = (grouping.get("plain_finish") or {}).get("lane_joins") or {}
+    drivable = (grouping.get("plain_finish") or {}).get("drivable") or {}
+    access = (build.get("filter_stats") or {}).get("lane_access") or {}
     return {"signal_centres": (grouping.get("stop_line_centres") or {}).get("centre_count"),
             "demoted_signal_nodes": grouping.get("demoted_signal_node_count"),
             "demoted_crossing_signal_nodes": grouping.get("demoted_crossing_signal_node_count"),
@@ -72,14 +74,21 @@ def _changes(build: Mapping[str, Any]) -> dict[str, Any]:
             "geometry_join_groups": joins.get("geometry_group_count"),
             "deleted_turns": joins.get("deleted_turn_count", 0), "restriction_changes": joins.get("restriction_change_count"),
             "widened_lanes": widening.get("lane_count"),
+            "ways_with_a_lane_closed_to_cars": access.get("ways_with_a_lane_closed_to_cars"),
+            "ways_with_lane_access_tags_left_out": access.get("ways_with_tags_left_out"),
             "restored_lane_connections": (grouping.get("lane_repair") or {}).get("dead_lane_count"),
             "plain_finish": (grouping.get("plain_finish") or {}).get("status"),
             "forbidden_turn_rows_removed": (grouping.get("plain_finish") or {}).get("removed_row_count"),
             "approaches_with_crossed_lanes": (lanes.get("crossed_lanes") or {}).get("approach_count"),
+            "approaches_connected_as_painted": (lanes.get("painted_lanes") or {}).get("approach_count"),
+            "approaches_with_shared_ways_on": (lanes.get("shared_exits") or {}).get("approach_count"),
             "dead_lane_connections": (lanes.get("dead_lanes") or {}).get("connection_count"),
             "lane_count_connections": (lanes.get("lane_counts") or {}).get("connection_count"),
+            "connections_across_a_closed_lane": (lanes.get("parted_roads") or {}).get("connection_count"),
             "zipper_nodes": (lanes.get("lane_counts") or {}).get("zipper_node_count"),
             "thin_split_or_merge_nodes": (lanes.get("thin_nodes") or {}).get("node_count"),
+            "turns_lost_in_the_final_compile": drivable.get("lost_turn_count"),
+            "undrivable_paths": drivable.get("undrivable_path_count"),
             "master_rebuilds": grouping.get("master_rebuild_count"),
             "node_file": {"path": grouping.get("node_file"), "sha256": grouping.get("node_file_sha256")}}
 

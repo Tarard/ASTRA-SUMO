@@ -47,7 +47,9 @@ A comparison with a reference network is a separate step after the build
   OSM import, access correction, signal handling, layers, audits, review rendering, command execution.
 - `core/digital_twin*.py`, `core/detector_demand*.py`, `core/route_sampler.py`, `core/cached_detector_demand.py`:
   the observation model, detector mapping, demand fitting and replay of Calibrate and Twin.
-- `core/osm_lanes.py`: lane counts for one-way main roads that OSM gives none, from the roads they continue.
+- `core/osm_lanes.py`: lane counts for one-way main roads that OSM gives none, from the roads they continue, and the
+  lane access tags fitted to the lanes, and the painted arrows of the car lanes.
+- `core/osm_border.py`: the roads that go on beyond the box, and those an extract cuts off there.
 - `core/twin_capacity.py`: counted peak flow against the green capacity of the next signal, reported before the fit.
 - `core/detector_twin.py`: the detector-count twin of any network, as one list of stages behind `astra twin build`;
   `core/twin_calibration.py` fits vehicles and departures to the counts at simulated travel times,
@@ -101,12 +103,27 @@ Domain packages never import `tools` or `server`. Commands that take a JSON requ
 - A junction join stays when a turn restriction through its nodes cannot be stated on the joined junction or when
   its controller stands in series with a neighbouring signal; both are listed in the build report. Taken apart,
   the nodes stay unsignalised between the stop lines.
+- A road that leaves the box goes on for one more way beyond it, so that it leaves the network there. Without that
+  piece all its lanes would turn into a side street that comes back into the box. The download asks for these ways; an
+  extract given by the user may lack them, and the build then names the roads (`filter_stats.roads_cut_at_the_box`).
+- A lane that OSM closes to cars (a bus lane: `vehicle:lanes`, `bus:lanes`, `access:lanes` and their like) is closed to
+  cars. The tags count cycle lanes that the lane count leaves out; these are taken out first, and tags that still do
+  not fit the lanes are not used. `filter_stats.lane_access` in the build report counts the closed lanes and names the
+  ways left out.
+- A car can follow every way through the network lane by lane. A bus lane that begins between the car lanes can put a
+  turn out of reach although every single turn is there; the road before it then leads into the lanes on both sides.
+  `plain_finish.drivable` in the build report names the paths that stay out of reach and the turns the final compile
+  lost, and the build warns. In a network without grouped traffic lights the lane rules do not run: the build says so
+  and names the paths.
 - Lanes keep going where the road does, and in their order: where two lanes of an approach lead into one road
-  crossed, the same lanes are connected in the order they lie in. A car lane that leads nowhere beside a lane that goes on gets the free
-  lane next to that lane's target; where one carriageway goes on with fewer or more car lanes, the ending lane
-  merges into its neighbour's lane by turns (a `zipper` node) and the new lane gets a feeder; a node where a
-  carriageway splits or merges over 20 m or more becomes a band 2 m deep, so the two edges keep their length. No
-  turn between two edges is opened that was not there. `plain_finish.lane_joins` in the build report lists each.
+  crossed, the same lanes are connected in the order they lie in. A car lane that leads nowhere takes over one of the
+  ways of the nearest lane that has several, or gets the free lane next to its neighbour's target, unless its painted
+  arrow (`turn:lanes`) names another way; at a signal a lane that another road feeds counts as free. Where every lane of
+  such an approach has an arrow and the arrows name as many sides as roads go on, the lanes follow the paint. Where one
+  carriageway goes on with fewer or more car lanes, the ending lane merges into its neighbour's lane by turns (a
+  `zipper` node) and the new lane gets a feeder; a node where a carriageway splits or merges over 20 m or more becomes a
+  band 2 m deep, so the two edges keep their length. No turn between two edges is opened that was not there, and a
+  change that would put a path out of reach is undone. `plain_finish.lane_joins` in the build report lists each.
 - A network with traffic lights cannot reach `pass`: the signal reality gate stays `review_required` until a
   person has looked at the signals.
 - `astra twin build` carries any network from two tables (detectors and counts) to a run compared with the counts.

@@ -6,6 +6,7 @@ import csv
 import gzip
 import math
 import os
+import re
 from importlib.util import find_spec
 import shutil
 import sys
@@ -101,6 +102,8 @@ def build_overpass_query(
     historical_date: str | None = None,
     include_railway: bool = False,
 ) -> str:
+    from .osm_border import CONTINUING_ROADS
+
     overpass_bbox = f"{bbox.south:g},{bbox.west:g},{bbox.north:g},{bbox.east:g}"
     historical_clause = ""
     if historical_date is not None:
@@ -117,7 +120,11 @@ def build_overpass_query(
             f"[out:xml][timeout:{timeout}]{historical_clause};",
             "(",
             *selectors,
-            ");",
+            ")->.box;",
+            # The car roads that meet a road of the box beyond the border: the filter keeps those that continue it.
+            f"(node(w.box); - node(w.box)({overpass_bbox});)->.beyond;",
+            f'way(bn.beyond)["highway"~"{CONTINUING_ROADS}"]->.next;',
+            "(.box; .next;);",
             "(._;>;);",
             "out body;",
             "",
@@ -395,31 +402,58 @@ def _write_kept_osm(source: Path, target: Path, kept: Mapping[str, set], *, name
 # Whether a one-way main road without a lane count takes the count of the roads it continues (osm_lanes) instead of
 # the default of its road class.
 _INFER_MISSING_LANE_COUNTS = True
+# Lanes that OSM closes to cars (bus lanes) are closed. Every conversion of an extract gets it, so that the builds the
+# master is compared with see the same car lanes; the tags are fitted to the lane count first (osm_lanes).
+_LANE_ACCESS_OPTION = "--osm.lane-access"
 
 
-def _add_inferred_lane_counts(osm_file: Path) -> dict[str, Any]:
-    """Write the inferred lane counts into the filtered extract (ASTRA's own copy, never the source file)."""
-    from .osm_lanes import infer_lane_counts
+def _state_lane_tags(osm_file: Path) -> dict[str, Any]:
+    """Write the inferred lane counts and the fitted lane access tags into the filtered extract (ASTRA's own copy,
+    never the source file)."""
+    from .osm_lanes import fit_lane_access, infer_lane_counts
 
     with _open_xml(osm_file, "rt") as handle:
         tree = ET.parse(handle)
     root = tree.getroot()
-    positions = {node.get("id", ""): (float(node.get("lon", "0")), float(node.get("lat", "0")))
-                 for node in root.findall("node")}
     elements = {way.get("id", ""): way for way in root.findall("way")}
     ways = {way_id: ({tag.get("k", ""): tag.get("v", "") for tag in way.findall("tag")},
                      [node.get("ref", "") for node in way.findall("nd")]) for way_id, way in elements.items()}
-    inferred = infer_lane_counts(ways, positions)
-    if inferred:
-        for way_id, lanes in inferred.items():
-            ET.SubElement(elements[way_id], "tag", k="lanes", v=str(lanes))
-            ET.SubElement(elements[way_id], "tag", k="astra:lanes", v="inferred")
-        staged = osm_file.with_name("lanes-" + osm_file.name)
-        with _open_xml(staged, "wt") as handle:
-            tree.write(handle, encoding="unicode", xml_declaration=True)
-        os.replace(staged, osm_file)
-    return {"status": "measured" if inferred else "no_effect", "ways_given_a_lane_count": len(inferred),
-            "ways": dict(sorted(inferred.items())[:_STOP_LINE_CENTRE_LIMIT])}
+    inferred: dict[str, int] = {}
+    if _INFER_MISSING_LANE_COUNTS:
+        positions = {node.get("id", ""): (float(node.get("lon", "0")), float(node.get("lat", "0")))
+                     for node in root.findall("node")}
+        inferred = infer_lane_counts(ways, positions)
+    for way_id, lanes in inferred.items():
+        ways[way_id][0]["lanes"] = str(lanes)
+        ET.SubElement(elements[way_id], "tag", k="lanes", v=str(lanes))
+        ET.SubElement(elements[way_id], "tag", k="astra:lanes", v="inferred")
+    access = {way_id: fit_lane_access(tags) for way_id, (tags, _nodes) in ways.items()
+              if tags.get("highway") and any(":lanes" in key for key in tags)}
+    fitted = {way_id: row["tags"] for way_id, row in access.items() if row["tags"]}
+    for way_id, changes in fitted.items():
+        for tag in elements[way_id].findall("tag"):
+            if tag.get("k") in changes:
+                elements[way_id].remove(tag)
+        for key, value in changes.items():
+            if value is not None:
+                ET.SubElement(elements[way_id], "tag", k=key, v=value)
+    if inferred or fitted:
+        # The writer stages under a name nothing else has: the source file may lie in the same folder.
+        with atomic_writer(osm_file) as raw:
+            with (gzip.GzipFile(filename="", mode="wb", fileobj=raw) if osm_file.suffix == ".gz" else nullcontext(raw)) as handle:
+                tree.write(handle, encoding="utf-8", xml_declaration=True)
+    closed = {way_id: row["closed"] for way_id, row in access.items() if row["closed"]}
+    no_car_lane = sorted(way_id for way_id, row in access.items() if row["no_car_lane"])
+    left_out = {way_id: row["left_out"] for way_id, row in access.items() if row["left_out"]}
+    return {
+        "lane_inference": {"status": "measured" if inferred else "no_effect", "ways_given_a_lane_count": len(inferred),
+                           "ways": dict(sorted(inferred.items())[:_STOP_LINE_CENTRE_LIMIT])}
+        if _INFER_MISSING_LANE_COUNTS else {"status": "not_run"},
+        "lane_access": {"status": "measured" if closed or left_out else "no_effect",
+                        "ways_with_a_lane_closed_to_cars": len(closed), "lanes_closed_to_cars": sum(closed.values()),
+                        "ways_without_a_car_lane": no_car_lane[:_STOP_LINE_CENTRE_LIMIT],
+                        "ways_with_fitted_tags": len(fitted), "ways_with_tags_left_out": len(left_out),
+                        "left_out": dict(sorted(left_out.items())[:_STOP_LINE_CENTRE_LIMIT])}}
 
 
 def filter_osm_by_highways(
@@ -438,7 +472,12 @@ def filter_osm_by_highways(
     The source is read one top-level element at a time, so a city extract stays small in memory: a first pass
     takes node coordinates and forced construction ways, a second decides ways and relations, a third writes the
     kept elements grouped as bounds, nodes, ways and relations.
+
+    With a bbox, a road that goes straight on from the end of a selected road outside the box is kept as well, one way
+    long: the road then leaves the network there instead of turning into a side street (osm_border). A selected road
+    whose continuation the source does not hold is named in ``roads_cut_at_the_box``.
     """
+    from .osm_border import CONTINUING_ROADS, WayEnds, continuing_ways, way_ends
     from .road.road_scope import HIGHWAY_CLASS_PRESETS
 
     requested_forced_way_ids = set(forced_way_ids or ())
@@ -466,6 +505,9 @@ def filter_osm_by_highways(
     kept_railway_ways = 0
     dropped_vehicle_area_way_ids = []
     restriction_refs: list[tuple[int, set[str]]] = []
+    # The roads of the box and those beyond it, for the roads that leave the box (osm_border).
+    kept_roads: list[WayEnds] = []
+    other_roads: dict[str, tuple[int, WayEnds]] = {}
     namespaces: list[tuple[str, str]] = []
 
     def source_ways() -> Iterator[tuple[int, ET.Element]]:
@@ -520,15 +562,29 @@ def filter_osm_by_highways(
                 dropped_ways_outside_reference_scope += 1
                 continue
             refs = _way_node_refs(way)
+            road = (bbox is not None and len(refs) >= 2 and re.match(CONTINUING_ROADS, highway or "")
+                    and way_ends(way_id, {tag.get("k", ""): tag.get("v", "") for tag in way.findall("tag")}, refs))
             if len(refs) < 2 or (bbox is not None and not _way_intersects_bbox(refs, points_by_id, bbox)):
                 dropped_ways_outside_bbox += 1
+                if road and allowed_way_ids is None and not {refs[0], refs[-1]} <= bbox_node_refs:
+                    other_roads[way_id] = (position, road)
                 continue
+            if road:
+                kept_roads.append(road)
             kept_way_positions.add(position)
             kept_way_ids.add(way.attrib["id"])
             kept_node_refs.update(refs)
             kept_railway_ways += int(keep_railway and highway is None)
         elif highway is not None:
             dropped_ways += 1
+    continued, cut = continuing_ways(kept_roads, [road for _, road in other_roads.values()], points_by_id,
+                                     bbox_node_refs or set())
+    for way_id in continued:
+        position, road = other_roads[way_id]
+        kept_way_positions.add(position)
+        kept_way_ids.add(way_id)
+        kept_node_refs.update(road.refs)
+    dropped_ways_outside_bbox -= len(continued)
     del points_by_id
     kept_relation_positions = {position for position, refs in restriction_refs if refs & kept_way_ids}
     kept_node_count = _write_kept_osm(source, target, {"node": kept_node_refs, "way": kept_way_positions,
@@ -546,6 +602,8 @@ def filter_osm_by_highways(
         stats.update(
             {
                 "bbox_selection_mode": "whole_ways_intersecting_bbox",
+                "ways_continued_beyond_the_box": continued,
+                "roads_cut_at_the_box": cut,
                 "geometry_clipped": False,
                 "trimmed_ways": 0,
                 "dropped_ways_outside_bbox": dropped_ways_outside_bbox,
@@ -2016,7 +2074,7 @@ def _finish_master_on_plain(
     *, net_file: Path, plain_prefix: Path, edited_connections: Path, staged_net: Path, turns: Iterable[tuple[str, str]],
     netconvert_binary: str, options: Iterable[str], edge_patches: Iterable[Path] = (), cwd: Path | None = None,
     timeout_seconds: float = 600.0, command_runner: Callable[..., Any] = run_command,
-    lane_join_nodes: Path | None = None,
+    lane_join_nodes: Path | None = None, osm_file: Path | None = None,
 ) -> dict[str, Any]:
     """Compile the final master from the plain files of the last import, without the forbidden ``turns``.
 
@@ -2030,8 +2088,12 @@ def _finish_master_on_plain(
     lanes that cross, lead nowhere, end or begin in the import master, and the type and shape of the nodes concerned
     (lane_joins.lane_joins). They are read from the import master, never for a forbidden turn. When netconvert
     does not compile the plain files with them, the master is compiled without them and the report says so.
+
+    ``drivable`` in the report names the turns the compile lost and the paths over several roads that no car can
+    follow lane by lane although every turn is there (lane_joins.drivable_review).
     """
-    from .lane_joins import add_connection_rows, lane_joins, missing_connections, write_node_patch
+    from .lane_joins import (add_connection_rows, drivable_review, lane_joins, missing_connections, read_lane_net,
+                             write_node_patch)
     from .plain_network import compile_plain, plain_files, remove_passenger_turns
 
     turns = sorted(set(turns))
@@ -2060,7 +2122,7 @@ def _finish_master_on_plain(
     nodes: list[dict[str, str]] = []
     if lane_join_nodes is not None:
         lane_join_nodes = Path(lane_join_nodes).resolve()
-        joins = lane_joins(net_file, banned_turns=turns)
+        joins = lane_joins(net_file, banned_turns=turns, osm_file=osm_file)
         stated, nodes = joins.pop("connections"), joins.pop("nodes")
         replaced = joins.pop("removed_connections")
     if stated or nodes:
@@ -2085,6 +2147,7 @@ def _finish_master_on_plain(
                   returncode=compiled["returncode"], lane_joins=joins)
     if compiled["status"] != "pass":
         return {**report, "reason": compiled["reason"], "stderr_tail": compiled["stderr_tail"]}
+    report["drivable"] = drivable_review(read_lane_net(net_file), read_lane_net(staged_net), turns)
     os.replace(staged_net, net_file)
     return {**report, "status": "pass", "master_sha256": _file_sha256(net_file)}
 
@@ -2649,6 +2712,11 @@ def build_osm_network(
                     f"source OSM file not found: {source_osm}",
                     artifacts={"query_file": str(query_file)},
                 )
+            if source_osm.resolve() == filtered_osm.resolve():
+                return _failure(
+                    f"the build would write its filtered extract over the source OSM file: {source_osm}",
+                    artifacts={"query_file": str(query_file)},
+                )
 
         filter_stats = filter_osm_by_highways(
             source_osm,
@@ -2664,8 +2732,7 @@ def build_osm_network(
             include_railway=include_railway,
             allowed_railways=allowed_railways,
         )
-        filter_stats["lane_inference"] = (_add_inferred_lane_counts(filtered_osm) if _INFER_MISSING_LANE_COUNTS
-                                          else {"status": "not_run"})
+        filter_stats.update(_state_lane_tags(filtered_osm))
         source_osm_sha256 = _file_sha256(source_osm)
         filtered_osm_sha256 = _file_sha256(filtered_osm)
         forced_way_report = (
@@ -2761,7 +2828,8 @@ def build_osm_network(
                 return _vehicle_signal_groups(
                     filtered_osm=filtered_osm, root=root, work_dir=logs_dir / f"{prefix}_signal_groups",
                     allowed_highways=allowed, tls_join_distance_m=tls_join_distance_m,
-                    input_options=["--proj.utm", *traffic_side_options, *type_options, *geo_boundary_options],
+                    input_options=["--proj.utm", _LANE_ACCESS_OPTION, *traffic_side_options, *type_options,
+                                   *geo_boundary_options],
                     include_railway=include_railway, allowed_railways=allowed_railways,
                     netconvert_binary=netconvert_binary, command_runner=command_runner,
                     timeout_seconds=timeout_seconds, **fallbacks)
@@ -2799,6 +2867,7 @@ def build_osm_network(
             *traffic_side_options,
             *turnaround_options,
             "--osm.all-attributes",
+            _LANE_ACCESS_OPTION,
             OSM_ORIGINAL_NAME_OUTPUT_OPTION,
             *tls_join_options,
             *type_options,
@@ -2889,7 +2958,7 @@ def build_osm_network(
                     net_file=net_file, plain_prefix=plain_prefix, turns=turns, netconvert_binary=netconvert_binary,
                     edited_connections=logs_dir / f"{prefix}_plain_finished.con.xml",
                     staged_net=logs_dir / f"{prefix}_plain_finished.net.xml",
-                    lane_join_nodes=logs_dir / f"{prefix}_lane_joins.nod.xml",
+                    lane_join_nodes=logs_dir / f"{prefix}_lane_joins.nod.xml", osm_file=filtered_osm,
                     edge_patches=[lane_width_patch] if lane_width_patch is not None else [],
                     options=["--precision", str(effective_precision), "--junctions.internal-link-detail", "25",
                              *traffic_side_options, *turnaround_options, OSM_ORIGINAL_NAME_OUTPUT_OPTION,
@@ -2901,7 +2970,7 @@ def build_osm_network(
                 return _geometry_join_groups(
                     filtered_osm=filtered_osm, root=root, work_dir=logs_dir / f"{prefix}_signal_groups",
                     distance_m=split_junctions.GEOMETRY_JOIN_DISTANCE_M,
-                    input_options=["--proj.utm", *traffic_side_options, *type_options, *geo_boundary_options,
+                    input_options=["--proj.utm", _LANE_ACCESS_OPTION, *traffic_side_options, *type_options, *geo_boundary_options,
                                    *(option for option in profile_options if option.startswith("--osm."))],
                     netconvert_binary=netconvert_binary, command_runner=command_runner, timeout_seconds=timeout_seconds,
                     master_plain_prefix=plain_prefix, access_distance_m=split_junctions.ACCESS_JOIN_DISTANCE_M)
@@ -2916,6 +2985,16 @@ def build_osm_network(
                     and "not_applied_count" in signal_grouping["master_check"]):
                 signal_warnings.append(f"{signal_grouping['master_check']['not_applied_count']} signal node file "
                                        "rows did not take effect in the master.")
+        elif signal_grouping is not None and result.get("status") == "pass" and net_file.is_file():
+            from .lane_joins import drivable_review, read_lane_net
+
+            # Without a signal node file there are no plain files to finish the master on: the lanes stay as netconvert
+            # connects them, and what a car cannot drive is still named.
+            built = read_lane_net(net_file)
+            signal_grouping["plain_finish"] = {"status": "not_run", "reason": "no_signal_node_file",
+                                               "drivable": drivable_review(built, built)}
+            signal_warnings.append("The rules for lanes that lead nowhere did not run: they need the plain files of a build with "
+                                   "grouped signals.")
         _write_text(
             netconvert_log,
             "\n".join(
@@ -2958,6 +3037,15 @@ def build_osm_network(
 
     status = "pass" if result.get("status") == "pass" and tls_cleanup["status"] == "pass" and net_file.exists() and access_correction["status"] != "blocked" else "fail"
     warnings = [*type_warnings, *signal_warnings]
+    drivable = ((signal_grouping or {}).get("plain_finish") or {}).get("drivable") or {}
+    if drivable.get("undrivable_path_count") or drivable.get("lost_turn_count"):
+        warnings.append(f"{drivable['undrivable_path_count']} paths no car can follow lane by lane although every turn is there, "
+                        f"{drivable['lost_turn_count']} turns lost in the final compile: "
+                        "netconvert_signal_grouping.plain_finish.drivable")
+    if filter_stats.get("roads_cut_at_the_box"):
+        warnings.append("The extract ends these roads outside the box although they go on; every lane turns into the side "
+                        "street there. Use an extract that reaches further: "
+                        + ", ".join(filter_stats["roads_cut_at_the_box"][:_STOP_LINE_CENTRE_LIMIT]))
     review_reason = None
     reverted = (access_correction.get("added_class_movements") or {}).get("reverted_by_class") or {}
     if reverted:
