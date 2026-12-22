@@ -26,9 +26,38 @@ How the numbers here were measured:
   can go straight on that way (1 degree there).
 - Seed 1: Hamburg lost 100 of 29,561 good routes, Paris 10,281 of 28,148, most of them on its large roads (a quay had 365 candidates
   instead of 5,619). Madrid drops 0.3 % in all, so it is not concerned. Now a turn back is one of more than 150 degrees.
-- It does not explain the bad volumes of Paris. Stations left out, static, seed 1, default fit, first two of five folds: 71.6 and 73.5 % (both
-  folds together) with the fault, 72.1 and 75.5 % without. Whether it changes the jam there is not known yet: every simulation of
-  Paris before this entry was made with the fault.
+- Every simulation of Paris before this entry was made with the fault, also the figures of Paris in the README. Whether the fix
+  changes the volumes or the jam there is not settled here.
+
+### 2026-12-22 Station error of the calibrated twin below 1: a fit residual, and nothing better between the stations
+
+- Symptom: with calibrators on all 39 stations of the big Hamburg box the station MAE stayed at 2.2 vehicles per
+  15 minutes, 1.3 after every fitted onward route was kept per calibrator. One station, `hh_6694941`, was 0.30 of it.
+- Cause at that station: its loop lies 0.1 m behind the start of the lane. SUMO puts an inserted vehicle's back 0.1 m
+  inside the lane, so the loop missed them: 14 % of the station's day. In a test edge it saw 42 of 60.
+- Cause elsewhere: queues at the next signal reach back to the counted edge and the calibrator finds its start occupied.
+- What stays: every inserted vehicle now starts with its back before the lane (default), and a car can be fitted to cited
+  queue spacing and discharge headway (`astra twin vehicle-type`: 6.8 m, 1.84 s; SUMO's default car 7.5 m, 1.94 s).
+  Commit 7aa912a3, network of 21 December, seeds 1 to 5, mean and range, 227 lane fields held out. There the start
+  position came only with the car file, so the two are NOT separated:
+
+  | day, variant | station MAE | without `hh_6694941` | held-out MAE | held-out bias |
+  |---|---|---|---|---|
+  | 1 Dec, default car, SUMO's start position | 1.32 (1.21 to 1.38) | 1.02 | 27.2 | -47.2 % |
+  | 1 Dec, fitted car and new start position | 0.68 (0.62 to 0.80) | 0.68 | 27.3 | -47.1 % |
+  | 8 Dec, default car, SUMO's start position | 1.49 (1.32 to 1.59) | 1.14 | 27.4 | -47.2 % |
+
+  The only run that changed the position alone (one seed, 60 routes per calibrator, before #63) went from 2.13 to 1.62.
+- What it is not: every station is enforced, so this is the residual of the fit. At the 56 independent sections the
+  hourly flow error is 61.0 and 60.9 %, another real day 9.7 %, a guess per road class without simulation 51.9 %. 47 % of
+  the counted vehicles start on a station's edge. `hh_0296982`, about 1,050 vehicles a day, got under 95 % of its
+  daily count in three of five seeds.
+- Tried and not kept: planned first turns after a counted edge (`passage_policy`). With the car it gave 0.65 and 0.64, no
+  gain at the stations or between them. It cut teleports from 138 to 18, mostly around one signal of that network that
+  gave two crossing movements green at once, and it counted bus lanes as turn lanes.
+- Not kept either: starting part of the count of quiet stations by schedule (it creates 10,462 vehicles a day at three
+  stations that the calibrators' own `inserted` leaves out: count vehicles started on a station's edge by any means),
+  and a car of 6.3 m and 1.72 s; no photo or measured headway supports it.
 
 ### 2026-12-22 More counted roads make the guess better; the whole-trips twin does not gain from them
 

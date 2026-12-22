@@ -29,6 +29,8 @@ from .twin_watch import SUMMARY_PERIOD_S, RunWatch
 from .route_sampler import resolve_route_sampler_script
 
 RANDOM_TRIPS = 30000  # candidate routes drawn; routeSampler picks among them
+VEHICLE_TYPE_ID = "evidence_car"
+DEFAULT_LENGTH_M = 5.0  # SUMO's passenger car
 SEVERAL_COUNTED_EDGES = 2  # the first routeSampler step uses routes that cross at least this many counted edges
 TURN_BACK_DEGREES = 150.0  # a turn sharper than this between the same two junctions is a turn back
 PRIORITY_FACTOR = 5.0  # duarouter --weights.priority-factor for the candidate routes
@@ -196,9 +198,25 @@ def flow_pieces(first: int, last: int, count: int) -> list[tuple[int, int, int]]
              count * (number + 1) // pieces - count * number // pieces) for number in range(pieces)]
 
 
-def write_calibrators(*, driven: list[tuple[str, ...]], constraints: dict[tuple[int, int, str], int],
-                      output_file: Path, log_name: str = "calibrators.xml",
-                      jam_threshold: float = JAM_THRESHOLD) -> dict[str, Any]:
+def _shortest_lanes(net_file: Path) -> dict[str, float]:
+    lengths = {}
+    for _, node in ET.iterparse(net_file):
+        if node.tag == "edge" and node.get("from"):
+            lengths[node.attrib["id"]] = min(float(lane.attrib["length"]) for lane in node.findall("lane"))
+        if node.tag != "lane":
+            node.clear()
+    return lengths
+
+
+def _start_position(lane_length: float, car_length: float) -> str:
+    """Where the front of an inserted vehicle starts: just short of one car length, so that its back is still before the
+    lane and a loop at the very start of the lane sees it pass. SUMO's own choice has the back 0.1 m inside the lane."""
+    return f"{min(car_length - 0.1, max(0.0, lane_length - 0.1)):g}"
+
+
+def write_calibrators(*, net_file: Path, driven: list[tuple[str, ...]], constraints: dict[tuple[int, int, str], int],
+                      output_file: Path, log_name: str = "calibrators.xml", jam_threshold: float = JAM_THRESHOLD,
+                      vehicle_type: dict[str, float] | None = None) -> dict[str, Any]:
     """One calibrator per counted edge with the counted flow of each interval and the fitted routes onward.
 
     ``constraints`` maps (begin, end, edge) to a count. An interval without a count gets no flow: the calibrator
@@ -206,6 +224,9 @@ def write_calibrators(*, driven: list[tuple[str, ...]], constraints: dict[tuple[
     A long counted interval is written as several flows (``flow_pieces``).
     ``jam_threshold`` is the calibrators' ``jamThreshold``: 0 (default) never deletes a queued vehicle, a value
     up to 1 deletes the vehicles that enter while a lane is that much slower than its limit and full to its start.
+    ``vehicle_type`` holds ``length``, ``minGap`` and ``sigma`` of the car that is inserted (``twin_vehicle_type``);
+    None keeps SUMO's default car. Every inserted vehicle starts where a loop at the start of the lane sees it
+    (``_start_position``).
     """
     counted = {edge_id for _begin, _end, edge_id in constraints}
     onward: dict[str, Counter[tuple[str, ...]]] = defaultdict(Counter)
@@ -214,6 +235,11 @@ def write_calibrators(*, driven: list[tuple[str, ...]], constraints: dict[tuple[
             if edge_id in counted:
                 onward[edge_id][edges[index:]] += 1
     root = ET.Element("additional")
+    if vehicle_type:
+        ET.SubElement(root, "vType", id=VEHICLE_TYPE_ID, **{key: f"{value:g}" for key, value in sorted(vehicle_type.items())})
+    typed = {"type": VEHICLE_TYPE_ID} if vehicle_type else {}
+    car_length = float((vehicle_type or {}).get("length", DEFAULT_LENGTH_M))
+    lengths = _shortest_lanes(net_file)
     for edge_id in sorted(onward):
         distribution = ET.SubElement(root, "routeDistribution", id=f"onward_{edge_id}")
         for edges, vehicles in onward[edge_id].most_common():
@@ -226,11 +252,13 @@ def write_calibrators(*, driven: list[tuple[str, ...]], constraints: dict[tuple[
                 for begin, end, vehicles in flow_pieces(first, last, count):
                     ET.SubElement(calibrator, "flow", begin=str(begin), end=str(end),
                                   vehsPerHour=f"{vehicles * 3600 / (end - begin):.2f}", route=f"onward_{edge_id}",
-                                  departSpeed="max", departLane="best")
+                                  departSpeed="max", departLane="best",
+                                  departPos=_start_position(lengths[edge_id], car_length), **typed)
+    result = {"file": str(output_file), "calibrated_edges": sorted(onward),
+              "counted_edges_without_route": sorted(counted - set(onward)),
+              "routes_onward": sum(len(routes) for routes in onward.values())}
     _write(root, output_file)
-    return {"file": str(output_file), "calibrated_edges": sorted(onward),
-            "counted_edges_without_route": sorted(counted - set(onward)),
-            "routes_onward": sum(len(routes) for routes in onward.values())}
+    return result
 
 
 def calibrator_shortfall(log_file: Path, constraints: dict[tuple[int, int, str], int]) -> list[dict[str, Any]]:

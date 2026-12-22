@@ -29,7 +29,7 @@ tráfico", "intensidad de tráfico", "IMD" for the yearly daily mean, "semáforo
 | Aerial photo, 0.2 m or finer | an image service for `astra review junctions` | none | "orthophoto WMS" of the state or national survey; request one 100 x 100 m image and look at it |
 
 Look on the city's own portal first, then the state's and the national one; a national road agency can count inside towns
-too (Norway: hourly, by direction). Portal search is often literal: try the local word and the English one. Many portals
+too. Portal search is often literal: try the local word and the English one. Many portals
 run CKAN: `<portal>/api/3/action/package_search?q=<word>` lists titles, licences and files at once. Many cities have a second catalogue for geodata (geoportal, WFS, STAC): list all its
 titles and read them, because volumes hide in layers made for another purpose. Open the data itself, not only its
 description. Check the size first and ask for the box, not the whole file. A source that needs a key or an account is

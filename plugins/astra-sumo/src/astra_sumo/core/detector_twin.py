@@ -77,6 +77,7 @@ from .twin_calibration import (
 from .twin_metrics import pairs_from, scorecard
 from .road_volumes import road_volumes, simulated_hours
 from .twin_report import clock, comparable_days, corridor_groups, gridlock, load_run, rotation_fold, same_counter, twin_report
+from .twin_vehicle_type import read_vehicle_type
 from .twin_capacity import lane_continuity, signal_capacity_check
 from .twin_supply import (
     MAX_GREEN_S,
@@ -1161,8 +1162,22 @@ def _run_with_calibrators(report: dict[str, Any], finish: Any, *, net_file: Path
     run_dir = output_dir / "run"
     run_dir.mkdir()
     jam_threshold = float(supply.get("calibrator_jam_threshold", JAM_THRESHOLD))
+    vehicle = read_vehicle_type(Path(supply["vehicle_type_file"])) if supply.get("vehicle_type_file") else None
     written = write_calibrators(driven=driven, constraints=constraints, output_file=run_dir / "calibrators.add.xml",
-                                jam_threshold=jam_threshold)
+                                jam_threshold=jam_threshold,
+                                vehicle_type=None if vehicle is None else vehicle["vtype"], net_file=net_file)
+    if vehicle is None:
+        report["stages"]["fit"]["vehicle_type"] = {
+            "basis": "sumo_default", "queue_spacing_m": 7.5,
+            "next": "How much road a queued car takes and how fast a queue discharges decide what a counted edge "
+                    "before a signal can carry. With a measured queue spacing (aerial photo, astra review "
+                    "queue-strips) or a published discharge headway for the city, astra twin vehicle-type fits "
+                    "the car to it; ask for such data or look for it, and compare the result with this run."}
+    else:
+        report["stages"]["fit"]["vehicle_type"] = {"basis": "evidence", "file": str(supply["vehicle_type_file"]),
+                                                   **vehicle}
+        report["warnings"].append("the vehicle type follows the evidence in vehicle_type_file; it is not a "
+                                  "measurement of the fleet on the simulated day")
     report["stages"]["fit"].update(
         calibrated_edges=len(written["calibrated_edges"]),
         counted_edges_without_route=written["counted_edges_without_route"], routes_onward=written["routes_onward"],
@@ -1229,6 +1244,8 @@ def _run_with_calibrators(report: dict[str, Any], finish: Any, *, net_file: Path
         "edges_passing_under_90_percent": sum(1 for row in shortfall if (row["shortfall_share"] or 0) > 0.1),
         "edges": shortfall}
     totals = run["calibrators"]
+    for key in ("inserted", "removed", "not_inserted"):
+        totals[f"{key}_share"] = round(totals[key] / counted_total, 4) if counted_total else None
     totals["passed_share"] = round(totals["passed"] / counted_total, 4) if counted_total else None
     totals["cleared_share_of_inserted"] = (round(totals["cleared_in_jams"] / totals["inserted"], 4)
                                            if totals["inserted"] else None)
@@ -1344,6 +1361,8 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     ``twin_supply.replanned_network``; with a ``signal_program_file`` it acts as ``shorten``), ``shorten`` (such a
     phase is held at 5 s), ``skip`` (left out) or ``keep``, see ``twin_supply.served_programs``;
     ``reroute_period_s`` (calibrators only: every vehicle looks for the fastest path to its destination that often);
+    ``vehicle_type_file`` (calibrators only): the ``vehicle-type.json`` of
+    ``twin_vehicle_type.fit_vehicle_type``, a car fitted to cited evidence on queue spacing and discharge headway;
     ``stop_at_gridlock`` (calibrators and whole_trips, default false: the run ends when the gridlock rule of the report is met, and
     the hours before are compared and reported);
     ``calibrator_jam_threshold`` (calibrators only, default 0: the calibrators delete no queued vehicle; SUMO's own
@@ -1384,15 +1403,19 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     signal_program = None if signal_program is None else Path(signal_program).resolve(strict=True)
     if set(supply) - {"signal_timing", "signal_program_file", "time_to_teleport_s", "min_green_s", "max_green_s",
                       "mesoscopic", "ignore_junction_blocker_s", "reroute_period_s", "unserved_phases",
-                      "calibrator_jam_threshold", "stop_at_gridlock"}:
+                      "calibrator_jam_threshold", "stop_at_gridlock", "vehicle_type_file"}:
         raise ValueError("supply takes signal_timing, signal_program_file, time_to_teleport_s, min_green_s, "
                          "max_green_s, mesoscopic, ignore_junction_blocker_s, reroute_period_s, unserved_phases, "
-                         "calibrator_jam_threshold and stop_at_gridlock")
+                         "calibrator_jam_threshold, stop_at_gridlock and vehicle_type_file")
     if supply.get("signal_timing", "network") not in {"network", "actuated", "arms", "webster"} or (
             signal_program is not None and supply.get("signal_timing", "network") != "network"):
         raise ValueError("supply.signal_timing must be network, actuated, arms or webster, and only network takes a "
                          "signal_program_file")
     enforced, whole_trips = fit_method == "calibrators", fit_method == "whole_trips"
+    if "vehicle_type_file" in supply:
+        if not enforced:
+            raise ValueError("supply.vehicle_type_file belongs to fit_method calibrators")
+        read_vehicle_type(Path(supply["vehicle_type_file"]).resolve(strict=True))
     # Calibrators keep inserting whatever happens downstream, so a deadlock must be able to dissolve.
     teleport_s = float(supply.get("time_to_teleport_s", TIME_TO_TELEPORT_S if enforced or whole_trips else -1))
     mesoscopic = bool(supply.get("mesoscopic", False))
