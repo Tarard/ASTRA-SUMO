@@ -803,8 +803,8 @@ def _among_real_days(side: _Side, days: Sequence[Mapping[Cell, float]], cells: S
                    "or median value."}
 
 
-def _closeness(side: _Side, cells: Sequence[Cell], days: Sequence[Mapping[Cell, float]],
-               guesses: Mapping[str, Mapping[Cell, float]], fitted_days: int = 1) -> dict[str, Any]:
+def _groups(side: _Side, cells: Sequence[Cell]) -> tuple[dict[str, list[SectionKey]], list[list[SectionKey]], int]:
+    """The sections in groups that are one piece of evidence each, the sections of each counter, and the number of junctions."""
     sections = sorted({key for key, _hour in cells}, key=sorted)
     junctions: dict[str, list[SectionKey]] = defaultdict(list)
     for key in sections:
@@ -821,6 +821,13 @@ def _closeness(side: _Side, cells: Sequence[Cell], days: Sequence[Mapping[Cell, 
         groups[linked[0]] = [key for name in linked for key in groups[name]]
         for name in linked[1:]:
             del groups[name]
+    return groups, counters, len(junctions)
+
+
+def _closeness(side: _Side, cells: Sequence[Cell], days: Sequence[Mapping[Cell, float]],
+               guesses: Mapping[str, Mapping[Cell, float]], fitted_days: int = 1) -> dict[str, Any]:
+    sections = sorted({key for key, _hour in cells}, key=sorted)
+    groups, counters, junctions = _groups(side, cells)
     errors = [_error(twin, side.real, cells) for twin in side.twins]
 
     def by_section(model: Mapping[Cell, float]) -> Counter:
@@ -841,7 +848,7 @@ def _closeness(side: _Side, cells: Sequence[Cell], days: Sequence[Mapping[Cell, 
 
     other_days, off_repeat = _other_days(days, side.real, cells) if days else (unknown("no_counts_of_another_day"), Counter())
     result: dict[str, Any] = {
-        "sections": len(sections), "counters": len(counters), "junctions": len(junctions),
+        "sections": len(sections), "counters": len(counters), "junctions": junctions,
         "independent_groups": len(groups), "section_hours": len(cells),
         "mean_hourly_flow": round(sum(counted.values()) / len(cells), 1),
         "twin": {name: _over([row[name] for row in errors]) for name in errors[0]},
@@ -1081,10 +1088,20 @@ def _difference(side: _Side, other: _Side, cells: Sequence[Cell], other_health: 
     here = [_error(twin, side.real, cells) for twin, _ in pairs]
     there = [_error(twin, other.real, cells) for _, twin in pairs]
     differences = [a["WAPE_percent"] - b["WAPE_percent"] for a, b in zip(here, there)]
+    farther, counted = Counter(), Counter()  # by how much the report is farther from the count than the baseline
+    for cell in cells:
+        counted[cell[0]] += side.real[cell]
+        farther[cell[0]] += sum(abs(twin[cell] - side.real[cell]) - abs(base[cell] - other.real[cell]) for twin, base in pairs) / len(pairs)
     return {
         "pairs": len(pairs), "section_hours": len(cells), "baseline_health": other_health,
         "baseline": {name: _over([row[name] for row in there]) for name in there[0]},
         "WAPE_difference_points": round(statistics.fmean(differences), 2),
+        # Over the choice of places, for the given runs: another choice of held-out folds or of inputs is not covered. The
+        # standard error below is over the seeds only.
+        "WAPE_difference_95_percent_interval": _interval(
+            lambda drawn: 100 * sum(farther[key] for key in drawn) / total if (total := sum(counted[key] for key in drawn)) else None,
+            _groups(side, cells)[0]),
+        "interval_covers": "the choice of places for the given runs, not the choice of the held-out folds or of the inputs",
         "standard_error": round(statistics.stdev(differences) / math.sqrt(len(differences)), 2) if len(differences) > 1
         else unknown("one_pair")}
 

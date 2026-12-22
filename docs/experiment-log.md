@@ -49,6 +49,24 @@ How the numbers here were measured:
   stations that the calibrators' own `inserted` leaves out: count vehicles started on a station's edge by any means),
   and a car of 6.3 m and 1.72 s; no photo or measured headway supports it.
 
+### 2026-12-22 More counted roads make the guess better; the whole-trips twin does not gain from them
+
+- Hamburg big box, 1 Dec 2026, `whole_trips` with the default route fit, five seeds. The 56 lane-field sections left out in three
+  folds, those of the other two folds added to the 39 stations as input (76 or 77 inputs), against the runs that hold all 56 out:
+
+  | hourly WAPE at the 56 sections | 39 inputs | 76 or 77 inputs | difference | by fold |
+  |---|---|---|---|---|
+  | twin | 39.0 % (37.9 to 40.2) | 44.0 % (41.7 to 45.3) | +5.0 | +10.3, +12.2, -4.4 |
+  | mean of the counted sections of the road class | 55.6 % | 38.3 % | -17.3 | -17.9, -18.4, -15.9 |
+
+- Solid: the guess gains in all three folds, the twin shows no gain. Not shown: that more inputs harm the twin. They were added in
+  three ways only, and the three do not agree. The interval over places (+0.7 to +10.4) holds these three splits fixed.
+- With 39 inputs the twin beats the guess (-16.6, -33.3 to -2.0), with 76 that is no longer shown (+5.7, -5.2 to +16.5).
+- It is the route fit, not the simulation: the fitted routes alone go from 37.9 to 42.7 % and from 38.8 to 42.0 % (seeds 1 and 2),
+  and leave 4,400 to 7,500 counted crossings unmet against 121 before. 7 of the 15 runs with more inputs end in gridlock, none of
+  the five others; the eight without it show the same (43.2 against 38.4 %).
+- So where a city counts many roads, use the road volume table. Tried with the default fit only.
+
 ### 2026-12-22 One count on several sections is evidence once
 
 - Symptom: 165 usable left-out sections in Paris carry the counts of only 74 counters: the city writes one station's count on
@@ -59,6 +77,20 @@ How the numbers here were measured:
 - What moved: the intervals. For one route fit in Paris 36.7 to 46.4 became 34.3 to 49.6 (error 41.1 %). The Paris row of
   whole trips below is corrected, 69.6 to 93.0 before; it also named 165 sections and rests on 158, those counted on the other
   day too. Hamburg: 39 sections, 39 counters, unchanged. The ranges of road volumes moved by 0.01.
+
+### 2026-12-22 A two-way volume belongs to the road, not to the piece of it
+
+- Symptom: 43145614#1 in Hamburg got 110,000 vehicles a day on two lanes. The city's map and junction counts give both directions
+  together, and the table halved them only where an opposite edge ran beside the very piece. Where that side is cut off at the
+  border or lies far off, one direction got all: 88 of 1,648 edges of the map.
+- Second fault: a count spread along the road also into a main road that a side street can only join. 5,000 stood on
+  Stresemannstrasse where 18,850 were measured. The counts of the day were spread the same way.
+- Rule: a road is shared when at least half of it, 600 m each way, has an opposite side; a street without any keeps the whole
+  volume; where only a farther road runs the other way, or more than 20,000 a day fall on a lane, there is no volume and the
+  row says why (20 edges). A volume is passed on only between edges that carry the same traffic.
+- Decided by our own stations, per direction: the map is off by 17.2 % a day against 21.9 % before, the junction counts by 19.6 %
+  against 22.1 %. For both directions together they are off by 10.1 and 12.1 %: the rest is that no road has two equal halves. The ranges
+  below were measured on two-way totals and are now per direction, as the table states its volumes; so they are wider.
 
 ### 2026-12-22 The volume of a road without a counter: from a table, not from the simulation
 
@@ -71,13 +103,13 @@ How the numbers here were measured:
   | source | range | from |
   |---|---|---|
   | counted one or two weeks apart | 0.94 to 1.13 | 39 counters Hamburg, 35 Paris |
-  | same place, 1 to 3 years older | 0.83 to 1.17 | 51 yearly values of Hamburg's gauges |
-  | same place, 4 to 7 years older | 0.80 to 1.34 | 72 |
-  | Hamburg's model map of 2019 | 0.46 to 1.40 | wider side of 33 stations and 55 junctions |
+  | same place, 1 to 3 years older, half of the two-way volume | 0.73 to 1.25 | 102 values of Hamburg's gauges |
+  | same place, 4 to 7 years older, half of the two-way volume | 0.68 to 1.40 | 144 |
+  | Hamburg's model map of 2019 | 0.46 to 1.38 | wider side of 33 stations and 59 junctions |
   | mean of the road class | 0.52 to 1.60 | 72 left-out counters in both cities, 70 junctions |
 
 - First day with it (Hamburg big box, 39 stations, calibrators, one seed): 31 of 39 counted sections are inside their range, but
-  of the roads with an older count only a tenth, nearly all others below. A calibrator puts its vehicles on at the counter, so even
+  of the roads with an older count only an eighth, nearly all others below. A calibrator puts its vehicles on at the counter, so even
   the same road before the counter can carry less than half. 112 of 183 km, the small roads, have no source at all.
 - So `road-volumes.csv` names the best source per road and marks where the simulation leaves its range (`RANGES` in
   `core/road_volumes.py`). The map was probably made with the stations' counts, and at the junctions it was no closer than
