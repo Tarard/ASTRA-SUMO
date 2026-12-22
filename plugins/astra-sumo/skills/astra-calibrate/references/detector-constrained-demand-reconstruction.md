@@ -4,7 +4,21 @@ Load this when you prepare the input files for the generic fit in `SKILL.md`, ma
 
 ## Input files
 
-Detector mapping CSV (`detector_mapping_csv` of `astra calibrate route-support`), one row per detector:
+Two commands take a `detector_mapping_csv`, and the formats differ. Do not pass one file to the other command:
+
+| | `astra twin build` (the `detector-mapping.csv` of `astra calibrate map-detectors`) | `astra calibrate route-support` |
+|---|---|---|
+| Lanes | `lane_indices`, separated by spaces: `0 1` | `lane_id`, one lane per row: `E12_0` |
+| Position | `pos`, metres from the start of the edge | `lane_position` or `pos` |
+| Whole edge | `full_cross_section`: `true` when the detector counts every passenger lane | no such column |
+| Status | `mapping_status`: `active`, `needs_review`, `unmapped` | `mapping_status`; a file without it counts as `active` |
+
+```csv
+detector_id,edge_id,lane_indices,pos,full_cross_section,mapping_status
+S1,E12,0 1,40.0,true,active
+```
+
+Mapping of `astra calibrate route-support`, one row per detector:
 
 - `detector_id` (or `s_idx`, `id`), `edge_id` (or `sumo_edge`, `edge`), `lane_id` (or `sumo_lane`, `lane`), `lane_position` (or `lane_pos`, `pos`), `mapping_status` (or `status`); optional `real_direction`, `mapping_confidence`, `source_system`, `period`.
 - Only `active` rows are routed, and a file without a status column counts every row as `active`. Write `needs_review`, `inactive`, `out_of_scope` or `ignored` to exclude a row.
@@ -65,7 +79,7 @@ Keep each count traceable through this chain: field sensor, time and count row, 
 | Symptom | Likely cause | Next action |
 |---|---|---|
 | route support fails for a detector | wrong direction in the mapping, missing connector, detector outside the network | fix the mapping, or return to `$astra-build` for a missing connector |
-| routeSampler `partial` | too few candidate routes or conflicting constraints | rerun with `optimize: "full"` first (default sampling can miss an exact solution); then inspect `mismatch` and `route_detector_incidence` and raise `max_routes` or `max_hops` |
+| routeSampler `partial` | too few candidate routes or conflicting constraints | rerun with `optimize: "full"` first (default sampling can miss an exact solution); then inspect `mismatch` and `route_detector_incidence` and raise `max_routes` or `max_hops` of `astra calibrate route-support` |
 | underflow on one detector | missing route support or wrong direction | check the incidence table before adding vehicles |
 | overflow on one detector | duplicate constraint, merged directions, too broad routes | audit the mapping before deleting routes |
 | `unobserved_route_ids` not empty | routes that no counted edge sees | their flow is unconstrained; add a boundary count or a prior, or remove them |

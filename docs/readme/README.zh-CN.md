@@ -142,7 +142,15 @@ Use ASTRA to build a SUMO network from this OSM area.
 Check connectivity, traffic signals, and routeability.
 ```
 
-ASTRA 需要 Python 3.11+ 和 Eclipse SUMO。
+**不用 Codex，直接使用代码仓库**（Linux；Windows 上的程序是 `.venv/Scripts/astra.exe`）
+
+```bash
+git clone https://github.com/Tarard/ASTRA-SUMO && cd ASTRA-SUMO
+uv sync --frozen --extra native
+.venv/bin/astra preflight --json
+```
+
+ASTRA 需要 [uv](https://docs.astral.sh/uv/)、Python 3.11+ 和 Eclipse SUMO。`--extra native` 会把测试过的 SUMO 装进 `.venv`；使用插件时，需要在机器上另外安装 SUMO。
 
 细节和其他宿主：[Codex 插件安装](../codex-plugin-install.md) · [MCP 宿主配置](../mcp-host-config.md) · [Ingolstadt 示例](../../examples/02_one_prompt_osm_network/README.md)
 

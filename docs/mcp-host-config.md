@@ -27,6 +27,9 @@ Example host configuration:
 }
 ```
 
+On Linux, use a path such as `/home/you/astra-sumo/scripts/run_astra_sumo.py`, and `/usr/share/sumo` as `SUMO_HOME`
+when SUMO comes from the Ubuntu package.
+
 If the package is installed in the host's Python environment, the installed
 `astra-sumo` console script is also available.
 
