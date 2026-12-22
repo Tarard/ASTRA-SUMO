@@ -19,6 +19,24 @@ How the numbers here were measured:
 
 ## Open
 
+### 2026-12-22 More counted roads make the guess better and the whole-trips twin worse
+
+- Hamburg big box, 1 Dec 2026, `whole_trips` with the default route fit, five seeds. The 56 lane-field sections left out in three
+  folds, those of the other two folds added to the 39 stations as input (76 or 77 inputs), against the runs that hold all 56 out:
+
+  | hourly WAPE at the 56 sections | 39 inputs | 76 or 77 inputs | difference, 95 % over places |
+  |---|---|---|---|
+  | twin | 39.0 % (37.9 to 40.2) | 44.0 % (41.7 to 45.3) | +5.0 (+0.7 to +10.4) |
+  | mean of the counted sections of the road class | 55.6 % | 38.3 % | -17.3 (-28.0 to -8.8) |
+
+- With 39 inputs the twin beats the guess (-16.6, -33.3 to -2.0), with 76 it does not (+5.7, -5.2 to +16.5).
+- 7 of the 15 runs with more inputs end in gridlock, from 11:30 to 21:45, none of the five others. That is not the reason: the eight
+  runs without it are worse too (43.2 against 38.4 %). Two folds lose, one gains.
+- So more counters are a reason to use the road volume table, not to expect more from the routes between them. Tried with
+  the default fit only.
+- The standard error over five seeds was 0.6 points where the choice of places leaves ten: compare variants by
+  `WAPE_difference_95_percent_interval`.
+
 ### 2026-12-22 One count on several sections is evidence once
 
 - Symptom: 165 usable left-out sections in Paris carry the counts of only 74 counters: the city writes one station's count on
