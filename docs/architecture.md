@@ -47,7 +47,8 @@ A comparison with a reference network is a separate step after the build
   OSM import, access correction, signal handling, layers, audits, review rendering, command execution.
 - `core/digital_twin*.py`, `core/detector_demand*.py`, `core/route_sampler.py`, `core/cached_detector_demand.py`:
   the observation model, detector mapping, demand fitting and replay of Calibrate and Twin.
-- `core/osm_lanes.py`: lane counts for one-way main roads that OSM gives none, from the roads they continue.
+- `core/osm_lanes.py`: lane counts for one-way main roads that OSM gives none, from the roads they continue, and the
+  lane access tags fitted to the lanes.
 - `core/twin_capacity.py`: counted peak flow against the green capacity of the next signal, reported before the fit.
 - `core/detector_twin.py`: the detector-count twin of any network, as one list of stages behind `astra twin build`;
   `core/twin_calibration.py` fits vehicles and departures to the counts at simulated travel times,
@@ -95,6 +96,10 @@ Domain packages never import `tools` or `server`. Commands that take a JSON requ
 - A junction join stays when a turn restriction through its nodes cannot be stated on the joined junction or when
   its controller stands in series with a neighbouring signal; both are listed in the build report. Taken apart,
   the nodes stay unsignalised between the stop lines.
+- A lane that OSM closes to cars (a bus lane: `vehicle:lanes`, `bus:lanes`, `access:lanes` and their like) is closed to
+  cars. The tags count cycle lanes that the lane count leaves out; these are taken out first, and tags that still do
+  not fit the lanes are not used. `filter_stats.lane_access` in the build report counts the closed lanes and names the
+  ways left out.
 - Lanes keep going where the road does, and in their order: where two lanes of an approach lead into one road
   crossed, the same lanes are connected in the order they lie in. A car lane that leads nowhere beside a lane that goes on gets the free
   lane next to that lane's target; where one carriageway goes on with fewer or more car lanes, the ending lane

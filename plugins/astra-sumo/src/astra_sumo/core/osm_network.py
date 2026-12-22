@@ -378,31 +378,56 @@ def _write_kept_osm(source: Path, target: Path, kept: Mapping[str, set], *, name
 # Whether a one-way main road without a lane count takes the count of the roads it continues (osm_lanes) instead of
 # the default of its road class.
 _INFER_MISSING_LANE_COUNTS = True
+# Lanes that OSM closes to cars (bus lanes) are closed. Every conversion of an extract gets it, so that the builds the
+# master is compared with see the same car lanes; the tags are fitted to the lane count first (osm_lanes).
+_LANE_ACCESS_OPTION = "--osm.lane-access"
 
 
-def _add_inferred_lane_counts(osm_file: Path) -> dict[str, Any]:
-    """Write the inferred lane counts into the filtered extract (ASTRA's own copy, never the source file)."""
-    from .osm_lanes import infer_lane_counts
+def _state_lane_tags(osm_file: Path) -> dict[str, Any]:
+    """Write the inferred lane counts and the fitted lane access tags into the filtered extract (ASTRA's own copy,
+    never the source file)."""
+    from .osm_lanes import fit_lane_access, infer_lane_counts
 
     with _open_xml(osm_file, "rt") as handle:
         tree = ET.parse(handle)
     root = tree.getroot()
-    positions = {node.get("id", ""): (float(node.get("lon", "0")), float(node.get("lat", "0")))
-                 for node in root.findall("node")}
     elements = {way.get("id", ""): way for way in root.findall("way")}
     ways = {way_id: ({tag.get("k", ""): tag.get("v", "") for tag in way.findall("tag")},
                      [node.get("ref", "") for node in way.findall("nd")]) for way_id, way in elements.items()}
-    inferred = infer_lane_counts(ways, positions)
-    if inferred:
-        for way_id, lanes in inferred.items():
-            ET.SubElement(elements[way_id], "tag", k="lanes", v=str(lanes))
-            ET.SubElement(elements[way_id], "tag", k="astra:lanes", v="inferred")
+    inferred: dict[str, int] = {}
+    if _INFER_MISSING_LANE_COUNTS:
+        positions = {node.get("id", ""): (float(node.get("lon", "0")), float(node.get("lat", "0")))
+                     for node in root.findall("node")}
+        inferred = infer_lane_counts(ways, positions)
+    for way_id, lanes in inferred.items():
+        ways[way_id][0]["lanes"] = str(lanes)
+        ET.SubElement(elements[way_id], "tag", k="lanes", v=str(lanes))
+        ET.SubElement(elements[way_id], "tag", k="astra:lanes", v="inferred")
+    access = {way_id: fit_lane_access(tags) for way_id, (tags, _nodes) in ways.items()
+              if tags.get("highway") and any(":lanes" in key for key in tags)}
+    fitted = {way_id: row["tags"] for way_id, row in access.items() if row["tags"]}
+    for way_id, changes in fitted.items():
+        for tag in elements[way_id].findall("tag"):
+            if tag.get("k") in changes:
+                elements[way_id].remove(tag)
+        for key, value in changes.items():
+            if value is not None:
+                ET.SubElement(elements[way_id], "tag", k=key, v=value)
+    if inferred or fitted:
         staged = osm_file.with_name("lanes-" + osm_file.name)
         with _open_xml(staged, "wt") as handle:
             tree.write(handle, encoding="unicode", xml_declaration=True)
         os.replace(staged, osm_file)
-    return {"status": "measured" if inferred else "no_effect", "ways_given_a_lane_count": len(inferred),
-            "ways": dict(sorted(inferred.items())[:_STOP_LINE_CENTRE_LIMIT])}
+    closed = {way_id: row["closed"] for way_id, row in access.items() if row["closed"]}
+    left_out = {way_id: row["left_out"] for way_id, row in access.items() if row["left_out"]}
+    return {
+        "lane_inference": {"status": "measured" if inferred else "no_effect", "ways_given_a_lane_count": len(inferred),
+                           "ways": dict(sorted(inferred.items())[:_STOP_LINE_CENTRE_LIMIT])}
+        if _INFER_MISSING_LANE_COUNTS else {"status": "not_run"},
+        "lane_access": {"status": "measured" if closed or left_out else "no_effect",
+                        "ways_with_a_lane_closed_to_cars": len(closed), "lanes_closed_to_cars": sum(closed.values()),
+                        "ways_with_fitted_tags": len(fitted), "ways_with_tags_left_out": len(left_out),
+                        "left_out": dict(sorted(left_out.items())[:_STOP_LINE_CENTRE_LIMIT])}}
 
 
 def filter_osm_by_highways(
@@ -2647,8 +2672,7 @@ def build_osm_network(
             include_railway=include_railway,
             allowed_railways=allowed_railways,
         )
-        filter_stats["lane_inference"] = (_add_inferred_lane_counts(filtered_osm) if _INFER_MISSING_LANE_COUNTS
-                                          else {"status": "not_run"})
+        filter_stats.update(_state_lane_tags(filtered_osm))
         source_osm_sha256 = _file_sha256(source_osm)
         filtered_osm_sha256 = _file_sha256(filtered_osm)
         forced_way_report = (
@@ -2744,7 +2768,8 @@ def build_osm_network(
                 return _vehicle_signal_groups(
                     filtered_osm=filtered_osm, root=root, work_dir=logs_dir / f"{prefix}_signal_groups",
                     allowed_highways=allowed, tls_join_distance_m=tls_join_distance_m,
-                    input_options=["--proj.utm", *traffic_side_options, *type_options, *geo_boundary_options],
+                    input_options=["--proj.utm", _LANE_ACCESS_OPTION, *traffic_side_options, *type_options,
+                                   *geo_boundary_options],
                     include_railway=include_railway, allowed_railways=allowed_railways,
                     netconvert_binary=netconvert_binary, command_runner=command_runner,
                     timeout_seconds=timeout_seconds, **fallbacks)
@@ -2782,6 +2807,7 @@ def build_osm_network(
             *traffic_side_options,
             *turnaround_options,
             "--osm.all-attributes",
+            _LANE_ACCESS_OPTION,
             OSM_ORIGINAL_NAME_OUTPUT_OPTION,
             *tls_join_options,
             *type_options,
@@ -2884,7 +2910,7 @@ def build_osm_network(
                 return _geometry_join_groups(
                     filtered_osm=filtered_osm, root=root, work_dir=logs_dir / f"{prefix}_signal_groups",
                     distance_m=split_junctions.GEOMETRY_JOIN_DISTANCE_M,
-                    input_options=["--proj.utm", *traffic_side_options, *type_options, *geo_boundary_options,
+                    input_options=["--proj.utm", _LANE_ACCESS_OPTION, *traffic_side_options, *type_options, *geo_boundary_options,
                                    *(option for option in profile_options if option.startswith("--osm."))],
                     netconvert_binary=netconvert_binary, command_runner=command_runner, timeout_seconds=timeout_seconds,
                     master_plain_prefix=plain_prefix, access_distance_m=split_junctions.ACCESS_JOIN_DISTANCE_M)

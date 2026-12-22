@@ -1614,6 +1614,7 @@ def test_build_osm_network_from_existing_osm_runs_netconvert_and_records_artifac
             "25",
             "--no-turnarounds.except-deadend",
             "--osm.all-attributes",
+                "--osm.lane-access",
             "--output.original-names",
             "--tls.join",
             "--tls.join-dist",
