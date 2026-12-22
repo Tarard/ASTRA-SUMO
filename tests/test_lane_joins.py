@@ -8,7 +8,7 @@ import pytest
 import sumolib
 
 from astra_sumo.core.lane_joins import (crossed_lane_connections, dead_lane_connections, lane_count_connections, lane_joins,
-                                        read_lane_net, thin_node_shapes)
+                                        painted_arrows, painted_lane_connections, read_lane_net, thin_node_shapes)
 
 needs_sumo = pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
 CAR, FOOT = "passenger bus", "pedestrian"
@@ -64,6 +64,41 @@ def test_a_turn_back_and_lanes_that_all_lead_everywhere_are_not_reordered(tmp_pa
     links = [("in", 0, "back", 1), ("in", 1, "back", 0), *(("in", i, "out", j) for i in (0, 1) for j in (0, 1))]
 
     assert crossed_lane_connections(read_lane_net(_net(tmp_path / "n.net.xml", edges, links))) == []
+
+
+def _deichtor(path: Path, *, length: int = 7, fed: bool = False, node_type: str = "priority") -> Path:
+    """A short approach of three lanes: straight on into ``ahead`` from all three, right into ``right`` from one."""
+    edges = {"77": ("a", "j", [CAR] * 3), "ahead": ("j", "b", [CAR] * 3), "right": ("j", "c", [CAR] * 2), "other": ("d", "j", [CAR])}
+    shapes = {"77": ["0,0 100,0"] * 3, "ahead": ["110,5 200,20"] * 3, "right": ["110,-5 200,-60"] * 2}
+    links = [("77", 0, "ahead", 0), ("77", 1, "ahead", 1), ("77", 2, "ahead", 2), ("77", 0, "right", 0)]
+    file = _net(path, edges, [*links, ("other", 0, "right", 1)] if fed else links, shapes=shapes,
+                node_types={"j": node_type})
+    file.write_text(file.read_text(encoding="utf-8").replace('length="100"', f'length="{length}"'), encoding="utf-8")
+    return file
+
+
+def test_a_lane_painted_for_a_turn_gets_it_where_the_exit_has_a_free_lane(tmp_path: Path) -> None:
+    osm = tmp_path / "extract.osm"
+    osm.write_text('<osm><way id="77"><nd ref="1"/><tag k="turn:lanes" v="slight_left|slight_left;slight_right|slight_right;right"/>'
+                   '</way><way id="78"><tag k="turn:lanes" v="left|merge_to_left"/></way></osm>', encoding="utf-8")
+    arrows = painted_arrows(osm, ["77", "78", "-77", "79"])
+    # The lane with a merge arrow says nothing about a turn, and the other direction of 77 is not described.
+    assert arrows == {"77": [{"L"}, {"L", "R"}, {"R"}]}
+    net = read_lane_net(_deichtor(tmp_path / "n.net.xml"))
+
+    rows = painted_lane_connections(net, arrows)
+
+    # Lanes count from the right: the middle lane is painted for the right turn too.
+    assert [(row["from_lane"], row["to"], row["to_lane"]) for row in rows] == [(1, "right", 1)]
+    assert painted_lane_connections(net, arrows) == []
+    long, fed = (read_lane_net(_deichtor(tmp_path / f"{name}.net.xml", **case)) for name, case in
+                 (("long", {"length": 80}), ("fed", {"fed": True})))
+    assert painted_lane_connections(long, arrows) == [] and painted_lane_connections(fed, arrows) == []
+    # At a signal the other road leads into that lane in its own green.
+    signal = read_lane_net(_deichtor(tmp_path / "t.net.xml", fed=True, node_type="traffic_light"))
+    assert [(row["from_lane"], row["to_lane"]) for row in painted_lane_connections(signal, arrows)] == [(1, 1)]
+    three_sides = {"77": [{"L"}, {"T"}, {"R"}]}  # the network has two exits: which arrow means which is open
+    assert painted_lane_connections(read_lane_net(_deichtor(tmp_path / "s.net.xml")), three_sides) == []
 
 
 def test_a_dead_lane_beside_a_lane_that_goes_on_gets_the_free_lane_next_to_that_lanes_target(tmp_path: Path) -> None:

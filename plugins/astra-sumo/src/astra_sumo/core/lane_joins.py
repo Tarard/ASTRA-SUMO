@@ -1,11 +1,13 @@
 """Lanes that cross, lead nowhere, end or begin at a node, and the form of a node where a carriageway splits or merges.
 
 OpenStreetMap gives the number of lanes of a way, not what each lane does where the number changes, and netconvert
-connects the lanes of an approach by rules of its own. Four things then come out in a way no road is built:
+connects the lanes of an approach by rules of its own. Five things then come out in a way no road is built:
 
 - Two lanes of one approach lead into one road in crossed order: the right lane into its left lanes, the left lane
   into one on the right. The two streams conflict inside the node, and one of them waits for every gap in the other
   (``crossed_lane_connections``). The same lanes are connected in their order across the road.
+- A turn gets fewer lanes than the arrows painted on the road (``turn:lanes``). On a short approach vehicles cannot
+  sort into the one lane that is left (``painted_lane_connections``). The painted lane gets its connection.
 - A car lane keeps no connection while the lane beside it goes on into a road that has a car lane nobody feeds.
   Every vehicle of the approach then queues in the lanes that do go on (``dead_lane_connections``).
 - One carriageway goes on with fewer or more car lanes and nothing else joins. The ending lane keeps no connection
@@ -18,21 +20,25 @@ connects the lanes of an approach by rules of its own. Four things then come out
   their length.
 
 Each function reads a streamed view of a built net (``read_lane_net``) and returns rows; ``lane_joins`` runs the
-four and gives the connection rows and node rows for netconvert's plain files. Nothing is written to the net read.
+five and gives the connection rows and node rows for netconvert's plain files. Nothing is written to the net read.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import gzip
 import math
+import re
 from pathlib import Path
-from typing import Any, Collection, Iterable
+from typing import Any, Collection, Iterable, Mapping
 import xml.etree.ElementTree as ET
 
 DEFAULT_LANE_WIDTH_M = 3.2
 # A split or merge node is given the band when a car lane inside it is this long or longer.
 THIN_NODE_MIN_AREA_M = 20.0
 THIN_NODE_DEPTH_M = 2.0
+# A painted lane is added only on an approach up to this long: on a longer one vehicles have room to change lane.
+PAINTED_MAX_APPROACH_M = 50.0
 REPORT_ROW_LIMIT = 20
 
 
@@ -42,6 +48,7 @@ class Lane:
     car: bool
     width: float
     shape: str
+    length: float = 0.0
 
 
 @dataclass
@@ -88,7 +95,7 @@ def read_lane_net(net_file: Path) -> LaneNet:
                 for lane in element.findall("lane"):
                     attributes = lane.attrib if "allow" in lane.attrib or "disallow" in lane.attrib else element.attrib
                     rows.append(Lane(int(lane.get("index", "0")), "passenger" in _permission_set(attributes),
-                                     float(lane.get("width", DEFAULT_LANE_WIDTH_M)), lane.get("shape", "")))
+                                     float(lane.get("width", DEFAULT_LANE_WIDTH_M)), lane.get("shape", ""), float(lane.get("length", "0"))))
                 rows.sort(key=lambda lane: lane.index)
                 net.edges[edge_id] = (element.get("from", ""), element.get("to", ""))
                 net.lanes[edge_id] = rows
@@ -143,6 +150,102 @@ def _replace(net: LaneNet, edge_id: str, to_edge: str, old: set[tuple[int, int]]
     node_id = net.edges[edge_id][1]
     return {"node": node_id, "node_type": net.node_types.get(node_id, ""), "from": edge_id, "to": to_edge,
             "removed": [list(pair) for pair in removed], "added": [list(pair) for pair in added]}
+
+
+_WAY_OF_EDGE = re.compile(r"(-?)(\d+)(?:#\d+)?$")
+_SIDES = {"left": "L", "slight_left": "L", "sharp_left": "L", "through": "T", "right": "R", "slight_right": "R",
+          "sharp_right": "R"}
+
+
+def painted_arrows(osm_file: Path, edge_ids: Iterable[str]) -> dict[str, list[set[str]]]:
+    """The painted arrows of each edge, lane by lane from the left: ``L``, ``T`` and ``R``. An edge with a lane that has
+    no arrow, or one this reading does not know (a reverse arrow, a merge arrow), is left out."""
+    from .split_junctions import _elements
+
+    tags: dict[str, dict[str, str]] = {}
+    with (gzip.open(osm_file) if Path(osm_file).suffix == ".gz" else Path(osm_file).open("rb")) as stream:
+        for element in _elements(stream):
+            if element.tag == "way":
+                found = {tag.get("k", ""): tag.get("v", "") for tag in element.findall("tag") if tag.get("k", "").startswith("turn:lanes")}
+                if found:
+                    tags[element.get("id", "")] = found
+    arrows = {}
+    for edge_id in edge_ids:
+        match = _WAY_OF_EDGE.match(edge_id)
+        found = tags.get(match[2], {}) if match else {}
+        text = found.get("turn:lanes:backward") if match and match[1] else (
+            found.get("turn:lanes") or found.get("turn:lanes:forward"))
+        if not text:
+            continue
+        lanes = [{_SIDES.get(arrow, "?") for arrow in lane.split(";")} for lane in text.split("|")]
+        if all(lane and "?" not in lane for lane in lanes):
+            arrows[edge_id] = lanes
+    return arrows
+
+
+def painted_lane_connections(net: LaneNet, arrows: Mapping[str, list[set[str]]],
+                             banned_turns: Collection[tuple[str, str]] = ()) -> list[dict[str, Any]]:
+    """Connections for lanes whose painted arrow names a turn that the network gives to fewer lanes.
+
+    Only where the reading is plain: as many car lanes as painted ones, and as many exits (without the turn back) as
+    sides the arrows name, matched from left to right. A missing lane gets the free car lane of the exit beside the one
+    its neighbour in the same turn leads into, so the order stays. Free means that no car lane leads into it: none of
+    this approach at a signal, none at all at a node without one. No connection is taken away.
+    """
+    banned = set(banned_turns)
+    rows: list[dict[str, Any]] = []
+    for edge_id, lanes in sorted(arrows.items()):
+        links = net.car_links(edge_id)
+        order = sorted(links, reverse=True)  # from the left
+        if len(order) < 2 or len(order) != len(lanes) or net.lanes[edge_id][0].length > PAINTED_MAX_APPROACH_M:
+            continue
+        exits = {to_edge for targets in links.values() for to_edge, _ in targets
+                 if net.edges[to_edge][1] != net.edges[edge_id][0]}
+        sides = [side for side in "LTR" if any(side in lane for lane in lanes)]
+        if len(exits) < 2 or len(exits) != len(sides):
+            continue
+        arriving = _direction(net.lanes[edge_id][0].shape, True)
+        leaving = {to_edge: _direction(net.lanes[to_edge][0].shape, False) for to_edge in exits}
+        if arriving is None or None in leaving.values():
+            continue
+        turned = {to_edge: math.atan2(arriving[0] * way[1] - arriving[1] * way[0], arriving[0] * way[0] + arriving[1] * way[1])
+                  for to_edge, way in leaving.items() if way is not None}
+        node_id = net.edges[edge_id][1]
+        # At a signal another approach may lead into the same lane: it has its green at another time.
+        beside_it = [edge_id] if net.node_types.get(node_id, "").startswith("traffic_light") else net.car_edges(
+            net.incoming.get(node_id, ()))
+        fed = {target for other in beside_it
+               for targets in net.car_links(other).values() for target in targets}
+        for side, to_edge in zip(sides, sorted(exits, key=lambda name: -turned[name])):
+            if (edge_id, to_edge) in banned:
+                continue
+            waiting = [index for index, lane in zip(order, lanes) if side in lane
+                       and not any(target == to_edge for target, _ in links[index])]
+            found = True
+            while waiting and found:
+                found = False
+                for index in list(waiting):
+                    for beside, step in ((index + 1, -1), (index - 1, 1)):
+                        taken = [to_lane for target, to_lane in net.car_links(edge_id).get(beside, ()) if target == to_edge]
+                        free = (min(taken) if step < 0 else max(taken)) + step if taken else None
+                        if free is None or free not in net.car_lanes(to_edge) or (to_edge, free) in fed:
+                            continue
+                        net.links.setdefault(edge_id, {}).setdefault(index, set()).add((to_edge, free))
+                        fed.add((to_edge, free))
+                        rows.append({"node": node_id, "node_type": net.node_types.get(node_id, ""), "from": edge_id,
+                                     "from_lane": index, "to": to_edge, "to_lane": free, "arrow": side})
+                        waiting.remove(index)
+                        found = True
+                        break
+    return rows
+
+
+def _direction(shape: str, end: bool) -> tuple[float, float] | None:
+    points = _points(shape)
+    if len(points) < 2:
+        return None
+    (x0, y0), (x1, y1) = points[-2:] if end else points[:2]
+    return (x1 - x0, y1 - y0)
 
 
 def dead_lane_connections(net: LaneNet, banned_turns: Collection[tuple[str, str]] = ()) -> list[dict[str, Any]]:
@@ -318,11 +421,13 @@ def thin_node_shapes(net: LaneNet, *, min_area_m: float = THIN_NODE_MIN_AREA_M,
     return rows
 
 
-def lane_joins(net_file: Path, *, banned_turns: Collection[tuple[str, str]] = ()) -> dict[str, Any]:
-    """Run the four rules on a net. ``connections`` and ``nodes`` are the rows for netconvert's plain files and
+def lane_joins(net_file: Path, *, banned_turns: Collection[tuple[str, str]] = (),
+               osm_file: Path | None = None) -> dict[str, Any]:
+    """Run the five rules on a net. ``connections`` and ``nodes`` are the rows for netconvert's plain files and
     ``removed_connections`` the rows of the plain connection file that they replace."""
     net = read_lane_net(Path(net_file))
     crossed = crossed_lane_connections(net, banned_turns)
+    painted = [] if osm_file is None else painted_lane_connections(net, painted_arrows(osm_file, net.edges), banned_turns)
     dead = dead_lane_connections(net, banned_turns)
     counts = lane_count_connections(net, banned_turns)
     shapes = thin_node_shapes(net)
@@ -333,7 +438,7 @@ def lane_joins(net_file: Path, *, banned_turns: Collection[tuple[str, str]] = ()
 
     connections = pairs("added")
     connections += [{"from": row["from"], "to": row["to"], "fromLane": str(row["from_lane"]), "toLane": str(row["to_lane"])}
-                    for row in dead]
+                    for row in (*painted, *dead)]
     connections += [{"from": row["from"], "to": row["to"], "fromLane": str(from_lane), "toLane": str(to_lane)}
                     for row in counts for from_lane, to_lane in (*row["merges"], *row["feeders"])]
     zipper = sorted({row["node"] for row in counts if row["zipper"]})
@@ -343,6 +448,8 @@ def lane_joins(net_file: Path, *, banned_turns: Collection[tuple[str, str]] = ()
         "status": "measured" if connections or nodes else "no_effect",
         "crossed_lanes": {"approach_count": len(crossed), "connection_count": sum(len(row["added"]) for row in crossed),
                           "rows": crossed[:REPORT_ROW_LIMIT]},
+        "painted_lanes": {"connection_count": len(painted), "approach_count": len({row["from"] for row in painted}),
+                          "rows": painted[:REPORT_ROW_LIMIT]},
         "dead_lanes": {"connection_count": len(dead), "node_count": len({row["node"] for row in dead}),
                        "rows": dead[:REPORT_ROW_LIMIT]},
         "lane_counts": {"connection_count": sum(len(row["merges"]) + len(row["feeders"]) for row in counts),

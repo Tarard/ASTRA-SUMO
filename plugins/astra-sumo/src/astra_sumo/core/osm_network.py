@@ -1999,7 +1999,7 @@ def _finish_master_on_plain(
     *, net_file: Path, plain_prefix: Path, edited_connections: Path, staged_net: Path, turns: Iterable[tuple[str, str]],
     netconvert_binary: str, options: Iterable[str], edge_patches: Iterable[Path] = (), cwd: Path | None = None,
     timeout_seconds: float = 600.0, command_runner: Callable[..., Any] = run_command,
-    lane_join_nodes: Path | None = None,
+    lane_join_nodes: Path | None = None, osm_file: Path | None = None,
 ) -> dict[str, Any]:
     """Compile the final master from the plain files of the last import, without the forbidden ``turns``.
 
@@ -2010,7 +2010,7 @@ def _finish_master_on_plain(
     compiled next to the master and replaces it only when the compile passes.
 
     With ``lane_join_nodes`` (the path of a node file to write) the compile also states the connections of the car
-    lanes that cross, lead nowhere, end or begin in the import master, and the type and shape of the nodes concerned
+    lanes that cross, are painted for a turn they do not have (``turn:lanes`` of ``osm_file``), lead nowhere, end or begin in the import master, and the type and shape of the nodes concerned
     (lane_joins.lane_joins). They are read from the import master, never for a forbidden turn. When netconvert
     does not compile the plain files with them, the master is compiled without them and the report says so.
     """
@@ -2043,7 +2043,7 @@ def _finish_master_on_plain(
     nodes: list[dict[str, str]] = []
     if lane_join_nodes is not None:
         lane_join_nodes = Path(lane_join_nodes).resolve()
-        joins = lane_joins(net_file, banned_turns=turns)
+        joins = lane_joins(net_file, banned_turns=turns, osm_file=osm_file)
         stated, nodes = joins.pop("connections"), joins.pop("nodes")
         replaced = joins.pop("removed_connections")
     if stated or nodes:
@@ -2872,7 +2872,7 @@ def build_osm_network(
                     net_file=net_file, plain_prefix=plain_prefix, turns=turns, netconvert_binary=netconvert_binary,
                     edited_connections=logs_dir / f"{prefix}_plain_finished.con.xml",
                     staged_net=logs_dir / f"{prefix}_plain_finished.net.xml",
-                    lane_join_nodes=logs_dir / f"{prefix}_lane_joins.nod.xml",
+                    lane_join_nodes=logs_dir / f"{prefix}_lane_joins.nod.xml", osm_file=filtered_osm,
                     edge_patches=[lane_width_patch] if lane_width_patch is not None else [],
                     options=["--precision", str(effective_precision), "--junctions.internal-link-detail", "25",
                              *traffic_side_options, *turnaround_options, OSM_ORIGINAL_NAME_OUTPUT_OPTION,

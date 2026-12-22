@@ -95,7 +95,8 @@ Domain packages never import `tools` or `server`. Commands that take a JSON requ
   its controller stands in series with a neighbouring signal; both are listed in the build report. Taken apart,
   the nodes stay unsignalised between the stop lines.
 - Lanes keep going where the road does, and in their order: where two lanes of an approach lead into one road
-  crossed, the same lanes are connected in the order they lie in. A car lane that leads nowhere beside a lane that goes on gets the free
+  crossed, the same lanes are connected in the order they lie in. On an approach of up to 50 m a lane
+  painted for a turn (`turn:lanes`) gets it where the exit has a free lane. A car lane that leads nowhere beside a lane that goes on gets the free
   lane next to that lane's target; where one carriageway goes on with fewer or more car lanes, the ending lane
   merges into its neighbour's lane by turns (a `zipper` node) and the new lane gets a feeder; a node where a
   carriageway splits or merges over 20 m or more becomes a band 2 m deep, so the two edges keep their length. No
