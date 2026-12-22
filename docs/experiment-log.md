@@ -22,17 +22,19 @@ How the numbers here were measured:
 ### 2026-12-22 Lane counts: neither the photo nor the city's table is the truth alone
 
 - First test, 80 approaches in Hamburg: where two readers of an aerial photo (0.2 m) agreed and were sure, and differed from
-  the network, they were right 14 of 14 times. The rule was chosen after seeing the results.
+  the network, they were right 14 of 14 times by the city's table. The rule was chosen after seeing the results.
 - Second test, the rule fixed beforehand, 238 other approaches: 15 changes, 8 repaired, 6 spoilt, 1 still wrong. Not used.
-- The city's lane table was the yardstick, and it is not clean: it counts tagged bus lanes as car lanes at 5 approaches and
+- The city's lane table was the yardstick, and it is not clean: it counts tagged bus lanes as car lanes at 4 approaches and
   leaves them out at 7. Against further registers, where the table stands alone against network and photo it is right in 4 of 9
-  strong verdicts; where table and photo agree against the network, the network was wrong in 19 of 22 checked cases.
+  strong verdicts; where table and photo agree against the network, at least one city register confirms them in 19 of 22 cases, both
+  registers together in 6 of 6.
 - So: two sources that agree make a proposal for a person; one source alone changes nothing.
 
-### 2026-12-22 A new city from the documentation alone: Madrid builds, but no day finishes
+### 2026-12-22 A new city by the documentation: Madrid builds, but no day finishes
 
-- An agent with the skills, `astra --help` and the documentation only: 15 `astra` calls, none invalid, network built, no hand
-  edit, 129 of 135 counting points bound. There is no reader for Madrid; the format description was enough to write one.
+- An agent that knew the project but kept to the skills, `astra --help` and the documentation: 15 `astra` calls, none invalid, 7
+  completed (2 failed at the map server, 2 ended at the time limit, 4 were stopped by the session itself), 5 manual steps, no hand edit of
+  the network, 129 of 135 counting points bound. There is no reader for Madrid; the format description was enough to write one.
 - Every run of a day jams in the morning, with calibrators and with whole trips; the one finished morning is 83 % off at
   sections left out (one seed, one fold), a guess 36 or 60 %.
 - ASTRA did not say so while it ran, and at its time limit it does not name the limit. That comes first, before the jam itself.
@@ -40,7 +42,9 @@ How the numbers here were measured:
 ### 2026-12-22 A fit that has not converged has one more setting: its number of steps
 
 - A new fit of route flows gave 29.1 % at left-out Hamburg stations after 400 steps and 30.6 % after 300; two Paris folds gave
-  44.8 to 49.2 % between 100 and 3,000 steps. Written as a convex problem with one optimum it gives 31.0 and 40.9 %.
+  44.8 to 49.2 % between 100 and 3,000 steps. Written as a convex problem it gives 31.1 % in Hamburg (guess 44.5) and 41.1 % in Paris
+  (guess 40.1), seed 1; its two weights were chosen on the same folds. At 70 Hamburg junction counts it is worse than the guess: 36.3
+  against 26.6 % (difference +3.1 to +17.5).
 - A modelled volume map seemed to bring 25.6 %. Without the map's values on the left-out corridors, and converged, it brings
   nothing (33.1 against 31.1 %, interval of the difference -1.1 to +6.7, one seed): such maps are made from the same counters.
 - Volumes of the fitted routes, no simulation. The fit is not in the product.
@@ -161,6 +165,8 @@ How the numbers here were measured:
 - Which guess is taken decides whether the twin is better or worse than it: the closeness index is -0.21 (-0.77 to
   0.17, junctions resampled) against the first and 0.16 (-0.11 to 0.39) against the second. Neither says that the
   twin beats a guess. Seeds move the error by 2 points, the choice of junctions by 17: more seeds are not more evidence.
+- The city's lane connections change little there: with them and the lane rules 64.5 % (64.2 to 64.7), paired difference -0.9 ± 0.3
+  points, while the station error falls from 5.8 to 2.2 vehicles (`astra twin report` on the finished runs, 22 December).
 - Where the flow is lost, as a share of the counted flow: the fitted routes put 69 % there without a simulation, 47 %
   is left when a vehicle starts at its first counted section (as it does with calibrators), 42 % arrives in the
   simulation. Most of the gap is routes and where vehicles start, not signals or lanes.

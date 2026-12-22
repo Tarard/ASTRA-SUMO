@@ -31,9 +31,9 @@ Build, Calibrate, Twin, with a review at each step.
 | 21 to 22 Dec | Code audit and new measures: independent sections, a guess and real days as yardsticks | The twin was no closer than a guess between the stations |
 | 22 Dec | Lost routes restored; whole trips as a volume model | 65.4 to 63.0 %, and 39.0 % with whole trips, at 56 independent sections |
 | 22 Dec | The volume model fails in Paris; from here every claim names all tests | 80.2 % against 39.8 % for the guess |
-| 22 Dec | Lanes and turns measured against the city's data; the city's table found to have errors too | 30 to 38 % of 318 approaches have a fault |
+| 22 Dec | Lanes and turns measured against the city's data; the city's table found to have errors too | 30 to 38 % of 318 approaches have a fault in the build before the bus-lane rule; the lower figure counts only wrong lane numbers a photo confirms |
 | 22 Dec | Open data for demand: road volumes, junction counts, trip ends; a guide to a new city's data | An agent listed Basel's data from the guide alone |
-| 22 Dec | First end-to-end walk in an unknown city, Madrid | 15 commands, none wrong; no full day finished |
+| 22 Dec | First end-to-end walk in a new city, Madrid, by an agent that knew the project but kept to the documentation | 15 commands, none invalid; no full day finished |
 
 ## Tried and not kept
 
