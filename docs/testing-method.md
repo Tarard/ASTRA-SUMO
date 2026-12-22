@@ -63,7 +63,7 @@ photo test, the rule for Basel and the one for the Paris cameras; only the photo
 | A skill of 0.62 at held-out lanes | It compared single lanes with whole roads; with a guess per lane it is about -0.07 |
 | Station error 5.8 to 2.2 vehicles with the city's lane data | At 56 independent sections the hourly error moved from 65.4 to 64.5 % only |
 | Bus lanes closed to cars, every link between roads still there | No car could take one right turn on a main road any more |
-| Volume twin 39.0 % against a guess of 55.6 % | No lead at left-out Hamburg stations; in Paris 80.2 % against 39.8 % |
+| Volume twin 39.0 % against a guess of 55.6 % | No lead at left-out Hamburg stations; in Paris 80.2 % against 39.8 %, measured with the route fault of [PR #92](https://github.com/Tarard/ASTRA-SUMO/pull/92); Paris will be run again |
 | Lane counts corrected from aerial photos: 14 of 14 right by the city's table | With the rule fixed beforehand on 238 new approaches: 8 repaired, 6 spoilt |
 | A volume map as prior: 25.6 % | Solver not converged and the map knew the left-out roads; without both, no gain |
 | Longer greens against the morning jam | With at least 15 s of green, gridlock at 07:30 instead of 07:45 (one seed) |
