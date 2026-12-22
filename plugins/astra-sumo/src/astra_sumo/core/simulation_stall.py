@@ -108,7 +108,12 @@ def monitor_sumo(request):
         else:
             process = subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=os.name != "nt",
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
-            connection = connect_when_listening(int(command[-1]), process)
+            try:
+                connection = connect_when_listening(int(command[-1]), process)
+            except Exception:
+                # Nothing was simulated: the caller must not look for the cause in the detectors or the traffic.
+                report["start_failure"] = "no_connection_to_sumo" if process.poll() is None else "sumo_ended_at_start"
+                raise
         report["native_version"] = connection.getVersion()
         connection.simulation.subscribe([tc.VAR_TIME, tc.VAR_DEPARTED_VEHICLES_IDS])
         now = connection.simulation.getTime()
