@@ -215,6 +215,11 @@ class Run:
         return (self.manifest.get("settings") or {}).get("seed")
 
     @property
+    def second_zero(self) -> int:
+        """The time of day of second 0 of the counts. A manifest from before it was written down stands for midnight."""
+        return int(self.manifest["window"].get("second_zero_s") or 0)
+
+    @property
     def rotation(self) -> dict[str, int]:
         return (self.manifest.get("settings") or {}).get("holdout_rotation") or {}
 
@@ -374,7 +379,9 @@ def _simulated_hours(run: Run, keys: Sequence[SectionKey]) -> dict[Cell, float]:
 # -- question 1 ------------------------------------------------------------------------------------------------------
 
 
-def clock(seconds: float) -> str:
+def clock(seconds: float, second_zero: int = 0) -> str:
+    """The time of day of a second of the counts. ``second_zero``: the clock time of second 0, in seconds after midnight."""
+    seconds += second_zero
     return f"{int(seconds // HOUR):02d}:{int(seconds % HOUR // 60):02d}"
 
 
@@ -428,11 +435,13 @@ def summary_steps(summary_file: Path, *, unfinished: bool = False) -> list[Summa
     return steps
 
 
-def gridlock(summary_file: Path, *, begin: int, end: int, warmup_s: int = 0, unfinished: bool = False) -> dict[str, Any]:
+def gridlock(summary_file: Path, *, begin: int, end: int, warmup_s: int = 0, unfinished: bool = False,
+             second_zero: int = 0) -> dict[str, Any]:
     """Whether the network stood still, and since when. The rule compares the run with its own night, so it does not
     depend on the size of the network. It also counts as gridlock when for as long more vehicles wait to enter than
     drive: in the mesoscopic model a jammed network fills up and hardly any vehicle "stands". ``warmup_s``: how far the
-    clock of the run is ahead of the clock of the counts. ``unfinished``: judge a run by the part that is written so far."""
+    clock of the run is ahead of the clock of the counts. ``unfinished``: judge a run by the part that is written so far.
+    ``second_zero``: the time of day of second 0 of the counts (``clock``); ``onset_s`` stays in seconds of the counts."""
     if not Path(summary_file).is_file():
         return unknown("no_summary_output")
     quarters: dict[int, tuple[int, int, float]] = {}
@@ -448,7 +457,7 @@ def gridlock(summary_file: Path, *, begin: int, end: int, warmup_s: int = 0, unf
     except ET.ParseError:
         return unknown("summary_output_incomplete")
     night = [speed for time, (running, _halting, speed) in quarters.items()
-             if running and speed >= 0 and NIGHT[0] <= time % 86400 <= NIGHT[1]]
+             if running and speed >= 0 and NIGHT[0] <= (time + second_zero) % 86400 <= NIGHT[1]]
     if not night:
         return unknown("the_window_has_no_traffic_between_01_and_05_h")
     reference = statistics.median(night)
@@ -458,7 +467,7 @@ def gridlock(summary_file: Path, *, begin: int, end: int, warmup_s: int = 0, unf
     backlog, backlog_longest = _stretches({time for time, count in waiting.items() if count > quarters[time][0]})
     if backlog is not None and (onset is None or backlog < onset):
         onset = backlog
-    return {"gridlock": onset is not None, "onset_s": onset, "onset": None if onset is None else clock(onset),
+    return {"gridlock": onset is not None, "onset_s": onset, "onset": None if onset is None else clock(onset, second_zero),
             "longest_standing_quarter_hours": longest, "longest_backlog_quarter_hours": backlog_longest,
             "largest_standing_share": round(max(halting / running for running, halting, _ in quarters.values() if running), 3)}
 
@@ -475,7 +484,8 @@ def _health(run: Run) -> dict[str, Any]:
     counted = calibrators.get("counted")
     return {"run": str(run.folder), "trips": trips if trips is not None else unknown("not_in_the_run"),
             # Of a run that was stopped early, the hour that showed the gridlock may lie after its last complete hour.
-            "gridlock": gridlock(summary, begin=run.begin, end=int(run.manifest["window"]["end"]), warmup_s=run.warmup),
+            "gridlock": gridlock(summary, begin=run.begin, end=int(run.manifest["window"]["end"]), warmup_s=run.warmup,
+                                 second_zero=run.second_zero),
             "teleports_per_10000_trips": rate("teleports"), "collisions_per_10000_trips": rate("collisions"),
             "blocked_share": round(calibrators["not_inserted"] / counted, 4) if counted else unknown("no_calibrators")}
 
@@ -917,11 +927,14 @@ def twin_report(runs: Sequence[Run], *, repeat_counts: Any = (), baseline: Seque
         raise ValueError("the report needs at least one run")
     if len({(run.begin, int(run.manifest["window"]["end"])) for run in (*runs, *baseline)}) != 1:
         raise ValueError("the runs do not cover the same window")
+    if len({run.second_zero for run in (*runs, *baseline)}) != 1:
+        raise ValueError("second 0 of the counts is not the same time of day in all runs")
+    second_zero = runs[0].second_zero
     # Runs that were stopped early end at different hours: all are read up to the first of them, so that every row of the
     # report, the baseline's too, is about the same hours.
     planned_end = int(runs[0].manifest["window"]["end"])
     until = min(run.end for run in (*runs, *baseline))
-    own_ends = [clock(run.end) for run in runs]
+    own_ends = [clock(run.end, second_zero) for run in runs]
     runs, baseline = ([_read_up_to(run, until) for run in group] for group in (runs, baseline))
     for group in (runs, baseline):
         if len({run.folder for run in group}) != len(group):
@@ -973,11 +986,11 @@ def twin_report(runs: Sequence[Run], *, repeat_counts: Any = (), baseline: Seque
     screened: Counter = Counter()
     for run in side.rounds[0]:
         screened.update(run.screened_out)
-    all_hours = "all" if until == planned_end else f"all up to {clock(until)}, the last complete hour of the run that stopped first"
+    all_hours = "all" if until == planned_end else f"all up to {clock(until, second_zero)}, the last complete hour of the run that stopped first"
     labels = sorted({str(run.manifest["label"]) for run in runs if run.manifest.get("label")})
     report: dict[str, Any] = {
         "schema": "astra.twin-report/v1", "status": "measured", **({"label": "; ".join(labels)} if labels else {}), "runs": len(runs),
-        **({"read_up_to": {"hour": clock(until), "planned": clock(planned_end), "complete_hours_of_each_run": own_ends,
+        **({"read_up_to": {"hour": clock(until, second_zero), "planned": clock(planned_end, second_zero), "complete_hours_of_each_run": own_ends,
                            "note": "At least one run was stopped early. Flows, total and GEH of every run are read up to the first "
                                    "stop; self_driven_share is that of each run's own hours."}} if until < planned_end else {}),
         "rotation": {
@@ -1001,7 +1014,7 @@ def twin_report(runs: Sequence[Run], *, repeat_counts: Any = (), baseline: Seque
         closeness = {
             "hours": (all_hours + (f", not checked for gridlock ({no_verdict})" if no_verdict else ""))
             if first_onset is None or until <= first_onset
-            else f"before {clock(first_onset)}, the first gridlock of the runs compared",
+            else f"before {clock(first_onset, second_zero)}, the first gridlock of the runs compared",
             **_closeness(side, used, days, guesses, fitted_days), "demand_and_supply": _demand_and_supply(side, used)}
         if len(used) != len(cells):
             closeness["whole_window"] = {
@@ -1167,7 +1180,7 @@ def report_text(report: Mapping[str, Any]) -> str:
         lines.append(f"| Hourly flow error at independent sections | {_text(flow)} |")
     lines += [f"| Total bias | {_text(head['total_bias_percent'], ' %')} |", *_band_lines(head, closeness),
               f"| Vehicles that drove to interior counted sections themselves | {_text(head['self_driven_share'], ' %', 100)} |",
-              "| Gridlock | " + (_text(jam) if "reason" in jam else f"{jam['runs_with_gridlock']} of {jam['runs']} runs"
+              "| Gridlock | " + (f"no verdict ({jam['reason']}); this does not say that the traffic flowed" if "reason" in jam else f"{jam['runs_with_gridlock']} of {jam['runs']} runs"
                                  + (f", onset {', '.join(at or 'none' for at in jam['onsets'])}" if jam["runs_with_gridlock"] else "")
                                  + f"; longest standing {max(jam['longest_standing_quarter_hours'])} quarter hours in a row, "
                                    f"at most {100 * max(jam['largest_standing_share']):.0f} % of the vehicles") + " |"]

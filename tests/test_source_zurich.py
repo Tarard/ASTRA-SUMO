@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import json
 from pathlib import Path
 
 import pytest
@@ -34,6 +35,7 @@ def test_only_measured_hours_become_counts_and_inward_gets_a_heading(tmp_path: P
     assert source.read_bytes() == before
     assert (report["status"], report["detectors"], report["detectors_with_heading"], report["count_rows"]) \
         == ("measured", 3, 2, 3)
+    assert json.loads((tmp_path / "out/source.json").read_text(encoding="utf-8"))["window_begin"] == "2026-10-20T06:00"
     assert report["hours_by_status"] == {"Gemessen": 3, "Imputiert": 1, "Fehlend": 1}
     counts = {(row["detector_id"], row["begin"], row["end"]): row["count"] for row in _rows(tmp_path / "out/counts.csv")}
     assert counts == {("Z001M002", "0", "3600"): "300", ("Z001M001", "3600", "7200"): "280",

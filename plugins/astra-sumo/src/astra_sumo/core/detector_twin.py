@@ -22,12 +22,14 @@ from __future__ import annotations
 
 import gzip
 import heapq
+import json
 import math
 import re
 import shutil
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -1028,7 +1030,7 @@ def _complete_hours(report: dict[str, Any], run: dict[str, Any], window: dict[st
         return None
     end = min(window["end"], window["begin"] + 3600 * hours)
     report["window"]["complete_until"] = end
-    report["warnings"][0] += f"; the results cover the complete hours up to {clock(end)}"
+    report["warnings"][0] += f"; the results cover the complete hours up to {clock(end, window['second_zero_s'])}"
     if "validation_counts_csv" in report["inputs"]:
         report["warnings"].append("validation_counts_csv was not scored: the run did not reach its end")
     return {**window, "end": end}
@@ -1086,12 +1088,13 @@ def _run_whole_trips(report: dict[str, Any], finish: Any, *, net_file: Path, out
     report["window"].update(warmup_s=0, simulation_begin=begin, simulation_end=end + completion_seconds)
     for warning in report["warnings"]:
         say(warning)
-    say(f"driving {clock(begin)} to {clock(end + completion_seconds)} in SUMO")
+    say(f"driving {clock(begin, window['second_zero_s'])} to {clock(end + completion_seconds, window['second_zero_s'])} in SUMO")
     run = run_calibrated(net_file=net_file, run_dir=run_dir, additional_files=additional, begin=begin,
                          end=end + completion_seconds, step_length=step_length, seed=seed, time_to_teleport_s=teleport_s,
                          sumo_binary=sumo_binary, sumo_options=(*WHOLE_TRIPS_OPTIONS, *run_options),
                          timeout_seconds=timeout_seconds, route_files=tuple(Path(path) for path in usage["demand_files"]),
-                         counts_end=end, stop_at_gridlock=bool(supply.get("stop_at_gridlock", False)))
+                         counts_end=end, stop_at_gridlock=bool(supply.get("stop_at_gridlock", False)),
+                         second_zero=window["second_zero_s"])
     run["label"] = report["label"] = WHOLE_TRIPS_LABEL
     report["stages"]["run"] = run
     stopped = run.get("reason", "") if "message" in run else ""
@@ -1218,12 +1221,13 @@ def _run_with_calibrators(report: dict[str, Any], finish: Any, *, net_file: Path
     report["stages"]["supply"]["calibrator_jam_threshold"] = jam_threshold
     for warning in report["warnings"]:
         say(warning)
-    say(f"driving {clock(window['begin'])} to {clock(simulation_end)} in SUMO")
+    say(f"driving {clock(window['begin'], window['second_zero_s'])} to {clock(simulation_end, window['second_zero_s'])} in SUMO")
     run = run_calibrated(reroute_period_s=None if reroute is None else float(reroute),
                          net_file=net_file, run_dir=run_dir, additional_files=additional, begin=window["begin"],
                          end=simulation_end, step_length=step_length, seed=seed, time_to_teleport_s=teleport_s,
                          sumo_binary=sumo_binary, sumo_options=run_options, timeout_seconds=timeout_seconds,
-                         counts_end=window["end"], stop_at_gridlock=bool(supply.get("stop_at_gridlock", False)))
+                         counts_end=window["end"], stop_at_gridlock=bool(supply.get("stop_at_gridlock", False)),
+                         second_zero=window["second_zero_s"])
     report["stages"]["run"] = run
     stopped = run.get("reason", "") if "message" in run else ""
     if stopped:
@@ -1303,6 +1307,30 @@ def _road_volumes(*, net_file: Path, output_dir: Path, constraints: dict[tuple[i
         return {"status": "blocked", "reason": f"{type(error).__name__}: {error}"}
 
 
+def _second_zero(given: str | None, count_tables: list[Path]) -> tuple[int, str]:
+    """The time of day of second 0 of the counts, in seconds after midnight, and where it comes from: the request, the
+    ``window_begin`` that a source command wrote into ``source.json`` beside its counts, else midnight."""
+    if given is not None:
+        if not isinstance(given, str) or not re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]", given):
+            raise ValueError("second_zero is a time of day such as 06:00")
+        return int(given[:2]) * 3600 + int(given[3:]) * 60, "request"
+    found = {}
+    for table in count_tables:
+        try:
+            source = json.loads((table.parent / "source.json").read_text(encoding="utf-8"))
+            begin, end = (datetime.fromisoformat(source[key]) for key in ("window_begin", "window_end"))
+            named = Path(source["counts_csv"]).name == table.name
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        # A table rewritten to other seconds no longer lies in the window its source.json names. One hour more: a day with a change of the clocks.
+        last = max((float(row["end"]) for row in read_csv_rows(table)), default=0.0)
+        if named and last <= (end - begin).total_seconds() + 3600:
+            found[table] = begin.hour * 3600 + begin.minute * 60
+    if len(set(found.values())) > 1 or (found and len(found) < len(count_tables) and set(found.values()) != {0}):
+        raise ValueError("the tables of counts_csv do not begin at the same time of day, or not all say when: give second_zero")
+    return (next(iter(found.values())), "source.json") if found else (0, "assumed_midnight")
+
+
 def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv: Path | list[Path] | None,
                       output_dir: Path,
                       detector_mapping_csv: Path | None = None, begin: int | None = None, end: int | None = None,
@@ -1317,7 +1345,7 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
                       repeat_counts_csv: Path | list[Path] | list[list[Path]] | None = None,
                       zero_counts: str | list[str] = "check",
                       prior_volumes_csv: Path | list[Path] | None = None,
-                      counts_year: int | None = None) -> dict[str, Any]:
+                      counts_year: int | None = None, second_zero: str | None = None) -> dict[str, Any]:
     """Run the stages in order into a new directory and return the report written to ``twin.manifest.json``.
 
     ``fit_method`` ``dynamic`` (default) fits vehicles and departure times so that every counted crossing of a
@@ -1342,6 +1370,9 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     ``repeat_counts_csv`` (one table or several of one comparable day, on the clock of ``counts_csv``; several days as a
     list of lists, one per day) is what ``stages.report`` holds the twin's error against; ``twin_report`` says what the
     report holds.
+    ``second_zero`` (``HH:MM``) is the time of day of second 0 of the counts. Left out, it is the ``window_begin`` in the
+    ``source.json`` beside ``counts_csv``, else midnight (``window.second_zero_from`` in the manifest says which). The gridlock
+    rule needs it to find the night, and every printed time of day uses it.
     ``zero_counts`` ``check`` (default) reads an hour or more of zeros where a detector should have counted traffic as
     unknown (``unlikely_zeros``), because a calibrator told zero removes every vehicle of the road; ``trust`` keeps
     them, and a list of detector ids those of these detectors, for roads closed or turned round at fixed hours.
@@ -1378,6 +1409,7 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     if counts_csv is not None and not count_tables:
         raise ValueError("counts_csv needs at least one table")
     counts_csv = count_tables[0] if count_tables else None
+    second_zero_s, second_zero_from = _second_zero(second_zero, count_tables)
     if (detectors_csv is None) == (detector_mapping_csv is None):
         raise ValueError("give detectors_csv, or a reviewed detector_mapping_csv, not both")
     table = Path(detectors_csv or detector_mapping_csv).resolve(strict=True)
@@ -1475,10 +1507,14 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
         if "run" in report["stages"] and (folder / "summary.xml").is_file():
             window = report["window"]
             warmup = int(window.get("warmup_s") or 0)
-            verdict = gridlock(folder / "summary.xml", begin=window["begin"], end=window["end"], warmup_s=warmup, unfinished=True)
+            verdict = gridlock(folder / "summary.xml", begin=window["begin"], end=window["end"], warmup_s=warmup, unfinished=True,
+                               second_zero=window["second_zero_s"])
             report["stages"]["run"]["gridlock"] = verdict
             if verdict.get("gridlock"):
                 report["warnings"].insert(0, gridlock_text(verdict, folder / "sumo.log", warmup_s=warmup))
+            elif "gridlock" not in verdict:
+                report["warnings"].append(f"no verdict on gridlock ({verdict['reason']}): this does not say that the traffic flowed"
+                                          + ("; stop_at_gridlock could not act" if supply.get("stop_at_gridlock") else ""))
         report["inputs_unchanged"] = all(file_sha256(Path(row["path"])) == row["sha256"] for row in inputs.values())
         report["claim_boundary"] = ("Simulated detector counts under routes fitted to the observed counts. Origins and "
                                     "destinations, signal timing and network correctness are not established.")
@@ -1534,7 +1570,7 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
         typical = mean_counts(count_tables, output_dir / "counts-typical-day.csv", zero_counts=zero_counts)
         report["stages"]["typical_day"] = {"status": "measured", **typical}
         counts_csv = Path(typical["file"])
-    window = read_counts(counts_csv, begin=begin, end=end, zero_counts=zero_counts)
+    window = read_counts(counts_csv, begin=begin, end=end, zero_counts=zero_counts) | {"second_zero_s": second_zero_s}
     counts, interval = window["counts"], window["interval"]
     active_ids = {item.detector_id for item in active}
     if holdout - active_ids:
@@ -1571,6 +1607,7 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     roles.update({detector_id: "holdout" for detector_id in holdout})
     bins = (window["end"] - window["begin"]) // interval
     report["window"] = {"begin": window["begin"], "end": window["end"], "interval": interval,
+                        "second_zero_s": second_zero_s, "second_zero_from": second_zero_from,
                         "simulation_end": window["end"] + completion_seconds}
     report["stages"]["counts"] = {
         "status": "measured" if constraints else "blocked", "rows_in_window": len(counts),
