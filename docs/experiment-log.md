@@ -16,6 +16,20 @@ How the numbers here were measured:
 
 ## Open
 
+### 2026-12-22 The calibrators-off morning jams: find the head of the queue, not the first teleport
+
+- Symptom: with whole routes and no calibrators the big Hamburg box stands from 06:45. The first teleports are south
+  of Hauptbahnhof; an earlier note took that place for the defect.
+- Five-minute lane data followed downstream along the routes: the queue was there an hour earlier than the
+  teleports and its head is 600 m on, where Willy-Brandt-Strasse meets the tunnel exit. netconvert's import had
+  crossed the two lanes of the approach (right lane into exit lanes 0, 2, 3, left lane into 1); the left lane passed
+  2 to 3 vehicles in five minutes beside 57 to 80. The build now puts such lanes in order (`crossed_lanes` in
+  `plain_finish.lane_joins`). It is rare: 2 approaches in the big box, 1 in 11 built exam networks.
+- It delays the jam and does not cure it. Vehicles teleported after waiting too long, seeds 1 and 2: 428 and 605
+  by 07:00 before, 247 and 438 after; by 07:45 3,309 and 3,594 before, 2,165 and 3,131 after.
+- Do not go on repairing that place before the routes are right: the section behind the merge counts 1,683 vehicles
+  an hour, the fit sends 1,617 of them over the surface road and 317 through the tunnel, and no counter sees the split.
+
 ### 2026-12-21 Lanes that lead nowhere, end or begin, and split nodes: three rules in the build
 
 - Symptom: on the big Hamburg box one station passed 53 % of its count because, 600 m downstream, a lane led

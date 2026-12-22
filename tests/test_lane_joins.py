@@ -59,6 +59,13 @@ def test_lanes_that_spread_or_merge_without_crossing_keep_their_connections(tmp_
     assert crossed_lane_connections(read_lane_net(net)) == []
 
 
+def test_a_turn_back_and_lanes_that_all_lead_everywhere_are_not_reordered(tmp_path: Path) -> None:
+    edges = {"in": ("a", "j", [CAR] * 2), "back": ("j", "a", [CAR] * 2), "out": ("j", "b", [CAR] * 2)}
+    links = [("in", 0, "back", 1), ("in", 1, "back", 0), *(("in", i, "out", j) for i in (0, 1) for j in (0, 1))]
+
+    assert crossed_lane_connections(read_lane_net(_net(tmp_path / "n.net.xml", edges, links))) == []
+
+
 def test_a_dead_lane_beside_a_lane_that_goes_on_gets_the_free_lane_next_to_that_lanes_target(tmp_path: Path) -> None:
     edges = {"in": ("a", "j", [CAR] * 3), "out": ("j", "b", [CAR] * 3), "side": ("j", "c", [CAR])}
     net = read_lane_net(_net(tmp_path / "n.net.xml", edges, [("in", 1, "out", 1), ("in", 2, "out", 2), ("in", 2, "side", 0)]))

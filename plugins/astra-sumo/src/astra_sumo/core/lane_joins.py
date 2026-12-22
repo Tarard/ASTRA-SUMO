@@ -112,7 +112,9 @@ def crossed_lane_connections(net: LaneNet, banned_turns: Collection[tuple[str, s
 
     Every lane keeps the number of connections it has and every lane of the road its number of feeders: only which
     leads into which changes, so that no lane leads further right than a lane on its right. A turn in
-    ``banned_turns`` is left alone. The new connections replace the old ones in ``net.links``.
+    ``banned_turns`` is left alone, and so are the turn back into the other direction of the same road and an
+    approach where one order would give fewer connections (every lane leading into every lane of the road).
+    The new connections replace the old ones in ``net.links``.
     """
     banned = set(banned_turns)
     rows: list[dict[str, Any]] = []
@@ -125,15 +127,22 @@ def crossed_lane_connections(net: LaneNet, banned_turns: Collection[tuple[str, s
             if (edge_id, to_edge) in banned or not any(a[0] < b[0] and a[1] > b[1] for a in pairs for b in pairs):
                 continue
             ordered = set(zip(sorted(from_lane for from_lane, _ in pairs), sorted(to_lane for _, to_lane in pairs)))
-            removed, added = sorted(set(pairs) - ordered), sorted(ordered - set(pairs))
-            for from_lane, to_lane in removed:
-                net.links[edge_id][from_lane].discard((to_edge, to_lane))
-            for from_lane, to_lane in added:
-                net.links[edge_id].setdefault(from_lane, set()).add((to_edge, to_lane))
-            node_id = net.edges[edge_id][1]
-            rows.append({"node": node_id, "node_type": net.node_types.get(node_id, ""), "from": edge_id, "to": to_edge,
-                         "removed": [list(pair) for pair in removed], "added": [list(pair) for pair in added]})
+            if len(ordered) < len(pairs) or net.edges[to_edge][1] == net.edges[edge_id][0]:
+                continue
+            rows.append(_replace(net, edge_id, to_edge, set(pairs), ordered))
     return rows
+
+
+def _replace(net: LaneNet, edge_id: str, to_edge: str, old: set[tuple[int, int]], new: set[tuple[int, int]]) -> dict[str, Any]:
+    """Put the connections ``new`` between two edges in place of ``old`` and say what changed."""
+    removed, added = sorted(old - new), sorted(new - old)
+    for from_lane, to_lane in removed:
+        net.links[edge_id][from_lane].discard((to_edge, to_lane))
+    for from_lane, to_lane in added:
+        net.links[edge_id].setdefault(from_lane, set()).add((to_edge, to_lane))
+    node_id = net.edges[edge_id][1]
+    return {"node": node_id, "node_type": net.node_types.get(node_id, ""), "from": edge_id, "to": to_edge,
+            "removed": [list(pair) for pair in removed], "added": [list(pair) for pair in added]}
 
 
 def dead_lane_connections(net: LaneNet, banned_turns: Collection[tuple[str, str]] = ()) -> list[dict[str, Any]]:
