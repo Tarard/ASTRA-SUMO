@@ -4,8 +4,8 @@ An extract for a box holds the ways that touch the box, each of them whole. A wa
 ends at a node outside the box, and the way that goes on from there is not in the extract. Where a side street at
 that node comes back into the box it is, and netconvert then connects every lane of the road to that side street,
 the only way left: on a five-lane street in Madrid all five lanes turned right into one residential lane.
-``continuing_ways`` finds the ways that go straight on from such an
-end, so that the road leaves the network there, and the roads that an extract cuts off this way.
+``continuing_ways`` finds the ways that go straight on from such an end, so that the road leaves the network there,
+and the roads that an extract cuts off this way.
 """
 from __future__ import annotations
 
@@ -13,6 +13,9 @@ from dataclasses import dataclass
 from typing import Collection, Iterable, Mapping, Sequence
 
 from .osm_lanes import STRAIGHT_ON_DEG, _bearing, _lanes_towards, _turn, is_one_way
+
+# The road classes that go on beyond the box, as a pattern Overpass and Python both read.
+CONTINUING_ROADS = "^((motorway|trunk|primary|secondary|tertiary)(_link)?|unclassified|residential|living_street)$"
 
 
 @dataclass(frozen=True)

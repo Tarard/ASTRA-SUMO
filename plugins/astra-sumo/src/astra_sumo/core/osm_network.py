@@ -87,9 +87,6 @@ def parse_geo_boundary(value: str | None) -> str | None:
     return boundary
 
 
-_CONTINUING_ROADS = "^((motorway|trunk|primary|secondary|tertiary)(_link)?|unclassified|residential|living_street)$"
-
-
 def build_overpass_query(
     bbox: Bbox,
     *,
@@ -97,6 +94,8 @@ def build_overpass_query(
     historical_date: str | None = None,
     include_railway: bool = False,
 ) -> str:
+    from .osm_border import CONTINUING_ROADS
+
     overpass_bbox = f"{bbox.south:g},{bbox.west:g},{bbox.north:g},{bbox.east:g}"
     historical_clause = ""
     if historical_date is not None:
@@ -116,7 +115,7 @@ def build_overpass_query(
             ")->.box;",
             # The car roads that meet a road of the box beyond the border: the filter keeps those that continue it.
             f"(node(w.box); - node(w.box)({overpass_bbox});)->.beyond;",
-            f'way(bn.beyond)["highway"~"{_CONTINUING_ROADS}"]->.next;',
+            f'way(bn.beyond)["highway"~"{CONTINUING_ROADS}"]->.next;',
             "(.box; .next;);",
             "(._;>;);",
             "out body;",
@@ -461,7 +460,7 @@ def filter_osm_by_highways(
     long: the road then leaves the network there instead of turning into a side street (osm_border). A selected road
     whose continuation the source does not hold is named in ``roads_cut_at_the_box``.
     """
-    from .osm_border import WayEnds, continuing_ways, way_ends
+    from .osm_border import CONTINUING_ROADS, WayEnds, continuing_ways, way_ends
     from .road.road_scope import HIGHWAY_CLASS_PRESETS
 
     requested_forced_way_ids = set(forced_way_ids or ())
@@ -546,7 +545,7 @@ def filter_osm_by_highways(
                 dropped_ways_outside_reference_scope += 1
                 continue
             refs = _way_node_refs(way)
-            road = (bbox is not None and len(refs) >= 2 and re.match(_CONTINUING_ROADS, highway or "")
+            road = (bbox is not None and len(refs) >= 2 and re.match(CONTINUING_ROADS, highway or "")
                     and way_ends(way_id, {tag.get("k", ""): tag.get("v", "") for tag in way.findall("tag")}, refs))
             if len(refs) < 2 or (bbox is not None and not _way_intersects_bbox(refs, points_by_id, bbox)):
                 dropped_ways_outside_bbox += 1
