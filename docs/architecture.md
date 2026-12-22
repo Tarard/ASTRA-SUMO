@@ -55,7 +55,7 @@ A comparison with a reference network is a separate step after the build
   `core/twin_metrics.py` scores simulated against observed counts, `core/twin_report.py` says how close finished runs
   are at sections they were not given (`astra twin report`), `core/twin_supply.py` writes run-time signal programs.
 - `sources/`: city data adapters that write the twin's detector and count tables (`hamburg.py`, `paris.py`, `zurich.py`),
-  road-volume tables (`hamburg_volumes.py`),
+  road-volume tables (`hamburg_volumes.py`), trip-end tables for any city or country (`osm_trip_ends.py`, `population.py`),
   lane-movement tables (`hamburg_lanes.py`), which `core/lane_movements.py` puts on a network of any city, and
   signal-state tables (`hamburg_signals.py`), which `core/observed_signals.py` turns into programs.
   City-specific code lives only here; `core` never imports an adapter.

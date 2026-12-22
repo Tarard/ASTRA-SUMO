@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -9,7 +10,9 @@ from astra_sumo.sources.hamburg import write_hamburg_lane_tables, write_hamburg_
 from astra_sumo.sources.hamburg_lanes import write_hamburg_movements
 from astra_sumo.sources.hamburg_signals import write_hamburg_signal_states
 from astra_sumo.sources.hamburg_volumes import write_hamburg_volumes
+from astra_sumo.sources.osm_trip_ends import write_osm_trip_ends
 from astra_sumo.sources.paris import write_paris_tables
+from astra_sumo.sources.population import write_population
 from astra_sumo.sources.zurich import write_zurich_tables
 
 
@@ -139,4 +142,21 @@ def sumo_source_hamburg_volumes(output_dir: str, bbox: str) -> dict[str, Any]:
     try:
         return write_hamburg_volumes(output_dir=Path(output_dir), bbox=bbox)
     except (OSError, ValueError, KeyError) as exc:
+        return {"status": "blocked", "reason": f"invalid_request_or_service_error: {exc}"}
+
+
+def sumo_source_osm_trip_ends(osm_file: str, output_dir: str, bbox: str) -> dict[str, Any]:
+    """Write where trips begin and end, per 100 m cell, from the buildings of an OpenStreetMap extract (any city)."""
+    try:
+        return write_osm_trip_ends(osm_file=Path(osm_file), output_dir=Path(output_dir), bbox=bbox)
+    except (OSError, ValueError, KeyError, RuntimeError) as exc:
+        return {"status": "blocked", "reason": f"invalid_request: {exc}"}
+
+
+def sumo_source_population(country: str, output_dir: str, bbox: str, grid_file: str | None = None) -> dict[str, Any]:
+    """Write the residents per census cell of a box in Germany or France (fetched online unless a file is given)."""
+    try:
+        return write_population(country=country, output_dir=Path(output_dir), bbox=bbox,
+                                grid_file=None if grid_file is None else Path(grid_file))
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
         return {"status": "blocked", "reason": f"invalid_request_or_service_error: {exc}"}
