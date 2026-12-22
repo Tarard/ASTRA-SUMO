@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import random
 import shutil
 import subprocess
 from pathlib import Path
@@ -8,10 +9,11 @@ import pytest
 import sumolib
 
 from astra_sumo.core.lane_joins import (crossed_lane_connections, dead_lane_connections, lane_count_connections, lane_joins,
-                                        read_lane_net, thin_node_shapes)
+                                        drivable_review, read_lane_net, thin_node_shapes, undrivable_paths)
 
 needs_sumo = pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
 CAR, FOOT = "passenger bus", "pedestrian"
+RULES = (crossed_lane_connections, dead_lane_connections, lane_count_connections)
 
 
 def _net(path: Path, edges: dict[str, tuple[str, str, list[str]]], links: list[tuple[str, int, str, int]],
@@ -145,6 +147,86 @@ def test_both_directions_of_one_road_count_as_carriageways_that_pass_the_node(tm
         ("ab", "bc"): ([[1, 0]], []), ("cb", "ba"): ([], [[0, 1]])}
 
 
+BUS = "bus"
+# A bus lane begins between the car lanes of "bus": the lane right of it is the only one that turns right.
+PARTED = {"in": ("a", "j", [CAR] * 3), "parted": ("j", "k", [CAR, BUS, CAR, CAR]), "right": ("k", "r", [CAR]),
+          "ahead": ("k", "b", [CAR] * 2)}
+PARTED_LINKS = [("in", 0, "parted", 1), ("in", 1, "parted", 2), ("in", 2, "parted", 3), ("parted", 0, "right", 0),
+                ("parted", 2, "ahead", 0), ("parted", 3, "ahead", 1)]
+
+
+def _drivable(net, start: str) -> set[tuple[str, ...]]:
+    """Every row of roads a car can follow from ``start``, changing lane only between car lanes side by side."""
+    def beside(edge: str, lane: int) -> set[int]:
+        cars, group = set(net.car_lanes(edge)), {lane}
+        while more := {at + step for at in group for step in (-1, 1)} & cars - group:
+            group |= more
+        return group
+
+    found, todo = set(), [((start,), set(net.car_lanes(start)))]
+    while todo:
+        path, lanes = todo.pop()
+        found.add(path)
+        onward: dict[str, set[int]] = {}
+        for lane in lanes:
+            for to_edge, to_lane in net.car_links(path[-1])[lane]:
+                onward.setdefault(to_edge, set()).update(beside(to_edge, to_lane))
+        todo += [((*path, to_edge), reached) for to_edge, reached in onward.items() if to_edge not in path]
+    return found
+
+
+def test_a_turn_behind_a_bus_lane_that_begins_between_the_car_lanes_can_be_driven(tmp_path: Path) -> None:
+    net = read_lane_net(_net(tmp_path / "n.net.xml", PARTED, PARTED_LINKS))
+    way = ("in", "parted", "right")
+    # Both turns are there, and no lane carries a car through them.
+    assert undrivable_paths(net) == [way] and way not in _drivable(net, "in")
+
+    dead_lane_connections(net)
+
+    assert net.car_links("in")[0] == {("parted", 0)}
+    assert undrivable_paths(net) == [] and way in _drivable(net, "in")
+
+
+def test_a_turn_lane_that_begins_beyond_a_bus_lane_is_fed_across_it(tmp_path: Path) -> None:
+    edges = {**PARTED, "in": ("a", "j", [BUS, CAR, CAR])}
+    links = [("in", 0, "parted", 1), ("in", 1, "parted", 2), ("in", 2, "parted", 3), *PARTED_LINKS[3:]]
+    net = read_lane_net(_net(tmp_path / "n.net.xml", edges, links))
+    assert undrivable_paths(net) == [("in", "parted", "right")]
+
+    lane_count_connections(net)
+
+    assert net.car_links("in")[1] == {("parted", 0), ("parted", 2)} and ("in", "parted", "right") in _drivable(net, "in")
+
+
+def test_the_review_names_lost_turns_and_paths_no_lane_carries_through(tmp_path: Path) -> None:
+    opened = {**PARTED, "parted": ("j", "k", [CAR] * 4)}
+    before = read_lane_net(_net(tmp_path / "before.net.xml", opened, PARTED_LINKS))
+    assert drivable_review(before, before)["status"] == "no_effect"
+    after = read_lane_net(_net(tmp_path / "after.net.xml", PARTED, PARTED_LINKS[:4]))
+
+    review = drivable_review(before, after)
+    assert (review["lost_turns"], review["undrivable_paths"]) == ([["parted", "ahead"]], [["in", "parted", "right"]])
+    # A turn that OSM forbids is no loss.
+    assert drivable_review(before, after, [("parted", "ahead")])["lost_turn_count"] == 0
+
+
+def test_no_rule_takes_a_drivable_path_away(tmp_path: Path) -> None:
+    """Random small networks of an approach, a middle road and three ways on, with bus lanes anywhere."""
+    pick = random.Random(7)
+    for case in range(150):
+        width = {name: pick.randint(1, 4) for name in ("in", "mid", "right", "ahead", "left")}
+        ends = {"in": ("a", "j"), "mid": ("j", "k"), "right": ("k", "r"), "ahead": ("k", "b"), "left": ("k", "l")}
+        edges = {name: (*ends[name], [pick.choice([CAR, CAR, CAR, BUS]) for _ in range(width[name])]) for name in width}
+        links = {(one, pick.randrange(width[one]), two, pick.randrange(width[two]))
+                 for one, two in (("in", "mid"), ("mid", "right"), ("mid", "ahead"), ("mid", "left")) for _ in range(pick.randint(1, 4))}
+        file = _net(tmp_path / f"{case}.net.xml", edges, sorted(links), node_types={"k": pick.choice(["priority", "traffic_light"])})
+        for rule in RULES:
+            net = read_lane_net(file)
+            before = _drivable(net, "in") | _drivable(net, "mid")
+            rule(net)
+            assert before <= _drivable(net, "in") | _drivable(net, "mid"), (rule.__name__, case)
+
+
 def _corners(row: dict) -> set[tuple[float, float]]:
     return {tuple(float(value) for value in point.split(",")) for point in row["shape"].split()}
 
@@ -244,6 +326,7 @@ def test_the_finished_master_lets_the_ending_lane_merge_by_turns(tmp_path: Path)
     joins = report["lane_joins"]
     assert (report["status"], joins["status"], joins["lane_counts"]["zipper_node_count"],
             joins["connections_not_in_the_master"]) == ("pass", "measured", 1, 0)
+    assert (report["drivable"]["lost_turn_count"], report["drivable"]["undrivable_path_count"]) == (0, 0)
 
 
 @needs_sumo

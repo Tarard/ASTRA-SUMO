@@ -65,6 +65,7 @@ def _changes(build: Mapping[str, Any]) -> dict[str, Any]:
     joins = grouping.get("split_junction_joins") or {}
     widening = grouping.get("lane_widening") or {}
     lanes = (grouping.get("plain_finish") or {}).get("lane_joins") or {}
+    drivable = (grouping.get("plain_finish") or {}).get("drivable") or {}
     access = (build.get("filter_stats") or {}).get("lane_access") or {}
     return {"signal_centres": (grouping.get("stop_line_centres") or {}).get("centre_count"),
             "demoted_signal_nodes": grouping.get("demoted_signal_node_count"),
@@ -83,6 +84,8 @@ def _changes(build: Mapping[str, Any]) -> dict[str, Any]:
             "lane_count_connections": (lanes.get("lane_counts") or {}).get("connection_count"),
             "zipper_nodes": (lanes.get("lane_counts") or {}).get("zipper_node_count"),
             "thin_split_or_merge_nodes": (lanes.get("thin_nodes") or {}).get("node_count"),
+            "turns_lost_in_the_final_compile": drivable.get("lost_turn_count"),
+            "undrivable_paths": drivable.get("undrivable_path_count"),
             "master_rebuilds": grouping.get("master_rebuild_count"),
             "node_file": {"path": grouping.get("node_file"), "sha256": grouping.get("node_file_sha256")}}
 

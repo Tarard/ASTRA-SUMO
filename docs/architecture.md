@@ -100,6 +100,9 @@ Domain packages never import `tools` or `server`. Commands that take a JSON requ
   cars. The tags count cycle lanes that the lane count leaves out; these are taken out first, and tags that still do
   not fit the lanes are not used. `filter_stats.lane_access` in the build report counts the closed lanes and names the
   ways left out.
+- A car can follow every way through the network lane by lane. A bus lane that begins between the car lanes can put a
+  turn out of reach although every single turn is there. `plain_finish.drivable` in the build report names such paths
+  and the turns the final compile lost, and the build warns.
 - Lanes keep going where the road does, and in their order: where two lanes of an approach lead into one road
   crossed, the same lanes are connected in the order they lie in. A car lane that leads nowhere beside a lane that goes on gets the free
   lane next to that lane's target; where one carriageway goes on with fewer or more car lanes, the ending lane

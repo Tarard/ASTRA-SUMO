@@ -107,6 +107,66 @@ def read_lane_net(net_file: Path) -> LaneNet:
     return net
 
 
+def _next_car_lanes(net: LaneNet, edge_id: str, index: int) -> list[int]:
+    """The next car lane on each side of a lane, the lower index first."""
+    lanes = net.car_lanes(edge_id)
+    return [lane for lane in (max((lane for lane in lanes if lane < index), default=None),
+                              min((lane for lane in lanes if lane > index), default=None)) if lane is not None]
+
+
+def _car_lane_groups(net: LaneNet, edge_id: str) -> dict[int, int]:
+    """The group of each car lane: lanes side by side, between which a car can change. A lane closed to cars parts them."""
+    groups: dict[int, int] = {}
+    for index in net.car_lanes(edge_id):
+        groups[index] = groups[index - 1] if index - 1 in groups else len(set(groups.values()))
+    return groups
+
+
+def undrivable_paths(net: LaneNet, *, max_roads: int = 6) -> list[tuple[str, ...]]:
+    """Roads in a row that no car can drive although every turn between two of them is there.
+
+    A bus lane that begins between the car lanes parts them: a car that comes in on its left never reaches the right
+    turn on its other side and waits at the junction for good. Lists of turns do not show it, only the lanes followed
+    from road to road do. Every path named here is as short as it can be: it runs through roads with parted car lanes.
+    """
+    groups = {edge_id: _car_lane_groups(net, edge_id) for edge_id in net.edges}
+    parted = {edge_id for edge_id, lanes in groups.items() if len(set(lanes.values())) > 1}
+    onward: dict[tuple[str, int], set[tuple[str, int]]] = {}
+    turns: dict[str, set[str]] = {}
+    for edge_id, lanes in groups.items():
+        for index, targets in net.car_links(edge_id).items():
+            for to_edge, to_lane in targets:
+                onward.setdefault((edge_id, lanes[index]), set()).add((to_edge, groups[to_edge][to_lane]))
+                turns.setdefault(edge_id, set()).add(to_edge)
+    found: list[tuple[str, ...]] = []
+    for start in sorted(edge_id for edge_id, targets in turns.items() if targets & parted):
+        paths = [((start,), {(start, group) for group in set(groups[start].values())})]
+        while paths:
+            path, reached = paths.pop()
+            for to_edge in sorted(turns.get(path[-1], set()) - set(path)):
+                there = {place for at in reached for place in onward.get(at, ()) if place[0] == to_edge}
+                if not there:
+                    found.append((*path, to_edge))
+                elif to_edge in parted and len(path) + 1 < max_roads:
+                    paths.append(((*path, to_edge), there))
+    # A path that holds a shorter one says nothing new.
+    known = set(found)
+    return sorted(path for path in known if not any(path[at:] in known for at in range(1, len(path) - 1)))
+
+
+def drivable_review(before: LaneNet, after: LaneNet, banned_turns: Collection[tuple[str, str]] = ()) -> dict[str, Any]:
+    """What a car cannot drive in ``after``: turns between two roads that ``before`` had and that nobody forbids, and
+    paths over several roads that no lane carries through (``undrivable_paths``)."""
+    def turns(net: LaneNet) -> set[tuple[str, str]]:
+        return {(edge_id, to_edge) for edge_id in net.edges for targets in net.car_links(edge_id).values() for to_edge, _ in targets}
+
+    lost = sorted(turns(before) - turns(after) - set(banned_turns))
+    paths = undrivable_paths(after)
+    return {"status": "measured" if lost or paths else "no_effect", "lost_turn_count": len(lost),
+            "lost_turns": [list(turn) for turn in lost[:REPORT_ROW_LIMIT]], "undrivable_path_count": len(paths),
+            "undrivable_paths": [list(path) for path in paths[:REPORT_ROW_LIMIT]]}
+
+
 def crossed_lane_connections(net: LaneNet, banned_turns: Collection[tuple[str, str]] = ()) -> list[dict[str, Any]]:
     """The car connections of an approach into one road, put in the order of the lanes, where two of them cross.
 
@@ -148,8 +208,10 @@ def _replace(net: LaneNet, edge_id: str, to_edge: str, old: set[tuple[int, int]]
 def dead_lane_connections(net: LaneNet, banned_turns: Collection[tuple[str, str]] = ()) -> list[dict[str, Any]]:
     """Connections for car lanes that lead nowhere beside a lane that goes on.
 
-    The lane left of a dead lane leads into lane ``t`` of a road: the dead lane gets lane ``t - 1`` of that road
-    when it is a car lane no car lane of the node leads into. With the lane on the right it is lane ``t + 1``. So
+    The car lane left of a dead lane leads into lane ``t`` of a road: the dead lane gets the next car lane right of
+    ``t`` when no car lane of the node leads into it. With the lane on the right it is the next one left of ``t``. A lane
+    closed to cars in between is passed over: where a bus lane begins between the car lanes, the lane right of it
+    would else be fed by nobody and the turn it leads to be out of reach. So
     the order of the lanes across the road stays, no turn between two edges is opened that was not there, and a
     lane that is already fed gets no second feeder. A turn in ``banned_turns`` (from edge, to edge) is left alone,
     and so is the turn back into the other direction of the same road: a lane beside the one that turns around
@@ -167,13 +229,16 @@ def dead_lane_connections(net: LaneNet, banned_turns: Collection[tuple[str, str]
                     fed.setdefault(to_edge, set()).add(to_lane)
         for edge_id in approaches:
             links = net.car_links(edge_id)
-            for dead in sorted(index for index, targets in links.items() if not targets):
+            lanes = sorted(links)
+            for position, dead in enumerate(lanes):
+                if links[dead]:
+                    continue
                 found = None
-                for beside, step in ((dead + 1, -1), (dead - 1, 1)):
-                    for to_edge, to_lane in sorted(links.get(beside, ())):
-                        free = to_lane + step
+                for beside, step in ((position + 1, -1), (position - 1, 1)):
+                    for to_edge, to_lane in sorted(links[lanes[beside]]) if 0 <= beside < len(lanes) else ():
+                        free = next((lane for lane in net.car_lanes(to_edge)[::step] if (lane - to_lane) * step > 0), None)
                         turns_around = net.edges[to_edge][1] == net.edges[edge_id][0]
-                        if (not turns_around and (edge_id, to_edge) not in banned and free in net.car_lanes(to_edge)
+                        if (not turns_around and (edge_id, to_edge) not in banned and free is not None
                                 and free not in fed.get(to_edge, ())):
                             found = (to_edge, free)
                             break
@@ -215,7 +280,8 @@ def lane_count_connections(net: LaneNet, banned_turns: Collection[tuple[str, str
     A lane that ends gets a connection into the lane its neighbour leads into; a lane that begins is fed by the
     lane that feeds the one beside it. ``zipper`` is set on a row when a lane ends at a priority node that no other
     edge (a path, a track) meets: netconvert then lets the two lanes merge by turns, as drivers do at a lane drop,
-    in place of one lane that waits for a gap.
+    in place of one lane that waits for a gap. The lane beside is the next car lane, over a bus lane in between: a turn
+    lane that begins on the far side of a bus lane is fed by the cars that cross it there.
     """
     banned = set(banned_turns)
     rows: list[dict[str, Any]] = []
@@ -236,7 +302,7 @@ def lane_count_connections(net: LaneNet, banned_turns: Collection[tuple[str, str
             while waiting and found:
                 found = False
                 for index in list(waiting):
-                    for beside in (index - 1, index + 1):
+                    for beside in _next_car_lanes(net, arriving, index):
                         if links.get(beside):
                             target = max(links[beside]) if beside < index else min(links[beside])
                             merges.append((index, target))
@@ -248,7 +314,7 @@ def lane_count_connections(net: LaneNet, banned_turns: Collection[tuple[str, str
             while waiting and found:
                 found = False
                 for index in list(waiting):
-                    for beside in (index - 1, index + 1):
+                    for beside in _next_car_lanes(net, leaving, index):
                         sources = [lane for lane, targets in links.items() if beside in targets]
                         if sources:
                             source = max(sources) if beside < index else min(sources)

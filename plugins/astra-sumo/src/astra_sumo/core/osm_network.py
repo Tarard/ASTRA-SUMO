@@ -2038,8 +2038,12 @@ def _finish_master_on_plain(
     lanes that cross, lead nowhere, end or begin in the import master, and the type and shape of the nodes concerned
     (lane_joins.lane_joins). They are read from the import master, never for a forbidden turn. When netconvert
     does not compile the plain files with them, the master is compiled without them and the report says so.
+
+    ``drivable`` in the report names the turns the compile lost and the paths over several roads that no car can
+    follow lane by lane although every turn is there (lane_joins.drivable_review).
     """
-    from .lane_joins import add_connection_rows, lane_joins, missing_connections, write_node_patch
+    from .lane_joins import (add_connection_rows, drivable_review, lane_joins, missing_connections, read_lane_net,
+                             write_node_patch)
     from .plain_network import compile_plain, plain_files, remove_passenger_turns
 
     turns = sorted(set(turns))
@@ -2093,6 +2097,7 @@ def _finish_master_on_plain(
                   returncode=compiled["returncode"], lane_joins=joins)
     if compiled["status"] != "pass":
         return {**report, "reason": compiled["reason"], "stderr_tail": compiled["stderr_tail"]}
+    report["drivable"] = drivable_review(read_lane_net(net_file), read_lane_net(staged_net), turns)
     os.replace(staged_net, net_file)
     return {**report, "status": "pass", "master_sha256": _file_sha256(net_file)}
 
@@ -2967,6 +2972,11 @@ def build_osm_network(
 
     status = "pass" if result.get("status") == "pass" and tls_cleanup["status"] == "pass" and net_file.exists() and access_correction["status"] != "blocked" else "fail"
     warnings = [*type_warnings, *signal_warnings]
+    drivable = ((signal_grouping or {}).get("plain_finish") or {}).get("drivable") or {}
+    if drivable.get("undrivable_path_count") or drivable.get("lost_turn_count"):
+        warnings.append(f"{drivable['undrivable_path_count']} paths no car can follow lane by lane although every turn is there, "
+                        f"{drivable['lost_turn_count']} turns lost in the final compile: "
+                        "netconvert_signal_grouping.plain_finish.drivable")
     review_reason = None
     reverted = (access_correction.get("added_class_movements") or {}).get("reverted_by_class") or {}
     if reverted:
