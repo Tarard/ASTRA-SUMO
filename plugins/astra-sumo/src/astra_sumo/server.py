@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import functools
+import inspect
 import os
 from typing import Any
 
@@ -44,6 +46,27 @@ def _profile_from(value: str | None) -> str:
     return profile
 
 
+def _with_output_mask(function: Any, name: str) -> Any:
+    """The tool behind the same mask as the command line; the tool itself unless ASTRA_MASK_DIR is set."""
+    if not os.environ.get("ASTRA_MASK_DIR", "").strip():
+        return function
+    from .core.output_mask import filtered_error, from_environment
+
+    @functools.wraps(function)
+    def filtered(*args: Any, **kwargs: Any) -> Any:
+        mask = None
+        try:
+            mask = from_environment()
+            arguments = inspect.signature(function).bind(*args, **kwargs).arguments
+            result = mask.mask_result(function(**{key: mask.reveal(value) for key, value in arguments.items()}))
+            mask.log_sent(name, result.model_dump_json())
+            return result
+        except Exception as exc:  # noqa: BLE001 - the host shows the message to the model.
+            raise ValueError(filtered_error(mask, name, exc)) from None
+
+    return filtered
+
+
 def _register_tool(
     server: FastMCP,
     function: Any,
@@ -57,7 +80,7 @@ def _register_tool(
     open_world: bool,
 ) -> None:
     server.add_tool(
-        with_checked_programs(function),
+        _with_output_mask(with_checked_programs(function), name),
         name=name,
         title=title,
         description=description,

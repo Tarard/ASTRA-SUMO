@@ -68,7 +68,11 @@ whichever version is first on `PATH`.
 |---|---|
 | `astra source hamburg <request.json>` | Fetch `detectors.csv` and `counts.csv` of Hamburg's 15-minute counting stations (dl-de/by-2-0) for a bbox and time window; needs network access |
 | `astra source hamburg-lane-counts <request.json>` | Fetch `detectors.csv` and `counts.csv` of Hamburg's count fields (one lane each, 5-minute counts, dl-de/by-2-0, kept about eight weeks) for a bbox and time window; needs network access |
+| `astra source hamburg-volumes <request.json>` | Fetch daily road volumes of Hamburg (dl-de/by-2-0) for a bbox: `prior-volumes.csv`, the 2019 volumes of the city's traffic model per road segment (a prior, not measured), `gauge-volumes.csv`, the latest yearly means of the gauges, and `junction-volumes.csv`, the latest counts at junction arms, both with the counting stations they come from; needs network access |
+| `astra source osm-trip-ends <request.json>` | From an OpenStreetMap extract (`osm_file`, `bbox`, `output_dir`; any city): `trip-ends.csv`, the floor area of homes and of places people go to per 100 m cell, as relative weights for where trips begin and end |
+| `astra source population <request.json>` | Residents per census cell in a bbox as `trip-ends.csv`: `country` `germany` (Zensus 2022, 100 m) or `france` (Filosofi 2021, 200 m); fetched online, or read from a downloaded `grid_file` |
 | `astra source paris <request.json>` | Fetch `detectors.csv` and `counts.csv` of Paris's hourly permanent counting loops (ODbL) for a bbox and time window; needs network access |
+| `astra source paris-cameras <request.json>` | Fetch `detectors.csv`, `counts.csv`, `motorcycles.csv` and `screened.csv` (what was left out and why) of Paris's thermal cameras, hourly motor vehicles per direction (ODbL), for a bbox and time window; needs network access |
 | `astra source zurich <request.json>` | Write `detectors.csv` and `counts.csv` from a Stadt Zürich hourly count file (CC0) for a time window and bbox |
 | `astra calibrate map-detectors <request.json>` | Bind detectors (`detectors.csv`: `detector_id` and `edge_id` or `lon`/`lat`, optional `heading_deg`, `toward_name`, `lane_index`, `pos`) to edges and write `detector-mapping.csv` for review |
 | `astra calibrate lane-detectors <request.json>` | Bind detectors that count one lane each (`detectors.csv` with `detector_id`, `lon`, `lat` and, when the source names it, `intersection` or `signal`) to lanes of a network through a movement table (`movements_csv`): each takes the observed lane within 2 m of it and that lane's place across its approach edge. Writes `detectors.csv` with `edge_id`, `lane_index` and `pos` for `astra twin build`, `lane-detectors.csv` with the state of every detector and, with `counts_csv` and `interval_s`, the counts of the bound detectors summed to whole blocks |
@@ -87,9 +91,9 @@ unknown, not zero.
 | `astra run config <request.json>` | Run one `.sumocfg` with captured output |
 | `astra config inspect <baseline.sumocfg> <variant.sumocfg>` | Check a baseline/variant pair for missing inputs and shared outputs |
 | `astra run compare ...` | Compare the summary and tripinfo outputs of two runs |
-| `astra twin build <request.json>` | From `net_file`, `detectors_csv` (or a reviewed `detector_mapping_csv`) and `counts_csv` (`detector_id`, `begin`, `end`, `count`; a list of days fits their mean): map detectors, fit vehicles and departures to the counts at simulated travel times (`fit_method`), run SUMO with a loop on every counted lane, retime and compare (or, with `fit_method: calibrators`, hold the counted flow on every counted edge with SUMO calibrators and report what they could not insert; or, with `fit_method: whole_trips`, drive the fitted routes from start to end in the mesoscopic model: volumes, not queues or travel times); optional `holdout_detectors` or `holdout_rotation` (`{"folds": 5, "fold": 1}`, whole corridors left out in turn), `repeat_counts_csv` (another comparable day), `validation_counts_csv`, `route_prior`, `zero_counts` (`check`: an hour of zeros where traffic was expected is unknown; `trust`; or a list of the detectors whose zeros are true) and `supply` (signal timing, teleporting; with calibrators `passage_policy` for the routes and first turns after a counted edge and `vehicle_type_file` for a car fitted to evidence); writes `twin.manifest.json` with the scorecards and, in `stages.report`, the twin report of the run |
+| `astra twin build <request.json>` | From `net_file`, `detectors_csv` (or a reviewed `detector_mapping_csv`) and `counts_csv` (`detector_id`, `begin`, `end`, `count`; a list of days fits their mean): map detectors, fit vehicles and departures to the counts at simulated travel times (`fit_method`), run SUMO with a loop on every counted lane, retime and compare (or, with `fit_method: calibrators`, hold the counted flow on every counted edge with SUMO calibrators and report what they could not insert; or, with `fit_method: whole_trips`, drive the fitted routes from start to end in the mesoscopic model: volumes, not queues or travel times); optional `holdout_detectors` or `holdout_rotation` (`{"folds": 5, "fold": 1}`, whole corridors left out in turn), `repeat_counts_csv` (another comparable day, or several as a list of lists), `validation_counts_csv`, `route_prior`, `zero_counts` (`check`: an hour of zeros where traffic was expected is unknown; `trust`; or a list of the detectors whose zeros are true) and `supply` (signal timing, teleporting; with calibrators `passage_policy` for the routes and first turns after a counted edge and `vehicle_type_file` for a car fitted to evidence); writes `twin.manifest.json` with the scorecards and, in `stages.report`, the twin report of the run |
 | `astra twin vehicle-type <request.json>` | From `evidence` (`queue_spacing_m`, `vehicle_length_m`, `discharge_headway_s`, each `{"value", "source"}`; optional `speed_limit_kmh`) and `output_dir`: the passenger-car type whose queue has that spacing and whose discharge headway at a saturated one-lane signal approach is the cited one (`length`, `minGap`, and `sigma` found by simulation); writes `vehicle-type.json` with the type, what it reaches and the sources, for `supply.vehicle_type_file` of `astra twin build`; `blocked` when no `sigma` reaches the headway |
-| `astra twin report <request.json>` | From `run_dirs` (output folders of `astra twin build`: seeds, or the folds of a rotation), `output_dir` and optionally `repeat_counts_csv` and `baseline_run_dirs`: how close the twin is. The hourly flow error and the total bias at independent held-out sections beside another real day and a guess without simulation, the share of vehicles that drove to interior counted sections themselves, gridlock and its onset; with a baseline, the difference on identical sections and hours. Writes `twin-report.json` and `twin-report.md`; what the data cannot give is `unknown` with a reason |
+| `astra twin report <request.json>` | From `run_dirs` (output folders of `astra twin build`: seeds, or the folds of a rotation), `output_dir` and optionally `repeat_counts_csv` and `baseline_run_dirs`: how close the twin is. The hourly flow error and the total bias at independent held-out sections beside other real days and a guess without simulation; from four comparable days on (`repeat_counts_csv` as a list of lists, one per day) how often the twin lies in the band of real days, beside how often a real day does, the width of the band and GEH below 5 of real days; the share of vehicles that drove to interior counted sections themselves, gridlock and its onset; with a baseline, the difference on identical sections and hours. Writes `twin-report.json` and `twin-report.md`; what the data cannot give is `unknown` with a reason |
 | `astra twin replay <request.json>` | Replay demand against observed signal states and compare the detector counts |
 | `astra network load-replay <trips.xml> <new-dir> --net ...` | Replay one frozen trip file on several networks |
 
@@ -116,6 +120,57 @@ same name:
 - `astra.netedit.close`
 
 A tool's executable arguments may only name the SUMO program they stand for.
+
+## Output masking
+
+Output masking reduces what a language model is sent when it runs ASTRA (data minimisation). **It is not
+anonymisation:** a strong model may still recognise the city, and only a model that runs on your own machines keeps
+the data in the house.
+
+Off by default. When the environment variable `ASTRA_MASK_DIR` names a local folder, every command and every MCP tool
+masks what it prints (for the MCP server, set it in the `env` of the host configuration):
+
+- Names, ids and file paths become tokens: `DET_001`, `EDGE_042`, `LANE_`, `JUNCTION_`, `TLS_`, `NAME_`, `PATH_003`.
+  Lane 1 of an edge is `EDGE_042_1`. A word is printed as it is only when ASTRA's own source uses it, it is not a
+  place name there, and no file the command read has it as a name.
+- Coordinates, lists of numbers and the numbers of a single time bin are withheld. The numbers of one detector are
+  rounded to two digits. Lists and tables stop after 50 entries.
+- A token in a request, an argument or a JSON file the command reads becomes the real value again before the command
+  runs. `PATH_003/new-run` works. A token that was never given out is refused.
+- What SUMO programs write to the terminal goes to a local file instead.
+
+The folder holds `tokens.json` (the mapping, which a person can open to look a token up), `sent.jsonl` (everything
+that was printed), `local.log` and `requests/`. Keep it out of the model's reach and out of any repository. The first
+request names real files, so a person writes it.
+
+What still gives the data away, measured on 22 December 2026 on open data:
+
+- **The city.** Two current large models, one Claude and one GPT, read only the masked output of detector mapping, a finished twin, its report and a network
+  audit (the audit cut to its first 150,000 characters), without tools. Eight readings each per city, over two versions of the masking:
+
+  | City | Reader | Named first | Among three guesses | Probability given to it |
+  |---|---|---|---|---|
+  | Paris | Claude | 6 of 8 | 8 of 8 | 0.12 to 0.70 |
+  | Paris | GPT | 3 of 8 | 4 of 8 | 0 to 0.42 |
+  | Hamburg | Claude | 3 of 8 | 8 of 8 | 0.06 to 0.22 |
+  | Hamburg | GPT | 0 of 8 | 1 of 8 | 0 to 0.05 |
+
+  No name had leaked. The readers used the structure: the counting interval, the same counts on neighbouring road
+  sections, the number of signals and junctions, the road classes. Removing place names and rounding the detectors
+  made no clear difference. An agent that also sees the task, the files or this repository knows more than they did.
+- **Single stations.** No reader could say where a station is. But whoever holds a table of the counts can look it up: by
+  daily total and peak hour, 49 of the 52 Hamburg stations with printed figures were found without rounding and 44
+  with it.
+
+Further limits:
+
+- It masks what ASTRA's commands print, nothing else. An agent with a shell can open the input files, the output files
+  and the mapping itself, or unset the variable.
+- It does not mask images: aerial photos, rendered views and screenshots show the real place.
+- Rounded totals and peaks per detector are printed. The sum over a group that holds one detector is that detector's
+  exact total.
+- A name made only of words that ASTRA's source uses, from a file the command did not name, is printed as it is.
+- The SHA-256 of an input file is printed; whoever has the same file can recognise it.
 
 ## What is no longer here
 

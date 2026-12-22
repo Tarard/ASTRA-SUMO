@@ -177,4 +177,7 @@ for it in _j.load(open('/var/tmp/site3/copy-final.json', encoding='utf-8')):
 _d = '<details class="more"><summary data-zh="更多细节">More detail</summary>' + ''.join(f'<p data-zh="{it["old_zh"]}">{it["old_en"]}</p>' for it in _more) + '</details>'
 _k = page.index('</section>', page.index('class="note"', page.index('<section class="case">')))
 page = page[:_k] + _d + '\n' + page[_k:]
+# the figures as the README and the experiment log give them
+from figures import current_figures
+page = current_figures(page)
 pathlib.Path('/var/tmp/site3/page/index.html').write_text(page, encoding='utf-8'); print('ok')
