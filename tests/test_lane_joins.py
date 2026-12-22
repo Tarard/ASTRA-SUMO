@@ -302,6 +302,17 @@ def test_a_turn_lane_that_begins_beyond_a_bus_lane_is_fed_across_it(tmp_path: Pa
     assert net.car_links("in")[1] == {("parted", 0), ("parted", 2)} and ("in", "parted", "right") in _drivable(net, "in")
 
 
+def test_a_change_that_puts_a_turn_out_of_reach_is_undone_and_named(tmp_path: Path) -> None:
+    # The dead lane beyond the bus lane could take "ahead" from the lane that has two ways: nobody arrives there.
+    edges = {"in": ("a", "j", [CAR]), "mid": ("j", "k", [CAR, BUS, CAR]), "right": ("k", "r", [CAR]), "ahead": ("k", "b", [CAR])}
+    links = [("in", 0, "mid", 0), ("mid", 0, "right", 0), ("mid", 0, "ahead", 0)]
+    net = read_lane_net(_net(tmp_path / "n.net.xml", edges, links, shapes={name: [WAYS[name if name in WAYS else "in"]] * len(row[2])
+                                                                          for name, row in edges.items()}))
+
+    assert shared_exit_connections(net) == [] and net.undone == ["mid"]
+    assert net.car_links("mid") == {0: {("right", 0), ("ahead", 0)}, 2: set()}
+
+
 def test_the_review_names_lost_turns_and_paths_no_lane_carries_through(tmp_path: Path) -> None:
     opened = {**PARTED, "parted": ("j", "k", [CAR] * 4)}
     before = read_lane_net(_net(tmp_path / "before.net.xml", opened, PARTED_LINKS))

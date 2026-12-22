@@ -64,6 +64,7 @@ class LaneNet:
     incoming: dict[str, list[str]] = field(default_factory=dict)
     outgoing: dict[str, list[str]] = field(default_factory=dict)
     left_hand: bool = False
+    undone: list[str] = field(default_factory=list)  # approaches whose change would have put a path out of reach
 
     def car_lanes(self, edge_id: str) -> list[int]:
         return [lane.index for lane in self.lanes.get(edge_id, ()) if lane.car]
@@ -224,6 +225,7 @@ def _replace_all(net: LaneNet, edge_id: str, new: Mapping[str, set[tuple[int, in
     if parted and changed and not set(undrivable_paths(net)) <= before:
         for to_edge in changed:
             _replace(net, edge_id, to_edge, new[to_edge], old[to_edge])
+        net.undone.append(edge_id)
         return []
     return rows
 
@@ -611,6 +613,7 @@ def lane_joins(net_file: Path, *, banned_turns: Collection[tuple[str, str]] = ()
                         "ending_lane_count": sum(len(row["merges"]) for row in counts),
                         "beginning_lane_count": sum(len(row["feeders"]) for row in counts),
                         "rows": counts[:REPORT_ROW_LIMIT]},
+        "undone": {"approach_count": len(set(net.undone)), "approaches": sorted(set(net.undone))[:REPORT_ROW_LIMIT]},
         "thin_nodes": {"node_count": len(shapes), "min_area_m": THIN_NODE_MIN_AREA_M, "depth_m": THIN_NODE_DEPTH_M,
                        "rows": shapes[:REPORT_ROW_LIMIT]},
         "connections": connections, "removed_connections": rows_of(before - after), "nodes": nodes,
