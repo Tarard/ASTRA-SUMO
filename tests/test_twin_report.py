@@ -366,13 +366,13 @@ def test_real_days_are_judged_like_the_twin_and_geh_is_never_shown_alone(net: Pa
     report = twin_report([_held_run(net, tmp_path, 60)], repeat_counts=days)
     band = report["closeness"]["real_day_band"]
     assert [row["day"] for row in band["single_days"]] == ["the simulated day", *(f"comparable day {n}" for n in range(1, 6))]
-    assert (band["single_days"][-1]["inside_percent"], band["single_days"][-1]["GEH_lt5_percent"]) == (0, 0)
+    assert band["single_days"][-1]["inside_percent"] == 0
     assert band["real_days_inside_percent"] == {"lowest": 0, "median": 100}
-    # 240 against 322 an hour is a GEH of 4.9; the slow day against the median of the others is far above 5.
+    # Against the same 322 an hour: 240 is a GEH of 4.9, the slow day's 160 far above 5, the four others below.
     assert report["headline"]["GEH_lt5_percent"] == {
-        "twin": {"mean": 100, "min": 100, "max": 100}, "real_days": {"lowest": 0, "median": 100}}
+        "twin": {"mean": 100, "min": 100, "max": 100}, "another_real_day": 80, "single_days": [0, 100]}
     text = report_text(report)
-    assert "Inside the band of 5 real days" in text and "Hours with GEH below 5 | 100.0 %; real days: median 100.0 %, lowest 0.0 %" in text
+    assert "Inside the band of 5 real days" in text and "5 other real days on average | 80.0 % (single days 0.0 to 100.0 %)" in text
 
 
 def test_three_days_give_a_distance_and_no_band(net: Path, tmp_path: Path) -> None:
@@ -410,8 +410,9 @@ def test_a_day_named_twice_or_the_simulated_day_among_the_others_is_refused(net:
         twin_report([run], repeat_counts=[*days, [_day(tmp_path / "again.csv", 70)]])
     itself = _table(tmp_path / "itself.csv", ["detector_id", "begin", "end", "count"],
                     [["held", at, at + 900, 80 + number % 2] for number, at in enumerate(range(0, HOURS * 3600, 900))])
-    with pytest.raises(ValueError, match="the simulated day"):
-        twin_report([run], repeat_counts=[*days, [itself]])
+    for tables in ([*days, [itself]], itself):
+        with pytest.raises(ValueError, match="the simulated day"):
+            twin_report([run], repeat_counts=tables)
 
 
 def test_the_command_takes_several_days_and_records_every_table(net: Path, tmp_path: Path) -> None:
@@ -422,3 +423,47 @@ def test_the_command_takes_several_days_and_records_every_table(net: Path, tmp_p
     assert report["status"] == "measured" and report["headline"]["real_day_band"]["days"] == 4
     assert [Path(row["path"]).name for row in report["inputs"]["repeat_counts_csv"]] == ["70.csv", "78.csv", "86.csv", "94.csv"]
     assert "blocked" == sumo_twin_report([str(run)], str(tmp_path / "no"), repeat_counts_csv=[["missing.csv"]])["status"]
+
+
+def test_a_twin_that_is_a_real_day_is_measured_like_one(net: Path, tmp_path: Path) -> None:
+    days = [[_day(tmp_path / f"{count}.csv", count)] for count in (50, 60, 78, 100, 120)]
+    head = twin_report([_held_run(net, tmp_path, 60)], repeat_counts=days)["headline"]["GEH_lt5_percent"]
+    alone = twin_report([_held_run(net, tmp_path, 60, "again")], repeat_counts=days[1])["headline"]["GEH_lt5_percent"]
+    assert head["twin"]["mean"] == alone["twin"]["mean"] == alone["another_real_day"]
+
+
+def test_a_day_with_few_hours_sets_no_lowest_value(net: Path, tmp_path: Path) -> None:
+    days = [[_day(tmp_path / f"{count}.csv", count)] for count in (70, 78, 86, 94)]
+    thin = [_day(tmp_path / "thin.csv", 300, hours=range(2))]
+    closeness = twin_report([_held_run(net, tmp_path, 80)], repeat_counts=[*days, thin])["closeness"]
+    band = closeness["real_day_band"]
+    assert (band["single_days"][-1]["section_hours"], band["single_days"][-1]["inside_percent"]) == (2, 0)
+    assert band["real_days_inside_percent"]["lowest"] > 0 and closeness["another_real_day"]["WAPE_percent_of_single_days"][1] < 20
+
+
+def _fitted_to(net: Path, tmp_path: Path, tables: list[Path]):
+    folder = _run(tmp_path / "fitted", net, {**STATION, "held": ("ed", "0 1", "holdout")}, {"station": 100, "held": 80},
+                  {"station": 100, "held": 80})
+    manifest = json.loads((folder / "twin.manifest.json").read_text(encoding="utf-8"))
+    manifest["inputs"].update({f"counts_csv_{n}" if n else "counts_csv": {"path": str(path)} for n, path in enumerate(tables)})
+    (folder / "twin.manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return load_run(folder)
+
+
+def test_the_mean_of_several_fitted_days_is_no_real_day(net: Path, tmp_path: Path) -> None:
+    run = _fitted_to(net, tmp_path, [_day(tmp_path / "f1.csv", 72), _day(tmp_path / "f2.csv", 88)])
+    days = [[_day(tmp_path / f"{count}.csv", count)] for count in (70, 78, 86, 94, 82)]
+    report = twin_report([run], repeat_counts=days)
+    assert [row["day"] for row in report["closeness"]["real_day_band"]["single_days"]] == [f"comparable day {n}" for n in range(1, 6)]
+    assert report["closeness"]["fitted_counts"] == "the mean of 2 days" and "the mean of 2 days" in report_text(report)
+    # Without the mean each real day has only three others to be judged by.
+    assert twin_report([run], repeat_counts=days[:4])["closeness"]["real_day_band"]["reason"] == "fewer_than_5_comparable_days"
+    with pytest.raises(ValueError, match="comparable day 5 holds the counts of the simulated day"):
+        twin_report([run], repeat_counts=[*days[:4], [_day(tmp_path / "f2-again.csv", 88)]])
+
+
+def test_two_fitted_tables_of_different_detectors_are_one_day(net: Path, tmp_path: Path) -> None:
+    run = _fitted_to(net, tmp_path, [_day(tmp_path / "held.csv", 80), _day(tmp_path / "other.csv", 100, detector="station")])
+    days = [[_day(tmp_path / f"{count}.csv", count)] for count in (70, 78, 86, 94)]
+    closeness = twin_report([run], repeat_counts=days)["closeness"]
+    assert "fitted_counts" not in closeness and closeness["real_day_band"]["single_days"][0]["day"] == "the simulated day"
