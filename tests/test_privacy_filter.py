@@ -7,7 +7,6 @@ import json
 import os
 import re
 import shutil
-import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -139,8 +138,8 @@ def test_an_mcp_tool_takes_and_returns_tokens(city, tmp_path, private) -> None:
 
     text = anyio.run(call, net)
     _assert_no_leak(text, city, tmp_path)
-    with sqlite3.connect(private / "tokens.db") as database:
-        token, = database.execute("SELECT token FROM tokens WHERE real = ?", (str(Path(net).resolve()),)).fetchone()
+    mapping = json.loads((private / "tokens.json").read_text(encoding="utf-8"))
+    token, = (token for token, real in mapping.items() if real == str(Path(net).resolve()))
     assert token in text and token in anyio.run(call, token)
     with pytest.raises(Exception, match="unknown privacy token: PATH_999") as refused:
         anyio.run(call, "PATH_999")
@@ -226,6 +225,15 @@ def test_rows_series_and_coordinates_are_withheld_and_long_lists_cut(tmp_path) -
     assert privacy.reveal(detector) == "12"
 
 
+@pytest.mark.parametrize("path", [
+    "/data/koblenz/net.xml", "file:///data/koblenz/net.xml", "C:\\data\\koblenz\\net.xml", "C:\\\\data\\\\koblenz\\\\net.xml",
+    "c:/data/koblenz/net.xml", "file:///C:/data/koblenz/net.xml", "\\\\server\\koblenz\\net.xml", "~/koblenz/net.xml"])
+def test_every_form_of_a_path_inside_a_message_is_one_token(tmp_path, path) -> None:
+    privacy = PrivacyFilter(tmp_path / "private")
+    assert privacy.mask_text(f"cannot open '{path}': no edge") == "cannot open 'PATH_001': no edge"
+    assert privacy.reveal("PATH_001") == path
+
+
 def test_a_real_name_that_looks_like_a_token_is_never_confused_with_one(tmp_path) -> None:
     table = _table(tmp_path / "detectors.csv", ["detector_id"], ["DET_001"], ["DET_002"])
     privacy = PrivacyFilter(tmp_path / "private")
@@ -236,6 +244,25 @@ def test_a_real_name_that_looks_like_a_token_is_never_confused_with_one(tmp_path
     late.reveal(str(_table(tmp_path / "late.csv", ["detector_id"], ["DET_003"])))
     with pytest.raises(ValueError, match="form of a token"):
         late.mask({"detector": "DET_003"})
+
+
+def test_commands_that_run_at_once_never_share_a_token(tmp_path) -> None:
+    code = ("import sys; from astra_sumo.core.privacy_filter import PrivacyFilter\n"
+            "for number in range(15): PrivacyFilter(sys.argv[1]).mask_text(f'Weg{sys.argv[2]}x{number}')")
+    runs = [subprocess.Popen([sys.executable, "-c", code, str(tmp_path), str(run)]) for run in range(4)]
+    assert [run.wait(timeout=120) for run in runs] == [0] * 4
+    mapping = json.loads((tmp_path / "tokens.json").read_text(encoding="utf-8"))
+    assert len(mapping) == 60 == len(set(mapping.values()))
+
+
+def test_the_filter_leaves_libsumo_loadable(tmp_path) -> None:
+    """On Windows a DLL that Python loads first, such as sqlite3.dll, is used by SUMO's library in place of its own."""
+    pytest.importorskip("libsumo")
+    code = ("import sys; from astra_sumo.server import create_server; create_server('default')\n"
+            "assert 'astra_sumo.core.privacy_filter' in sys.modules; import libsumo")
+    run = subprocess.run([sys.executable, "-c", code], env={**os.environ, "ASTRA_PRIVACY_DIR": str(tmp_path)},
+                         capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
 
 
 @pytest.mark.parametrize("setting", [None, ""])

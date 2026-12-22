@@ -129,8 +129,7 @@ the `env` of the host configuration):
   runs. `PATH_003/new-run` works. A token that was never given out is refused.
 - What SUMO programs write to the terminal goes to a local file instead.
 
-The folder holds `tokens.db` (the mapping; `python -m sqlite3 tokens.db "SELECT * FROM tokens"` lists it for a
-person), `sent.jsonl` (everything that was printed), `local.log` and `requests/`. Keep it out of the model's reach and
+The folder holds `tokens.json` (the mapping, which a person can open to look a token up), `sent.jsonl` (everything that was printed), `local.log` and `requests/`. Keep it out of the model's reach and
 out of any repository. The first request names real files, so a person writes it.
 
 Limits:

@@ -5,7 +5,7 @@ The filter is on when ``ASTRA_PRIVACY_DIR`` names a local folder. Names, ids and
 before the command runs. Coordinates, lists of numbers and the numbers of a single time bin are withheld.
 
 A word is printed as it is only when the package's own source uses it and no input file uses it as a name, so a
-name the filter has not met is masked too. The folder holds ``tokens.db`` (the mapping), ``sent.jsonl`` (what was
+name the filter has not met is masked too. The folder holds ``tokens.json`` (the mapping), ``sent.jsonl`` (what was
 printed) and ``local.log`` (what SUMO programs wrote to the terminal). None of them is ever printed.
 
 It filters what the commands print and nothing else: a program with a shell can still open the files themselves.
@@ -22,18 +22,20 @@ import html
 import json
 import os
 import re
-import sqlite3
 import sys
+import time
 from collections.abc import Iterable, Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .artifact_io import write_json_atomic
+
 ENVIRONMENT_VARIABLE = "ASTRA_PRIVACY_DIR"
 MAX_ITEMS = 50  # a longer list, table or text is cut: the reader gets a summary, not the table
 
 _TOKEN = re.compile(r"(?<![^\W_])(?:DET|EDGE|LANE|JUNCTION|TLS|NAME|PATH)_\d{3,}(?!\d)")
-_ABSOLUTE = r"(?:file://|~[\\/]|[A-Za-z]:[\\/]|[\\/]{1,2})(?=\w|\.)"
+_ABSOLUTE = r"(?:file:/{2,3}|~[\\/]|[A-Za-z]:[\\/]{1,2}|[\\/]{1,2})(?=\w|\.)"
 _SCAN = re.compile(
     r"(?P<url>[A-Za-z][\w+.-]*://(?<!file://)[^\s\"'<>|]+)"
     rf"|(?P<path>(?<![\w./\\]){_ABSOLUTE}[^\s\"'<>|]*)"
@@ -75,6 +77,34 @@ def _vocabulary() -> frozenset[str]:
     return frozenset(words)
 
 
+@contextlib.contextmanager
+def _locked(handle: Any) -> Iterator[None]:
+    """Hold the lock on an open file; the system releases it when the process ends, however it ends."""
+    if os.name == "nt":
+        import msvcrt
+
+        deadline = time.monotonic() + 120
+        while True:
+            try:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield  # closing the file releases it
+
+
 def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
@@ -105,21 +135,24 @@ class PrivacyFilter:
         self._issued: dict[str, str] = {}  # real value -> token
         self._last: dict[str, int] = {}  # kind of token -> highest number given out
         self._long_paths: list[str] = []  # the paths to look for inside a text, longest first
-        with self._database() as database:
-            database.execute("CREATE TABLE IF NOT EXISTS tokens (token TEXT PRIMARY KEY, real TEXT UNIQUE NOT NULL)")
+        with self._mapping():
+            pass  # a folder that cannot be used is refused before the command runs
 
     # The local files ------------------------------------------------------------------------------------------------
 
     @contextlib.contextmanager
-    def _database(self) -> Iterator[sqlite3.Connection]:
-        """One write transaction, so two commands that run at once never give one token to two names."""
-        database = sqlite3.connect(self.folder / "tokens.db", timeout=120, isolation_level=None)
-        try:
-            database.execute("BEGIN IMMEDIATE")
-            yield database
-            database.execute("COMMIT")
-        finally:
-            database.close()
+    def _mapping(self) -> Iterator[dict[str, str]]:
+        """Token -> real value, saved at the end when it grew. One process at a time, so no token is given out twice.
+
+        Not SQLite: on Windows, Python's sqlite3.dll loaded before SUMO's own keeps ``import libsumo`` from working.
+        """
+        path = self.folder / "tokens.json"
+        with (self.folder / "tokens.lock").open("a+b") as lock, _locked(lock):
+            tokens = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+            before = len(tokens)
+            yield tokens
+            if len(tokens) > before:
+                write_json_atomic(path, tokens)
 
     def log_sent(self, command: str, text: str) -> None:
         record = {"time": datetime.now(timezone.utc).isoformat(timespec="seconds"), "command": command, "sent": text}
@@ -151,8 +184,8 @@ class PrivacyFilter:
 
         ``files``: also in the JSON files it names, which the command then reads as a revealed copy.
         """
-        with self._database() as database:
-            real_of = dict(database.execute("SELECT token, real FROM tokens"))
+        with self._mapping() as real_of:
+            pass
         revealed = self._reveal(value, real_of, files)
         self._note(revealed, Path.cwd(), files)
         return revealed
@@ -280,9 +313,8 @@ class PrivacyFilter:
 
     @contextlib.contextmanager
     def _tokens(self) -> Iterator[None]:
-        with self._database() as database:
-            self._issued = {real: token for token, real in database.execute("SELECT token, real FROM tokens")}
-            before = set(self._issued)
+        with self._mapping() as real_of:
+            self._issued = {real: token for token, real in real_of.items()}
             self._last = {}
             for token in self._issued.values():
                 kind, number = token.rsplit("_", 1)
@@ -293,8 +325,7 @@ class PrivacyFilter:
                 raise PrivacyError("an input file uses a name of the form of a token that was already given out; "
                                    f"start again with an empty {ENVIRONMENT_VARIABLE}")
             yield
-            database.executemany("INSERT INTO tokens (token, real) VALUES (?, ?)",
-                                 [(token, real) for real, token in self._issued.items() if real not in before])
+            real_of.update((token, real) for real, token in self._issued.items())
 
     def _token(self, real: str, kind: str) -> str:
         if real not in self._issued:
@@ -418,8 +449,8 @@ class PrivacyFilter:
 def from_environment() -> PrivacyFilter:
     try:
         return PrivacyFilter(os.environ[ENVIRONMENT_VARIABLE].strip())
-    except (OSError, sqlite3.Error):
-        raise PrivacyError(f"{ENVIRONMENT_VARIABLE} does not name a folder that can be written") from None
+    except (OSError, ValueError):
+        raise PrivacyError(f"{ENVIRONMENT_VARIABLE} does not name a folder that can be used") from None
 
 
 def filtered_error(privacy: PrivacyFilter | None, command: str, error: Exception) -> str:

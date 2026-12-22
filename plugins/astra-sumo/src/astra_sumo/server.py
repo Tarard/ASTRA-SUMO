@@ -9,7 +9,6 @@ import anyio
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
-from .core.privacy_filter import ENVIRONMENT_VARIABLE, filtered_error, from_environment
 from .core.sumo_commands import with_checked_programs
 
 from .mcp_contract_tools import (
@@ -49,8 +48,9 @@ def _profile_from(value: str | None) -> str:
 
 def _with_privacy_filter(function: Any, name: str) -> Any:
     """The tool behind the same filter as the command line; the tool itself unless ASTRA_PRIVACY_DIR is set."""
-    if not os.environ.get(ENVIRONMENT_VARIABLE, "").strip():
+    if not os.environ.get("ASTRA_PRIVACY_DIR", "").strip():
         return function
+    from .core.privacy_filter import filtered_error, from_environment
 
     @functools.wraps(function)
     def filtered(*args: Any, **kwargs: Any) -> Any:
