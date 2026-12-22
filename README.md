@@ -74,7 +74,7 @@ Central Hamburg, about 4.0 x 3.0 km, not the whole city: 183 km of car road, cou
 | Vehicles that drove to a station themselves | unknown: no calibrators, nothing to compare | 50.7 % | - | - |
 | Gridlock | none in 5 runs | none in 5 runs | - | - |
 
-**More counters do not help this twin yet.** With 76 or 77 counted sections as input instead of 39, the guess by road class improves from 55.6 to 38.3 %, while the volume twin gets worse, from 39.0 to 44.0 %, and 7 of its 15 runs jam ([log](docs/experiment-log.md)). Where a city counts many roads, use the road volume table (`road-volumes.csv`): for each road it takes a count, an older volume or that guess, not the simulation.
+**More counters do not help this twin yet.** With 76 or 77 counted sections as input instead of 39, the guess by road class improves from 55.6 to 38.3 %, while the volume twin shows no gain: 39.0 % before, 44.0 % after, worse in two of three splits and better in one. 7 of its 15 runs jam ([log](docs/experiment-log.md)). Where a city counts many roads, use the road volume table (`road-volumes.csv`): for each road it takes a count, a volume from a table you give it, or that guess, not the simulation.
 
 - **Hourly error:** the differences between twin and count, hour by hour, as a share of the counted traffic. **Total traffic:** too much or too little overall.
 - **Band:** where one more real day would lie in 95 % of the hours. It is wide, 39.7 % of the mean to either side, so it is easy to hit; read it with the total. **GEH below 5:** the usual engineering limit for an hourly count.
