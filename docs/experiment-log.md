@@ -116,7 +116,10 @@ How the numbers here were measured:
   first column also dropped one unserved signal phase at a controller 3.2 km away; the second kept all phases.
 - No run has a collision within 100 m of 937. One junction about 370 m away (near lon 9.989 lat 53.547) goes from 22
   to 136 a day (+114 ± 15), partly offset elsewhere; its roads, lane connections and program are the same in both
-  networks. The cause is not known.
+  networks (checked for seed 1). Cause: two right turns leave from the same lane, `39978006#1` lane 0 (into
+  `1419324731` and into `22653469#0`); their paths cross inside the junction and SUMO does not list them as foes.
+  With the edits and the recorded program more traffic takes the first turn, an estimated 679 to 1,075 vehicles a
+  day against 0 to 173. Why the routes shifted is not known.
 - Next: run the edits with the built programs, same phase setting, before saying what the edits do; and look at
   where collisions happen before blaming the place that was edited.
 
