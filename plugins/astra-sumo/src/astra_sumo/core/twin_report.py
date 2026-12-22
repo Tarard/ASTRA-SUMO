@@ -1,0 +1,851 @@
+"""How close a finished twin run is to the road, in four questions, read from the files the run wrote.
+
+1. Did it run like traffic? (``health``) complete, gridlock and its onset, teleports and collisions per 10,000 trips.
+2. How close is it where it was not told? (``closeness``) hourly flow at independent cross-sections, beside two
+   references on the same sections and hours: another real day, and a guess that needs no simulation.
+3. How much did the calibrators do? (``calibrators``) the share of vehicles that drove to an interior counted section
+   themselves. The error at a section a calibrator holds is a residual of the fit and never a headline.
+4. How sure is it? (``uncertainty``) the range over runs, and a 95 % interval from resampling junctions.
+
+A number that the data at hand cannot give is ``{"value": "unknown", "reason": ...}``, never zero and never left out.
+
+A cross-section is one edge with every car lane counted. It is independent when it lies on no input's road (the edges
+reached from an input without a choice of way, downstream and upstream) and its counts, summed or by lane, are not an
+input's series again. Runs that hold out different sections are read as the folds of a rotation.
+"""
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+import math
+import random
+import re
+import statistics
+import xml.etree.ElementTree as ET
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Iterable, Mapping, Sequence
+
+from .twin_metrics import geh
+
+HOUR = 3600
+# Gridlock: in this many quarter hours in a row more than half of the vehicles stand and the mean speed is below half
+# of the run's own median between 01 and 05 h. One hour is a convention, not a gap in the data: over 230 day runs the
+# longest such stretch takes every length from 0 to 71 quarter hours. With hourly counts (Paris) the calibrators insert
+# in bursts and the stretches break. So the report gives the longest stretch and the largest standing share too.
+GRIDLOCK_QUARTERS = 4
+STANDING_SHARE = 0.5
+SPEED_SHARE_OF_NIGHT = 0.5
+NIGHT = (1 * HOUR, 5 * HOUR)
+# The guess per road class: fixed groups, used when at least three input sections fall into the group.
+ROAD_CLASSES = {"motorway": "main", "trunk": "main", "primary": "main", "secondary": "secondary", "tertiary": "tertiary"}
+MIN_SECTIONS_PER_CLASS = 3
+MIN_JUNCTIONS = 10
+RESAMPLES = 2000
+CORRIDOR_REACH_M = 1500.0
+
+SectionKey = frozenset  # the detectors of a section: they stay the same when a variant renames an edge
+Cell = tuple[SectionKey, int]  # section, begin of the hour
+
+
+def unknown(reason: str) -> dict[str, str]:
+    return {"value": "unknown", "reason": reason}
+
+
+def _car_lanes(edge: Any) -> list[int]:
+    return [lane.getIndex() for lane in edge.getLanes() if lane.allows("passenger")]
+
+
+def _ways(edge: Any, following: bool) -> list[Any]:
+    """The car edges on from (or into) an edge, without the turn back into the other direction of the same road."""
+    found = []
+    for other in (edge.getOutgoing() if following else edge.getIncoming()):
+        turns_back = other.getToNode() is edge.getFromNode() and other.getFromNode() is edge.getToNode()
+        if other.allows("passenger") and not turns_back:
+            found.append(other)
+    return found
+
+
+def road_of(net: Any, edge_id: str) -> set[str]:
+    """The edge and the edges reached from it without a choice of way, downstream and upstream."""
+    road = {edge_id}
+    for following in (True, False):
+        edge = net.getEdge(edge_id)
+        while True:
+            ways = _ways(edge, following)
+            if len(ways) != 1 or ways[0].getID() in road:
+                break
+            edge = ways[0]
+            road.add(edge.getID())
+    return road
+
+
+def _turned(first: float, second: float) -> float:
+    return abs((first - second + 180) % 360 - 180)
+
+
+def _heading(edge: Any, end: bool) -> float:
+    shape = edge.getShape()
+    (x0, y0), (x1, y1) = (shape[-2], shape[-1]) if end else (shape[0], shape[1])
+    return math.degrees(math.atan2(y1 - y0, x1 - x0))
+
+
+def _straight_on(net: Any, edge_id: str, reach_m: float) -> list[tuple[float, str]]:
+    """The edges of the straight way on from an edge, with the distance driven to the end of each."""
+    edge, seen, driven, found = net.getEdge(edge_id), {edge_id}, 0.0, []
+    while driven < reach_m:
+        ways = [way for way in _ways(edge, True) if way.getID() not in seen
+                and _turned(_heading(edge, True), _heading(way, False)) < 45]
+        if not ways:
+            break
+        edge = min(ways, key=lambda way: (_turned(_heading(edge, True), _heading(way, False)), way.getID()))
+        seen.add(edge.getID())
+        driven += edge.getLength()
+        found.append((driven, edge.getID()))
+    return found
+
+
+def _with_an_input_straight_on(run: Run) -> int:
+    """Independent sections with an input on the straight way before or behind them: easier to predict than others."""
+    inputs, sections = set(run.inputs.values()), set(run.sections.values())
+    near = {edge for edge in sections if any(other in inputs for _, other in _straight_on(run.net, edge, CORRIDOR_REACH_M))}
+    for edge in inputs:
+        near.update(other for _, other in _straight_on(run.net, edge, CORRIDOR_REACH_M) if other in sections)
+    return len(near)
+
+
+def corridor_groups(net: Any, edge_ids: Iterable[str], *, reach_m: float = CORRIDOR_REACH_M,
+                    max_size: int | None = None) -> list[list[str]]:
+    """Counted edges in groups that see much of the same traffic: one road without a choice of way, the two directions
+    of a road, and the straight way on within ``reach_m``. The nearest are grouped first; a group does not grow beyond
+    ``max_size`` along the straight way, or a chain of counters across a city would be one group. One road and its
+    two directions always stay together."""
+    edge_ids = sorted(set(edge_ids))
+    parent = {edge_id: edge_id for edge_id in edge_ids}
+    size = dict.fromkeys(edge_ids, 1)
+    ahead: list[tuple[float, str, str]] = []
+
+    def root(edge_id: str) -> str:
+        while parent[edge_id] != edge_id:
+            edge_id = parent[edge_id]
+        return edge_id
+
+    def join(first: str, second: str, limit: int | None = None) -> None:
+        a, b = sorted((root(first), root(second)))
+        if a != b and (limit is None or size[a] + size[b] <= limit):
+            parent[b] = a
+            size[a] += size[b]
+
+    middle = {}
+    for edge_id in edge_ids:
+        edge = net.getEdge(edge_id)
+        shape = edge.getShape()
+        middle[edge_id] = (sum(p[0] for p in shape) / len(shape), sum(p[1] for p in shape) / len(shape))
+        for other in road_of(net, edge_id) & parent.keys():
+            join(edge_id, other)
+        ahead += [(driven, edge_id, other) for driven, other in _straight_on(net, edge_id, reach_m) if other in parent]
+    for number, first in enumerate(edge_ids):
+        for second in edge_ids[number + 1:]:
+            opposite = _turned(_heading(net.getEdge(first), False), _heading(net.getEdge(second), False)) > 150
+            if opposite and math.dist(middle[first], middle[second]) < 60:
+                join(first, second)
+    for _distance, first, second in sorted(ahead):
+        join(first, second, max_size)
+    groups: dict[str, list[str]] = defaultdict(list)
+    for edge_id in edge_ids:
+        groups[root(edge_id)].append(edge_id)
+    return sorted(groups.values(), key=lambda group: (-len(group), group))
+
+
+def rotation_fold(groups: Sequence[Sequence[str]], *, folds: int, fold: int) -> list[str]:
+    """The edges that fold ``fold`` (1 to ``folds``) leaves out: whole groups, the folds as even as they get."""
+    if not (2 <= folds and 1 <= fold <= folds):
+        raise ValueError("holdout_rotation needs folds of 2 or more and a fold between 1 and folds")
+    if sum(map(len, groups)) < 2 * folds or len(groups) < folds:
+        raise ValueError(f"holdout_rotation: too few sections to hold out ({sum(map(len, groups))} in {len(groups)} "
+                         f"corridors for {folds} folds)")
+    members: list[list[str]] = [[] for _ in range(folds)]
+    for group in groups:
+        min(members, key=len).extend(group)
+    return sorted(members[fold - 1])
+
+
+@dataclass
+class Run:
+    folder: Path
+    manifest: Mapping[str, Any]
+    net: Any
+    roles: dict[str, str]
+    edge_of: dict[str, str]
+    lanes_of: dict[str, tuple[int, ...]]
+    observed: dict[tuple[str, int], float]
+    simulated: dict[tuple[str, int], float]
+    begin: int
+    end: int
+    interval: int
+    warmup: int = 0
+    sections: dict[SectionKey, str] = field(default_factory=dict)  # independent sections: detectors -> edge
+    inputs: dict[SectionKey, str] = field(default_factory=dict)
+    screened_out: Counter = field(default_factory=Counter)
+
+    @property
+    def seed(self) -> Any:
+        return (self.manifest.get("settings") or {}).get("seed")
+
+    @property
+    def rotation(self) -> dict[str, int]:
+        return (self.manifest.get("settings") or {}).get("holdout_rotation") or {}
+
+    @property
+    def held_out(self) -> frozenset[str]:
+        return frozenset(detector for detector, role in self.roles.items() if role == "holdout")
+
+
+def _net(path: Path, nets: dict[str, Any]) -> Any:
+    """The network, read once for all runs whose network differs only in the header netconvert writes (time, paths)."""
+    import sumolib
+
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        body = False
+        for line in stream:
+            body = body or line.lstrip().startswith(b"<location")
+            if body:
+                digest.update(line)
+    if not body:
+        raise ValueError(f"{path}: not a SUMO network (no <location>)")
+    key = digest.hexdigest()
+    if key not in nets:
+        nets[key] = sumolib.net.readNet(str(path), withInternal=False)
+    return nets[key]
+
+
+def load_run(folder: Path, manifest: Mapping[str, Any] | None = None, nets: dict[str, Any] | None = None) -> Run:
+    """A run of ``astra twin build`` from its output folder. ``nets`` keeps the networks between calls."""
+    folder = Path(folder).resolve()
+    if manifest is None:
+        manifest = json.loads((folder / "twin.manifest.json").read_text(encoding="utf-8"))
+        if manifest.get("status") != "measured":
+            raise ValueError(f"{folder}: the run is not measured ({manifest.get('reason')})")
+    artifacts, window = manifest["artifacts"], manifest["window"]
+    begin, end, interval = int(window["begin"]), int(window["end"]), int(window["interval"])
+    if HOUR % interval:
+        raise ValueError(f"{folder}: counts every {interval} s do not add up to hours")
+    net = _net(Path(artifacts.get("network") or manifest["inputs"]["net_file"]["path"]), {} if nets is None else nets)
+    with Path(artifacts["detector_mapping"]).open(encoding="utf-8", newline="") as stream:
+        mapping = {row["detector_id"]: row for row in csv.DictReader(stream) if row["mapping_status"] == "active"}
+    roles, observed = {}, {}
+    with Path(artifacts["expected_counts"]).open(encoding="utf-8", newline="") as stream:
+        for row in csv.DictReader(stream):
+            roles[row["detector_id"]] = row["role"]
+            observed[(row["detector_id"], int(row["begin"]))] = float(row["expected_total"])
+    from .detector_demand import safe_id
+
+    raw_of, warmup, simulated = {safe_id(name): name for name in roles}, int(window.get("warmup_s") or 0), {}
+    with Path(artifacts["comparison"]).open(encoding="utf-8", newline="") as stream:
+        for row in csv.DictReader(stream):
+            if row["measured_nVehContrib"] not in {"", "None"}:
+                simulated[(raw_of[row["detector_id"]], int(row["begin"]) - warmup)] = float(row["measured_nVehContrib"])
+    run = Run(folder, manifest, net, roles, {name: mapping[name]["edge_id"] for name in roles},
+              {name: tuple(int(index) for index in mapping[name]["lane_indices"].split()) for name in roles},
+              observed, simulated, begin, end, interval, warmup)
+    _find_sections(run)
+    return run
+
+
+def _whole_sections(run: Run, role: str) -> tuple[dict[SectionKey, str], int]:
+    """Edges whose car lanes the detectors of a role count, each lane once; and the edges where they do not."""
+    by_edge: dict[str, list[str]] = defaultdict(list)
+    for detector, its_role in run.roles.items():
+        if its_role == role:
+            by_edge[run.edge_of[detector]].append(detector)
+    sections, partial = {}, 0
+    for edge_id, detectors in by_edge.items():
+        lanes = set(_car_lanes(run.net.getEdge(edge_id)))
+        whole = [detector for detector in detectors if set(run.lanes_of[detector]) == lanes]
+        if whole:
+            sections[SectionKey(min(whole).split("\0"))] = edge_id
+        elif sorted(index for detector in detectors for index in run.lanes_of[detector]) == sorted(lanes):
+            sections[SectionKey(detectors)] = edge_id
+        else:
+            partial += 1
+    return sections, partial
+
+
+def _same_series(first: Mapping[int, float], second: Mapping[int, float], intervals: int) -> bool:
+    common = first.keys() & second.keys()
+    return (len(common) >= max(4, 0.9 * intervals) and any(first[at] for at in common)
+            and all(abs(first[at] - second[at]) < 0.5 for at in common))
+
+
+def _find_sections(run: Run) -> None:
+    held, partial = _whole_sections(run, "holdout")
+    run.inputs, _ = _whole_sections(run, "fit")
+    if partial:
+        run.screened_out["not_every_car_lane_counted"] = partial
+    series: dict[str, dict[int, float]] = defaultdict(dict)
+    for (detector, at), value in run.observed.items():
+        series[detector][at] = value
+    # An input that counts part of an edge is one too: its road and its series are known to the fit's author.
+    input_detectors = [detector for detector, role in run.roles.items() if role in {"fit", "compare_only"}]
+    roads = set().union(*(road_of(run.net, edge) for edge in {run.edge_of[name] for name in input_detectors}), set())
+    intervals = (run.end - run.begin) // run.interval
+    for key, edge_id in held.items():
+        times = set.intersection(*(set(series[detector]) for detector in key))
+        total = {at: sum(series[detector][at] for detector in key) for at in times}
+        if edge_id in roads:
+            run.screened_out["on_the_road_of_an_input"] += 1
+        elif any(_same_series(candidate, series[name], intervals) for name in input_detectors
+                 for candidate in (total, *(series[detector] for detector in key))):
+            run.screened_out["the_same_series_as_an_input"] += 1
+        else:
+            run.sections[key] = edge_id
+
+
+def _hourly(values: Mapping[tuple[str, int], float], keys: Iterable[SectionKey], *, begin: int, end: int,
+            interval: int) -> dict[Cell, float]:
+    """Hourly totals of sections; an hour with an interval missing at any detector is unknown and left out."""
+    result: dict[Cell, float] = {}
+    for key in keys:
+        for hour in range(begin, end - HOUR + 1, HOUR):
+            parts = [values.get((detector, at)) for detector in key for at in range(hour, hour + HOUR, interval)]
+            if None not in parts:
+                result[(key, hour)] = sum(parts)
+    return result
+
+
+# -- question 1 ------------------------------------------------------------------------------------------------------
+
+
+def _clock(seconds: float) -> str:
+    return f"{int(seconds // HOUR):02d}:{int(seconds % HOUR // 60):02d}"
+
+
+def gridlock(summary_file: Path, *, begin: int, end: int, warmup_s: int = 0) -> dict[str, Any]:
+    """Whether the network stood still, and since when. The rule compares the run with its own night, so it does not
+    depend on the size of the network. ``warmup_s``: how far the clock of the run is ahead of the clock of the counts."""
+    if not Path(summary_file).is_file():
+        return unknown("no_summary_output")
+    quarters: dict[int, tuple[int, int, float]] = {}
+    try:
+        for _event, step in ET.iterparse(summary_file, events=("end",)):
+            if step.tag == "step":
+                time = float(step.get("time")) - warmup_s
+                if begin <= time <= end:
+                    quarters[int(time // 900) * 900] = (int(step.get("running")), int(step.get("halting")),
+                                                        float(step.get("meanSpeed")))
+                step.clear()
+    except ET.ParseError:
+        return unknown("summary_output_incomplete")
+    night = [speed for time, (running, _halting, speed) in quarters.items()
+             if running and speed >= 0 and NIGHT[0] <= time % 86400 <= NIGHT[1]]
+    if not night:
+        return unknown("the_window_has_no_traffic_between_01_and_05_h")
+    reference = statistics.median(night)
+    standing = {time for time, (running, halting, speed) in quarters.items()
+                if running and halting / running > STANDING_SHARE and speed < SPEED_SHARE_OF_NIGHT * reference}
+    onset, longest = None, 0
+    for time in sorted(standing):
+        if time - 900 in standing:
+            continue
+        length = 1
+        while time + 900 * length in standing:
+            length += 1
+        longest = max(longest, length)
+        if length >= GRIDLOCK_QUARTERS and onset is None:
+            onset = time
+    return {"gridlock": onset is not None, "onset_s": onset, "onset": None if onset is None else _clock(onset),
+            "longest_standing_quarter_hours": longest,
+            "largest_standing_share": round(max(halting / running for running, halting, _ in quarters.values() if running), 3)}
+
+
+def _health(run: Run) -> dict[str, Any]:
+    stage = run.manifest["stages"].get("run") or {}
+    trips = (stage.get("vehicles") or {}).get("inserted")
+    calibrators = stage.get("calibrators") or {}
+    summary = Path(run.manifest["artifacts"].get("sumo_config") or run.folder / "run/twin.sumocfg").parent / "summary.xml"
+
+    def rate(name: str) -> Any:
+        return round(1e4 * stage[name] / trips, 1) if trips and stage.get(name) is not None else unknown("not_in_the_run")
+
+    counted = calibrators.get("counted")
+    return {"run": str(run.folder), "trips": trips if trips is not None else unknown("not_in_the_run"),
+            "gridlock": gridlock(summary, begin=run.begin, end=run.end, warmup_s=run.warmup),
+            "teleports_per_10000_trips": rate("teleports"), "collisions_per_10000_trips": rate("collisions"),
+            "blocked_share": round(calibrators["not_inserted"] / counted, 4) if counted else unknown("no_calibrators")}
+
+
+# -- question 3 ------------------------------------------------------------------------------------------------------
+
+
+def _started_by_edge(demand_file: Path) -> Counter | None:
+    """Vehicles of a route file by the edge they start on; None when it holds something that cannot be counted."""
+    first_edge: dict[str, str] = {}
+    started: Counter = Counter()
+    if not demand_file.is_file():
+        return started
+    for _event, element in ET.iterparse(demand_file, events=("end",)):
+        if element.tag == "route" and element.get("id") and element.get("edges"):
+            first_edge[element.get("id")] = element.get("edges").split()[0]
+        elif element.tag == "routeDistribution" and element.get("id"):
+            firsts = {route.get("edges").split()[0] for route in element.findall("route") if route.get("edges")}
+            if len(firsts) != 1:
+                return None
+            first_edge[element.get("id")] = firsts.pop()
+        elif element.tag == "vehicle":
+            route = element.find("route")
+            edge = route.get("edges").split()[0] if route is not None and route.get("edges") else first_edge.get(
+                element.get("route", ""))
+            if edge is None:
+                return None
+            started[edge] += 1
+            element.clear()
+        elif element.tag in {"flow", "trip"}:
+            return None
+    return started
+
+
+_TELEPORT_END = re.compile(r"ends teleporting on edge '([^']+)'")
+
+
+def _self_driven(run: Run, only: Iterable[str] | None = None) -> dict[str, Any]:
+    """The share of the vehicles at interior counted sections that drove there.
+
+    Every vehicle that came to a section or was put on it counts once: ``passed`` (what the calibrator let through,
+    without what it took out) plus ``removed`` and ``cleared``. Not self-driven are the ones taken out, the ones started on the section
+    (by the calibrator or by the demand file) and the ones a teleport set down there. A section is interior when the
+    onward routes of another section reach it: at the others nobody could have arrived. ``only`` limits the sections, to
+    compare variants whose routes reach different ones.
+    """
+    calibrators = (run.manifest["stages"].get("run") or {}).get("calibrators")
+    if not calibrators:
+        return unknown("no_calibrators")
+    folder = Path(run.manifest["artifacts"]["calibrators"]).parent
+    started = _started_by_edge(folder / "demand.rou.xml")
+    if started is None:
+        return unknown("the_demand_file_holds_flows_or_trips")
+    reached: set[str] = set()
+    for _event, element in ET.iterparse(run.manifest["artifacts"]["calibrators"], events=("end",)):
+        if element.tag == "route":
+            reached.update(element.get("edges", "").split()[1:])
+            element.clear()
+    set_down: Counter = Counter()
+    log = folder / "sumo.log"
+    if log.is_file():
+        with log.open(encoding="utf-8", errors="replace") as stream:
+            for line in stream:
+                if match := _TELEPORT_END.search(line):
+                    set_down[match[1]] += 1
+    rows = [row for row in calibrators["edges"] if row["edge_id"] in reached and (only is None or row["edge_id"] in only)]
+    came = sum(row["passed"] + row["removed"] + row.get("cleared", 0) for row in rows)
+    inserted = sum(row["inserted"] for row in rows)
+    scheduled = sum(started[row["edge_id"]] for row in rows)
+    teleported = sum(set_down[row["edge_id"]] for row in rows)
+    removed = sum(row["removed"] + row.get("cleared", 0) for row in rows)
+    trips = ((run.manifest["stages"]["run"].get("vehicles")) or {}).get("inserted")
+    return {
+        "interior_sections": len(rows), "interior_edges": sorted(row["edge_id"] for row in rows), "sections": len(calibrators["edges"]), "vehicles": came,
+        "inserted": inserted, "started_by_the_demand_file": scheduled, "removed": removed, "teleported_onto": teleported,
+        "self_driven_share": (round(1 - (inserted + scheduled + removed + teleported) / came, 4) if came
+                              else unknown("no_interior_section")),
+        "vehicles_started_on_no_counted_section": None if trips is None else trips - calibrators["inserted"] - sum(
+            started[row["edge_id"]] for row in calibrators["edges"])}
+
+
+# -- question 2 ------------------------------------------------------------------------------------------------------
+
+
+def road_class(edge: Any) -> str:
+    return ROAD_CLASSES.get((edge.getType() or "").split(".")[-1].removesuffix("_link"), "other")
+
+
+def _guesses(run: Run, cells: Iterable[Cell]) -> dict[str, dict[Cell, float]]:
+    """The hourly flow of each cell guessed from the inputs alone: their mean flow per car lane in that hour times the
+    lanes of the section, over the inputs of its road class and over all inputs."""
+    inputs = _hourly(run.observed, run.inputs, begin=run.begin, end=run.end, interval=run.interval)
+    per_lane: dict[tuple[str, int], list[float]] = defaultdict(list)
+    for (key, hour), flow in inputs.items():
+        edge = run.net.getEdge(run.inputs[key])
+        for group in ("*", road_class(edge)):
+            per_lane[(group, hour)].append(flow / len(_car_lanes(edge)))
+    guesses: dict[str, dict[Cell, float]] = {"road_class": {}, "all_inputs": {}}
+    for key, hour in cells:
+        edge = run.net.getEdge(run.sections[key])
+        everywhere = per_lane.get(("*", hour))
+        if not everywhere:
+            continue
+        of_class = per_lane.get((road_class(edge), hour), [])
+        chosen = of_class if len(of_class) >= MIN_SECTIONS_PER_CLASS else everywhere
+        guesses["road_class"][(key, hour)] = statistics.fmean(chosen) * len(_car_lanes(edge))
+        guesses["all_inputs"][(key, hour)] = statistics.fmean(everywhere) * len(_car_lanes(edge))
+    return guesses
+
+
+def _error(model: Mapping[Cell, float], real: Mapping[Cell, float], cells: Sequence[Cell]) -> dict[str, float]:
+    total = sum(real[cell] for cell in cells)
+    return {"WAPE_percent": round(100 * sum(abs(model[cell] - real[cell]) for cell in cells) / total, 1),
+            "bias_percent": round(100 * (sum(model[cell] for cell in cells) - total) / total, 1),
+            "GEH_lt5_percent": round(100 * sum(geh(real[cell], model[cell]) < 5 for cell in cells) / len(cells), 1)}
+
+
+def _over(values: Sequence[float]) -> dict[str, float]:
+    return {"mean": round(statistics.fmean(values), 4), "min": min(values), "max": max(values)}
+
+
+def _interval(statistic: Callable[[Sequence[SectionKey]], float | None], junctions: Mapping[str, list[SectionKey]]) -> Any:
+    """95 % interval of a statistic of sections when whole junctions are drawn again with replacement."""
+    if len(junctions) < MIN_JUNCTIONS:
+        return unknown(f"fewer_than_{MIN_JUNCTIONS}_junctions")
+    draw, names, values = random.Random(0), sorted(junctions), []
+    for _ in range(RESAMPLES):
+        value = statistic([key for name in draw.choices(names, k=len(names)) for key in junctions[name]])
+        if value is not None:
+            values.append(value)
+    if len(values) < 0.95 * RESAMPLES:
+        return unknown(f"defined_in_only_{len(values)}_of_{RESAMPLES}_resamples")
+    values.sort()
+    return [round(values[int(0.025 * len(values))], 3), round(values[int(0.975 * len(values)) - 1], 3)]
+
+
+@dataclass
+class _Side:
+    """The runs of one network and setting. ``rounds[i]`` holds the i-th run of every fold."""
+    rounds: list[list[Run]]
+    real: dict[Cell, float]
+    twins: list[dict[Cell, float]]
+    owner: dict[SectionKey, Run]
+
+
+def _side(runs: Sequence[Run]) -> _Side:
+    folds: dict[frozenset[str], list[Run]] = defaultdict(list)
+    for run in runs:
+        folds[run.held_out].append(run)
+    if len({len(row) for row in folds.values()}) != 1:
+        raise ValueError("every fold needs the same number of runs, got " + ", ".join(str(len(row)) for row in folds.values()))
+    rounds = [list(row) for row in zip(*folds.values())]
+    owner: dict[SectionKey, Run] = {}
+    for run in rounds[0]:
+        for key in run.sections:
+            owner.setdefault(key, run)
+    real: dict[Cell, float] = {}
+    twins: list[dict[Cell, float]] = []
+    for row in rounds:
+        twin: dict[Cell, float] = {}
+        for run in row:
+            mine = [key for key in run.sections if owner.get(key) is not None and owner[key].held_out == run.held_out]
+            window = {"begin": run.begin, "end": run.end, "interval": run.interval}
+            real.update(_hourly(run.observed, mine, **window))
+            twin.update(_hourly(run.simulated, mine, **window))
+        twins.append(twin)
+    return _Side(rounds, real, twins, owner)
+
+
+def _demand_and_supply(side: _Side, cells: Sequence[Cell]) -> dict[str, Any]:
+    """Of the counted flow at the sections: what the fitted routes put there without a simulation, what is left of it
+    from the first counted section on (a calibrator starts a vehicle there), and what the simulation brought."""
+    real_of: Counter = Counter()
+    for cell in cells:
+        real_of[cell[0]] += side.real[cell]
+    total, wanted, rows = sum(real_of.values()), set(cells), []
+    for twin, row in zip(side.twins, side.rounds):
+        volumes = {"fitted_routes": Counter(), "from_the_first_counted_section": Counter(), "simulated": Counter()}
+        volumes["simulated"].update({cell: twin[cell] for cell in cells})
+        for run in row:
+            stage = run.manifest["stages"].get("fit") or {}
+            if stage.get("method") != "calibrators" or not stage.get("demand_files"):
+                return unknown("no_fitted_route_file_to_count")
+            key_of = {edge: key for key, edge in run.sections.items() if side.owner[key].held_out == run.held_out}
+            counted = {row["edge_id"] for row in run.manifest["stages"]["run"]["calibrators"]["edges"]}
+            for path in stage["demand_files"]:
+                for _event, element in ET.iterparse(path, events=("end",)):
+                    if element.tag != "vehicle":
+                        continue
+                    route = element.find("route")
+                    edges = [] if route is None else route.get("edges", "").split()
+                    hour = run.begin + int((float(element.get("depart")) - run.begin) // HOUR) * HOUR
+                    first = next((at for at, edge in enumerate(edges) if edge in counted), None)
+                    for edge in set(edges) & key_of.keys():
+                        cell = (key_of[edge], hour)
+                        if cell in wanted:
+                            volumes["fitted_routes"][cell] += 1
+                            if first is not None and edge in edges[first:]:
+                                volumes["from_the_first_counted_section"][cell] += 1
+                    element.clear()
+        row = {}
+        for name, volume in volumes.items():
+            of_section: Counter = Counter()
+            for (key, _hour), flow in volume.items():
+                of_section[key] += flow
+            row[name] = {"share_of_counted": sum(volume.values()) / total,
+                         "hourly_WAPE_percent": 100 * sum(abs(volume[cell] - side.real[cell]) for cell in cells) / total,
+                         "section_total_WAPE_percent": 100 * sum(abs(of_section[key] - real) for key, real in real_of.items()) / total,
+                         "sections_without_a_vehicle": sum(not of_section[key] for key in real_of)}
+        rows.append(row)
+    return {"basis": "totals per section over the hours used; route volumes by hour of departure",
+            **{name: {key: round(statistics.fmean(row[name][key] for row in rows), 3) for key in rows[0][name]}
+               for name in rows[0]}}
+
+
+def _closeness(side: _Side, cells: Sequence[Cell], repeat: Mapping[Cell, float] | None,
+               guesses: Mapping[str, Mapping[Cell, float]]) -> dict[str, Any]:
+    sections = sorted({key for key, _hour in cells}, key=sorted)
+    junctions: dict[str, list[SectionKey]] = defaultdict(list)
+    for key in sections:
+        run = side.owner[key]
+        junctions[run.net.getEdge(run.sections[key]).getToNode().getID()].append(key)
+    errors = [_error(twin, side.real, cells) for twin in side.twins]
+
+    def by_section(model: Mapping[Cell, float]) -> Counter:
+        result: Counter = Counter()
+        for cell in cells:
+            result[cell[0]] += abs(model[cell] - side.real[cell])
+        return result
+
+    off_twin: Counter = Counter()
+    for twin in side.twins:
+        off_twin.update({key: value / len(side.twins) for key, value in by_section(twin).items()})
+    counted: Counter = Counter()
+    for cell in cells:
+        counted[cell[0]] += side.real[cell]
+
+    def ratio(over: Counter) -> Callable[[Sequence[SectionKey]], float | None]:
+        return lambda drawn: 100 * sum(over[key] for key in drawn) / total if (total := sum(counted[key] for key in drawn)) else None
+
+    result: dict[str, Any] = {
+        "sections": len(sections), "junctions": len(junctions), "section_hours": len(cells),
+        "mean_hourly_flow": round(sum(counted.values()) / len(cells), 1),
+        "twin": {name: _over([row[name] for row in errors]) for name in errors[0]},
+        "twin_WAPE_95_percent_interval": _interval(ratio(off_twin), junctions),
+        "another_real_day": unknown("no_counts_of_another_day") if repeat is None else _error(repeat, side.real, cells),
+        "guess_without_simulation": {name: _error(guess, side.real, cells) for name, guess in guesses.items()}}
+    index: dict[str, Any] = {}
+    for name, guess in guesses.items():
+        if repeat is None:
+            index[name] = unknown("no_counts_of_another_day")
+            continue
+        off_guess, off_repeat = by_section(guess), by_section(repeat)
+
+        def closeness(drawn: Sequence[SectionKey], off_guess: Counter = off_guess, off_repeat: Counter = off_repeat) -> float | None:
+            room = sum(off_guess[key] - off_repeat[key] for key in drawn)
+            return sum(off_guess[key] - off_twin[key] for key in drawn) / room if room > 0 else None
+
+        value = closeness(sections)
+        index[name] = unknown("the_guess_is_no_worse_than_another_day") if value is None else {
+            "value": round(value, 3), "95_percent_interval": _interval(closeness, junctions)}
+    result["closeness_index"] = {"meaning": "0 as far off as the guess, 1 as close as another real day; not clipped", **index}
+    return result
+
+
+def _repeat_day(files: Sequence[Path], side: _Side) -> dict[Cell, float]:
+    from .detector_twin import read_counts
+
+    result: dict[Cell, float] = {}
+    first = side.rounds[0][0]
+    for path in files:
+        # A run made before the setting existed kept every zero as counted.
+        table = read_counts(path, begin=first.begin, end=first.end,
+                            zero_counts=(first.manifest.get("settings") or {}).get("zero_counts", "trust"))
+        if HOUR % table["interval"]:
+            raise ValueError(f"{path}: counts every {table['interval']} s do not add up to hours")
+        values = {(detector, at): float(value) for (detector, at, _end), value in table["counts"].items()}
+        flows = _hourly(values, side.owner, begin=first.begin, end=first.end, interval=table["interval"])
+        if flows.keys() & result.keys():
+            raise ValueError(f"{path}: counts sections that another table of the repeat day counts too; give one day")
+        result.update(flows)
+    return result
+
+
+def twin_report(runs: Sequence[Run], *, repeat_counts: Sequence[Path] = (), baseline: Sequence[Run] = ()) -> dict[str, Any]:
+    """The report of the runs of one twin (seeds, or the folds of a rotation), and with ``baseline`` the difference to
+    another variant on identical sections and hours."""
+    if not runs:
+        raise ValueError("the report needs at least one run")
+    if len({(run.begin, run.end) for run in (*runs, *baseline)}) != 1:
+        raise ValueError("the runs do not cover the same window")
+    for group in (runs, baseline):
+        if len({run.folder for run in group}) != len(group):
+            raise ValueError("a run is named twice")
+    if baseline:
+        # Pairs are the runs with the same detectors held out and the same seed, in whatever order they were named.
+        runs, baseline = (sorted(group, key=_pair_key) for group in (runs, baseline))
+        if list(map(_pair_key, runs)) != list(map(_pair_key, baseline)):
+            raise ValueError("the baseline needs the same seeds with the same detectors held out")
+    side, other = _side(runs), _side(baseline) if baseline else None
+    health = [_health(run) for run in runs]
+    other_health = [_health(run) for run in baseline]
+    jams = [row["gridlock"] for row in (*health, *other_health)]
+    onsets = [row["onset_s"] for row in jams if row.get("onset_s") is not None]
+    first_onset = min(onsets, default=None)
+    driven = [_self_driven(run) for run in runs]
+    shares = [row.get("self_driven_share") for row in driven]
+    known_shares = [value for value in shares if isinstance(value, (int, float))]
+    folds = len(side.rounds[0])
+    rotation = {(run.rotation["folds"], run.rotation["fold"]) for run in runs if run.rotation}
+    if len({number for number, _fold in rotation}) > 1:
+        raise ValueError("the runs belong to rotations of different numbers of folds")
+    planned = next((number for number, _fold in rotation), folds)
+    missing = sorted(set(range(1, planned + 1)) - {fold for _number, fold in rotation}) if rotation else []
+    no_verdict = next((row["reason"] for row in jams if "gridlock" not in row), None)
+
+    every: set[Cell] = set(side.real).intersection(*side.twins)
+    not_simulated = len(side.real) - len(every)
+    if other is not None:
+        every = every.intersection(other.real, *other.twins)
+    dropped = 0
+    repeat = _repeat_day(repeat_counts, side) if repeat_counts else None
+    if repeat is not None:
+        common = every & repeat.keys()
+        dropped, repeat = len(every) - len(common), repeat if common else None
+        every = common or every
+    guesses: dict[str, dict[Cell, float]] = {"road_class": {}, "all_inputs": {}}
+    for run in side.rounds[0]:
+        mine = [cell for cell in every if side.owner[cell[0]] is run]
+        for name, values in _guesses(run, mine).items():
+            guesses[name].update(values)
+    cells = sorted((cell for cell in every if cell in guesses["all_inputs"]), key=lambda cell: (sorted(cell[0]), cell[1]))
+    used = [cell for cell in cells if first_onset is None or cell[1] + HOUR <= first_onset]
+    screened: Counter = Counter()
+    for run in side.rounds[0]:
+        screened.update(run.screened_out)
+    report: dict[str, Any] = {
+        "schema": "astra.twin-report/v1", "status": "measured", "runs": len(runs), "rotation": {
+            "folds": planned, "missing_folds": missing,
+            "sections_held_out": [len({run.edge_of[name] for name in run.held_out}) for run in side.rounds[0]],
+            "of_them_with_an_input_on_the_straight_way_within_1500_m": [
+                _with_an_input_straight_on(run) for run in side.rounds[0]]}
+        if rotation or folds > 1 else None,
+        "health": health, "calibrators": {
+            "self_driven": driven, "note": "Errors at sections a calibrator holds are a residual of the fit "
+                                           "(stages.comparison.scorecards.fit), not closeness."},
+        "sections": {"independent": len(side.owner), "screened_out": dict(screened),
+                     "section_hours_without_another_day": dropped,
+                     "section_hours_without_a_simulated_count": not_simulated}}
+    if not side.owner:
+        closeness: Any = unknown("no_sensor_was_held_out" if not any(run.held_out for run in runs)
+                                 else "no_held_out_section_is_independent")
+    elif not used or not sum(side.real[cell] for cell in used):
+        closeness = unknown("no_complete_hour_before_the_gridlock" if first_onset is not None else "no_complete_hour_is_known_on_every_side")
+    else:
+        closeness = {
+            "hours": (f"all, not checked for gridlock ({no_verdict})" if no_verdict else "all") if first_onset is None
+            else f"before {_clock(first_onset)}, the first gridlock of the runs compared",
+            **_closeness(side, used, repeat, guesses), "demand_and_supply": _demand_and_supply(side, used)}
+        if len(used) != len(cells):
+            closeness["whole_window"] = {
+                "twin": {name: _over([_error(twin, side.real, cells)[name] for twin in side.twins])
+                         for name in ("WAPE_percent", "bias_percent")},
+                "note": "with the hours after the gridlock"}
+        if rotation or folds > 1:
+            closeness["note"] = ((f"Folds {missing} of {planned} are missing: this is not the whole rotation. " if missing else "")
+                                 + f"{sum(map(_with_an_input_straight_on, side.rounds[0]))} of the {len(side.owner)} sections have "
+                                   "an input on the same straight road within 1.5 km and are easier to predict. "
+                                   "Sections left out in turn. Counting stations stand on main roads, so this understates "
+                                 "the error on roads without one.")
+    report["closeness"] = closeness
+    known = "twin" in closeness
+    report["headline"] = {
+        "hourly_flow_WAPE_percent": {
+            "twin": closeness["twin"]["WAPE_percent"], "another_real_day": closeness["another_real_day"].get(
+                "WAPE_percent", closeness["another_real_day"]),
+            "guess_per_road_class": closeness["guess_without_simulation"]["road_class"]["WAPE_percent"],
+            "guess_over_all_inputs": closeness["guess_without_simulation"]["all_inputs"]["WAPE_percent"],
+            "hours": closeness["hours"]} if known else closeness,
+        "total_bias_percent": closeness["twin"]["bias_percent"] if known else closeness,
+        "self_driven_share": _over(known_shares) if known_shares and len(known_shares) == len(shares) else next(
+            (value for value in (row if "reason" in row else row.get("self_driven_share") for row in driven)
+             if isinstance(value, dict)), unknown("no_calibrators")),
+        "gridlock": {"runs_with_gridlock": sum(bool(row["gridlock"].get("gridlock")) for row in health),
+                     "runs": len(health), "onsets": [row["gridlock"].get("onset") for row in health],
+                     # Beside the verdict, so that a run close to the rule can be seen.
+                     "longest_standing_quarter_hours": [row["gridlock"]["longest_standing_quarter_hours"] for row in health],
+                     "largest_standing_share": [row["gridlock"]["largest_standing_share"] for row in health]}
+        if all("gridlock" in row["gridlock"] for row in health) else next(
+            row["gridlock"] for row in health if "gridlock" not in row["gridlock"])}
+    report["uncertainty"] = {
+        "runs_per_section": len(side.rounds), "over_runs": "min and max beside each mean" if len(side.rounds) > 1 else unknown("one_run"),
+        "over_junctions": closeness.get("twin_WAPE_95_percent_interval") if known else closeness}
+    if other is not None:
+        report["against_baseline"] = _difference(side, other, used, other_health) if known else closeness
+        report["against_baseline"] = {**report["against_baseline"], "self_driven_share": _common_share(runs, baseline)}
+    return report
+
+
+def _pair_key(run: Run) -> tuple[list[str], str]:
+    return sorted(run.held_out), str(run.seed)
+
+
+def _common_share(runs: Sequence[Run], baseline: Sequence[Run]) -> dict[str, Any]:
+    """The self-driven shares of both variants, pair by pair at the sections that are interior in both runs."""
+    here, there, sections = [], [], []
+    for run, other in zip(runs, baseline):
+        common = set.intersection(*(set(row.get("interior_edges", ())) for row in map(_self_driven, (run, other))))
+        if not common:
+            continue
+        shares = [_self_driven(side, common)["self_driven_share"] for side in (run, other)]
+        if not any(isinstance(share, dict) for share in shares):
+            here.append(shares[0])
+            there.append(shares[1])
+            sections.append(len(common))
+    if not here:
+        return unknown("no_section_with_traffic_is_interior_in_both_runs_of_a_pair")
+    return {"pairs": len(here), "sections": sections, "report": _over(here), "baseline": _over(there)}
+
+
+def _difference(side: _Side, other: _Side, cells: Sequence[Cell], other_health: list[dict[str, Any]]) -> dict[str, Any]:
+    """Report minus baseline, pair by pair, on the same section hours."""
+    pairs = list(zip(side.twins, other.twins))
+    here = [_error(twin, side.real, cells) for twin, _ in pairs]
+    there = [_error(twin, other.real, cells) for _, twin in pairs]
+    differences = [a["WAPE_percent"] - b["WAPE_percent"] for a, b in zip(here, there)]
+    return {
+        "pairs": len(pairs), "section_hours": len(cells), "baseline_health": other_health,
+        "baseline": {name: _over([row[name] for row in there]) for name in there[0]},
+        "WAPE_difference_points": round(statistics.fmean(differences), 2),
+        "standard_error": round(statistics.stdev(differences) / math.sqrt(len(differences)), 2) if len(differences) > 1
+        else unknown("one_pair")}
+
+
+def _text(value: Any, unit: str = "", scale: float = 1.0) -> str:
+    if isinstance(value, dict) and value.get("value") == "unknown":
+        return f"unknown ({value['reason']})"
+    if isinstance(value, dict) and "mean" in value:
+        spread = "" if value["min"] == value["max"] else f" ({value['min'] * scale:.1f} to {value['max'] * scale:.1f})"
+        return f"{value['mean'] * scale:.1f}{unit}{spread}"
+    return f"{value * scale:.1f}{unit}"
+
+
+def _range(value: Any, unit: str, digits: int) -> str:
+    return _text(value) if isinstance(value, dict) else f"{value[0]:.{digits}f} to {value[1]:.{digits}f}{unit}"
+
+
+def report_text(report: Mapping[str, Any]) -> str:
+    """The report on one page of Markdown."""
+    head, closeness = report["headline"], report["closeness"]
+    flow, jam = head["hourly_flow_WAPE_percent"], head["gridlock"]
+    lines = ["# Twin report", "", f"{report['runs']} run(s). Sections held out and independent: {report['sections']['independent']}.",
+             "", "| | value |", "|---|---|"]
+    if "twin" in flow:
+        lines += [f"| Hourly flow error at independent sections (WAPE); hours: {flow['hours']} | {_text(flow['twin'], ' %')}"
+                  f"; 95 % interval over junctions {_range(closeness['twin_WAPE_95_percent_interval'], ' %', 1)} |",
+                  f"| the same, another real day | {_text(flow['another_real_day'], ' %')} |",
+                  f"| the same, guess without simulation, per road class | {_text(flow['guess_per_road_class'], ' %')} |",
+                  f"| the same, guess without simulation, over all inputs | {_text(flow['guess_over_all_inputs'], ' %')} |"]
+        for name, words in (("road_class", "per road class"), ("all_inputs", "over all inputs")):
+            index = closeness["closeness_index"][name]
+            lines.append(f"| Closeness index against the guess {words} (0 the guess, 1 another real day) | " + (
+                _text(index) if "reason" in index else
+                f"{index['value']:.2f}; 95 % interval {_range(index['95_percent_interval'], '', 2)}") + " |")
+    else:
+        lines.append(f"| Hourly flow error at independent sections | {_text(flow)} |")
+    lines += [f"| Total bias | {_text(head['total_bias_percent'], ' %')} |",
+              f"| Vehicles that drove to interior counted sections themselves | {_text(head['self_driven_share'], ' %', 100)} |",
+              "| Gridlock | " + (_text(jam) if "reason" in jam else f"{jam['runs_with_gridlock']} of {jam['runs']} runs"
+                                 + (f", onset {', '.join(at or 'none' for at in jam['onsets'])}" if jam["runs_with_gridlock"] else "")
+                                 + f"; longest standing {max(jam['longest_standing_quarter_hours'])} quarter hours in a row, "
+                                   f"at most {100 * max(jam['largest_standing_share']):.0f} % of the vehicles") + " |"]
+    if note := closeness.get("note"):
+        lines += ["", note]
+    lines += ["", report["calibrators"]["note"]]
+    return "\n".join(lines) + "\n"

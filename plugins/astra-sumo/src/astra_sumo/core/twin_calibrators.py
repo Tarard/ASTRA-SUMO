@@ -27,7 +27,6 @@ from .route_sampler import resolve_route_sampler_script
 
 RANDOM_TRIPS = 30000  # candidate routes drawn; routeSampler picks among them
 SEVERAL_COUNTED_EDGES = 2  # the first routeSampler step uses routes that cross at least this many counted edges
-ROUTES_PER_CALIBRATOR = 60  # most used remainders kept per counted edge
 PRIORITY_FACTOR = 5.0  # duarouter --weights.priority-factor for the candidate routes
 # SUMO's calibrator deletes every vehicle that enters its edge while a lane of the edge is slower than
 # ``jamThreshold`` times the speed limit, holds more vehicles than one per (vehicle length and gap plus one
@@ -196,7 +195,7 @@ def write_calibrators(*, driven: list[tuple[str, ...]], constraints: dict[tuple[
     root = ET.Element("additional")
     for edge_id in sorted(onward):
         distribution = ET.SubElement(root, "routeDistribution", id=f"onward_{edge_id}")
-        for edges, vehicles in onward[edge_id].most_common(ROUTES_PER_CALIBRATOR):
+        for edges, vehicles in onward[edge_id].most_common():
             ET.SubElement(distribution, "route", edges=" ".join(edges), probability=str(vehicles))
     for edge_id in sorted(onward):
         calibrator = ET.SubElement(root, "calibrator", id=f"cal_{edge_id}", edge=edge_id, pos="0", output=log_name,
@@ -210,7 +209,7 @@ def write_calibrators(*, driven: list[tuple[str, ...]], constraints: dict[tuple[
     _write(root, output_file)
     return {"file": str(output_file), "calibrated_edges": sorted(onward),
             "counted_edges_without_route": sorted(counted - set(onward)),
-            "routes_onward": sum(min(len(routes), ROUTES_PER_CALIBRATOR) for routes in onward.values())}
+            "routes_onward": sum(len(routes) for routes in onward.values())}
 
 
 def calibrator_shortfall(log_file: Path, constraints: dict[tuple[int, int, str], int]) -> list[dict[str, Any]]:
