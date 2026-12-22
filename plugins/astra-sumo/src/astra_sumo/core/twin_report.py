@@ -1085,7 +1085,9 @@ def report_text(report: Mapping[str, Any]) -> str:
     head, closeness = report["headline"], report["closeness"]
     flow, jam = head["hourly_flow_WAPE_percent"], head["gridlock"]
     lines = ["# Twin report", "", f"{report['runs']} run(s). Sections held out and independent: {report['sections']['independent']}.",
-             *(["", f"**These runs give {report['label']}.**"] if report.get("label") else []), "", "| | value |", "|---|---|"]
+             *(["", f"**These runs give {report['label']}.**"] if report.get("label") else []),
+             *(["", f"**All runs are read up to {cut['hour']} of {cut['planned']}**, where the first one stopped (last complete hour of "
+                    f"each run: {', '.join(cut['complete_hours_of_each_run'])})."] if (cut := report.get("read_up_to")) else []), "", "| | value |", "|---|---|"]
     if "twin" in flow:
         lines += [f"| Hourly flow error at independent sections (WAPE); hours: {flow['hours']} | {_text(flow['twin'], ' %')}"
                   f"; 95 % interval over junctions {_range(closeness['twin_WAPE_95_percent_interval'], ' %', 1)} |",
