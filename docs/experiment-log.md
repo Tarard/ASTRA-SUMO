@@ -19,6 +19,16 @@ How the numbers here were measured:
 
 ## Open
 
+### 2026-12-22 A road that goes straight on through a large junction is no U-turn
+
+- Symptom: a main road of Hamburg with 19,028 vehicles a day had no candidate route to the border. The filter for routes that turn
+  back dropped every route with two edges in a row between the same two junctions. Between the parts of a large junction a road
+  can go straight on that way (1 degree there).
+- Seed 1: Hamburg lost 100 of 29,561 good routes, Paris 10,281 of 28,148, most of them on its large roads (a quay had 365 candidates
+  instead of 5,619). Madrid drops 0.3 % in all, so it is not concerned. Now a turn back is one of more than 150 degrees.
+- Every simulation of Paris before this entry was made with the fault, also the figures of Paris in the README. Whether the fix
+  changes the volumes or the jam there is not settled here.
+
 ### 2026-12-22 Station error of the calibrated twin below 1: a fit residual, and nothing better between the stations
 
 - Symptom: with calibrators on all 39 stations of the big Hamburg box the station MAE stayed at 2.2 vehicles per
