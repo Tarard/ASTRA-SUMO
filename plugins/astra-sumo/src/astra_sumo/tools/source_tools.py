@@ -8,6 +8,7 @@ from astra_sumo.core.observed_signals import observed_programs
 from astra_sumo.sources.hamburg import write_hamburg_lane_tables, write_hamburg_tables
 from astra_sumo.sources.hamburg_lanes import write_hamburg_movements
 from astra_sumo.sources.hamburg_signals import write_hamburg_signal_states
+from astra_sumo.sources.hamburg_volumes import write_hamburg_volumes
 from astra_sumo.sources.paris import write_paris_tables
 from astra_sumo.sources.zurich import write_zurich_tables
 
@@ -131,3 +132,11 @@ def sumo_network_observed_signals(
                                  output_dir=Path(output_dir), begin=begin, end=end)
     except (OSError, ValueError, KeyError) as exc:
         return {"status": "blocked", "reason": f"invalid_request: {exc}"}
+
+
+def sumo_source_hamburg_volumes(output_dir: str, bbox: str) -> dict[str, Any]:
+    """Write Hamburg's daily road volumes: the city model's per segment and the gauges' yearly means (fetched online)."""
+    try:
+        return write_hamburg_volumes(output_dir=Path(output_dir), bbox=bbox)
+    except (OSError, ValueError, KeyError) as exc:
+        return {"status": "blocked", "reason": f"invalid_request_or_service_error: {exc}"}
