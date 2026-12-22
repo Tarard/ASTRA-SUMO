@@ -22,35 +22,32 @@ How the numbers here were measured:
 ### 2026-12-22 Station error of the calibrated twin below 1: a fit residual, and nothing better between the stations
 
 - Symptom: with calibrators on all 39 stations of the big Hamburg box the station MAE stayed at 2.2 vehicles per
-  15 minutes. Three stations carried 59 % of it.
-- Cause, from calibrator logs, loops and traced vehicles: queues at the next signal reach back to the counted edge
-  and the calibrator finds its start occupied; the routes kept for a station all use one signal lane; a calibrator
-  holds back for upstream vehicles that never come and inserts too late; some loops miss vehicles inserted on them.
-- Three steps, none of which moves or rereads a loop: every fitted onward route per calibrator instead of the 60 most
-  used, a car fitted to cited queue spacing and discharge headway (`astra twin vehicle-type`: 6.8 m, 1.84 s; SUMO's
-  default car 7.5 m, 1.94 s), and planned first turns (`supply.passage_policy: screened`).
-  Seeds 1 to 5 of fit and run, commit 7aa912a3, mean and range; 227 lane fields held out:
+  15 minutes, 1.3 after every fitted onward route was kept per calibrator. One station, `hh_6694941`, was 0.30 of it.
+- Cause at that station: its loop lies 0.1 m behind the start of the lane. SUMO puts an inserted vehicle's back 0.1 m
+  inside the lane, so the loop missed them: 14 % of the station's day. In a test edge it saw 42 of 60.
+- Cause elsewhere: queues at the next signal reach back to the counted edge and the calibrator finds its start occupied.
+- What stays: every inserted vehicle now starts with its back before the lane (default), and a car can be fitted to cited
+  queue spacing and discharge headway (`astra twin vehicle-type`: 6.8 m, 1.84 s; SUMO's default car 7.5 m, 1.94 s).
+  Commit 7aa912a3, network of 21 December, seeds 1 to 5, mean and range, 227 lane fields held out. There the start
+  position came only with the car file, so the two are NOT separated:
 
-  | day, variant (all with every onward route) | station MAE | not inserted | teleports | held-out MAE | held-out bias |
-  |---|---|---|---|---|---|
-  | 1 Dec, default car | 1.32 (1.21 to 1.38) | 0.34 % | 159 | 27.2 | -47.2 % |
-  | 1 Dec, fitted car | 0.68 (0.62 to 0.80) | 0.18 % | 138 | 27.3 | -47.1 % |
-  | 1 Dec, fitted car and `screened` | 0.65 (0.61 to 0.72) | 0.15 % | 18 | 27.4 | -47.3 % |
-  | 8 Dec, default car | 1.49 (1.32 to 1.59) | 0.44 % | 177 | 27.4 | -47.2 % |
-  | 8 Dec, fitted car and `screened` | 0.64 (0.59 to 0.67) | 0.17 % | 16 | 27.6 | -47.2 % |
+  | day, variant | station MAE | without `hh_6694941` | held-out MAE | held-out bias |
+  |---|---|---|---|---|
+  | 1 Dec, default car, SUMO's start position | 1.32 (1.21 to 1.38) | 1.02 | 27.2 | -47.2 % |
+  | 1 Dec, fitted car and new start position | 0.68 (0.62 to 0.80) | 0.68 | 27.3 | -47.1 % |
+  | 8 Dec, default car, SUMO's start position | 1.49 (1.32 to 1.59) | 1.14 | 27.4 | -47.2 % |
 
-- What decided it: the routes and the car do the work at the stations; the planner adds next to nothing there and cuts the
-  teleports to an eighth. With car and planner 38 of the 39 stations carry at least 95 % of their daily count on
-  every seed; `hh_0296982`, about 1,050 vehicles a day, stays at 87 to 92 % on 1 December.
+  The only run that changed the position alone (one seed, 60 routes per calibrator, before #63) went from 2.13 to 1.62.
 - What it is not: every station is enforced, so this is the residual of the fit. At the 56 independent sections the
-  hourly flow error is 61.0 % with the default car and 61.2 % with car and planner, another real day 9.7 %, a guess per
-  road class without simulation 51.9 %. 47 to 49 % of the counted vehicles start on a station's edge in every variant.
-- Tried and not kept: `paced`, which added routes around a forced signal lane, capped a shared turn and started 85 %
-  of the count of quiet stations by schedule on the counted edge. With 60 routes it gave 0.59 on 1 Dec and 0.54 on
-  8 Dec; with all routes 0.52 against 0.65 on 1 Dec (measured before main was merged), nothing at the held-out fields, and its route rule never acts.
-  Its cut-offs were chosen on this case and it creates 10,462 vehicles a day at three stations, which the
-  calibrators' own `inserted` leaves out. Count vehicles started on a station's edge by any means.
-- Not kept either: a car of 6.3 m and 1.72 s (0.70 with 60 routes); no photo or measured headway supports it.
+  hourly flow error is 61.0 and 60.9 %, another real day 9.7 %, a guess per road class without simulation 51.9 %. 47 % of
+  the counted vehicles start on a station's edge. `hh_0296982`, about 1,050 vehicles a day, got under 95 % of its
+  daily count in three of five seeds.
+- Tried and not kept: planned first turns after a counted edge (`passage_policy`). With the car it gave 0.65 and 0.64, no
+  gain at the stations or between them. It cut teleports from 138 to 18, mostly around one signal of that network that
+  gave two crossing movements green at once, and it counted bus lanes as turn lanes.
+- Not kept either: starting part of the count of quiet stations by schedule (it creates 10,462 vehicles a day at three
+  stations that the calibrators' own `inserted` leaves out: count vehicles started on a station's edge by any means),
+  and a car of 6.3 m and 1.72 s; no photo or measured headway supports it.
 
 ### 2026-12-22 One count on several sections is evidence once
 

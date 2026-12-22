@@ -202,10 +202,9 @@ def _start_position(lane_length: float, car_length: float) -> str:
     return f"{min(car_length - 0.1, max(0.0, lane_length - 0.1)):g}"
 
 
-def write_calibrators(*, driven: list[tuple[str, ...]], constraints: dict[tuple[int, int, str], int],
-                      output_file: Path, log_name: str = "calibrators.xml",
-                      jam_threshold: float = JAM_THRESHOLD, vehicle_type: dict[str, float] | None = None,
-                      net_file: Path | None = None) -> dict[str, Any]:
+def write_calibrators(*, net_file: Path, driven: list[tuple[str, ...]], constraints: dict[tuple[int, int, str], int],
+                      output_file: Path, log_name: str = "calibrators.xml", jam_threshold: float = JAM_THRESHOLD,
+                      vehicle_type: dict[str, float] | None = None) -> dict[str, Any]:
     """One calibrator per counted edge with the counted flow of each interval and the fitted routes onward.
 
     ``constraints`` maps (begin, end, edge) to a count. An interval without a count gets no flow: the calibrator
@@ -213,8 +212,9 @@ def write_calibrators(*, driven: list[tuple[str, ...]], constraints: dict[tuple[
     A long counted interval is written as several flows (``flow_pieces``).
     ``jam_threshold`` is the calibrators' ``jamThreshold``: 0 (default) never deletes a queued vehicle, a value
     up to 1 deletes the vehicles that enter while a lane is that much slower than its limit and full to its start.
-    ``vehicle_type`` holds ``length``, ``minGap`` and ``sigma`` of the car that is inserted (``twin_vehicle_type``) and
-    needs ``net_file``; None keeps SUMO's default car.
+    ``vehicle_type`` holds ``length``, ``minGap`` and ``sigma`` of the car that is inserted (``twin_vehicle_type``);
+    None keeps SUMO's default car. Every inserted vehicle starts where a loop at the start of the lane sees it
+    (``_start_position``).
     """
     counted = {edge_id for _begin, _end, edge_id in constraints}
     onward: dict[str, Counter[tuple[str, ...]]] = defaultdict(Counter)
@@ -223,6 +223,11 @@ def write_calibrators(*, driven: list[tuple[str, ...]], constraints: dict[tuple[
             if edge_id in counted:
                 onward[edge_id][edges[index:]] += 1
     root = ET.Element("additional")
+    if vehicle_type:
+        ET.SubElement(root, "vType", id=VEHICLE_TYPE_ID, **{key: f"{value:g}" for key, value in sorted(vehicle_type.items())})
+    typed = {"type": VEHICLE_TYPE_ID} if vehicle_type else {}
+    car_length = float((vehicle_type or {}).get("length", DEFAULT_LENGTH_M))
+    lengths = _shortest_lanes(net_file)
     for edge_id in sorted(onward):
         distribution = ET.SubElement(root, "routeDistribution", id=f"onward_{edge_id}")
         for edges, vehicles in onward[edge_id].most_common():
@@ -235,19 +240,11 @@ def write_calibrators(*, driven: list[tuple[str, ...]], constraints: dict[tuple[
                 for begin, end, vehicles in flow_pieces(first, last, count):
                     ET.SubElement(calibrator, "flow", begin=str(begin), end=str(end),
                                   vehsPerHour=f"{vehicles * 3600 / (end - begin):.2f}", route=f"onward_{edge_id}",
-                                  departSpeed="max", departLane="best")
+                                  departSpeed="max", departLane="best",
+                                  departPos=_start_position(lengths[edge_id], car_length), **typed)
     result = {"file": str(output_file), "calibrated_edges": sorted(onward),
               "counted_edges_without_route": sorted(counted - set(onward)),
               "routes_onward": sum(len(routes) for routes in onward.values())}
-    if vehicle_type:
-        if net_file is None:
-            raise ValueError("vehicle_type needs the simulation network")
-        root.insert(0, ET.Element("vType", id=VEHICLE_TYPE_ID, **{key: f"{value:g}" for key, value in sorted(vehicle_type.items())}))
-        lengths = _shortest_lanes(net_file)
-        for calibrator in root.findall("calibrator"):
-            for flow in calibrator.findall("flow"):
-                flow.set("departPos", _start_position(lengths[calibrator.attrib["edge"]], float(vehicle_type.get("length", DEFAULT_LENGTH_M))))
-                flow.set("type", VEHICLE_TYPE_ID)
     _write(root, output_file)
     return result
 
