@@ -305,3 +305,15 @@ def test_the_repeat_day_reads_its_zeros_as_the_run_did(net: Path, tmp_path: Path
     twin_report([run], repeat_counts=[other])
 
     assert seen == [expected]  # a run made before the setting existed kept every zero
+
+
+def test_a_queue_outside_the_network_longer_than_the_traffic_in_it_is_gridlock(tmp_path: Path) -> None:
+    def summary(name: str, held_back: set[int]) -> Path:
+        steps = "".join(f'<step time="{900 * number}" running="100" halting="10" meanSpeed="9.0" '
+                        f'waiting="{400 if number in held_back else 60}"/>' for number in range(4 * HOURS + 1))
+        (tmp_path / name).write_text(f"<summary>{steps}</summary>", encoding="utf-8")
+        return tmp_path / name
+
+    jammed = gridlock(summary("a.xml", set(range(12, 20))), begin=0, end=HOURS * 3600)
+    assert (jammed["onset"], jammed["longest_backlog_quarter_hours"], jammed["longest_standing_quarter_hours"]) == ("03:00", 8, 0)
+    assert gridlock(summary("b.xml", {12, 13, 14}), begin=0, end=HOURS * 3600)["gridlock"] is False
