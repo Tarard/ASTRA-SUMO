@@ -51,6 +51,15 @@ def test_a_road_whose_next_piece_is_missing_is_named(tmp_path: Path) -> None:
     assert _filter(tmp_path, {**ways, "street": ({**STREET, "lanes": "1"}, ["a", "x"])}) == ({"street", "side"}, [])
 
 
+@pytest.mark.parametrize("closed", [{"motor_vehicle": "no"}, {"access": "private"}, {"access": "no", "bus": "yes"}])
+def test_a_next_piece_that_is_closed_to_cars_does_not_continue_the_road(tmp_path: Path, closed: dict[str, str]) -> None:
+    ways = {"street": (STREET, ["a", "x"]), "side": (SIDE, ["x", "s", "back"]), "next": ({**STREET, **closed}, ["x", "far"])}
+    assert _filter(tmp_path, ways) == ({"street", "side"}, ["street"])
+    # The more specific tag decides.
+    ways["next"] = ({**STREET, "access": "no", "motor_vehicle": "yes"}, ["x", "far"])
+    assert _filter(tmp_path, ways) == ({"street", "side", "next"}, [])
+
+
 @pytest.mark.parametrize("oneway, refs, goes_on", [
     ("yes", ["x", "far"], True), ("yes", ["far", "x"], False), ("-1", ["far", "x"], True), ("no", ["far", "x"], True)])
 def test_the_next_piece_must_be_open_in_the_direction_of_the_road(oneway: str, refs: list[str], goes_on: bool) -> None:

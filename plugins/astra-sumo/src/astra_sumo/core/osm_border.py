@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Collection, Iterable, Mapping, Sequence
 
-from .osm_lanes import STRAIGHT_ON_DEG, _bearing, _lanes_towards, _turn, is_one_way
+from .osm_lanes import _CAR_ACCESS, _CLOSED_TO_CARS, STRAIGHT_ON_DEG, _bearing, _lanes_towards, _turn, is_one_way
 
 # The road classes that go on beyond the box, as a pattern Overpass and Python both read.
 CONTINUING_ROADS = "^((motorway|trunk|primary|secondary|tertiary)(_link)?|unclassified|residential|living_street)$"
@@ -30,12 +30,15 @@ class WayEnds:
 
 
 def way_ends(way_id: str, tags: Mapping[str, str], refs: Sequence[str]) -> WayEnds:
+    """The ends of a way. A road closed to cars has no lane either way: it neither goes on for them nor is it cut off."""
     against = tags.get("oneway") in {"-1", "reverse"}
     lanes = [_lanes_towards(tags, backward) or 1 for backward in (False, True)]
     if against:
         lanes = [0, lanes[0]]
     elif is_one_way(tags):
         lanes[1] = 0
+    if next((tags[key] for key in _CAR_ACCESS if tags.get(key)), "") in _CLOSED_TO_CARS | {"agricultural", "forestry"}:
+        lanes = [0, 0]
     return WayEnds(way_id, (refs[0], refs[1]), (refs[-1], refs[-2]), *lanes)
 
 
