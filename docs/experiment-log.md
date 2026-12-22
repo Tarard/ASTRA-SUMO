@@ -37,6 +37,34 @@ How the numbers here were measured:
 - Paired by seed the error falls by 2.4 +- 0.1 points. The twin still misses more than half of the flow there, and the
   guess from the stations' mean per road class (55.6 %) stays closer than the twin.
 
+### 2026-12-22 How close is the twin away from its stations: the four numbers of `astra twin report`
+
+- Before this the manifest led with errors at sections a calibrator holds (5.8 vehicles, 96 % passed) and a skill of
+  0.62 to 0.65 at held-out lanes. That skill compared single lanes with whole cross-sections and is withdrawn.
+- Hamburg big box, OSM only with the lane rules, 1 Dec 2026, 39 stations enforced, all lane fields held out, seeds 1
+  to 5. 56 whole cross-sections are independent; 20 miss a lane, 15 lie on a station's road (upstream or
+  downstream), 2 repeat a station's series:
+
+  | hourly flow at the 56 sections | WAPE | bias | GEH < 5 |
+  |---|---|---|---|
+  | twin | 65.4 % (64.4 to 66.3) | -58.5 % (-59.8 to -56.7) | 27 % |
+  | the same sections a week later (8 Dec) | 9.7 % | +2.5 % | 95 % |
+  | guess: stations' mean per lane, by road class | 55.6 % | +32.6 % | 36 % |
+  | guess: stations' mean per lane, all stations | 75.9 % | +39.9 % | 21 % |
+
+- Which guess is taken decides whether the twin is better or worse than it: the closeness index is -0.21 (-0.77 to
+  0.17, junctions resampled) against the first and 0.16 (-0.11 to 0.39) against the second. Neither says that the
+  twin beats a guess. Seeds move the error by 2 points, the choice of junctions by 17: more seeds are not more evidence.
+- Where the flow is lost, as a share of the counted flow: the fitted routes put 69 % there without a simulation, 47 %
+  is left when a vehicle starts at its first counted section (as it does with calibrators), 42 % arrives in the
+  simulation. Most of the gap is routes and where vehicles start, not signals or lanes.
+- Correcting the network total makes it worse (54 approaches: 63.8 to 77.1 %), correcting each approach's daily total
+  brings 29.6 %: the vehicles are on the wrong roads. 10 to 13 of the 54 approaches get no vehicle at all.
+- 51.4 % (49.6 to 52.8) of the vehicles at the interior stations drove there; the rest was put there or taken out.
+- The gridlock rule is a convention (an hour of standing). Over 230 day runs the longest standing stretch takes every
+  length, so read it beside the verdict. A rule on teleports per running vehicle fired in half of the quarter hours
+  of runs that did not jam.
+
 ### 2026-12-21 Lanes that lead nowhere, end or begin, and split nodes: three rules in the build
 
 - Symptom: on the big Hamburg box one station passed 53 % of its count because, 600 m downstream, a lane led
@@ -121,6 +149,29 @@ How the numbers here were measured:
   while traffic is light. The one that mattered was the long one with much flow.
 - Decided by: one connection added at that node, five seeds, 39 stations: 97.1 % to 99.0 % passed (98.9 to 99.2),
   detector MAE 4.4 to 2.2, the station 53 % to 87 %, and two stations on the next road 84 % and 96.5 % to 100 %.
+### 2026-12-21 Intersection 937 edited and on its recorded program
+
+- Question: do the edits at the city's intersection 937 (third picture pair of the README: stubs joined, junction
+  area shaped, lane counts, the city's lane connections) change the twin? 8 Dec, 39 stations enforced, seeds 1 to 5,
+  paired by seed; ± is the standard error of the paired difference:
+
+  | | ASTRA's build | with the edits and the recorded program | difference |
+  |---|---|---|---|
+  | Passed | 94.0 % (90.5 to 96.1) | 94.0 % (91.0 to 95.2) | 0.0 ± 1.0 points |
+  | Collisions in the day | 99 (52 to 130) | 179 (135 to 219) | +81 ± 20 |
+
+- The second column changes two things together: the edits, and the program the city recorded at the intersection's
+  five controllers. Neither the unchanged share nor the extra collisions can be put down to the edits alone. The
+  first column also dropped one unserved signal phase at a controller 3.2 km away; the second kept all phases.
+- No run has a collision within 100 m of 937. One junction about 370 m away (near lon 9.989 lat 53.547) goes from 22
+  to 136 a day (+114 ± 15), partly offset elsewhere; its roads, lane connections and program are the same in both
+  networks (checked for seed 1). Cause: two right turns leave from the same lane, `39978006#1` lane 0 (into
+  `1419324731` and into `22653469#0`); their paths cross inside the junction and SUMO does not list them as foes.
+  With the edits and the recorded program more traffic takes the first turn, an estimated 679 to 1,075 vehicles a
+  day against 0 to 173. Why the routes shifted is not known.
+- Next: run the edits with the built programs, same phase setting, before saying what the edits do; and look at
+  where collisions happen before blaming the place that was edited.
+
 ### 2026-12-16 Recorded signals match the counts worse than built, actuated programs
 
 - `astra source hamburg-signals` and `astra network observed-signals` turn what the city's signal groups showed

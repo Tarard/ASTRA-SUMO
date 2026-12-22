@@ -174,6 +174,22 @@ def test_hamburg_signal_states_are_one_row_per_switch_of_a_car_group(tmp_path: P
 
 
 @needs_sumo
+def test_a_window_that_starts_later_shows_the_recorded_states_at_their_times(net: Path, tmp_path: Path) -> None:
+    movements, states = _tables(tmp_path / "in")
+    report = observed_signals.observed_programs(net_file=net, movements_csv=movements, states_csv=states,
+                                                output_dir=tmp_path / "out", begin=20, end=100)
+    record = tmp_path / "record.add.xml"
+    record.write_text(f'<additional><timedEvent type="SaveTLSStates" source="j" dest="{tmp_path / "shown.xml"}"/></additional>',
+                      encoding="utf-8")
+    subprocess.run(["sumo", "-n", str(net), "-a", f"{report['signal_program_file']},{record}", "--end", "100",
+                    "--no-step-log"], check=True, capture_output=True)
+    east = _links(net)[("w_j", "j_e")]
+    shown = {float(row.get("time")): row.get("state")[east] for row in ET.parse(tmp_path / "shown.xml").getroot()}
+    # Recorded: green from 10 to 40 s, yellow to 43 s, then red.
+    assert [shown[time] for time in (25.0, 35.0, 41.0, 60.0, 95.0)] == ["G", "G", "y", "r", "r"]
+
+
+@needs_sumo
 def test_a_phase_longer_than_six_digits_keeps_its_duration(net: Path, tmp_path: Path) -> None:
     movements, _states = _tables(tmp_path / "in")
     states = _write(tmp_path / "in/long.csv", ["intersection", "signal_group", "time_s", "state"], [
