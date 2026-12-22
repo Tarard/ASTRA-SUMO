@@ -5,12 +5,24 @@ import json
 import shutil
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Callable
 
 import pytest
 import sumolib
 
 from astra_sumo.core import detector_twin
-from astra_sumo.core.twin_report import comparable_days, corridor_groups, gridlock, load_run, report_text, rotation_fold, twin_report
+from astra_sumo.core.twin_report import (
+    _closeness,
+    comparable_days,
+    corridor_groups,
+    gridlock,
+    load_run,
+    report_text,
+    rotation_fold,
+    same_counter,
+    twin_report,
+)
 from astra_sumo.tools.digital_twin_tools import sumo_twin_report
 
 pytestmark = pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
@@ -467,3 +479,41 @@ def test_two_fitted_tables_of_different_detectors_are_one_day(net: Path, tmp_pat
     days = [[_day(tmp_path / f"{count}.csv", count)] for count in (70, 78, 86, 94)]
     closeness = twin_report([run], repeat_counts=days)["closeness"]
     assert "fitted_counts" not in closeness and closeness["real_day_band"]["single_days"][0]["day"] == "the simulated day"
+
+
+def test_one_count_written_on_several_sections_is_evidence_once(net: Path) -> None:
+    """24 sections at 24 junctions, but only 12 counters: each writes its count on two sections."""
+    class Edge(str):
+        def getToNode(self) -> Edge:  # noqa: N802
+            return self
+
+        def getID(self) -> str:  # noqa: N802
+            return str(self)
+
+    keys = [frozenset({f"d{number:02}"}) for number in range(24)]
+    road = SimpleNamespace(net=SimpleNamespace(getEdge=Edge), sections={key: next(iter(key)) for key in keys}, held_out=frozenset())
+    cells = [(key, hour) for key in keys for hour in range(HOURS)]
+
+    def read(counter_of: Callable[[int], int]) -> dict:
+        real = {(key, hour): 100.0 + 10 * counter_of(number) + hour for number, key in enumerate(keys) for hour in range(HOURS)}
+        # The twin is far off at every other counter, so what is drawn matters.
+        twin = {(key, hour): real[key, hour] * (1.0 if counter_of(number) % 2 else 1.6) for number, key in enumerate(keys) for hour in range(HOURS)}
+        side = SimpleNamespace(real=real, twins=[twin], owner=dict.fromkeys(keys, road))
+        return _closeness(side, cells, [], {})
+
+    alone, shared = read(lambda number: number), read(lambda number: number // 2)
+    assert (alone["counters"], alone["junctions"], alone["independent_groups"]) == (24, 24, 24)
+    assert (shared["counters"], shared["junctions"], shared["independent_groups"]) == (12, 24, 12)
+
+    def width(result: dict) -> float:
+        low, high = result["twin_WAPE_95_percent_interval"]
+        return high - low
+
+    assert width(shared) > 1.2 * width(alone)
+    # In the folds of a rotation the sections of one counter go together, however far apart they are.
+    read_net = sumolib.net.readNet(str(net))
+    apart = corridor_groups(read_net, ["ab", "xy", "yny"])
+    assert not any({"ab", "yny"} <= set(group) for group in apart)
+    assert any({"ab", "yny"} <= set(group) for group in corridor_groups(read_net, ["ab", "xy", "yny"], max_size=1, one_counter=[{"ab", "yny"}, {"xy"}]))
+    day = {hour: 50.0 + hour for hour in range(24)}
+    assert same_counter({"a": day, "b": {**day, 3: 60.0}, "c": dict(day)}, 24) == [["a", "c"], ["b"]]

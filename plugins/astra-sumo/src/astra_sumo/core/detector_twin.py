@@ -76,7 +76,7 @@ from .twin_calibration import (
 )
 from .twin_metrics import pairs_from, scorecard
 from .road_volumes import road_volumes, simulated_hours
-from .twin_report import clock, comparable_days, corridor_groups, gridlock, load_run, rotation_fold, twin_report
+from .twin_report import clock, comparable_days, corridor_groups, gridlock, load_run, rotation_fold, same_counter, twin_report
 from .twin_capacity import lane_continuity, signal_capacity_check
 from .twin_supply import (
     MAX_GREEN_S,
@@ -1530,7 +1530,13 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
         whole = [item for item in active if item.full_cross_section and item.detector_id in counted]
         folds = int(holdout_rotation["folds"])
         sections = {item.edge_id for item in whole}
-        out = set(rotation_fold(corridor_groups(net, sections, max_size=-(-len(sections) // max(folds, 1))),
+        series: dict[str, dict[int, float]] = {}
+        for item in whole:
+            series[item.detector_id] = {key[1]: value for key, value in known.items() if key[0] == item.detector_id}
+        edge_of_detector = {item.detector_id: item.edge_id for item in whole}
+        one_counter = [{edge_of_detector[name] for name in group}
+                       for group in same_counter(series, (window["end"] - window["begin"]) // window["interval"])]
+        out = set(rotation_fold(corridor_groups(net, sections, max_size=-(-len(sections) // max(folds, 1)), one_counter=one_counter),
                                 folds=folds, fold=int(holdout_rotation["fold"])))
         # Every detector on a section left out goes with it, also one that counts a single lane there.
         holdout = {item.detector_id for item in active if item.edge_id in out}
