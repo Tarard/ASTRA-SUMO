@@ -399,8 +399,10 @@ def junctions_around_signals(view: NetView, positions: Mapping[str, Collection[t
     takes its nearest signals first and stays within ``span_m``. The larger junction takes first, and a signalised junction with
     more than three arms and streams of its own is not taken by a smaller one. A node in ``apart`` is part of none.
 
-    A controller that signals several nodes is taken whole or not at all: a join never splits one. A node whose every road comes
-    from and leads to the group is taken in as well, whoever may use it (a bus lane that crosses a cycle path inside the junction).
+    A controller that signals several nodes is taken whole or not at all: a join never splits one. A node whose every road for
+    vehicles comes from and leads to the group is taken in as well (a bus lane that crosses a cycle path inside the junction).
+    Signals closer than SPLIT_EDGE_M are one signal, whoever passes the second one. A junction that is wider than ``span_m``
+    already takes what does not make it wider still.
 
     A junction without a signal is such a centre as well when every car road into it comes from a signal within ``reach_m``, from
     two or more of them: the stop lines stand around it, and it is their junction.
@@ -438,18 +440,27 @@ def junctions_around_signals(view: NetView, positions: Mapping[str, Collection[t
         points = [point for node_id in nodes for point in ((positions or {}).get(node_id) or [view.junctions[node_id][1:]])]
         return max((math.dist(a, b) for a in points for b in points), default=0.0)
 
+    vehicles_from: dict[str, list[str]] = {}
+    vehicles_to: dict[str, list[str]] = {}
+    for edge_id, (start, end, _, _, vehicle) in edges.items():
+        if vehicle:
+            vehicles_from.setdefault(start, []).append(edge_id)
+            vehicles_to.setdefault(end, []).append(edge_id)
+
     def enclosed(group: set[str]) -> set[str]:
-        """The nodes whose every road, one for vehicles among them, comes from and leads to the group: left out, they would be
-        the end of a road that turns back into the junction (see pocket_nodes)."""
+        """The nodes whose every road for vehicles comes from and leads to the group, at most ``reach_m`` long: left
+        out, cars would stop there inside the junction (see pocket_nodes). A junction that nothing else joins keeps its short dead
+        ends, unless a signal stands there or no car has room (POCKET_EDGE_M)."""
         found: set[str] = set()
         while True:
             inside = group | found
-            around = {view.edges[edge_id][1] for node_id in inside for edge_id in view.outgoing.get(node_id, ()) if edges[edge_id][4]}
-            fresh = {node_id for node_id in around - inside - taken - set(apart) if not partners.get(node_id)
-                     and view.outgoing.get(node_id) and all(edges[edge_id][1] in inside for edge_id in view.outgoing[node_id])
-                     and all(edges[edge_id][0] in inside for edge_id in view.incoming[node_id])
-                     and min(max(edges[edge_id][2], default=math.inf) for edge_id in view.incoming[node_id] + view.outgoing[node_id]) <= reach_m}
-            if not fresh or span(inside | fresh) > span_m:
+            fresh = set()
+            for node_id in {edges[edge_id][1] for member in inside for edge_id in vehicles_from.get(member, ())} - inside - taken - set(apart):
+                roads = vehicles_from.get(node_id, []) + vehicles_to.get(node_id, [])
+                if (vehicles_from.get(node_id) and not partners.get(node_id) and all({edges[edge_id][0], edges[edge_id][1]} - {node_id} <= inside for edge_id in roads)
+                        and min(max(edges[edge_id][2], default=math.inf) for edge_id in roads) <= (reach_m if len(group) > 1 or signalised(node_id) else POCKET_EDGE_M or 0.0)):
+                    fresh.add(node_id)
+            if not fresh or span(inside | fresh) > max(span_m, span(group)):
                 return found
             found |= fresh
 
@@ -482,9 +493,11 @@ def junctions_around_signals(view: NetView, positions: Mapping[str, Collection[t
             for node_id, length in sorted(near.items(), key=lambda row: (row[1], row[0])):
                 if node_id in distance or node_id in taken or node_id not in usable or length > reach_m:
                     continue
-                if signalised(node_id) and own_streams(node_id) and arms(node_id) > 3 and arms(node_id) >= arms(centre):
+                # Two signals closer than one car is long are one signal, as in the rounds before.
+                close = signalised(node_id) and length < SPLIT_EDGE_M
+                if not close and signalised(node_id) and own_streams(node_id) and arms(node_id) > 3 and arms(node_id) >= arms(centre):
                     continue
-                if all(edges[start][0] in distance or edges[end][1] in distance for start, end in ways[node_id]):
+                if close or all(edges[start][0] in distance or edges[end][1] in distance for start, end in ways[node_id]):
                     distance[node_id] = length
                     grown = True
 
@@ -506,18 +519,18 @@ def junctions_around_signals(view: NetView, positions: Mapping[str, Collection[t
                 reached(centre, node_id, outgoing, 1) & reached(node_id, centre, incoming, 0))
 
         group = {centre}
+        widest = max(span_m, span(group))
         for node_id in sorted((node_id for node_id in distance if node_id != centre and signalised(node_id)), key=lambda node_id: (node_id not in open_centres.get(centre, ()), distance[node_id], node_id)):
             wider = group | on_the_way(node_id)
             for partner in set().union(*(partners.get(member, ()) for member in wider)) - wider:
                 wider |= on_the_way(partner) if partner in distance else {partner}
-            if wider <= distance.keys() and span(wider) <= span_m:
+            if wider <= distance.keys() and span(wider) <= widest:
                 group = wider
         if not set().union(*(partners.get(member, ()) for member in group)) <= group:
             continue
         if centre in open_centres and not open_centres[centre] <= group:
             continue
-        if len(group) > 1:
-            group |= enclosed(group)
+        group |= enclosed(group)
         taken |= group
         if len(group) > 1:
             groups.append(sorted(group))

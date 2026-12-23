@@ -254,6 +254,8 @@ def test_the_signals_around_a_junction_belong_to_it() -> None:
     view = _signal_with_surroundings()
     view.controller_nodes = {"far": {"F", "elsewhere"}, "own": {"C", "W"}}
     assert junctions_around_signals(view) == [["C", "W"]]
+    # A signal 4 m away is one with the junction, though cars pass it to the side street.
+    assert junctions_around_signals(_signal_with_surroundings(stop_line_m=4.0, side_street=True)) == [["C", "E", "F", "W"]]
     # Nothing without a signal is taken in for its own sake.
     view = _signal_with_surroundings(stop_line_m=20.0)
     view.junctions["F"] = ("priority", 11.0, 0.0)
@@ -288,6 +290,23 @@ def test_signals_around_a_junction_without_one_make_it_one_junction() -> None:
     assert junctions_around_signals(view(x1=(("x", "U", 50.0), {"e1"}))) == []
 
 
+def test_a_signal_that_cars_only_reach_from_a_junction_and_leave_to_it_belongs_to_it() -> None:
+    from astra_sumo.core.split_junctions import junctions_around_signals
+
+    # Zurich: cars that turned back at P stood 0.2 m from the junction C and locked it.
+    def view(kind: str, length: float) -> NetView:
+        roads = {"w": ("w", "C", 80.0), "e": ("C", "e", 80.0), "s": ("s", "C", 80.0), "p1": ("C", "P", length), "p2": ("P", "C", length)}
+        net = NetView(edges={key: (start, end, [size], True, True) for key, (start, end, size) in roads.items()},
+                      passenger_links={"w": {"e", "p1"}, "s": {"e"}, "p1": {"p2"}, "p2": {"e"}})
+        net.junctions = {node: ("priority", 0.0, 0.0) for node in "wse"} | {"C": ("traffic_light", 0.0, 0.0), "P": (kind, 1.0, 0.0)}
+        return net
+
+    assert junctions_around_signals(view("traffic_light", 12.0)) == [["C", "P"]]
+    assert junctions_around_signals(view("priority", 0.2)) == [["C", "P"]]
+    # A short dead-end street stays a street.
+    assert junctions_around_signals(view("priority", 12.0)) == []
+
+
 def test_a_junction_takes_its_nearest_signals_and_stays_within_the_width() -> None:
     from astra_sumo.core.split_junctions import junctions_around_signals
 
@@ -296,6 +315,8 @@ def test_a_junction_takes_its_nearest_signals_and_stays_within_the_width() -> No
     places = {"C": [(-70.0, 0.0), (12.0, 0.0)], "W": [(-74.0, 0.0)], "F": [(14.0, 0.0)]}
     assert junctions_around_signals(view, places) == [["C", "E", "F"]]
     assert junctions_around_signals(view, places, span_m=90.0) == [["C", "E", "F", "W"]]
+    # A junction that is 87 m wide already takes both: neither makes it wider.
+    assert junctions_around_signals(view, places | {"C": [(-74.0, 0.0), (13.0, 0.0)], "F": [(12.0, 0.0)], "E": [(9.0, 0.0)]}) == [["C", "E", "F", "W"]]
     assert junctions_around_signals(view, apart={"E"}) == [["C", "W"]]
 
 
