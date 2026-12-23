@@ -63,6 +63,9 @@ def test_modelled_segments_and_measured_gauges_stay_apart(tmp_path: Path) -> Non
         ("junction_0296_Nordwest", "2023", "23000", "hh_0296911 hh_0296912"), ("junction_0296_Ost", "2019", "9000", ""),
         ("junction_0777_Süd", "2008", "5000", ""), ("junction_0888910_Querschnitt", "2025", "7000", "hh_0888911 hh_0888912")]
     assert {(row["day_type"], row["kind"], row["directions"]) for row in arms} == {("weekday", "measured", "both")}
+    # The point of an arm is a mark 24 m from the middle of its junction.
+    assert [(row["junction"], row["middle"]) for row in arms] == [
+        ("0296", "POINT (9.9502566 53.5498476)"), ("0296", "POINT (9.9506371 53.5500000)"), ("0777", "POINT (9.9500000 53.5502156)"), ("", "")]
     assert (report["gauges"], report["gauges_without_usable_year_left_out"]) == (1, 1)
     assert len(json.loads((tmp_path / "out/source.json").read_text(encoding="utf-8"))["request_urls"]) == 4
     with pytest.raises(ValueError, match="already holds"):

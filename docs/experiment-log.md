@@ -35,6 +35,22 @@ How the numbers here were measured:
   living street. Whether cars may take a turn is decided by the map (arrows, the same street going on), not by the teleports. Against the
   build before all lane rules (2,369) there is no clear difference.
 
+### 2026-12-23 A count at a junction arm stood on the crossing road, or in the tunnel below
+
+- Symptom: a fitted demand sent 11,000 vehicles a day where the city had counted 4,000 to 6,000, and Budapester Strasse had 5,700 in the table
+  of road volumes where our own station counted 14,515.
+- Cause: Hamburg marks each arm of a junction 24 m from its middle, on one of eight sides. That is a label, not a place on the road. The
+  table gave the count to the nearest road: for 41 of 270 arms one that belongs to another arm or lies inside the junction.
+- Second fault: at Steintorwall the city's map has one number for the surface road and the Wallringtunnel together, and each got all of it; the
+  counts of the surface road stood in the tunnel.
+- Rule: the junction table names the junction and its middle, and a count goes to the nearest road that leaves the junction on this arm and on no
+  other. An arm without such a road gives no volume (34 of the 270). One volume for a tunnel and the road above goes to neither.
+- Decided by our own stations: one of 35, Budapester Strasse, gets another value, and with it alone the error of the junction counts falls from 19.6
+  to 17.7 % a day. All changed arms were looked at by street name and by where their road leads; one small one stays doubtful.
+- Still wrong: Domstrasse 45729831#2 gets the 27,350 of Willy-Brandt-Strasse, because it leaves close to the counted arm and its own arm is not in the
+  table. Only the comparison with the map drops it.
+- Not found by this: a count that is right in place but old. Dammtorstrasse has 14,000 on the map of 2019 and 8,600 and 8,800 counted in 2023 and 2024.
+
 ### 2026-12-22 A road that goes straight on through a large junction is no U-turn
 
 - Symptom: a main road of Hamburg with 19,028 vehicles a day had no candidate route to the border. The filter for routes that turn
