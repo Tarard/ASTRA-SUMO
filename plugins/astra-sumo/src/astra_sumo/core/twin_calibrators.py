@@ -432,10 +432,11 @@ def calibrator_shortfall(log_file: Path, constraints: dict[tuple[int, int, str],
     for (first, _last, edge_id), count in constraints.items():
         if passed_in[(edge_id, first)] < 0.9 * count:
             full[edge_id] += 1
-    rows = [{"edge_id": edge_id, "counted": asked.get(edge_id, 0), **row,
-             "shortfall": asked.get(edge_id, 0) - row["passed"],
-             "shortfall_share": round(1 - row["passed"] / asked[edge_id], 4) if asked.get(edge_id) else None,
-             "intervals_below_90_percent": full.get(edge_id, 0)} for edge_id, row in seen.items()]
+    empty = {"passed": 0, "inserted": 0, "removed": 0, "cleared": 0, "not_inserted": 0}
+    rows = [{"edge_id": edge_id, "counted": asked.get(edge_id, 0), **seen.get(edge_id, empty),
+             "shortfall": asked.get(edge_id, 0) - seen.get(edge_id, empty)["passed"],
+             "shortfall_share": round(1 - seen.get(edge_id, empty)["passed"] / asked[edge_id], 4) if asked.get(edge_id) else None,
+             "intervals_below_90_percent": full.get(edge_id, 0)} for edge_id in sorted(seen.keys() | asked.keys())]
     return sorted(rows, key=lambda row: -row["shortfall"])
 
 

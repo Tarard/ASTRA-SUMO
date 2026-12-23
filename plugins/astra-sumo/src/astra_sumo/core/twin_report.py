@@ -340,6 +340,11 @@ def _find_sections(run: Run) -> None:
         series[detector][at] = value
     # An input that counts part of an edge is one too: its road and its series are known to the fit's author.
     input_detectors = [detector for detector, role in run.roles.items() if role in {"fit", "compare_only"}]
+    input_series = [series[name] for name in input_detectors]
+    for input_key in run.inputs:
+        if len(input_key) > 1:
+            times = set.intersection(*(set(series[detector]) for detector in input_key))
+            input_series.append({at: sum(series[detector][at] for detector in input_key) for at in times})
     roads = set().union(*(road_of(run.net, edge) for edge in {run.edge_of[name] for name in input_detectors}), set())
     intervals = (run.end - run.begin) // run.interval
     for key, edge_id in held.items():
@@ -347,7 +352,7 @@ def _find_sections(run: Run) -> None:
         total = {at: sum(series[detector][at] for detector in key) for at in times}
         if edge_id in roads:
             run.screened_out["on_the_road_of_an_input"] += 1
-        elif any(_same_series(candidate, series[name], intervals) for name in input_detectors
+        elif any(_same_series(candidate, other, intervals) for other in input_series
                  for candidate in (total, *(series[detector] for detector in key))):
             run.screened_out["the_same_series_as_an_input"] += 1
         else:
@@ -461,6 +466,8 @@ def gridlock(summary_file: Path, *, begin: int, end: int, warmup_s: int = 0, unf
     if not night:
         return unknown("the_window_has_no_traffic_between_01_and_05_h")
     reference = statistics.median(night)
+    if reference == 0:
+        return unknown("the_night_traffic_stood_still")
     standing = {time for time, (running, halting, speed) in quarters.items()
                 if running and halting / running > STANDING_SHARE and speed < SPEED_SHARE_OF_NIGHT * reference}
     onset, longest = _stretches(standing)
