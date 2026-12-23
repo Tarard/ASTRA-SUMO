@@ -108,8 +108,10 @@ Domain packages never import `tools` or `server`. Commands that take a JSON requ
   extract given by the user may lack them, and the build then names the roads (`filter_stats.roads_cut_at_the_box`).
   The node where such a road ends takes part in no junction join, however near a junction is.
 - Cars can enter and leave every main road. A turn that only a lane closed to cars leads into goes to the car lane beside
-  it, and a road left with nothing but its turn back (netconvert drops the ways on beside some restrictions with an
-  exception) gets its ways on from the build of the vehicle roads alone. No turn that OSM forbids is opened.
+  it where cars could else not leave or enter a road, or where OSM shows that it is for cars: a painted arrow names it, or
+  it goes straight on along the same street. Other such turns stay shut and are named in the build report. A road left
+  with nothing but its turn back (netconvert drops the ways on beside some restrictions with an exception) gets its ways
+  on from the build of the vehicle roads alone. No turn that OSM forbids is opened.
   `plain_finish.drivable.roads_without_a_way_through` names every road of class tertiary and above that cars still
   cannot leave or enter although a road goes on there, and the build warns. The check needs no other network.
 - A lane that OSM closes to cars (a bus lane: `vehicle:lanes`, `bus:lanes`, `access:lanes` and their like) is closed to

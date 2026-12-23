@@ -284,15 +284,63 @@ def turns_against_osm(net: LaneNet, osm_file: Path) -> set[tuple[str, str]]:
             if any((way(to_edge) == named) != mandatory for mandatory, named in by_way[way(edge_id)])}
 
 
-def held_turn_connections(net: LaneNet, banned_turns: Collection[tuple[str, str]] = ()) -> list[dict[str, Any]]:
+def _needed(net: LaneNet, turns: Collection[tuple[str, str]]) -> set[tuple[str, str]]:
+    """The turns without which cars could not leave the first road, or not enter the second. A turn back is no way."""
+    ways = {(edge_id, to_edge) for edge_id in net.edges for targets in net.car_links(edge_id).values() for to_edge, _ in targets
+            if (edge_id, to_edge) not in net.turnarounds and net.edges[to_edge][1] != net.edges[edge_id][0]}
+    left, entered = {edge_id for edge_id, _ in ways}, {to_edge for _, to_edge in ways}
+    return {turn for turn in turns if turn[0] not in left or turn[1] not in entered}
+
+
+def turns_osm_names(net: LaneNet, turns: Collection[tuple[str, str]], osm_file: Path) -> set[tuple[str, str]]:
+    """The turns that OSM shows to be for cars: a painted arrow of a car lane names the way, or, where the car lanes have
+    no arrows, the way goes straight on along the same street (the same name or number)."""
+    from .osm_lanes import STRAIGHT_ON_DEG as SAME_STREET_DEG, car_lane_arrows
+    from .split_junctions import _elements
+
+    def way(edge_id: str) -> str:
+        return edge_id.lstrip("-").split("#")[0]
+
+    wanted = {way(edge_id) for turn in turns for edge_id in turn}
+    tags: dict[str, dict[str, str]] = {}
+    with (gzip.open(osm_file) if Path(osm_file).suffix == ".gz" else Path(osm_file).open("rb")) as stream:
+        for element in _elements(stream):
+            if wanted and element.tag == "way" and element.get("id") in wanted:
+                tags[element.get("id", "")] = {tag.get("k", ""): tag.get("v", "") for tag in element.findall("tag")}
+    named = set()
+    for edge_id, to_edge in turns:
+        here, there = tags.get(way(edge_id), {}), tags.get(way(to_edge), {})
+        lanes = car_lane_arrows(here, edge_id.startswith("-"), len(net.car_lanes(edge_id)), net.left_hand) or []
+        sides = [{_ARROW_SIDES[arrow] for arrow in lane if arrow in _ARROW_SIDES} for lane in lanes]
+        angle = _turn_deg(net, edge_id, to_edge)
+        if any(sides):
+            # A left or right arrow means a real turn here: a fork that bends a little is no proof.
+            if any(_fits(arrow, angle, True) for lane in sides for arrow in lane):
+                named.add((edge_id, to_edge))
+        elif abs(angle) <= SAME_STREET_DEG and any(
+                set(here.get(key, "").split(";")) & set(there.get(key, "").split(";")) - {""} for key in ("name", "ref")):
+            named.add((edge_id, to_edge))
+    return named
+
+
+def held_turn_connections(net: LaneNet, banned_turns: Collection[tuple[str, str]] = (),
+                          osm_file: Path | None = None) -> list[dict[str, Any]]:
     """Give the turns that only a lane closed to cars leads into (``held_turns``) to the car lane next to it.
+
+    A turn of a bus lane may be for buses only although nobody drew a restriction. So it is opened only where cars could
+    else not leave the road or not enter the next one, or where OSM shows that it is for cars (``turns_osm_names``). The
+    others stay shut and are named in the review.
 
     netconvert deals out the ways on before anybody asks who may use a lane: where the left lane of a street is for
     buses and trams it can get all of them, and the car lane beside it none. The turn leads from the car lane nearest to
     the closed one into the car lane nearest to the one it led into. The connections are entered in ``net.links``.
     """
     rows: list[dict[str, Any]] = []
-    for edge_id, to_edge in held_turns(net, banned_turns):
+    held = held_turns(net, banned_turns)
+    opened = _needed(net, held)
+    if osm_file is not None and set(held) - opened:
+        opened |= turns_osm_names(net, set(held) - opened, osm_file)
+    for edge_id, to_edge in sorted(opened):
         _, _, from_lane, to_lane = min((abs(lane - closed), abs(target - led), lane, target)
                                        for closed, led, _ in net.closed_links[edge_id, to_edge]
                                        for lane in net.car_lanes(edge_id) for target in net.car_lanes(to_edge))
@@ -882,7 +930,7 @@ def lane_joins(net_file: Path, *, banned_turns: Collection[tuple[str, str]] = ()
     arrows = {} if osm_file is None else painted_arrows(osm_file, net)
     before = _car_connections(net)
     kept_shut = set(banned_turns) | (set() if osm_file is None else turns_against_osm(net, osm_file))
-    held = held_turn_connections(net, kept_shut)
+    held = held_turn_connections(net, kept_shut, osm_file)
     given_back = [] if reference_connections is None else reference_connections_for(net, reference_connections, kept_shut)
     crossed = crossed_lane_connections(net, banned_turns)
     painted = painted_lane_connections(net, arrows, banned_turns)

@@ -12,6 +12,7 @@ from astra_sumo.core.lane_joins import (crossed_lane_connections, dead_lane_conn
                                         drivable_review, lanes_without_a_way, painted_arrows, painted_lane_connections,
                                         held_turn_connections, held_turns, parted_road_connections,
                                         reference_connections_for, roads_without_a_way_through, turns_against_osm,
+                                        turns_osm_names,
                                         read_lane_net, shared_exit_connections, thin_node_shapes, undrivable_paths)
 
 needs_sumo = pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
@@ -436,6 +437,41 @@ def test_a_turn_that_only_a_closed_lane_has_goes_to_the_car_lane_beside_it(tmp_p
 
     assert net.car_links("in") == {0: {("ahead", 0), ("right", 0)}} and held_turns(net) == []
     assert {(row["to"], row["fromLane"], row["toLane"]) for row in lane_joins(file)["connections"]} == {("ahead", "0", "0"), ("right", "0", "0")}
+
+
+@pytest.mark.parametrize("here, there, opened", [
+    # Boulevard Roosevelt, Luxembourg: no arrows, and the street goes straight on.
+    ({"name": "Boulevard", "cycleway:right": "lane"}, {"name": "Boulevard"}, True),
+    ({"ref": "N 50;N 4"}, {"ref": "N 50"}, True),
+    ({"name": "Boulevard"}, {"name": "Rue"}, False),
+    ({}, {}, False),
+    # The arrows of the car lanes decide where there are any, whatever the street is called.
+    ({"turn:lanes": "left|through"}, {}, True),
+    ({"name": "Street", "turn:lanes": "left|right"}, {"name": "Street"}, False),
+    # Osakaallee, Hamburg: the last arrow is that of the cycle lane at the kerb.
+    ({"turn:lanes": "left|through|right", "cycleway:right": "lane"}, {}, True),
+    ({"turn:lanes": "left|right|through", "cycleway:right": "lane"}, {}, False),
+    ({"turn:lanes": "left|through|right"}, {}, False),
+])
+def test_a_turn_nobody_needs_is_opened_only_where_osm_shows_it_is_for_cars(tmp_path: Path, here: dict, there: dict, opened: bool) -> None:
+    # Cars have a way on to the right, and "ahead" is entered from "side" as well: a bus lane's turn may be for buses only.
+    edges = {"7": ("a", "j", ["bicycle", CAR, CAR]), "8": ("j", "b", [CAR]), "9": ("j", "c", [CAR]), "6": ("s", "j", [CAR])}
+    file = _net(tmp_path / "n.net.xml", edges, [("7", 0, "8", 0), ("7", 1, "9", 0), ("6", 0, "8", 0)],
+                shapes={"7": [WAYS["in"]] * 3, "8": [WAYS["ahead"]], "9": [WAYS["right"]], "6": [WAYS["in"]]})
+    osm = tmp_path / "in.osm.xml"
+    osm.write_text("<osm>" + "".join(
+        f'<way id="{way}"><nd ref="1"/><nd ref="2"/><tag k="oneway" v="yes"/><tag k="lanes" v="2"/>'
+        + "".join(f'<tag k="{key}" v="{value}"/>' for key, value in tags.items()) + "</way>" for way, tags in (("7", here), ("8", there)))
+        + "</osm>", encoding="utf-8")
+    net = read_lane_net(file)
+
+    assert turns_osm_names(net, [("7", "8")], osm) == ({("7", "8")} if opened else set())
+    held_turn_connections(net, (), osm)
+    assert held_turns(net) == ([] if opened else [("7", "8")])
+    # Without the map there is no evidence, and where cars need the turn none is asked for.
+    assert held_turn_connections(read_lane_net(file)) == []
+    alone = read_lane_net(_net(tmp_path / "alone.net.xml", edges, [("7", 0, "8", 0), ("7", 1, "9", 0)]))
+    assert len(held_turn_connections(alone, (), osm)) == 1
 
 
 def test_no_new_turn_is_given_where_a_restriction_speaks_of_the_road(tmp_path: Path) -> None:

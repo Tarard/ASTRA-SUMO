@@ -30,6 +30,10 @@ How the numbers here were measured:
 - The exam said "no harm" all the time, because random trips are routed around such a road. A comparison of the ways before and after a
   change did not show it either where the fault was in the first import. What found it was a list of main roads without a way in or out,
   which needs no other network: `plain_finish.drivable.roads_without_a_way_through` in every build report.
+- The number can also reward a fault. Luxembourg had 1,948 teleports with the lane rules and 2,558 (+610 +- 126, ten seeds) once a
+  main road that OSM shows open was open: 600 of 20,167 random trips took it as a short cut. Its only other way on had been a cobbled
+  living street. Whether cars may take a turn is decided by the map (arrows, the same street going on), not by the teleports. Against the
+  build before all lane rules (2,369) there is no clear difference.
 
 ### 2026-12-22 A road that goes straight on through a large junction is no U-turn
 

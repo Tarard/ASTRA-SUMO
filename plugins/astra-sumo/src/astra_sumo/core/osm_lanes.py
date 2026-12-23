@@ -205,6 +205,17 @@ def lane_arrows(tags: Mapping[str, str], backward: bool) -> list[list[str]] | No
     return [[part for part in arrow.split(";") if part and part != "none"] for arrow in arrows]
 
 
+def car_lane_arrows(tags: Mapping[str, str], backward: bool, car_lanes: int, left_hand: bool = False) -> list[list[str]] | None:
+    """``lane_arrows`` for exactly ``car_lanes`` lanes, or None. One arrow too many is that of the cycle lane at the kerb,
+    where ``cycleway`` names one on that side: ``turn:lanes`` counts it and ``lanes`` does not."""
+    arrows = lane_arrows(tags, backward)
+    kerb = "left" if left_hand != backward else "right"
+    if arrows is not None and len(arrows) == car_lanes + 1 and any(
+            {"lane", "exclusive"} & {tags.get(f"cycleway{side}"), tags.get(f"cycleway{side}:lane")} for side in ("", ":both", f":{kerb}")):
+        arrows = arrows[1:] if left_hand else arrows[:-1]
+    return arrows if arrows is not None and len(arrows) == car_lanes else None
+
+
 def _car_access(row: Mapping[str, str]) -> str:
     return next((row[name] for name in _CAR_ACCESS if row.get(name)), "")
 
