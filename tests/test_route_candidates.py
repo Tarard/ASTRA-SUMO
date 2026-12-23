@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import subprocess
+import xml.etree.ElementTree as ET
+from collections import defaultdict
 from pathlib import Path
 
 from astra_sumo.core.command_runner import resolve_sumo_program
 from astra_sumo.core.twin_calibrators import (DETOUR_LIMIT, _comes_back, _destination_roads, _direct_routes, _edge_ends,
-                                               _passes_through, _turns_back, _ways_between)
+                                               _passes_through, _preferred_times, _turns_back, _ways_between, sample_route_usage)
 
 
 def test_a_road_that_goes_straight_on_between_two_junction_parts_is_no_turn_back(tmp_path: Path) -> None:
@@ -88,3 +90,40 @@ def test_a_trip_through_a_closed_road_is_led_round_it_and_measured_against_the_l
     long = ("wa", "ac", "cf", "fg", "ge", "ex")
     found = _direct_routes(net, _edge_ends(net), dict.fromkeys((legal, long), 1), {"cd"}, tmp_path, timeout_seconds=60)
     assert set(found["routes"]) == {legal}
+
+
+def _two_main_roads_and_a_side_street(folder: Path) -> Path:
+    """From a to b two main roads of 600 m each, north and south, and a side street of 400 m between them."""
+    nodes = {"w": (-600, 0), "a": (0, 0), "b": (400, 0), "e": (1000, 0), "n": (200, 224), "s": (200, -224)}
+    roads = [("w", "a", 12), ("a", "n", 12), ("n", "b", 12), ("a", "s", 12), ("s", "b", 12), ("a", "b", 3), ("b", "e", 12)]
+    (folder / "n.nod.xml").write_text("<nodes>" + "".join(f'<node id="{n}" x="{x}" y="{y}"/>' for n, (x, y) in nodes.items()) + "</nodes>", encoding="utf-8")
+    (folder / "n.edg.xml").write_text("<edges>" + "".join(f'<edge id="{x}{y}" from="{x}" to="{y}" numLanes="1" speed="14" priority="{rank}"/>'
+                                                       for x, y, rank in roads) + "</edges>", encoding="utf-8")
+    subprocess.run([resolve_sumo_program("netconvert"), "-n", str(folder / "n.nod.xml"), "-e", str(folder / "n.edg.xml"), "-o", str(folder / "n.net.xml")],
+                   check=True, capture_output=True)
+    return folder / "n.net.xml"
+
+
+def test_drawn_ways_differ_between_the_same_ends_and_still_keep_to_main_roads(tmp_path: Path) -> None:
+    net = _two_main_roads_and_a_side_street(tmp_path)
+    counts = tmp_path / "counts.xml"
+    counts.write_text('<data><interval id="c" begin="0" end="900"><edge id="wa" entered="40" count="40"/></interval></data>', encoding="utf-8")
+    sample_route_usage(net_file=net, edge_data_file=counts, output_dir=tmp_path / "fit", begin=0, end=900, interval=900, seed=1)
+    ways: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for route in ET.parse(tmp_path / "fit" / "random.rou.xml").getroot().iter("route"):
+        edges = route.get("edges", "").split()
+        ways[edges[0], edges[-1]].add(" ".join(edges))
+    # duarouter drops the random factor beside its own option for main roads: then every pair of ends had one way.
+    assert ways["wa", "be"] == {"wa an nb be", "wa as sb be"}
+
+
+def test_the_preference_as_edge_times_gives_the_ways_of_duarouters_own_option(tmp_path: Path) -> None:
+    net = _two_main_roads_and_a_side_street(tmp_path)
+    times = _preferred_times(net)
+    # Edges inside junctions have the lowest class of all, -1; the highest is 12.
+    assert abs(times["ab"] / times["wa"] * 600 / 400 - (1 + 5 * 9 / 13)) < 0.2
+    fastest = _ways_between(net, [("wa", "be")], set(), tmp_path, "plain", timeout_seconds=60)
+    assert fastest == {("wa", "be"): ("wa", "ab", "be")}
+    own = _ways_between(net, [("wa", "be")], set(), tmp_path, "own", "--weights.priority-factor", "5", timeout_seconds=60)
+    preferred = _ways_between(net, [("wa", "be")], set(), tmp_path, "preferred", timeout_seconds=60, times=times)
+    assert preferred == own and "ab" not in preferred["wa", "be"]

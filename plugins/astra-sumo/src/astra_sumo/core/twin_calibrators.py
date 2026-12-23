@@ -20,7 +20,7 @@ import sys
 import xml.etree.ElementTree as ET
 from bisect import bisect_right
 from collections import Counter, defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +36,9 @@ SEVERAL_COUNTED_EDGES = 2  # the first routeSampler step uses routes that cross 
 TURN_BACK_DEGREES = 150.0  # a turn sharper than this between the same two junctions is a turn back
 DETOUR_LIMIT = 1.3  # a candidate route takes at most this many times the fastest way between its ends on an empty network
 DESTINATION_ONLY_S = 3600.0  # time over a road for destination traffic only, so that a legal way round is taken where there is one
-PRIORITY_FACTOR = 5.0  # duarouter --weights.priority-factor for the candidate routes
+PRIORITY_FACTOR = 5.0  # how strongly candidate routes keep to main roads, as in duarouter's --weights.priority-factor
+RANDOM_FACTOR = 2.0  # duarouter --weights.random-factor for the candidate routes: each edge counts up to twice its time
+MINOR_PENALTY_S, TURNAROUND_PENALTY_S = 1.5, 5.0  # duarouter's defaults for a way without priority and for a turn back
 # SUMO's calibrator deletes every vehicle that enters its edge while a lane of the edge is slower than
 # ``jamThreshold`` times the speed limit, holds more vehicles than one per (vehicle length and gap plus one
 # headway at the speed limit, about 21 m at 50 km/h) and has its last vehicle within that distance of the lane
@@ -139,21 +141,52 @@ def _passes_through(edges: tuple[str, ...], destination_only: set[str]) -> bool:
     return bool(others) and any(edge in destination_only for edge in edges[others[0]:others[-1]])
 
 
+def _preferred_times(net_file: Path) -> dict[str, float]:
+    """The time of every edge as duarouter's ``--weights.priority-factor`` counts it: an edge of a lower road class seems slower, up to 1 + factor times.
+    duarouter 1.27.1 drops its random factor when that option is set, without a word, so the preference is given as edge times instead. Without a random
+    factor the ways are nearly those of the option: 1,397 of 1,401 trips between 400 drawn edges on one Hamburg network, 230 of 250 between random
+    ends on another, the rest nearly equal ways. Edges inside junctions count too, with their waits."""
+    edges: dict[str, tuple[float, int]] = {}
+    waits: dict[str, float] = {}
+    for _event, element in ET.iterparse(net_file, events=("end",)):
+        if element.tag == "edge":
+            lanes = element.findall("lane")
+            if lanes:
+                speed = max(float(lane.get("speed", "0")) for lane in lanes)
+                edges[element.get("id", "")] = (float(lanes[0].get("length", "0")) / max(speed, 0.1), int(element.get("priority", "-1")))
+        elif element.tag == "connection" and element.get("via"):
+            inside = element.get("via", "").rsplit("_", 1)[0]
+            waits[inside] = (0.0 if element.get("tl") else TURNAROUND_PENALTY_S if element.get("dir") in {"t", "T"}
+                             else MINOR_PENALTY_S if element.get("state") in {"m", "=", "s", "w"} else 0.0)
+        if element.tag in {"edge", "junction", "tlLogic"}:
+            element.clear()
+    classes = [priority for _time, priority in edges.values()]
+    low, span = min(classes, default=0), max(classes, default=0) - min(classes, default=0)
+    return {edge: (time + waits.get(edge, 0.0)) * (1 + PRIORITY_FACTOR * (1 - (priority - low) / span) if span else 1.0)
+            for edge, (time, priority) in edges.items()}
+
+
+def _weights(times: Mapping[str, float], path: Path) -> tuple[str, ...]:
+    """The options that make duarouter use these edge times, at every hour."""
+    root = ET.Element("meandata")
+    interval = ET.SubElement(root, "interval", begin="0", end="86400", id="times")
+    for edge, time in sorted(times.items()):
+        ET.SubElement(interval, "edge", id=edge, traveltime=f"{time:.6g}")
+    return "--weight-files", str(_write(root, path)), "--weights.expand", "true"
+
+
 def _ways_between(net_file: Path, pairs: list[tuple[str, str]], destination_only: set[str], output_dir: Path, name: str, *options: str,
-                  timeout_seconds: float) -> dict[tuple[str, str], tuple[str, ...]] | str:
+                  timeout_seconds: float, times: Mapping[str, float] | None = None) -> dict[tuple[str, str], tuple[str, ...]] | str:
     """duarouter's way for every pair of first and last edge, round the roads for destination traffic only where there is another one;
-    its error text when it fails."""
+    its error text when it fails. ``times`` replaces the edges' own times."""
     root = ET.Element("trips")
     ET.SubElement(root, "vType", id="passenger", vClass="passenger")
     for number, (first, last) in enumerate(pairs):
         ET.SubElement(root, "trip", id=str(number), type="passenger", depart=str(number), attrib={"from": first, "to": last})
     trips, found = _write(root, output_dir / f"{name}.trips.xml"), output_dir / f"{name}.rou.xml"
-    if destination_only:
-        weights = ET.Element("meandata")
-        interval = ET.SubElement(weights, "interval", begin="0", end=str(len(pairs) + 1), id="destination_only")
-        for edge in sorted(destination_only):
-            ET.SubElement(interval, "edge", id=edge, traveltime=f"{DESTINATION_ONLY_S:g}")
-        options = (*options, "--weight-files", str(_write(weights, output_dir / f"{name}.weights.xml")), "--weights.expand", "true")
+    if destination_only or times:
+        known = {**(times or {}), **dict.fromkeys(destination_only, DESTINATION_ONLY_S)}
+        options = (*options, *_weights(known, output_dir / f"{name}.weights.xml"))
     routed = run_command(["duarouter", "-n", str(net_file), "--route-files", str(trips), "-o", str(found), *options, "--ignore-errors", "true",
                           "--no-warnings", "true", "--no-step-log", "true"], cwd=output_dir, timeout_seconds=timeout_seconds)
     if routed.status != "pass" or not found.is_file():
@@ -295,11 +328,12 @@ def sample_route_usage(*, net_file: Path, edge_data_file: Path, output_dir: Path
     if drawn.status != "pass" or not trips.is_file():
         return {"status": "blocked", "reason": "randomTrips failed", "error": (drawn.stderr or drawn.error)[-800:]}
     # Fastest paths on an empty network cut through side streets; counted traffic keeps to the main roads.
-    # duarouter's priority factor makes an edge of a higher road class count as faster.
-    drawing = ("--seed", str(seed), "--weights.random-factor", "2", "--weights.priority-factor", f"{PRIORITY_FACTOR:g}", "--remove-loops", "true")
+    # An edge of a higher road class counts as faster, and the random factor gives trips between the same ends different ways.
+    times = _preferred_times(net_file)
+    drawing = ("--seed", str(seed), "--weights.random-factor", f"{RANDOM_FACTOR:g}", "--remove-loops", "true")
     routed = run_command(
         ["duarouter", "-n", str(net_file), "--route-files", str(trips), "-o", str(random_routes), *drawing,
-         "--ignore-errors", "true", "--no-warnings", "true", "--no-step-log", "true"],
+         *_weights(times, output_dir / "random.weights.xml"), "--ignore-errors", "true", "--no-warnings", "true", "--no-step-log", "true"],
         cwd=output_dir, timeout_seconds=timeout_seconds)
     if routed.status != "pass" or not random_routes.is_file():
         return {"status": "blocked", "reason": "duarouter failed", "error": (routed.stderr or routed.error)[-800:]}
@@ -312,7 +346,7 @@ def sample_route_usage(*, net_file: Path, edge_data_file: Path, output_dir: Path
     # A trip whose drawn way passes a road for destination traffic only is not lost: its driver takes the legal way round.
     closed = sorted({(edges[0], edges[-1]) for edges in drawn_routes if _passes_through(edges, destination_only)})
     if closed:
-        legal = _ways_between(net_file, closed, destination_only, output_dir, "legal", *drawing, timeout_seconds=timeout_seconds)
+        legal = _ways_between(net_file, closed, destination_only, output_dir, "legal", *drawing, timeout_seconds=timeout_seconds, times=times)
         if isinstance(legal, str):
             return {"status": "blocked", "reason": "duarouter failed on the ways round closed roads", "error": legal}
         for number, edges in enumerate(drawn_routes):
