@@ -173,6 +173,20 @@ def test_a_forbidden_turn_back_is_not_dealt_to_another_lane(tmp_path: Path) -> N
     assert [(row["to"], row["fromLane"]) for row in rows["connections"]] == [("ahead", "1")]
 
 
+def test_a_lane_that_only_a_forbidden_turn_leaves_leads_nowhere(tmp_path: Path) -> None:
+    # Seebahnstrasse, Zurich: netconvert gives the left lane the forbidden left turn only, and the right lane both ways on.
+    file = tmp_path / "n.net.xml"
+    _approach(file, 2, 1, [(0, "right", 0), (0, "ahead", 0), (1, "left", 0)])
+
+    rows = lane_joins(file, banned_turns=[("in", "left")])
+
+    assert [(row["to"], row["fromLane"]) for row in rows["connections"]] == [("ahead", "1")]
+    assert [(row["to"], row["fromLane"]) for row in rows["removed_connections"]] == [("ahead", "0")]
+    assert rows["lanes_without_a_way"]["lane_count"] == 0
+    # Where the turn is allowed the lane has its way.
+    assert lane_joins(file)["connections"] == []
+
+
 def test_painted_arrows_decide_who_gets_a_way_on(tmp_path: Path) -> None:
     links = [(0, "right", 0), (0, "ahead", 0)]
     # A lane painted for a left turn beside one painted straight on: the network has no road on the left for it.

@@ -727,8 +727,13 @@ def lane_joins(net_file: Path, *, banned_turns: Collection[tuple[str, str]] = ()
                osm_file: Path | None = None) -> dict[str, Any]:
     """Run the seven rules on a net, with the painted arrows of ``osm_file`` where it has them. ``connections`` and
     ``nodes`` are the rows for netconvert's plain files and ``removed_connections`` the rows of the plain connection
-    file that they replace."""
+    file that they replace. The build takes the ``banned_turns`` out of that file: the rules see the net without them, or
+    a lane that only a forbidden turn leaves would count as one that goes on."""
     net = read_lane_net(Path(net_file))
+    banned = set(banned_turns)
+    for edge_id, lanes in net.links.items():
+        for targets in lanes.values():
+            targets.difference_update([target for target in targets if (edge_id, target[0]) in banned])
     arrows = {} if osm_file is None else painted_arrows(osm_file, net)
     before = _car_connections(net)
     crossed = crossed_lane_connections(net, banned_turns)
