@@ -112,8 +112,6 @@ Domain packages never import `tools` or `server`. Commands that take a JSON requ
   the build names them in a warning and in `split_junction_joins.netconvert_failed_joins`. After a timeout the whole round goes.
 - A joined junction may hold two crossing car streams that get full green together without SUMO registering the conflict. The
   build names these junctions in a warning and keeps the join.
-- No actuated cycle of a network for cars alone is longer than 120 s, a usual upper limit for city signals: the maximum greens
-  share the time in proportion to the planned ones. netconvert allows every green 50 s, whatever its plan.
 - Signals of foot crossings and stop lines away from a junction stay in a network for cars alone, although nobody walks in it: they
   stop cars in reality. On a Hamburg network of December 2026 that is 74 of 231 car controllers, red for cars 9 % of the cycle.
   The build does not pass `--tls.discard-simple`: it would also drop the stop lines that give a joined junction its signal.

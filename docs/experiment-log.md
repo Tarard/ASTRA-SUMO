@@ -42,8 +42,11 @@ How the numbers here were measured:
 - SUMO uses a loop of an actuated signal only when every way on of its lane has the full green, so greens ended with a queue before them.
   Its own remedy is a jam threshold (30 s). Teleports by 08:00, seed 1, rerouting on: 932 without it (run r3-j0, stopped at 08:09) and 564
   with it (run r3-j30).
-- One seed says little: the same network and demand gave 179, 311 and 828 teleports by 08:00 with three seeds. A cycle limit of 120 s gave
-  272, 330 and 234 against 263, 255 and 288: no difference. Compare with three seeds, one change at a time.
+- One seed says little: the same network and demand gave 179, 311 and 828 teleports by 08:00 with three seeds. Compare with
+  three seeds, one change at a time.
+- Tried and taken out: a cycle limit of 120 s that shared the maximum greens in proportion to netconvert's plan. Teleports by 08:00 272, 330
+  and 234 with it, 263, 255 and 288 without. netconvert plans nearly equal greens, so the limit capped the main roads: at Willy-Brandt-Strasse
+  the green ended after 24 to 26 s with cars waiting, the city's record has about 50 s. netconvert's own maximum of 50 s stays.
 - One join of seven nodes made netconvert 1.27.1 crash (-11) every time, and the whole Dublin N7 network failed with it. A round that
   does not build now loses the joins that fail; there one of 343.
 - A main road with 23,000 vehicles a day could not enter: its piece beyond the box was 38 m long and began where another road joined.

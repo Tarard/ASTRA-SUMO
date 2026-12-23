@@ -358,7 +358,7 @@ def _plan_signals(r: _Run) -> None:
     if not _for_cars_alone(r) or not Path(r.net_file).is_file():
         return
     from ..artifact_io import copy_file_atomic
-    from ..tls.actuated import limit_cycles, set_jam_threshold
+    from ..tls.actuated import set_jam_threshold
     from ..tls.series import join_series_signals
     from ..twin_supply import replanned_network
 
@@ -384,7 +384,6 @@ def _plan_signals(r: _Run) -> None:
         copy_file_atomic(source, r.net_file)
         r.signal_plan["file"] = str(r.net_file)
     r.signal_plan["programs_with_a_jam_threshold"] = set_jam_threshold(r.net_file)
-    r.signal_plan["programs_with_a_limited_cycle"] = limit_cycles(r.net_file)
 
 
 def _audit_network(r: _Run) -> None:
