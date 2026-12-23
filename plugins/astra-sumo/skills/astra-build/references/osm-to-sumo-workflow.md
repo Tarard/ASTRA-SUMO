@@ -132,7 +132,8 @@
   result as a diagnostic.
 - Where only the vehicle layer was asked for, the handed-over network is `passenger/<prefix>_passenger.net.xml`: the same roads
   and links with signal programs planned for them (`signal_plan`, its `source` is the network before). `no_effect` means that
-  no program had a phase without a link, and the network before is handed over.
+  no program had a phase without a link; the programs then stay. Every actuated program carries `jam-threshold` 30, SUMO's
+  remedy for lanes that also turn with give-way green (`programs_with_a_jam_threshold`).
 - `claim_tiers.highest_passed_tier` and each tier's `failed_gates` say which checks still block a stronger claim.
 - `workflow_review_html_file` is the review page the run writes itself. `warnings` report that review variants were
   created; the TLS variant path is `tls_aggregation_variant_file`. No variant is adopted until reviewed.

@@ -518,8 +518,11 @@ def test_programs_with_phases_that_serve_no_link_are_planned_again_for_the_netwo
         build = SimpleNamespace(build_kwargs={"netconvert_profile": "multimodal"}, requested_network_layers=layers,
                                 net_file=file, output_dir=tmp_path / f"build-{status}", prefix="b", timeout_seconds=300.0)
         _plan_signals(build)
-        assert build.signal_plan["status"] == status and (build.net_file == file) == (status != "measured")
-        assert cycle(build.net_file) == cycle(net if status == "not_applicable" else built)
+        assert build.signal_plan["status"] == status and (build.net_file == file) == (status == "not_applicable")
+        program = ET.parse(build.net_file).getroot().find("tlLogic")
+        assert sum(float(phase.get("duration")) for phase in program.iter("phase")) == cycle(net if status == "not_applicable" else built)
+        # Without it a lane that also turns with give-way green has no loop that counts.
+        assert (program.find("param[@key='jam-threshold']") is not None) == (status != "not_applicable" and program.get("type") == "actuated")
     with pytest.raises(ValueError, match="replan, shorten, skip or keep"):
         run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "wrong",
                           supply={"unserved_phases": "drop"})
