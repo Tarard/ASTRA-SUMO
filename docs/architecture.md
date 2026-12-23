@@ -138,9 +138,9 @@ Domain packages never import `tools` or `server`. Commands that take a JSON requ
 - Lanes keep going where the road does, and in their order: where two lanes of an approach lead into one road
   crossed, the same lanes are connected in the order they lie in. A car lane that leads nowhere takes over one of the
   ways of the nearest lane that has several, or gets the free lane next to its neighbour's target, unless its painted
-  arrow (`turn:lanes`) names another way; at a signal a lane that another road feeds counts as free. Where every lane of
-  such an approach has an arrow and the arrows name as many sides as roads go on, the lanes follow the paint. Where one
-  carriageway goes on with fewer or more car lanes, the ending lane merges into its neighbour's lane by turns (a
+  arrow (`turn:lanes`) names another way; at a signal a lane that another road feeds counts as free. Where the arrows of
+  an approach fit its ways on clearly, the lanes follow the paint, also when every lane leads somewhere: a way takes the
+  painted side nearest to its direction. Where one carriageway goes on with fewer or more car lanes, the ending lane merges into its neighbour's lane by turns (a
   `zipper` node) and the new lane gets a feeder; a node where a carriageway splits or merges over 20 m or more becomes a
   band 2 m deep, so the two edges keep their length. No turn between two edges is opened that was not there, and a
   change that would put a path out of reach is undone. `plain_finish.lane_joins` in the build report lists each.

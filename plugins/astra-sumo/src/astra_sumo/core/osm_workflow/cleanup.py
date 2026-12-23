@@ -311,6 +311,7 @@ def _cut_layers(r: _Run) -> None:
             sumo_binary=r.sumo_binary,
             timeout_seconds=r.timeout_seconds,
             osm_file=r.osm_file,
+            signals_planned_again=_for_cars_alone(r),
         )
         # The passenger gates below run on the vehicle layer.
         r.net_file = r.network_layers_section["gate_net_file"]

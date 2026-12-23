@@ -553,6 +553,27 @@ def test_blocked_vehicle_layer_fails_the_cleanup_and_keeps_gates_on_the_master(t
     assert any("vehicle network layer was not written" in warning for warning in report["warnings"])
 
 
+@pytest.mark.parametrize(("failed", "usable"), [
+    (["controlled_link_timelines_equal"], True), (["controlled_link_timelines_equal", "lane_ids_equal"], False)])
+def test_a_timeline_that_differs_does_not_block_a_network_whose_signals_are_planned_again(
+    tmp_path: Path, monkeypatch, failed: list[str], usable: bool,
+) -> None:
+    from astra_sumo.core import twin_supply
+
+    monkeypatch.setattr(twin_supply, "replanned_network", lambda *_, **__: {"status": "no_effect", "file": None})
+    mocks = _patch_cleanup_stages_without_tls(monkeypatch, tmp_path)
+    mocks["derive_network_layer"].return_value.update(
+        status="blocked", reason="layer_identity_check_failed",
+        identity={"status": "blocked", "reason": "layer_identity_check_failed", "failed_checks": failed})
+    report = run_osm_cleanup_workflow(output_dir=tmp_path / "out", bbox="13.6,50.9,13.9,51.1",
+                                      profile="standard", traffic_layers="passenger")
+
+    vehicle = report["network_layers"]["vehicle"]
+    assert (vehicle["gate"], vehicle["reason"]) == (
+        ("pass", "signal_timelines_differ_until_planned_again") if usable else ("blocked", "layer_identity_check_failed"))
+    assert report["passenger_gate_net_file"] == str(tmp_path / ("vehicle_layer.net.xml" if usable else "network.net.xml"))
+
+
 def test_written_but_blocked_vehicle_layer_keeps_the_review_reasons_of_other_layers(tmp_path: Path, monkeypatch) -> None:
     mocks = _patch_cleanup_stages_without_tls(monkeypatch, tmp_path)
     mocks["derive_network_layer"].return_value.update(

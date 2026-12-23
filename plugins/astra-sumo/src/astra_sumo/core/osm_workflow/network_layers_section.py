@@ -29,12 +29,16 @@ def _workflow_network_layers_section(
     sumo_binary: str,
     timeout_seconds: float,
     osm_file: Path | None = None,
+    signals_planned_again: bool = False,
 ) -> dict[str, Any]:
     """Cut the requested layers from the master and gate each of them.
 
     A multimodal master yields a derived vehicle layer; otherwise the master is the vehicle layer. The multimodal
     layer is the master, and its bicycle and pedestrian networks are measured without pruning. The passenger
     gates run on ``gate_net_file``, which stays the master when no vehicle layer was cut.
+
+    With ``signals_planned_again`` the caller plans every signal program of the vehicle layer afresh. A layer whose only
+    difference from the master is the timeline of a controller is then usable, and the entry says so.
     """
     entries: dict[str, dict[str, Any]] = {}
     warnings: list[str] = []
@@ -49,6 +53,9 @@ def _workflow_network_layers_section(
                 report = master_network_layer(master_net_file, layer)
         except _NETWORK_LAYER_ERRORS as exc:
             report = {"status": "blocked", "reason": "layer_not_written", "error": f"{type(exc).__name__}: {exc}"}
+        if (signals_planned_again and layer == "vehicle" and report.get("net_file")
+                and (report.get("identity") or {}).get("failed_checks") == ["controlled_link_timelines_equal"]):
+            report = {**report, "status": "measured", "reason": "signal_timelines_differ_until_planned_again"}
         usable = report.get("status") in {"measured", "no_effect"} and bool(report.get("net_file"))
         reason = str(report.get("reason", "") or ("" if usable else "layer_not_written"))
         entry = {
