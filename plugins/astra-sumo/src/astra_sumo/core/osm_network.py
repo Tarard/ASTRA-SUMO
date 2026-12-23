@@ -2357,8 +2357,8 @@ def _settle_master_signals(
     ``exits`` are the nodes outside the box where a road leaves the network. They are part of no join: a junction near
     the border would swallow the last piece of the road, and nobody could leave there.
     """
-    from .split_junctions import (JUNCTION_LINK_LIMIT, cluster_id, merge_with_earlier_joins, osm_turn_restrictions,
-                                  read_net, restriction_changes, split_junction_groups)
+    from .split_junctions import (JUNCTION_LINK_LIMIT, cluster_id, crossing_green_joins, merge_with_earlier_joins,
+                                  osm_turn_restrictions, read_net, restriction_changes, split_junction_groups)
 
     rounds: list[dict[str, Any]] = []
     traps_seen: dict[tuple[str, ...], dict[str, Any]] = {}
@@ -2430,10 +2430,11 @@ def _settle_master_signals(
             changes = restriction_changes(base_view, joined_view, fresh, restrictions)
             oversized = {cluster: count for cluster in map(cluster_id, fresh)
                          if (count := joined_view.link_counts.get(cluster, 0)) > JUNCTION_LINK_LIMIT}
+            crossing = crossing_green_joins(net_file, [cluster_id(nodes) for nodes in fresh])
             by_cluster: dict[str, list[dict[str, Any]]] = {}
             for row in changes:
                 by_cluster.setdefault(cluster_id(row["group"]), []).append(row)
-            dropped = {*check["long_joined_cycles"], *oversized, *pocketed}
+            dropped = {*check["long_joined_cycles"], *oversized, *pocketed, *crossing}
             if pocketed:
                 joining.setdefault("pocket_dropped_joins", {}).update(pocketed)
             for cluster, rows in sorted(by_cluster.items()):
@@ -2456,7 +2457,7 @@ def _settle_master_signals(
             current = joining["rounds"][-1]
             current.update(restriction_change_count=len(changes), restriction_changes=changes[:_STOP_LINE_CENTRE_LIMIT],
                            long_joined_cycles=check["long_joined_cycles"], oversized_joins=oversized,
-                           dropped_joins=sorted(dropped))
+                           crossing_green_joins=crossing, dropped_joins=sorted(dropped))
             joining.update(
                 restriction_change_count=sum(row.get("restriction_change_count", 0) for row in joining["rounds"]),
                 restriction_changes=[change for row in joining["rounds"]
@@ -2464,6 +2465,8 @@ def _settle_master_signals(
                 long_joined_cycles=check["long_joined_cycles"], dropped_joins=sorted(dropped_joins),
                 oversized_joins={cluster: count for row in joining["rounds"]
                                  for cluster, count in row.get("oversized_joins", {}).items()},
+                crossing_green_joins={cluster: pairs for row in joining["rounds"]
+                                      for cluster, pairs in row.get("crossing_green_joins", {}).items()},
                 deleted_turn_count=sum(len(rows) for rows in deletions.values()),
                 deleted_turns=dict(sorted(deletions.items())))
             if dropped:

@@ -2910,6 +2910,53 @@ def test_settle_master_signals_drops_a_join_with_more_links_than_sumo_loads(tmp_
         1, ["cluster_A_B"], {"cluster_A_B": split_junctions.JUNCTION_LINK_LIMIT + 1})
 
 
+def test_settle_master_signals_drops_a_join_whose_crossing_streams_both_get_full_green(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    from astra_sumo.core import osm_network, split_junctions
+
+    net_file = tmp_path / "master.net.xml"
+    net_file.write_text(
+        '<net>\n'
+        '  <edge id=":cluster_A_B_0" function="internal"><lane id=":cluster_A_B_0_0" index="0" allow="passenger" shape="0,0 10,10"/></edge>\n'
+        '  <edge id=":cluster_A_B_1" function="internal"><lane id=":cluster_A_B_1_0" index="0" allow="passenger" shape="0,10 10,0"/></edge>\n'
+        '  <edge id=":cluster_C_D_0" function="internal"><lane id=":cluster_C_D_0_0" index="0" allow="passenger" shape="20,0 30,0"/></edge>\n'
+        '  <edge id=":cluster_C_D_1" function="internal"><lane id=":cluster_C_D_1_0" index="0" allow="passenger" shape="30,4 20,4"/></edge>\n'
+        '  <tlLogic id="cluster_A_B" type="actuated" programID="0" offset="0"><phase duration="30" state="GG"/></tlLogic>\n'
+        '  <tlLogic id="cluster_C_D" type="actuated" programID="0" offset="0"><phase duration="30" state="GG"/></tlLogic>\n'
+        '  <connection from="e1" to="o1" via=":cluster_A_B_0_0" tl="cluster_A_B" linkIndex="0"/>\n'
+        '  <connection from="e2" to="o2" via=":cluster_A_B_1_0" tl="cluster_A_B" linkIndex="1"/>\n'
+        '  <connection from="e3" to="o3" via=":cluster_C_D_0_0" tl="cluster_C_D" linkIndex="0"/>\n'
+        '  <connection from="e4" to="o4" via=":cluster_C_D_1_0" tl="cluster_C_D" linkIndex="1"/>\n'
+        '</net>\n',
+        encoding="utf-8",
+    )
+    node_file = tmp_path / "groups.nod.xml"
+    node_file.write_text("<nodes/>", encoding="utf-8")
+    monkeypatch.setattr(osm_network, "_signal_node_file_master_check", lambda *_: {
+        "status": "pass", "not_applied_count": 0, "series_traps": [], "long_centre_cycles": {}, "long_joined_cycles": {}})
+    monkeypatch.setattr(split_junctions, "read_net", lambda *_: split_junctions.NetView())
+    monkeypatch.setattr(split_junctions, "osm_turn_restrictions", lambda *_: [])
+    monkeypatch.setattr(split_junctions, "restriction_changes", lambda *_: [])
+    monkeypatch.setattr(split_junctions, "split_junction_groups", lambda *_, **__: {
+        "edge_m": 1.0, "controller_edge_m": 7.5, "span_m": 30.0, "linker_edge_count": 2,
+        "controller_linker_edge_count": 0, "skipped": [], "groups": [{"nodes": ["A", "B"]}, {"nodes": ["C", "D"]}]})
+    joins_seen: list[list[list[str]]] = []
+
+    def regroup(**fallbacks: Any) -> dict[str, Any]:
+        joins_seen.append([list(nodes) for nodes in fallbacks["joins"]])
+        return {"status": "measured", "node_file": str(node_file), "node_file_sha256": "0" * 64}
+
+    grouping, result = osm_network._settle_master_signals(
+        {"status": "measured", "node_file": str(node_file), "node_file_sha256": "0" * 64}, {"status": "pass"},
+        net_file=net_file, osm_file=tmp_path / "area.osm.xml", regroup=regroup, rebuild=lambda: {"status": "pass"})
+
+    joining = grouping["split_junction_joins"]
+    assert (result["status"], joins_seen) == ("pass", [[["A", "B"], ["C", "D"]], [["C", "D"]]])
+    assert (joining["join_count"], joining["dropped_joins"], joining["crossing_green_joins"]) == (
+        1, ["cluster_A_B"], {"cluster_A_B": [[0, 1]]})
+
+
 def test_settle_master_signals_joins_the_split_part_of_a_dropped_geometry_cluster(tmp_path: Path, monkeypatch) -> None:
     from astra_sumo.core import osm_network, split_junctions
 
