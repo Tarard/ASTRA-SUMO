@@ -250,7 +250,7 @@ def sample_route_usage(*, net_file: Path, edge_data_file: Path, output_dir: Path
     ends = _edge_ends(net_file)
     crossing: dict[tuple[str, ...], int] = {}
     turned_back = 0
-    drawn_routes, rerouted = _route_edges(random_routes), 0
+    drawn_routes, rerouted = list(_route_edges(random_routes)), 0
     destination_only = _destination_roads(net_file)
     # A trip whose drawn way passes a road for destination traffic only is not lost: its driver takes the legal way round.
     closed = sorted({(edges[0], edges[-1]) for edges in drawn_routes if _passes_through(edges, destination_only)})
