@@ -762,8 +762,11 @@ held; the reading did not. Read this entry before quoting any number of the entr
   step: 260 of 277 counted arcs bind by heading, 174 edges get a calibrator. 73 % of 2.2 million counted
   crossings pass (WAPE 27 %, GEH < 5 in 63 % of the hours); 107 of 174 edges are under 90 %; 7,850 teleports.
   Consecutive arcs of one street are counted, so calibrators stand a block apart.
-- `supply.reroute_period_s: 60` helps a little everywhere and never solved a case: Paris 73 % to 75 % and half
-  the teleports, the small Hamburg box 88.8 % to 89.7 %.
+- `supply.reroute_period_s: 60` changed little: Paris 73 % to 75 % and half the teleports, the small Hamburg box
+  88.8 % to 89.7 %. This does not measure rerouting. SUMO averages travel times over 180 steps by default, here
+  90 minutes, so cars hardly saw a new jam: on a blocked test road 0 of 299 cars drove round it, 141 with an
+  average over 10 minutes, which the setting uses now. Neither case has been run again; the same holds for the
+  Madrid run with rerouting every 60 s.
 - Seen side by side with the human network: downstream of one counted section the human corridor has only the
   main road, while ASTRA's network lets the fitted route turn into a one-lane street with a yielding green.
   Candidate routes are now routed with duarouter's `--weights.priority-factor 5`, which keeps them on main
