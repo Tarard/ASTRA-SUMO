@@ -21,7 +21,7 @@ SHAPE = [0.01] * 6 + [0.06] * 12 + [0.04] * 5 + [0.02]
 
 def _table(path: Path, rows: list[dict[str, object]]) -> Path:
     with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, ["geometry", "directions", "vehicles_per_day", "stations", "kind", "year", "source"])
+        writer = csv.DictWriter(handle, ["geometry", "directions", "vehicles_per_day", "stations", "kind", "year", "source", "junction", "middle"])
         writer.writeheader()
         writer.writerows(rows)
     return path
@@ -166,3 +166,55 @@ def test_where_two_tables_contradict_each_other_neither_is_used(tmp_path: Path, 
     assert report["volumes_not_used"] == {"the_sources_disagree": 1}
     row = _rows(tmp_path / "road-volumes.csv")["piece"]
     assert row["source"] == "unknown" and "1300" in row["note"] and "24000" in row["note"]
+
+
+def test_a_junction_count_goes_to_the_road_of_its_arm_and_never_to_the_crossing_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sumolib.net.Net, "convertLonLat2XY", lambda self, x, y: (x, y))
+    # The arms are marked 24 m from the middle on eight sides. The main road runs from north-west to south-east, turned by 35 degrees from the arms east
+    # and west it is counted on, so the mark of the north arm lies beside it too. The street to the north is residential and gets no volume.
+    nodes = {"m": (0, 0), "e": (400, -280), "w": (-400, 280), "s": (0, -400), "n": (0, 400)}
+    edges = [("east", "m", "e", "primary"), ("west", "w", "m", "primary"), ("south", "m", "s", "secondary"), ("north", "m", "n", "residential")]
+    (tmp_path / "n.nod.xml").write_text("<nodes>" + "".join(f'<node id="{n}" x="{x}" y="{y}"/>' for n, (x, y) in nodes.items()) + "</nodes>", encoding="utf-8")
+    (tmp_path / "n.edg.xml").write_text("<edges>" + "".join(
+        f'<edge id="{e}" from="{a}" to="{b}" numLanes="2" speed="13.9" type="highway.{kind}" spreadType="center"/>' for e, a, b, kind in edges) + "</edges>", encoding="utf-8")
+    subprocess.run([resolve_sumo_program("netconvert"), "-n", str(tmp_path / "n.nod.xml"), "-e", str(tmp_path / "n.edg.xml"), "-o", str(tmp_path / "n.net.xml"),
+                    "--no-turnarounds"], check=True, capture_output=True)
+    net = sumolib.net.readNet(str(tmp_path / "n.net.xml"))
+    middle = net.getNode("m").getCoord()
+    marks = {"east": (24, 0, 20000), "west": (-24, 0, 21000), "south": (0, -24, 4000), "north": (0, 24, 900)}
+    rows = [{"geometry": f"POINT ({middle[0] + x} {middle[1] + y})", "directions": "both", "vehicles_per_day": volume, "kind": "measured", "year": 2025}
+            for x, y, volume in marks.values()]
+    arms = [{**row, "junction": "7", "middle": f"POINT ({middle[0]} {middle[1]})"} for row in rows]
+    # Without the arms the nearest road is taken, and the main road gets the 900 of the side street.
+    only_north = volumes_by_edge(net, _table(tmp_path / "north.csv", rows[3:]), counts_year=2026)
+    assert only_north and set(only_north) <= {"east", "west"}
+    doubts: dict[str, str] = {}
+    assert volumes_by_edge(net, _table(tmp_path / "north-arm.csv", arms[3:]), counts_year=2026, not_used=doubts) == {}
+    assert set(doubts.values()) == {"no_road_on_the_counted_arm"}
+    found = volumes_by_edge(net, _table(tmp_path / "arms.csv", arms), counts_year=2026)
+    assert {edge: volume for edge, (volume, _source, _origin) in found.items()} == {"east": 20000, "west": 21000, "south": 4000}
+    # A road goes to the arm it lies nearest to: with a south-east arm in the table the east arm has no road left.
+    corner = {**arms[0], "geometry": f"POINT ({middle[0] + 17} {middle[1] - 17})", "vehicles_per_day": 7000}
+    both = volumes_by_edge(net, _table(tmp_path / "corner.csv", [arms[0], corner]), counts_year=2026)
+    assert {edge: volume for edge, (volume, _source, _origin) in both.items()} == {"east": 7000}
+
+
+def test_one_volume_for_a_tunnel_and_the_road_above_goes_to_neither_and_a_count_at_the_surface_not_below(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sumolib.net.Net, "convertLonLat2XY", lambda self, x, y: (x, y))
+    nodes = {"w": (0, 100), "m": (600, 100), "e": (1200, 100), "s": (600, 700), "t": (0, 112), "u": (1200, 112)}
+    edges = [("west", "w", "m", ""), ("east", "m", "e", ""), ("side", "m", "s", ""), ("tunnel", "t", "u", '<param key="tunnel" value="yes"/>')]
+    (tmp_path / "n.nod.xml").write_text("<nodes>" + "".join(f'<node id="{n}" x="{x}" y="{y}"/>' for n, (x, y) in nodes.items()) + "</nodes>", encoding="utf-8")
+    (tmp_path / "n.edg.xml").write_text("<edges>" + "".join(
+        f'<edge id="{e}" from="{a}" to="{b}" numLanes="2" speed="13.9" type="highway.primary" spreadType="center">{more}</edge>' for e, a, b, more in edges) + "</edges>", encoding="utf-8")
+    subprocess.run([resolve_sumo_program("netconvert"), "-n", str(tmp_path / "n.nod.xml"), "-e", str(tmp_path / "n.edg.xml"), "-o", str(tmp_path / "n.net.xml"),
+                    "--no-turnarounds"], check=True, capture_output=True)
+    net = sumolib.net.readNet(str(tmp_path / "n.net.xml"))
+    x, y = net.getNode("m").getCoord()
+    doubts: dict[str, str] = {}
+    line = _table(tmp_path / "map.csv", [{"geometry": f"LINESTRING ({x - 600} {y + 5}, {x + 600} {y + 5})", "directions": "both", "vehicles_per_day": 30000, "kind": "modelled"}])
+    assert volumes_by_edge(net, line, not_used=doubts) == {}
+    assert doubts == dict.fromkeys(("west", "east", "tunnel"), "one_volume_for_a_tunnel_and_the_road_above")
+    # The mark of the arm lies nearer to the tunnel than to the road it counts.
+    arm = _table(tmp_path / "arm.csv", [{"geometry": f"POINT ({x + 24} {y + 9})", "directions": "both", "vehicles_per_day": 9000, "kind": "measured", "year": 2025,
+                                         "junction": "1", "middle": f"POINT ({x} {y})"}])
+    assert {edge: volume for edge, (volume, _source, _origin) in volumes_by_edge(net, arm, counts_year=2026).items()} == {"east": 9000}

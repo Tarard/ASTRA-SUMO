@@ -39,6 +39,10 @@ LANE_VOLUME_PER_DAY = 20000.0  # more than a city lane carries: 1800 an hour at 
 CARRIAGEWAY_REACH_M = 40.0  # the other direction of a divided road lies this near
 NEAR_HELD_OUT_M = 150.0  # a measured point this near to a held-out section counts the same traffic
 PARALLEL = 0.9  # cosine of the angle between two lines that run the same way
+ARM_ANGLE_DEG = 45.0  # the road of a counted junction arm leaves the junction within this of the arm: tables name eight directions
+ARM_RING_M = (24.0, 60.0)  # where a road leads is read this far from the middle: nearer lies the junction, farther the road may bend
+NO_ROAD_ON_THE_ARM = "no_road_on_the_counted_arm"
+TUNNEL_AND_SURFACE = "one_volume_for_a_tunnel_and_the_road_above"
 
 
 def _lanes(edge: Any) -> int:
@@ -49,6 +53,26 @@ def _direction(line: Any, along: float) -> tuple[float, float]:
     first, last = line.interpolate(max(0.0, along - 3)), line.interpolate(min(line.length, along + 3))
     length = math.hypot(last.x - first.x, last.y - first.y) or 1.0
     return (last.x - first.x) / length, (last.y - first.y) / length
+
+
+def _in_tunnel(edge: Any) -> bool:
+    return edge.getParam("tunnel", "no") not in {"no", "building_passage"}
+
+
+def _bearing(middle: Any, place: Any) -> float:
+    return math.degrees(math.atan2(place.x - middle.x, place.y - middle.y)) % 360
+
+
+def _apart(one: float, other: float) -> float:
+    return abs((one - other + 180) % 360 - 180)
+
+
+def _leads_to(lines: Sequence[Any], middle: Any, mark: Any) -> float | None:
+    """The bearing from the middle of a junction to a road outside it, on the side of the mark; None for a piece inside the junction."""
+    ring = [place for line in lines for place in (line.interpolate(4.0 * step) for step in range(int(line.length // 4) + 1))
+            if ARM_RING_M[0] <= place.distance(middle) <= ARM_RING_M[1]]
+    nearest = [math.radians(_bearing(middle, place)) for place in sorted(ring, key=mark.distance)[:6]]
+    return math.degrees(math.atan2(sum(map(math.sin, nearest)), sum(map(math.cos, nearest)))) % 360 if nearest else None
 
 
 def _same_flow(net: Any, edge: str) -> set[str]:
@@ -71,7 +95,11 @@ def volumes_by_edge(net: Any, table: Path, *, without_stations: Collection[str] 
     road before and behind it, for the opposite side can be cut off at the border or lie far off. A one-way street keeps the
     whole volume. Where only a farther road of the same class runs the other way it cannot be told, and where a volume is
     more than the lanes carry it cannot be right: such an edge gets none, and ``not_used`` receives the reason. A point is a count at one place: it
-    holds for the nearest road up to the next junctions, goes before a line there. No edge on the corridor of the edges
+    holds for the nearest road up to the next junctions, goes before a line there. The nearest road beside a junction is often the crossing
+    one, so a table of counted junction arms can say more: ``junction`` (one name for all its arms) and ``middle`` (WKT point), with
+    ``geometry`` on the side of the arm. The count then holds for the nearest road that leaves the junction on this arm and on no
+    other one of the table, and not for a tunnel below; without such a road it is left out and ``not_used`` says so. One volume for a tunnel
+    and the road above it together, a line along both or an arm with a ramp on it, goes to neither. No edge on the corridor of the edges
     ``away_from`` gets a volume, in either direction, and no point within ``NEAR_HELD_OUT_M`` of them is read: a map made
     with counts knows the traffic there. Roads below tertiary are left out: a parallel side street would get
     the volume of the main road.
@@ -81,12 +109,19 @@ def volumes_by_edge(net: Any, table: Path, *, without_stations: Collection[str] 
     from shapely.strtree import STRtree
 
     roads, points_counted = [], []
+    arms: dict[str, list[float]] = defaultdict(list)
     held_out = [LineString(net.getEdge(edge).getShape()) for edge in away_from if net.hasEdge(edge)]
     with table.open(encoding="utf-8-sig", newline="") as handle:
         for row in csv.DictReader(handle):
             if row["directions"] not in {"both", "along"}:
                 raise ValueError(f"directions must be both or along, not {row['directions']!r}")
             shape = wkt.loads(row["geometry"])
+            arm = None
+            if row.get("junction") and row.get("middle"):
+                middle = wkt.loads(row["middle"])
+                middle = Point(net.convertLonLat2XY(middle.x, middle.y))
+                arm = row["junction"], middle, _bearing(middle, Point(net.convertLonLat2XY(shape.x, shape.y)))
+                arms[arm[0]].append(arm[2])
             if set((row.get("stations") or "").split()) & set(without_stations):
                 continue
             source = "model"
@@ -106,7 +141,7 @@ def volumes_by_edge(net: Any, table: Path, *, without_stations: Collection[str] 
                     raise ValueError("a point has no drawn direction: directions must be both")
                 place = Point(net.convertLonLat2XY(shape.x, shape.y))
                 if all(line.distance(place) > NEAR_HELD_OUT_M for line in held_out):
-                    points_counted.append((place, volume, source, origin))
+                    points_counted.append((place, volume, source, origin, arm))
                 continue
             line = LineString([net.convertLonLat2XY(*point[:2]) for point in shape.coords])
             roads.append((line, volume, row["directions"] == "both", source, origin))
@@ -169,8 +204,27 @@ def volumes_by_edge(net: Any, table: Path, *, without_stations: Collection[str] 
             if nearest:
                 votes[nearest[1]] += 1
         if votes and votes.most_common(1)[0][1] >= 0.5 * points:
-            found[edge] = roads[votes.most_common(1)[0][0]]
-    for edge, (_line, volume, both, source, origin) in found.items():
+            found[edge] = votes.most_common(1)[0][0]
+    below = {edge: _in_tunnel(net.getEdge(edge)) for edge in found}
+
+    def stacked(edge: str) -> bool:
+        """Whether the line of the edge also describes a road on the other level, tunnel or surface, that runs beside it."""
+        line = shapes[edge]
+        at = line.interpolate(0.5, normalized=True)
+        ahead = _direction(line, line.project(at))
+        for index in near.query(at.buffer(CARRIAGEWAY_REACH_M)):
+            other = names[index]
+            if found.get(other) == found[edge] and below[other] != below[edge] and shapes[other].distance(at) <= CARRIAGEWAY_REACH_M:
+                along = _direction(shapes[other], shapes[other].project(at))
+                if abs(ahead[0] * along[0] + ahead[1] * along[1]) > PARALLEL:
+                    return True
+        return False
+
+    for edge, number in found.items():
+        _line, volume, both, source, origin = roads[number]
+        if stacked(edge):
+            doubts[edge] = TUNNEL_AND_SURFACE
+            continue
         ways = directions(edge) if both else 1
         if ways:
             volumes[edge] = (volume / ways, source, origin)
@@ -179,13 +233,31 @@ def volumes_by_edge(net: Any, table: Path, *, without_stations: Collection[str] 
     # Where several points describe a road the nearest one holds, and a point beside the road before one that only
     # reached it as the other direction: the small arm of a junction must not speak for the main road next to it.
     counted: dict[str, tuple[bool, float, float, str, str]] = {}
-    for place, volume, source, origin in points_counted:
+
+    def on_arm(edge: str, mark: Any, arm: tuple[str, Any, float]) -> bool:
+        junction, middle, heading = arm
+        bearing = _leads_to([shapes[edge]], middle, mark)
+        if bearing is None:
+            bearing = _leads_to([shapes[part] for part in _same_flow(net, edge) if part in shapes], middle, mark)
+        return bearing is not None and _apart(bearing, heading) <= min(ARM_ANGLE_DEG, *(_apart(bearing, other) for other in arms[junction]))
+
+    def leads_below(edge: str) -> bool:
+        return any(_in_tunnel(net.getEdge(part)) for part in _same_flow(net, edge))
+
+    for place, volume, source, origin, arm in points_counted:
         close = [names[index] for index in near.query(place.buffer(TABLE_REACH_M))
                  if shapes[names[index]].distance(place) <= TABLE_REACH_M]
         if not close:
             continue
-        edge = min(close, key=lambda name: (shapes[name].distance(place), name))
-        back = opposite(edge, place, CARRIAGEWAY_REACH_M)[:1]
+        fitting = [name for name in close if arm is None or not _in_tunnel(net.getEdge(name)) and on_arm(name, place, arm)]
+        if arm is not None and any(leads_below(name) for name in fitting):
+            doubts.update(dict.fromkeys(fitting, TUNNEL_AND_SURFACE))
+            continue
+        edge = min(fitting or close, key=lambda name: (shapes[name].distance(place), name))
+        if not fitting:
+            doubts[edge] = NO_ROAD_ON_THE_ARM
+            continue
+        back = [name for name in opposite(edge, place, CARRIAGEWAY_REACH_M) if arm is None or not leads_below(name)][:1]
         for direction in (edge, *back):
             ways = 2 if back else directions(direction)
             if not ways:

@@ -26,6 +26,9 @@ Checked on the service, December 2026, box 9.947503,53.540504,10.020347,53.57848
   the same year 144 are equal, so the city takes one from the other. The number says which belong together: junction
   (four digits), 9, side (1 north-west, 2 north, then clockwise), 0. The side agrees with the street text for all 111
   cross-sections. An arm whose cross-section has such a number names its stations.
+- The point of an arm is a mark, not a place on its road: all 1,659 pairs of opposite arms of the city lie 48 m apart, so each mark is 24 m from
+  the middle of the junction, on one of eight sides. ``middle`` holds that middle, ``junction`` its number. Of 270 arms counted since 2019 in the
+  centre the road nearest to the mark belonged to another arm, or lay inside the junction, for 41.
 - The drawing direction says nothing about the direction of travel.
 - Volumes are rounded to thousands, from 4,000 up. A road without a segment has an unknown volume, not a small one.
 """
@@ -33,6 +36,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import re
 from datetime import UTC, datetime
 from pathlib import Path
@@ -53,6 +57,8 @@ SIDES = {"Nordwest": 1, "Nord": 2, "Nordost": 3, "Ost": 4, "Südost": 5, "Süd":
 UNUSABLE = "nicht verwendbar"
 FIELDS = ["segment_id", "geometry", "directions", "vehicles_per_day", "day_type", "year", "kind", "stations", "name",
           "source"]
+ARM_FIELDS = [*FIELDS, "junction", "middle"]
+ARM_MARK_M = 24.0
 
 
 class FeaturesClient:
@@ -94,6 +100,13 @@ def _wkt(geometry: dict[str, Any]) -> list[str]:
 def _stations(number: str) -> str:
     """Detector ids of the stations of a cross-section: its number ends in 0, those of its two directions in 1 and 2."""
     return f"hh_{number[:-1]}1 hh_{number[:-1]}2" if len(number) == 7 and number.endswith("0") else ""
+
+
+def _middle(longitude: float, latitude: float, side: str) -> str:
+    """The middle of the junction whose arm ``side`` is marked at a place."""
+    turned = math.radians((SIDES[side] - 2) * 45)
+    return (f"POINT ({longitude - ARM_MARK_M * math.sin(turned) / (111_320 * math.cos(math.radians(latitude))):.7f} "
+            f"{latitude - ARM_MARK_M * math.cos(turned) / 111_320:.7f})")
 
 
 def _latest(properties: dict[str, Any], field: str) -> tuple[int, int] | None:
@@ -169,13 +182,14 @@ def write_hamburg_volumes(*, output_dir: Path, bbox: str, client: FeaturesClient
                           "year": int(properties["jahr"]), "kind": "measured",
                           "stations": _stations(section) if section in sections else "",
                           "name": (properties.get("bezeichnung") or "") + ("" if whole else f", {side}"),
-                          "source": f"hamburg {JUNCTIONS}"})
+                          "source": f"hamburg {JUNCTIONS}", "junction": number if side in SIDES else "",
+                          "middle": _middle(*arm["geometry"]["coordinates"][:2], side) if side in SIDES else ""})
     if not segments and not gauges and not junctions:
         raise ValueError("no road volume of the service lies in the bbox")
     output_dir.mkdir(parents=True, exist_ok=True)
-    for path, rows in ((targets[0], segments), (targets[1], gauges), (targets[2], junctions)):
+    for path, rows, fields in ((targets[0], segments, FIELDS), (targets[1], gauges, FIELDS), (targets[2], junctions, ARM_FIELDS)):
         with atomic_writer(path, mode="w", encoding="utf-8", newline="") as handle:
-            writer = csv.DictWriter(handle, fieldnames=FIELDS)
+            writer = csv.DictWriter(handle, fieldnames=fields)
             writer.writeheader()
             writer.writerows(rows)
     report = {"status": "measured", "source": SOURCE, "api_base": API_BASE, "bbox": bbox,
