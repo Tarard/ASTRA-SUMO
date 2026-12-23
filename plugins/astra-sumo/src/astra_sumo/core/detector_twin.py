@@ -448,9 +448,9 @@ def unlikely_zeros(counts: dict[tuple[str, int, int], int]) -> list[dict[str, An
         for begin in row:
             known = sorted(series[other][begin] / totals[other] for other in others if begin in series[other])
             shares[begin] = known[len(known) // 2] if known else 0.0
+        all_inside = {begin for run in runs for begin in run}
         for run in runs:
-            inside = set(run)
-            outside = sum(share for begin, share in shares.items() if begin not in inside)
+            outside = sum(share for begin, share in shares.items() if begin not in all_inside)
             if totals[detector_id]:
                 level = totals[detector_id] / outside if outside > 0 else 0.0
             else:

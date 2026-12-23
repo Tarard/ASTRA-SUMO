@@ -20,6 +20,7 @@ import sys
 import xml.etree.ElementTree as ET
 from bisect import bisect_right
 from collections import Counter, defaultdict
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,7 @@ DEFAULT_LENGTH_M = 5.0  # SUMO's passenger car
 SEVERAL_COUNTED_EDGES = 2  # the first routeSampler step uses routes that cross at least this many counted edges
 TURN_BACK_DEGREES = 150.0  # a turn sharper than this between the same two junctions is a turn back
 DETOUR_LIMIT = 1.3  # a candidate route takes at most this many times the fastest way between its ends on an empty network
+DESTINATION_ONLY_S = 3600.0  # time over a road for destination traffic only, so that a legal way round is taken where there is one
 PRIORITY_FACTOR = 5.0  # duarouter --weights.priority-factor for the candidate routes
 # SUMO's calibrator deletes every vehicle that enters its edge while a lane of the edge is slower than
 # ``jamThreshold`` times the speed limit, holds more vehicles than one per (vehicle length and gap plus one
@@ -112,32 +114,69 @@ def _free_flow_seconds(net_file: Path) -> dict[str, float]:
     return seconds
 
 
-def _direct_routes(net_file: Path, ends: dict[str, tuple[str, str, float, float]], routes: dict[tuple[str, ...], int], counted: set[str],
-                   output_dir: Path, *, timeout_seconds: float) -> dict[str, Any]:
-    """The routes without a detour: at most ``DETOUR_LIMIT`` times the fastest way between their ends, and never back on a road
-    in the other direction. routeSampler takes the vehicles a counted road needs from any candidate, also from the few that
-    wander, and can send hundreds an hour round one block. A counted edge that would lose its last route keeps the quickest
-    of them; the report names the edge and how many times the fastest way that route takes."""
-    seconds = _free_flow_seconds(net_file)
-    pairs = sorted({(edges[0], edges[-1]) for edges in routes})
+def _destination_roads(net_file: Path) -> set[str]:
+    """Edges that only traffic with a destination there may use, by the OpenStreetMap tags the network keeps as ``param``. SUMO knows no such
+    permission. The most specific of the four tags decides, as in OpenStreetMap."""
+    found = set()
+    for _event, element in ET.iterparse(net_file, events=("end",)):
+        if element.tag == "edge":
+            tags = {param.get("key"): param.get("value", "") for param in element.findall("param")}
+            allowed = next((tags[key] for key in ("motorcar", "motor_vehicle", "vehicle", "access") if key in tags), "")
+            if element.get("from") and "destination" in allowed.split(";"):
+                found.add(element.get("id", ""))
+            element.clear()
+    return found
+
+
+def _passes_through(edges: tuple[str, ...], destination_only: set[str]) -> bool:
+    """Whether a route uses a road for destination traffic only between its start and its end. At its start or its end it may."""
+    others = [number for number, edge in enumerate(edges) if edge not in destination_only]
+    return bool(others) and any(edge in destination_only for edge in edges[others[0]:others[-1]])
+
+
+def _ways_between(net_file: Path, pairs: list[tuple[str, str]], destination_only: set[str], output_dir: Path, name: str, *options: str,
+                  timeout_seconds: float) -> dict[tuple[str, str], tuple[str, ...]] | str:
+    """duarouter's way for every pair of first and last edge, round the roads for destination traffic only where there is another one;
+    its error text when it fails."""
     root = ET.Element("trips")
     ET.SubElement(root, "vType", id="passenger", vClass="passenger")
     for number, (first, last) in enumerate(pairs):
         ET.SubElement(root, "trip", id=str(number), type="passenger", depart=str(number), attrib={"from": first, "to": last})
-    trips, fastest = _write(root, output_dir / "fastest.trips.xml"), output_dir / "fastest.rou.xml"
-    routed = run_command(["duarouter", "-n", str(net_file), "--route-files", str(trips), "-o", str(fastest), "--ignore-errors", "true",
+    trips, found = _write(root, output_dir / f"{name}.trips.xml"), output_dir / f"{name}.rou.xml"
+    if destination_only:
+        weights = ET.Element("meandata")
+        interval = ET.SubElement(weights, "interval", begin="0", end=str(len(pairs) + 1), id="destination_only")
+        for edge in sorted(destination_only):
+            ET.SubElement(interval, "edge", id=edge, traveltime=f"{DESTINATION_ONLY_S:g}")
+        options = (*options, "--weight-files", str(_write(weights, output_dir / f"{name}.weights.xml")), "--weights.expand", "true")
+    routed = run_command(["duarouter", "-n", str(net_file), "--route-files", str(trips), "-o", str(found), *options, "--ignore-errors", "true",
                           "--no-warnings", "true", "--no-step-log", "true"], cwd=output_dir, timeout_seconds=timeout_seconds)
-    if routed.status != "pass" or not fastest.is_file():
-        return {"error": (routed.stderr or routed.error)[-800:]}
+    if routed.status != "pass" or not found.is_file():
+        return (routed.stderr or routed.error)[-800:]
+    return {pairs[number]: edges for number, edges in _numbered_routes(found).items()}
+
+
+def _direct_routes(net_file: Path, ends: dict[str, tuple[str, str, float, float]], routes: dict[tuple[str, ...], int], counted: set[str],
+                   output_dir: Path, *, timeout_seconds: float) -> dict[str, Any]:
+    """The routes without a detour: at most ``DETOUR_LIMIT`` times the fastest way between their ends, never back on a road
+    in the other direction, and not through a road for destination traffic only. routeSampler takes the vehicles a counted road needs from any candidate, also from the few that
+    wander, and can send hundreds an hour round one block. A counted edge that would lose its last route keeps the quickest
+    of them; the report names the edge and how many times the fastest way that route takes."""
+    seconds, destination_only = _free_flow_seconds(net_file), _destination_roads(net_file)
+    fastest = _ways_between(net_file, sorted({(edges[0], edges[-1]) for edges in routes}), destination_only, output_dir, "fastest",
+                            timeout_seconds=timeout_seconds)
+    if isinstance(fastest, str):
+        return {"error": fastest}
 
     def drive(edges: tuple[str, ...]) -> float:
         return sum(seconds[edge] for edge in edges)
 
-    quickest = {(edges[0], edges[-1]): drive(edges) for edges in _route_edges(fastest)}
+    quickest = {pair: drive(edges) for pair, edges in fastest.items()}
     detour = {edges: drive(edges) / quickest[edges[0], edges[-1]] if quickest.get((edges[0], edges[-1])) else 1.0 for edges in routes}
     long = {edges for edges in routes if detour[edges] > DETOUR_LIMIT + 1e-9}
     back = {edges for edges in routes if _comes_back(ends, edges)}
-    kept = {edges: count for edges, count in routes.items() if edges not in long and edges not in back}
+    through = {edges for edges in routes if _passes_through(edges, destination_only)}
+    kept = {edges: count for edges, count in routes.items() if edges not in long and edges not in back and edges not in through}
     kept_for = {}
     for edge in sorted(counted - {edge for edges in kept for edge in edges}):
         if only := [edges for edges in routes if edge in edges]:
@@ -145,23 +184,36 @@ def _direct_routes(net_file: Path, ends: dict[str, tuple[str, str, float, float]
             kept[best] = routes[best]
             kept_for[edge] = round(detour[best], 2)
     return {"routes": kept, "report": {"limit": DETOUR_LIMIT, "left_out_too_long": len(long), "left_out_coming_back": len(back - long),
+                                        "left_out_through_destination_only_roads": len(through - long - back),
                                         "counted_edges_kept_with_a_detour": kept_for}}
 
 
-def _route_edges(route_file: Path) -> list[tuple[str, ...]]:
-    """The edges of every vehicle of a route file, in file order."""
+def _numbered_routes(route_file: Path) -> dict[int, tuple[str, ...]]:
+    found = {}
+    for _event, element in ET.iterparse(route_file, events=("end",)):
+        if element.tag == "vehicle":
+            route = element.find("route")
+            if route is not None:
+                found[int(element.get("id", "0"))] = tuple((route.get("edges") or "").split())
+            element.clear()
+    return found
+
+
+def vehicle_routes(route_file: Path) -> Iterator[tuple[str | None, tuple[str, ...]]]:
+    """The departure and edges of each vehicle in file order, with inline or named routes."""
     named: dict[str, tuple[str, ...]] = {}
-    driven: list[tuple[str, ...]] = []
     for _event, element in ET.iterparse(route_file, events=("end",)):
         if element.tag == "route" and element.get("id"):
             named[element.get("id", "")] = tuple((element.get("edges") or "").split())
         elif element.tag == "vehicle":
             inner = element.find("route")
             edges = named.get(element.get("route", "")) if inner is None else tuple((inner.get("edges") or "").split())
-            if edges:
-                driven.append(edges)
+            yield element.get("depart"), edges or ()
             element.clear()
-    return driven
+
+
+def _route_edges(route_file: Path) -> list[tuple[str, ...]]:
+    return [edges for _, edges in vehicle_routes(route_file) if edges]
 
 
 def sample_route_usage(*, net_file: Path, edge_data_file: Path, output_dir: Path, begin: int, end: int,
@@ -189,10 +241,10 @@ def sample_route_usage(*, net_file: Path, edge_data_file: Path, output_dir: Path
         return {"status": "blocked", "reason": "randomTrips failed", "error": (drawn.stderr or drawn.error)[-800:]}
     # Fastest paths on an empty network cut through side streets; counted traffic keeps to the main roads.
     # duarouter's priority factor makes an edge of a higher road class count as faster.
+    drawing = ("--seed", str(seed), "--weights.random-factor", "2", "--weights.priority-factor", f"{PRIORITY_FACTOR:g}", "--remove-loops", "true")
     routed = run_command(
-        ["duarouter", "-n", str(net_file), "--route-files", str(trips), "-o", str(random_routes),
-         "--seed", str(seed), "--weights.random-factor", "2", "--weights.priority-factor", f"{PRIORITY_FACTOR:g}",
-         "--remove-loops", "true", "--ignore-errors", "true", "--no-warnings", "true", "--no-step-log", "true"],
+        ["duarouter", "-n", str(net_file), "--route-files", str(trips), "-o", str(random_routes), *drawing,
+         "--ignore-errors", "true", "--no-warnings", "true", "--no-step-log", "true"],
         cwd=output_dir, timeout_seconds=timeout_seconds)
     if routed.status != "pass" or not random_routes.is_file():
         return {"status": "blocked", "reason": "duarouter failed", "error": (routed.stderr or routed.error)[-800:]}
@@ -200,7 +252,20 @@ def sample_route_usage(*, net_file: Path, edge_data_file: Path, output_dir: Path
     ends = _edge_ends(net_file)
     crossing: dict[tuple[str, ...], int] = {}
     turned_back = 0
-    for edges in _route_edges(random_routes):
+    drawn_routes, rerouted = list(_route_edges(random_routes)), 0
+    destination_only = _destination_roads(net_file)
+    # A trip whose drawn way passes a road for destination traffic only is not lost: its driver takes the legal way round.
+    closed = sorted({(edges[0], edges[-1]) for edges in drawn_routes if _passes_through(edges, destination_only)})
+    if closed:
+        legal = _ways_between(net_file, closed, destination_only, output_dir, "legal", *drawing, timeout_seconds=timeout_seconds)
+        if isinstance(legal, str):
+            return {"status": "blocked", "reason": "duarouter failed on the ways round closed roads", "error": legal}
+        for number, edges in enumerate(drawn_routes):
+            way = legal.get((edges[0], edges[-1])) if _passes_through(edges, destination_only) else None
+            if way and not _passes_through(way, destination_only):
+                drawn_routes[number] = way
+                rerouted += 1
+    for edges in drawn_routes:
         # A fastest path between two random border edges may turn around inside the network; traffic that
         # crosses a counter does not, and a turning vehicle blocks the lane it waits in.
         if any(_turns_back(ends, first, second) for first, second in zip(edges, edges[1:])):
@@ -249,7 +314,8 @@ def sample_route_usage(*, net_file: Path, edge_data_file: Path, output_dir: Path
     driven = [edges for step in steps for edges in _route_edges(step["demand"])]
     crossings = sum(len(counted & set(edges)) for edges in driven)
     return {"status": "measured" if driven else "blocked", "reason": "" if driven else "routeSampler chose no vehicle",
-            "random_routes": len(crossing), "random_routes_turning_back_left_out": turned_back, "detours": direct["report"],
+            "random_routes": len(crossing), "random_routes_turning_back_left_out": turned_back,
+            "detours": {**direct["report"], "rerouted_round_destination_only_roads": rerouted},
             "routes_over_several_counted_edges": several_count,
             "routes_over_a_counted_edge": every_count, "vehicles": len(driven),
             "counted_crossings_per_vehicle": round(crossings / len(driven), 3) if driven else None,
@@ -368,10 +434,11 @@ def calibrator_shortfall(log_file: Path, constraints: dict[tuple[int, int, str],
     for (first, _last, edge_id), count in constraints.items():
         if passed_in[(edge_id, first)] < 0.9 * count:
             full[edge_id] += 1
-    rows = [{"edge_id": edge_id, "counted": asked.get(edge_id, 0), **row,
-             "shortfall": asked.get(edge_id, 0) - row["passed"],
-             "shortfall_share": round(1 - row["passed"] / asked[edge_id], 4) if asked.get(edge_id) else None,
-             "intervals_below_90_percent": full.get(edge_id, 0)} for edge_id, row in seen.items()]
+    empty = {"passed": 0, "inserted": 0, "removed": 0, "cleared": 0, "not_inserted": 0}
+    rows = [{"edge_id": edge_id, "counted": asked.get(edge_id, 0), **seen.get(edge_id, empty),
+             "shortfall": asked.get(edge_id, 0) - seen.get(edge_id, empty)["passed"],
+             "shortfall_share": round(1 - seen.get(edge_id, empty)["passed"] / asked[edge_id], 4) if asked.get(edge_id) else None,
+             "intervals_below_90_percent": full.get(edge_id, 0)} for edge_id in sorted(seen.keys() | asked.keys())]
     return sorted(rows, key=lambda row: -row["shortfall"])
 
 

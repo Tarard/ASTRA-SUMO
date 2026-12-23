@@ -100,7 +100,13 @@ def test_a_day_with_calibrators_writes_the_table_and_the_report_names_it(net_fil
     assert rows["r3"]["source"] == "road class" and rows["r3"]["simulated_is"] == "below"
     assert int(rows["s0"]["simulated_per_day"]) == pytest.approx(int(rows["r0"]["simulated_per_day"]), rel=0.05)
     report = sumo_twin_report(run_dirs=[str(tmp_path / "twin")], output_dir=str(tmp_path / "report"))
-    assert report["road_volumes"]["by_source"] == json.loads(Path(run["artifacts"]["manifest"]).read_text())["stages"]["road_volumes"]["by_source"]
+    stages = json.loads(Path(run["artifacts"]["manifest"]).read_text())["stages"]
+    assert report["road_volumes"]["by_source"] == stages["road_volumes"]["by_source"]
+    km = stages["report"]["headline"]["vehicle_km"]
+    assert km == report["headline"]["vehicle_km"]
+    assert km["fitted"]["mean"] >= km["drivable"]["mean"] > 0
+    assert 0 < km["driven_on_covered_roads"]["mean"] <= km["driven"]["mean"]
+    assert km["volume_table"]["mean"] > 0
     assert "| counted on the day |" in Path(report["artifacts"]["text"]).read_text(encoding="utf-8")
 
 
