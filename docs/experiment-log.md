@@ -35,6 +35,18 @@ How the numbers here were measured:
   living street. Whether cars may take a turn is decided by the map (arrows, the same street going on), not by the teleports. Against the
   build before all lane rules (2,369) there is no clear difference.
 
+### 2026-12-23 The random ways of the candidate routes were not random
+
+- Symptom: a pool of routes held one way for each pair of ends, however often the pair was drawn.
+- Cause: duarouter 1.27.1 uses its random factor or its preference for main roads, not both, and says nothing. With
+  `--weights.priority-factor 5` the ways are the same with `--weights.random-factor 2` and without it (1,401 of 1,401 in Hamburg; found a second
+  time on 400 trips). ASTRA has given both since 13 December (bd9ed1b0).
+- Rule: the preference is given as edge times (`--weight-files`), and the random factor works beside it. Without the random factor the edge times
+  give the ways of duarouter's own option for 1,397 of 1,401 trips; with it about one trip in nine gets another way.
+- What it touches: every fit by calibrators or whole trips from 13 to 23 December 2026, in Hamburg, Zurich, Paris and Madrid, here, in the README and
+  in `docs/hamburg-twin.md`. Seeds differed in the ends of the trips and in the simulation, not in the way between two ends. The numbers stand as
+  measured. What more ways change in them nobody has measured.
+
 ### 2026-12-23 A count at a junction arm stood on the crossing road, or in the tunnel below
 
 - Symptom: a fitted demand sent 11,000 vehicles a day where the city had counted 4,000 to 6,000, and Budapester Strasse had 5,700 in the table
