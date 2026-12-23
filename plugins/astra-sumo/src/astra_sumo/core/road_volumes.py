@@ -117,10 +117,13 @@ def volumes_by_edge(net: Any, table: Path, *, without_stations: Collection[str] 
     names = list(shapes)
     near = STRtree([shapes[name] for name in names])
 
-    def opposite(edge: str, at: Any, reach_m: float) -> list[str]:
+    def opposite(edge: str, at: Any, reach_m: float, *, same_class: bool = False) -> list[str]:
         ahead = _direction(shapes[edge], shapes[edge].project(at))
+        kind = road_class(net.getEdge(edge)) if same_class else ""
         others = [(names[index], _direction(shapes[names[index]], shapes[names[index]].project(at)))
-                  for index in near.query(at.buffer(reach_m)) if shapes[names[index]].distance(at) <= reach_m]
+                  for index in near.query(at.buffer(reach_m))
+                  if shapes[names[index]].distance(at) <= reach_m
+                  and (not same_class or road_class(net.getEdge(names[index])) == kind)]
         return sorted((name for name, back in others if ahead[0] * back[0] + ahead[1] * back[1] < -PARALLEL),
                       key=lambda name: shapes[name].distance(at))
 
@@ -128,7 +131,7 @@ def volumes_by_edge(net: Any, table: Path, *, without_stations: Collection[str] 
 
     def has_side(edge: str) -> bool:
         if edge not in beside:
-            beside[edge] = bool(opposite(edge, shapes[edge].interpolate(0.5, normalized=True), CARRIAGEWAY_REACH_M))
+            beside[edge] = bool(opposite(edge, shapes[edge].interpolate(0.5, normalized=True), CARRIAGEWAY_REACH_M, same_class=True))
         return beside[edge]
 
     before: dict[str, list[str]] = defaultdict(list)
@@ -185,7 +188,7 @@ def volumes_by_edge(net: Any, table: Path, *, without_stations: Collection[str] 
         if not close:
             continue
         edge = min(close, key=lambda name: (shapes[name].distance(place), name))
-        back = opposite(edge, place, CARRIAGEWAY_REACH_M)[:1]
+        back = opposite(edge, place, CARRIAGEWAY_REACH_M, same_class=True)[:1]
         for direction in (edge, *back):
             ways = 2 if back else directions(direction)
             if not ways:
