@@ -7,7 +7,7 @@ from pathlib import Path
 
 from astra_sumo.core.command_runner import resolve_sumo_program
 from astra_sumo.core.twin_calibrators import (DETOUR_LIMIT, _comes_back, _destination_roads, _direct_routes, _edge_ends,
-                                               _passes_through, _turns_back)
+                                               _passes_through, _turns_back, _ways_between)
 
 
 def test_a_road_that_goes_straight_on_between_two_junction_parts_is_no_turn_back(tmp_path: Path) -> None:
@@ -73,3 +73,18 @@ def test_a_road_for_destination_traffic_is_used_at_the_ends_of_a_route_but_not_i
     routes = dict.fromkeys((straight, beside, to_it, from_it), 1)
     found = _direct_routes(net, _edge_ends(net), routes, {"ab"}, tmp_path, timeout_seconds=60)
     assert set(found["routes"]) == {straight, to_it, from_it} and found["report"]["left_out_through_destination_only_roads"] == 1
+
+
+def test_a_trip_through_a_closed_road_is_led_round_it_and_measured_against_the_legal_way(tmp_path: Path) -> None:
+    net = _block(tmp_path)
+    text = net.read_text(encoding="utf-8")
+    # The main road between a and b is closed to through traffic; the way over c and d is legal.
+    start = text.index("</edge>", text.index('<edge id="ab"'))
+    net.write_text(text[:start] + '<param key="motor_vehicle" value="destination"/>' + text[start:], encoding="utf-8")
+    ways = _ways_between(net, [("wa", "ex"), ("wa", "ab")], _destination_roads(net), tmp_path, "legal", timeout_seconds=60)
+    legal = ("wa", "ac", "cd", "db", "be", "ex")
+    assert ways == {("wa", "ex"): legal, ("wa", "ab"): ("wa", "ab")}
+    # 3,400 m is 1.9 times the legal 1,800 m: out. The legal way itself stays, whatever the closed shortcut would take.
+    long = ("wa", "ac", "cf", "fg", "ge", "ex")
+    found = _direct_routes(net, _edge_ends(net), dict.fromkeys((legal, long), 1), {"cd"}, tmp_path, timeout_seconds=60)
+    assert set(found["routes"]) == {legal}
