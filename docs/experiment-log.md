@@ -45,8 +45,10 @@ How the numbers here were measured:
   counts of the surface road stood in the tunnel.
 - Rule: the junction table names the junction and its middle, and a count goes to the nearest road that leaves the junction on this arm and on no
   other. An arm without such a road gives no volume (34 of the 270). One volume for a tunnel and the road above goes to neither.
-- Decided by our own stations: the junction counts are off by 17.7 % a day against 19.6 % before (35 stations, one of them changed). All changed arms
-  were looked at by street name and by where their road leads; one small one stays doubtful.
+- Decided by our own stations: one of 35, Budapester Strasse, gets another value, and with it alone the error of the junction counts falls from 19.6
+  to 17.7 % a day. All changed arms were looked at by street name and by where their road leads; one small one stays doubtful.
+- Still wrong: Domstrasse 45729831#2 gets the 27,350 of Willy-Brandt-Strasse, because it leaves close to the counted arm and its own arm is not in the
+  table. Only the comparison with the map drops it.
 - Not found by this: a count that is right in place but old. Dammtorstrasse has 14,000 on the map of 2019 and 8,600 and 8,800 counted in 2023 and 2024.
 
 ### 2026-12-22 A road that goes straight on through a large junction is no U-turn
