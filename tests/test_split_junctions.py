@@ -216,6 +216,81 @@ def test_a_merge_is_inside_only_when_all_its_roads_come_from_the_signal_and_the_
     assert junctions_inside_a_signal(_merge_inside(), apart={"M"}) == []
 
 
+def _signal_with_surroundings(*, stop_line_m: float = 12.0, side_street: bool = False, big_neighbour: bool = False) -> NetView:
+    """A junction C with four arms. On the west arm a stop-line signal W stands ``stop_line_m`` before it, on the east arm a node E
+    and 6 m behind it a foot crossing F; the road runs on in both directions."""
+    edges = {"w1": ("w", "W", 80.0), "w2": ("W", "C", stop_line_m), "w3": ("C", "W", stop_line_m), "w4": ("W", "w", 80.0),
+             "e1": ("C", "E", 5.0), "e2": ("E", "F", 6.0), "e3": ("F", "e", 80.0), "n1": ("n", "C", 80.0), "s1": ("C", "s", 80.0)}
+    links = {"w1": {"w2"}, "w2": {"e1", "s1"}, "n1": {"w3", "s1", "e1"}, "w3": {"w4"}, "e1": {"e2"}, "e2": {"e3"}}
+    kinds = {"C": "traffic_light", "W": "traffic_light", "E": "priority", "F": "traffic_light"}
+    if side_street:  # a road that meets the main road at W: its cars drive west without touching C
+        edges["x1"] = ("x", "W", 60.0)
+        links["x1"] = {"w4", "w2"}
+    if big_neighbour:  # a junction N of its own 10 m south of C
+        edges |= {"s1": ("C", "N", 10.0), "n2": ("N", "p", 80.0), "n3": ("N", "q", 80.0), "n4": ("r", "N", 80.0), "n5": ("N", "t", 80.0)}
+        links |= {"s1": {"n2", "n3", "n5"}, "n4": {"n2", "n3"}}
+        kinds["N"] = "traffic_light"
+    x = {"w": -90.0, "W": -stop_line_m, "C": 0.0, "E": 5.0, "F": 11.0, "e": 90.0}
+    view = NetView(edges={key: (start, end, [length], True, True) for key, (start, end, length) in edges.items()}, passenger_links=links)
+    for key, (start, end, _) in edges.items():
+        view.outgoing.setdefault(start, []).append(key)
+        view.incoming.setdefault(end, []).append(key)
+        for node in (start, end):
+            view.junctions[node] = (kinds.get(node, "priority"), x.get(node, 0.0), 0.0)
+    return view
+
+
+def test_the_signals_around_a_junction_belong_to_it() -> None:
+    from astra_sumo.core.split_junctions import junctions_around_signals
+
+    # The stop line, the foot crossing and the node between; the ends of the roads stay outside.
+    assert junctions_around_signals(_signal_with_surroundings()) == [["C", "E", "F", "W"]]
+    # Too far, or a street whose cars pass the stop line without going to the junction.
+    assert junctions_around_signals(_signal_with_surroundings(stop_line_m=15.5)) == [["C", "E", "F"]]
+    assert junctions_around_signals(_signal_with_surroundings(side_street=True)) == [["C", "E", "F"]]
+    # The next junction has traffic of its own and stays a junction.
+    assert junctions_around_signals(_signal_with_surroundings(big_neighbour=True)) == [["C", "E", "F", "W"]]
+    # Nothing without a signal is taken in for its own sake.
+    view = _signal_with_surroundings(stop_line_m=20.0)
+    view.junctions["F"] = ("priority", 11.0, 0.0)
+    assert junctions_around_signals(view) == []
+
+
+def test_signals_around_a_junction_without_one_make_it_one_junction() -> None:
+    from astra_sumo.core.split_junctions import junctions_around_signals
+
+    # Theodor-Heuss-Platz, Hamburg: the crossing area has no signal of its own, and a stop line stands on every road into it.
+    edges = {"w1": ("w", "W", 80.0), "w2": ("W", "U", 9.0), "s1": ("s", "S", 80.0), "s2": ("S", "Q", 4.0), "s3": ("Q", "U", 5.0),
+             "e1": ("U", "e", 80.0), "n1": ("U", "n", 80.0)}
+    links = {"w1": {"w2"}, "w2": {"e1", "n1"}, "s1": {"s2"}, "s2": {"s3"}, "s3": {"n1", "e1"}}
+
+    def view(**more: tuple[tuple[str, str, float], set[str]]) -> NetView:
+        roads = edges | {key: road for key, (road, _) in more.items()}
+        net = NetView(edges={key: (start, end, [length], True, True) for key, (start, end, length) in roads.items()},
+                      passenger_links=links | {key: onward for key, (_, onward) in more.items()})
+        for key, (start, end, _) in roads.items():
+            net.outgoing.setdefault(start, []).append(key)
+            net.incoming.setdefault(end, []).append(key)
+            for node in (start, end):
+                net.junctions[node] = ("traffic_light" if node in "WS" else "priority", 0.0, 0.0)
+        return net
+
+    assert junctions_around_signals(view()) == [["Q", "S", "U", "W"]]
+    # One road that comes in past no signal: the drivers at U give way, and the signals stay what they are.
+    assert junctions_around_signals(view(x1=(("x", "U", 50.0), {"e1"}))) == []
+
+
+def test_a_junction_takes_its_nearest_signals_and_stays_within_the_width() -> None:
+    from astra_sumo.core.split_junctions import junctions_around_signals
+
+    view = _signal_with_surroundings()
+    # C was joined from nodes that reach from -70 to 12 m: with W it would be 86 m wide at 74 m, with F it stays within 85 m.
+    places = {"C": [(-70.0, 0.0), (12.0, 0.0)], "W": [(-74.0, 0.0)], "F": [(14.0, 0.0)]}
+    assert junctions_around_signals(view, places) == [["C", "E", "F"]]
+    assert junctions_around_signals(view, places, span_m=90.0) == [["C", "E", "F", "W"]]
+    assert junctions_around_signals(view, apart={"E"}) == [["C", "W"]]
+
+
 def test_geometry_groups_keep_the_stop_line_signals_of_a_cluster() -> None:
     # S is a signal on the approach to junction A, with the road before and after it as its only neighbours. The
     # split rule leaves such a node apart; a cluster that names it keeps it, or the joined junction has no signal.

@@ -1067,7 +1067,7 @@ _SERIES_STORAGE_M = 15.0
 _SERIES_WALK_LANES = 4
 _SERIES_HORIZON_CAP_S = 3600
 _SERIES_MIN_COMMON_GREEN_SHARE = 0.5
-_SIGNAL_REBUILD_ROUNDS = 10
+_SIGNAL_REBUILD_ROUNDS = 14
 _JOIN_ROUNDS = 1
 # Whether a group of a later join round that contains junctions joined earlier becomes one join with them. Off, such
 # a group waited for good: on the Hamburg twin network the two halves of one intersection (junction 266197514, a
@@ -2357,8 +2357,9 @@ def _settle_master_signals(
     ``exits`` are the nodes outside the box where a road leaves the network. They are part of no join: a junction near
     the border would swallow the last piece of the road, and nobody could leave there.
     """
-    from .split_junctions import (JUNCTION_LINK_LIMIT, cluster_id, crossing_green_joins, merge_with_earlier_joins,
-                                  osm_turn_restrictions, read_net, restriction_changes, split_junction_groups)
+    from .split_junctions import (AROUND_SIGNAL_SPAN_M, JUNCTION_LINK_LIMIT, cluster_id, crossing_green_joins, junctions_around_signals,
+                                  merge_with_earlier_joins, osm_turn_restrictions, read_net, restriction_changes,
+                                  split_junction_groups)
 
     rounds: list[dict[str, Any]] = []
     traps_seen: dict[tuple[str, ...], dict[str, Any]] = {}
@@ -2377,6 +2378,7 @@ def _settle_master_signals(
     dropped_groups: set[frozenset[str]] = set()
     pocket_grown: set[str] = set()
     first_view: Any = None  # the net before any join: merged joins are checked against it
+    last_round = False
     merged_from: dict[str, tuple[list[list[str]], dict[str, list[dict[str, str]]]]] = {}
 
     def drop(clusters: set[str]) -> None:
@@ -2474,7 +2476,7 @@ def _settle_master_signals(
                 fresh = [nodes for nodes in fresh if cluster_id(nodes) not in dropped]
             changed = bool(dropped)
             guarded.append((base_view, [list(nodes) for nodes in fresh]))
-            join_state = "pending" if len(joining["rounds"]) < _JOIN_ROUNDS + bool(geometry_found) else "done"
+            join_state = "done" if last_round else "pending"
             base_view = None
         quiet = not (new_traps or long or changed)
         widened = False
@@ -2490,8 +2492,18 @@ def _settle_master_signals(
                 geometry = geometry_groups()
                 geometry_found = geometry.pop("groups", [])
                 joining["geometry_joins"] = geometry
-            found = split_junction_groups(base_view, excluded=excluded, exits=exits,
-                                          geometry_groups=() if joining["rounds"] else geometry_found)
+            found: dict[str, Any] = {"groups": []}
+            if len(joining["rounds"]) < _JOIN_ROUNDS + bool(geometry_found):
+                found = split_junction_groups(base_view, excluded=excluded, exits=exits,
+                                              geometry_groups=() if joining["rounds"] else geometry_found)
+            if all(frozenset(row["nodes"]) in dropped_groups for row in found["groups"]):
+                # The last round: the signals around each junction, now that the junctions themselves are settled.
+                last_round = True
+                places = {cluster_id(nodes): [first_view.junctions[node_id][1:] for node_id in nodes if node_id in first_view.junctions]
+                          for nodes in joins}
+                around = junctions_around_signals(base_view, places, apart=excluded | set(exits))
+                found = {"edge_m": 0.0, "controller_edge_m": 0.0, "span_m": AROUND_SIGNAL_SPAN_M, "linker_edge_count": 0,
+                         "controller_linker_edge_count": 0, "skipped": [], **found, "groups": [{"nodes": nodes} for nodes in around]}
             # Groups that touch an earlier join would need that join's restrictions checked again; they wait. A
             # group that was dropped as it is does not come back.
             fresh = [row["nodes"] for row in found["groups"]
@@ -2523,7 +2535,8 @@ def _settle_master_signals(
                         "skipped_group_count": len(found["skipped"])}
             joining["rounds"].append({**measured, "new_join_count": len(fresh),
                                       "merged_with_earlier_joins": merged_count,
-                                      "waiting_group_count": len(found["groups"]) - len(fresh)})
+                                      "waiting_group_count": len(found["groups"]) - len(fresh),
+                                      "signals_around_junctions": last_round})
             if len(joining["rounds"]) == 1:
                 joining.update(measured)
             if fresh:

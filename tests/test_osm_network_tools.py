@@ -2996,7 +2996,7 @@ def test_settle_master_signals_joins_the_split_part_of_a_dropped_geometry_cluste
     assert searches == [([["A", "B", "C"]], set()), ([], set())]
     assert (result["status"], joins_seen) == ("pass", [[["A", "B", "C"]], [], [["A", "B"]]])
     assert (joining["join_count"], joining["dropped_joins"], [row["new_join_count"] for row in joining["rounds"]]) == (
-        1, ["cluster_A_B_C"], [1, 1])
+        1, ["cluster_A_B_C"], [1, 1, 0])  # the last round looks for signals around the junctions
 
 
 def test_settle_master_signals_hands_the_geometry_join_groups_to_the_join_round(tmp_path: Path, monkeypatch) -> None:
