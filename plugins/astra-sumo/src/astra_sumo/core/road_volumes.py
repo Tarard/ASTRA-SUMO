@@ -218,7 +218,7 @@ def volumes_by_edge(net: Any, table: Path, *, without_stations: Collection[str] 
         if volume > LANE_VOLUME_PER_DAY * _lanes(net.getEdge(edge)):
             doubts[edge] = "more_than_the_lanes_carry"
             del volumes[edge]
-        elif edge not in wrong:
+        elif not doubts.get(edge, "").startswith(SIDE_ARM):  # what was dropped stays named when another table has a value
             doubts.pop(edge, None)
     starts = {edge for edge in away_from if net.hasEdge(edge)}
     for edge in sorted(starts & shapes.keys()):
