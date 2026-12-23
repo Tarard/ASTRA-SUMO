@@ -21,7 +21,7 @@ def painted_at_random(net) -> None:
     pick = random.Random(len(net.car_links("mid")))
     for _ in range(4):
         arrows = {"mid": [set(pick.choice(["L", "T", "R", "TR", "LT", ""])) for _ in net.car_lanes("mid")]}
-        painted_lane_connections(net, arrows, only_with_dead_lane=False)
+        painted_lane_connections(net, arrows)
 
 
 RULES = (painted_at_random, crossed_lane_connections, shared_exit_connections, dead_lane_connections, lane_count_connections,
@@ -229,7 +229,6 @@ def test_paint_is_followed_only_where_it_is_plain(tmp_path: Path) -> None:
         return bool(painted_lane_connections(net, {"in": painted}))
 
     assert changed([{"R"}, {"T"}, {"T"}])
-    assert not changed([{"R"}, {"T"}, {"L"}])  # a side without a road
     assert not changed([{"R"}, {"T"}, set()])  # a lane without an arrow
     assert not changed([{"T"}, {"R"}, {"T"}])  # painted so that the ways cross
     assert not changed([{"R"}, {"T"}, {"T"}], ahead=1)  # the road ahead has no second lane
@@ -240,12 +239,24 @@ def test_paint_is_followed_only_where_it_is_plain(tmp_path: Path) -> None:
     assert painted_lane_connections(net, {"in": [{"R"}, {"T"}, {"T"}]}, banned_turns=[("in", "right")]) == []
 
 
-def test_paint_alone_does_not_change_an_approach_whose_lanes_all_go_on(tmp_path: Path) -> None:
+def test_paint_is_followed_where_a_painted_side_has_no_road_or_two_ways_share_one(tmp_path: Path) -> None:
+    links = [(0, "right", 0), (0, "ahead", 0)]
+    net = _approach(tmp_path / "n.net.xml", 3, 2, links)
+    # No road to the left: the lane painted for it is left to the rules for lanes that lead nowhere.
+    assert painted_lane_connections(net, {"in": [{"R"}, {"T"}, {"L"}]}) and _ways(net) == {0: ["right0"], 1: ["ahead0"], 2: []}
+    # Willy-Brandt-Strasse, Hamburg (way 142954643): the middle lane went straight on as well as left.
+    fork = ({"left": ("j", "c", [CAR] * 2), "back": ("j", "d", [CAR])}, [("in", 2, "back", 0)])
+    links = [(0, "ahead", 0), (1, "left", 0), (1, "ahead", 1), (2, "left", 1)]
+    net = _approach(tmp_path / "m.net.xml", 3, 2, links, more=fork, left="100,10 100,110", back="95,10 40,110")
+    assert painted_lane_connections(net, {"in": [{"T"}, {"T"}, {"L"}]})
+    assert _ways(net) == {0: ["ahead0"], 1: ["ahead1"], 2: ["back0", "left1"]}
+
+
+def test_paint_is_followed_where_all_lanes_go_on_as_well(tmp_path: Path) -> None:
     links = [(0, "right", 0), (0, "ahead", 0), (1, "ahead", 1)]
     painted = {"in": [{"R"}, {"T"}]}
     net = _approach(tmp_path / "n.net.xml", 2, 2, links)
-    assert painted_lane_connections(net, painted) == []
-    assert len(painted_lane_connections(net, painted, only_with_dead_lane=False)) == 1 and _ways(net) == {0: ["right0"], 1: ["ahead1"]}
+    assert len(painted_lane_connections(net, painted)) == 1 and _ways(net) == {0: ["right0"], 1: ["ahead1"]}
 
 
 def test_painted_lanes_handle_a_gap_in_the_middle_as_in_hamburg(tmp_path: Path) -> None:
