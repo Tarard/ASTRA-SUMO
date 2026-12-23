@@ -340,6 +340,27 @@ def _check_connectivity(r: _Run) -> None:
                 r.connectivity_quality["network_quality"] = "connected-core"
 
 
+def _plan_signals(r: _Run) -> None:
+    """Plan the signals of a network for cars alone again, for the links it has.
+
+    The layers cut from one master keep its programs, so that they share one signal timeline. Where no other layer was asked
+    for, cars would wait through the phases of footways and cycle paths that are not there: 99 of 265 programs in Hamburg held
+    such phases. The network before this step stays beside it (``signal_plan.source``)."""
+    r.signal_plan: dict[str, Any] = {"status": "not_applicable", "reason": "layers_share_the_signals_of_the_master"}
+    if (r.build_kwargs["netconvert_profile"] != "multimodal" or list(r.requested_network_layers or ()) != ["vehicle"]
+            or not Path(r.net_file).is_file()):
+        return
+    from ..twin_supply import replanned_network
+
+    folder = r.output_dir / "passenger"
+    folder.mkdir(parents=True, exist_ok=True)
+    source = Path(r.net_file)
+    r.signal_plan = {"source": str(source), **replanned_network(source, folder / f"{r.prefix}_passenger.net.xml",
+                                                               timeout_seconds=r.timeout_seconds)}
+    if r.signal_plan["file"]:
+        r.net_file = Path(r.signal_plan["file"])
+
+
 def _audit_network(r: _Run) -> None:
     """Run the topology, routeability, connection-mode, boundary and NEMA audits on the passenger network."""
     r.topology_audit_report = None
@@ -716,6 +737,7 @@ def _assemble_report(r: _Run) -> None:
         "connected_core": r.connected_core_report or {},
         "connected_core_connectivity": r.connected_core_connectivity_report or {},
         "connectivity": r.connectivity_report,
+        "signal_plan": r.signal_plan,
         "topology_audit": r.topology_audit_report or {},
         "routeability_audit": r.routeability_audit_report or {},
         "connection_mode_audit": r.connection_mode_audit_report or {},
@@ -827,6 +849,7 @@ _STAGES = (
     _audit_and_join_signals,
     _cut_layers,
     _check_connectivity,
+    _plan_signals,
     _audit_network,
     _decide_gates,
     _assemble_report,

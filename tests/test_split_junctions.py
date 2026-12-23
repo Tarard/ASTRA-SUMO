@@ -250,6 +250,10 @@ def test_the_signals_around_a_junction_belong_to_it() -> None:
     assert junctions_around_signals(_signal_with_surroundings(side_street=True)) == [["C", "E", "F"]]
     # The next junction has traffic of its own and stays a junction.
     assert junctions_around_signals(_signal_with_surroundings(big_neighbour=True)) == [["C", "E", "F", "W"]]
+    # F shares its controller with a crossing somewhere else, W with the junction itself.
+    view = _signal_with_surroundings()
+    view.controller_nodes = {"far": {"F", "elsewhere"}, "own": {"C", "W"}}
+    assert junctions_around_signals(view) == [["C", "W"]]
     # Nothing without a signal is taken in for its own sake.
     view = _signal_with_surroundings(stop_line_m=20.0)
     view.junctions["F"] = ("priority", 11.0, 0.0)

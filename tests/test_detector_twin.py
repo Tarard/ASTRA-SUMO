@@ -7,11 +7,13 @@ import shutil
 import subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from astra_sumo.core.detector_twin import build_local_routes, edge_constraints, map_detectors, mean_counts, read_counts, run_detector_twin
 from astra_sumo.core.detector_twin import MappedDetector
+from astra_sumo.core.osm_workflow.cleanup import _plan_signals
 
 needs_sumo = pytest.mark.skipif(not shutil.which("netconvert") or not shutil.which("sumo"), reason="SUMO required")
 
@@ -505,6 +507,14 @@ def test_programs_with_phases_that_serve_no_link_are_planned_again_for_the_netwo
                               completion_seconds=300, fit_method="calibrators")
     assert clean["stages"]["signal_replan"]["status"] == "no_effect" and "network" not in clean["artifacts"]
     assert f'<net-file value="{built}"/>' in Path(clean["artifacts"]["sumo_config"]).read_text(encoding="utf-8")
+    # A build for cars alone ends with this step; layers that share the signals of one network keep them.
+    for layers, file, status in ((["vehicle"], net, "measured"), (["vehicle"], built, "no_effect"),
+                                 (["vehicle", "pedestrian"], net, "not_applicable")):
+        build = SimpleNamespace(build_kwargs={"netconvert_profile": "multimodal"}, requested_network_layers=layers,
+                                net_file=file, output_dir=tmp_path / f"build-{status}", prefix="b", timeout_seconds=300.0)
+        _plan_signals(build)
+        assert build.signal_plan["status"] == status and (build.net_file == file) == (status != "measured")
+        assert cycle(build.net_file) == cycle(net if status == "not_applicable" else built)
     with pytest.raises(ValueError, match="replan, shorten, skip or keep"):
         run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "wrong",
                           supply={"unserved_phases": "drop"})

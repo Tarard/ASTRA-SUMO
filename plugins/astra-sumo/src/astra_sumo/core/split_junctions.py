@@ -399,6 +399,8 @@ def junctions_around_signals(view: NetView, positions: Mapping[str, Collection[t
     takes its nearest signals first and stays within ``span_m``. The larger junction takes first, and a signalised junction with
     more than three arms and streams of its own is not taken by a smaller one. A node in ``apart`` is part of none.
 
+    A controller that signals several nodes is taken whole or not at all: a join never splits one.
+
     A junction without a signal is such a centre as well when every car road into it comes from a signal within ``reach_m``, from
     two or more of them: the stop lines stand around it, and it is their junction.
     """
@@ -442,6 +444,10 @@ def junctions_around_signals(view: NetView, positions: Mapping[str, Collection[t
         return set().union(*(origins(edge_id, reach_m)[0] for edge_id in {start for start, _ in ways[node_id]}))
 
     usable = {node_id for node_id in view.junctions if ways.get(node_id)} - set(apart)
+    partners: dict[str, set[str]] = {}  # node: the nodes that share a controller with it
+    for nodes in view.controller_nodes.values():
+        for node_id in nodes if len(nodes) > 1 else ():
+            partners.setdefault(node_id, set()).update(nodes)
     open_centres = {node_id: signals for node_id in usable if not signalised(node_id) and own_streams(node_id)
                     if len(signals := stop_lines(node_id)) > 1 and None not in signals}
     taken: set[str] = set()
@@ -486,8 +492,12 @@ def junctions_around_signals(view: NetView, positions: Mapping[str, Collection[t
         group = {centre}
         for node_id in sorted((node_id for node_id in distance if node_id != centre and signalised(node_id)), key=lambda node_id: (node_id not in open_centres.get(centre, ()), distance[node_id], node_id)):
             wider = group | on_the_way(node_id)
-            if span(wider) <= span_m:
+            for partner in set().union(*(partners.get(member, ()) for member in wider)) - wider:
+                wider |= on_the_way(partner) if partner in distance else {partner}
+            if wider <= distance.keys() and span(wider) <= span_m:
                 group = wider
+        if not set().union(*(partners.get(member, ()) for member in group)) <= group:
+            continue
         if centre in open_centres and not open_centres[centre] <= group:
             continue
         taken |= group
