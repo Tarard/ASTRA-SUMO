@@ -21,6 +21,7 @@ from .detector_demand import write_csv
 from .twin_report import MIN_SECTIONS_PER_CLASS, _straight_on, corridor_of, road_class, road_of
 
 HOURS = 24
+SIDE_ARM = "count_of_another_arm_of_the_junction"
 # True daily volume over the volume of the source, 10th and 90th percentile, against ordinary Tuesdays of November and December 2026
 # (docs/experiment-log.md). A measured volume by the years it is older than the counts; one older still is not used.
 RANGES = {
@@ -37,6 +38,7 @@ WIDE_REACH_M = 100.0  # an opposite road of the same class within this reach may
 LANE_VOLUME_PER_DAY = 20000.0  # more than a city lane carries: 1800 an hour at half green, all day long, is 21,600
 CARRIAGEWAY_REACH_M = 40.0  # the other direction of a divided road lies this near
 NEAR_HELD_OUT_M = 150.0  # a measured point this near to a held-out section counts the same traffic
+SIDE_ARM_FACTOR = 3.0  # where a road carries this many times more straight on, the count on its piece inside a junction is a small arm's
 PARALLEL = 0.9  # cosine of the angle between two lines that run the same way
 
 
@@ -70,7 +72,8 @@ def volumes_by_edge(net: Any, table: Path, *, without_stations: Collection[str] 
     road before and behind it, for the opposite side can be cut off at the border or lie far off. A one-way street keeps the
     whole volume. Where only a farther road of the same class runs the other way it cannot be told, and where a volume is
     more than the lanes carry it cannot be right: such an edge gets none, and ``not_used`` receives the reason. A point is a count at one place: it
-    holds for the nearest road up to the next junctions, goes before a line there. No edge on the corridor of the edges
+    holds for the nearest road up to the next junctions, goes before a line there, and is dropped on a short piece inside a junction where the
+    road carries more than ``SIDE_ARM_FACTOR`` times as much straight on (``not_used`` then holds both values). No edge on the corridor of the edges
     ``away_from`` gets a volume, in either direction, and no point within ``NEAR_HELD_OUT_M`` of them is read: a map made
     with counts knows the traffic there. Roads below tertiary are left out: a parallel side street would get
     the volume of the main road.
@@ -194,11 +197,28 @@ def volumes_by_edge(net: Any, table: Path, *, without_stations: Collection[str] 
             for part in _same_flow(net, direction):
                 counted[part] = min(counted.get(part, held), held)
     volumes.update({edge: (volume, source, origin) for edge, (_other, _distance, volume, source, origin) in counted.items()})
+    # A piece shorter than the reach of a point lies between the parts of a junction, and the nearest point can be that of a small arm. The road
+    # itself tells: straight on, on every side that has a value, it carries many times more. The other way round it does not tell: a main road
+    # may well go on as a small one, or the small value be the wrong one.
+    wrong = {}
+    for edge in counted:
+        if sum(shapes[part].length for part in _same_flow(net, edge) if part in shapes) >= TABLE_REACH_M:
+            continue
+        ahead = next((other for other in after[edge] if other in volumes), None)
+        behind = min((other for other in before[edge] if other in volumes), key=lambda other: (after[other].index(edge), other), default=None)
+        beside_it = [volumes[other][0] for other in (behind, ahead) if other is not None and other not in _same_flow(net, edge)]
+        volume = volumes[edge][0]
+        if beside_it and min(beside_it) > SIDE_ARM_FACTOR * volume:
+            wrong[edge] = f"{SIDE_ARM}: {volume:.0f} a day, straight on {' and '.join(f'{other:.0f}' for other in beside_it)}"
+    for edge, reason in wrong.items():
+        # The volume of a line of the same table, if there is one, was only covered by the point.
+        del volumes[edge]
+        doubts[edge] = reason
     for edge, (volume, _source, _origin) in list(volumes.items()):
         if volume > LANE_VOLUME_PER_DAY * _lanes(net.getEdge(edge)):
             doubts[edge] = "more_than_the_lanes_carry"
             del volumes[edge]
-        else:
+        elif edge not in wrong:
             doubts.pop(edge, None)
     starts = {edge for edge in away_from if net.hasEdge(edge)}
     for edge in sorted(starts & shapes.keys()):
@@ -270,11 +290,13 @@ def road_volumes(net: Any, counted: Mapping[str, Sequence[float]], tables: Seque
             low, high = (round(sum(hours) * factor) for factor in RANGES[source])
             if driven is not None:
                 mark = "below" if sum(driven) < low else "above" if sum(driven) > high else "inside"
+        # A value that was dropped as wrong is named also where a later table has another one.
+        note = not_used.get(name, "") if source in {"road class", "unknown"} or not_used.get(name, "").startswith(SIDE_ARM) else ""
         lon, lat = net.convertXY2LonLat(*edge.getShape()[len(edge.getShape()) // 2]) if net.hasGeoProj() else ("", "")
         days.append({"edge_id": name, "lon": lon and round(lon, 6), "lat": lat and round(lat, 6), "road_class": road_class(edge),
                      "lanes": lanes, "length_m": round(edge.getLength(), 1), "vehicles_per_day": round(sum(hours)) if hours else "",
                      "source": source, "origin": origin,
-                     "note": not_used.get(name, "") if source in {"road class", "unknown"} else "", "range_low": low, "range_high": high,
+                     "note": note, "range_low": low, "range_high": high,
                      "simulated_per_day": "" if driven is None else round(sum(driven)), "simulated_is": mark})
         by_hour += [{"edge_id": name, "hour": hour, "vehicles": round(hours[hour]) if hours else "",
                      "simulated": "" if driven is None else round(driven[hour])} for hour in range(HOURS)]
@@ -288,6 +310,7 @@ def road_volumes(net: Any, counted: Mapping[str, Sequence[float]], tables: Seque
                            "range": RANGES.get(source), **{key: round(summary[source][key], 2) for key in (
                                "km", "compared_km", "inside_km", "below_km", "above_km")}}
                           for source in (*RANGES, "unknown") if source in summary],
-            "volumes_not_used": dict(Counter(row["note"] for row in days if row["note"])),
+            "volumes_not_used": dict(Counter(row["note"].partition(":")[0] for row in days if row["note"])),
+            "counts_dropped": {row["edge_id"]: row["note"].partition(": ")[2] for row in days if row["note"].startswith(SIDE_ARM)},
             "claim_boundary": "The volume of a road without a count is an estimate; its range holds 80 % of the true values found "
                               "for that source in Hamburg and Paris. The simulated volume is not evidence for it."}

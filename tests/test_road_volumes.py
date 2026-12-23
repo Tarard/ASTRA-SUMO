@@ -133,3 +133,35 @@ def test_a_two_way_volume_is_shared_by_the_road_and_not_by_the_piece(tmp_path: P
     rows = road_volumes(net, {}, [lines], output_dir=tmp_path)
     assert rows["volumes_not_used"]["direction_of_a_two_way_volume_unknown"] >= 1
     assert _rows(tmp_path / "road-volumes.csv")["much"]["note"] == "more_than_the_lanes_carry"
+
+
+def test_the_count_of_a_small_arm_does_not_speak_for_the_main_road_inside_a_junction(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sumolib.net.Net, "convertLonLat2XY", lambda self, x, y: (x, y))
+    # A main road through a junction of two parts, m1 and m2, 14 m apart; a small street joins at each part.
+    nodes = {"w": (0, 300), "m1": (400, 300), "m2": (414, 300), "e": (814, 300), "n": (400, 600), "s": (414, 0)}
+    edges = [("west", "w", "m1", "primary"), ("piece", "m1", "m2", "primary"), ("east", "m2", "e", "primary"),
+             ("north", "n", "m1", "residential"), ("south", "m2", "s", "residential")]
+    (tmp_path / "n.nod.xml").write_text("<nodes>" + "".join(f'<node id="{n}" x="{x}" y="{y}"/>' for n, (x, y) in nodes.items()) + "</nodes>", encoding="utf-8")
+    (tmp_path / "n.edg.xml").write_text("<edges>" + "".join(
+        f'<edge id="{e}" from="{a}" to="{b}" numLanes="2" speed="13.9" type="highway.{kind}"/>' for e, a, b, kind in edges) + "</edges>", encoding="utf-8")
+    subprocess.run([resolve_sumo_program("netconvert"), "-n", str(tmp_path / "n.nod.xml"), "-e", str(tmp_path / "n.edg.xml"), "-o", str(tmp_path / "n.net.xml"),
+                    "--no-turnarounds"], check=True, capture_output=True)
+    net = sumolib.net.readNet(str(tmp_path / "n.net.xml"))
+
+    def counts(name: str, piece: int, west: int = 21000, east: int = 26000) -> Path:
+        return _table(tmp_path / name, [{"geometry": f"POINT ({x} 300)", "directions": "both", "vehicles_per_day": volume, "kind": "measured", "year": 2025}
+                                        for x, volume in ((200, west), (407, piece), (614, east))])
+
+    dropped: dict[str, str] = {}
+    found = volumes_by_edge(net, counts("arm.csv", 1300), counts_year=2026, not_used=dropped)
+    assert {edge: values[0] for edge, values in found.items()} == {"west": 21000, "east": 26000}
+    assert dropped["piece"] == "count_of_another_arm_of_the_junction: 1300 a day, straight on 21000 and 26000"
+    # A plausible count stays, and so does a large one beside small ones: it may be they that are wrong.
+    assert volumes_by_edge(net, counts("good.csv", 19000), counts_year=2026)["piece"][0] == 19000
+    assert volumes_by_edge(net, counts("large.csv", 30000, 4000, 5000), counts_year=2026)["piece"][0] == 30000
+    # The next table speaks for the piece, and the output still names what was dropped.
+    line = _table(tmp_path / "line.csv", [{"geometry": "LINESTRING (0 300, 814 300)", "directions": "both", "vehicles_per_day": 24000, "kind": "modelled", "year": 2019}])
+    report = road_volumes(net, {"west": [800.0] * 24}, [counts("arm.csv", 1300), line], output_dir=tmp_path, counts_year=2026)
+    assert report["counts_dropped"] == {"piece": "1300 a day, straight on 21000 and 26000"}
+    row = _rows(tmp_path / "road-volumes.csv")["piece"]
+    assert row["source"] == "model" and row["note"].startswith("count_of_another_arm_of_the_junction")
