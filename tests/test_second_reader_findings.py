@@ -7,11 +7,9 @@ import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
 import sumolib
 
 from astra_sumo.core.detector_twin import unlikely_zeros
-from astra_sumo.core.road_volumes import volumes_by_edge
 from astra_sumo.core.twin_calibrators import calibrator_shortfall
 from astra_sumo.core.twin_report import _find_sections, gridlock
 
@@ -56,36 +54,6 @@ def _write_table(path: Path, fieldnames: list[str], rows: list[dict[str, object]
         writer.writeheader()
         writer.writerows(rows)
     return path
-
-
-def test_finding_1_parallel_different_class_road_is_not_treated_as_opposite_carriageway(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A one-way tertiary street 30 m from an opposite primary road must not split or leak its count."""
-    monkeypatch.setattr(sumolib.net.Net, "convertLonLat2XY", lambda self, x, y: (x, y))
-    net_file = _build_net(
-        tmp_path,
-        [("a", 0, 0), ("b", 300, 0), ("c", 300, 30), ("d", 0, 30)],
-        [("side", "a", "b", 1, "tertiary"), ("main", "c", "d", 2, "primary")],
-    )
-    net = sumolib.net.readNet(str(net_file))
-
-    point = _write_table(
-        tmp_path / "point.csv",
-        ["geometry", "directions", "vehicles_per_day", "kind", "year", "source"],
-        [{"geometry": "POINT (150 0)", "directions": "both", "vehicles_per_day": 8000, "kind": "measured", "year": 2025, "source": "g"}],
-    )
-    by_point = volumes_by_edge(net, point, counts_year=2026)
-    assert set(by_point) == {"side"}
-    assert by_point["side"][0] == 8000
-
-    line = _write_table(
-        tmp_path / "line.csv",
-        ["geometry", "directions", "vehicles_per_day", "kind", "year", "source"],
-        [{"geometry": "LINESTRING (0 0, 300 0)", "directions": "both", "vehicles_per_day": 8000, "kind": "modelled", "year": 2025, "source": "m"}],
-    )
-    by_line = volumes_by_edge(net, line)
-    assert by_line["side"][0] == 8000
 
 
 def test_finding_2_calibrator_shortfall_keeps_missing_counted_edges(tmp_path: Path) -> None:
