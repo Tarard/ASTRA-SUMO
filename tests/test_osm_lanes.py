@@ -8,7 +8,7 @@ import shutil
 import pytest
 import sumolib
 
-from astra_sumo.core.osm_lanes import fit_lane_access, infer_lane_counts
+from astra_sumo.core.osm_lanes import fit_lane_access, idle_exceptions, infer_lane_counts
 from astra_sumo.core.osm_network import build_osm_network
 
 # A straight west-east street of five ways along latitude 53.55, and a side street going north at node c.
@@ -102,9 +102,17 @@ def test_the_lanes_of_a_road_against_its_way_direction_are_the_backward_ones() -
     assert _fit(**against, bus__lanes="|designated") == ({"bus:lanes": None}, {"both": "no_direction"}, 0)
 
 
+def test_a_bus_exception_on_a_two_way_road_says_nothing() -> None:
+    # Kornhausstrasse, Zurich: netconvert would open the backward direction to buses only.
+    assert idle_exceptions({"oneway": "no", "oneway:bus": "no", "oneway:bicycle": "no"}) == ["oneway:bus"]
+    assert idle_exceptions({"oneway:psv": "no"}) == ["oneway:psv"]
+    assert idle_exceptions({"oneway": "yes", "oneway:bus": "no"}) == [] == idle_exceptions({"oneway": "-1", "oneway:bus": "no"})
+
+
 LANE_ACCESS_OSM = """<osm version="0.6">
   <node id="1" lat="51.000" lon="13.700"/><node id="2" lat="51.000" lon="13.702"/><node id="3" lat="51.000" lon="13.704"/>
   <node id="4" lat="51.001" lon="13.704"/><node id="5" lat="51.001" lon="13.706"/>
+  <node id="6" lat="51.001" lon="13.708"/>
   <way id="10"><nd ref="1"/><nd ref="2"/><tag k="highway" v="primary"/><tag k="oneway" v="yes"/><tag k="lanes" v="3"/>
     <tag k="bicycle:lanes" v="||designated|"/><tag k="access:lanes" v="yes|yes|no|yes"/></way>
   <way id="20"><nd ref="2"/><nd ref="3"/><tag k="highway" v="primary"/><tag k="oneway" v="yes"/><tag k="lanes" v="3"/>
@@ -113,6 +121,8 @@ LANE_ACCESS_OSM = """<osm version="0.6">
     <tag k="access:lanes" v="psv|yes"/></way>
   <way id="40"><nd ref="5"/><nd ref="4"/><tag k="highway" v="primary"/><tag k="oneway" v="-1"/><tag k="lanes" v="2"/>
     <tag k="motor_vehicle:lanes:backward" v="yes|no"/></way>
+  <way id="50"><nd ref="5"/><nd ref="6"/><tag k="highway" v="primary"/><tag k="lanes" v="2"/><tag k="oneway" v="no"/>
+    <tag k="oneway:bus" v="no"/></way>
 </osm>"""
 
 
@@ -130,7 +140,8 @@ def test_a_built_network_closes_bus_lanes_to_cars_and_no_other_lane(tmp_path: Pa
     from_left = {edge.getID(): [(lane.allows("passenger"), lane.allows("bus")) for lane in
                                 (edge.getLanes() if side == "left" else edge.getLanes()[::-1])] for edge in net.getEdges()}
     both, bus_only = (True, True), (False, True)
-    assert from_left == {"10": [both] * 3, "20": [both, both, bus_only], "30": [bus_only, both], "-40": [both, bus_only]}
+    assert from_left == {"10": [both] * 3, "20": [both, both, bus_only], "30": [bus_only, both], "-40": [both, bus_only],
+                         "50": [both], "-50": [both]}
     assert report["filter_stats"]["lane_access"]["lanes_closed_to_cars"] == 3
     assert source.read_bytes() == before
 

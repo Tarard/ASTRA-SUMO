@@ -19,6 +19,22 @@ How the numbers here were measured:
 
 ## Open
 
+### 2026-12-23 Main roads that cars could not leave, and an exam that did not show it
+
+- Symptom: all three seeds of Zurich's morning stood still. Seven of the ten approaches that stalled first queued behind one place
+  where both ways on left from the right lane and the left lane led nowhere. 33 roads of class tertiary and above had no way through for
+  cars, 3 in the Hamburg box, and 1 to 26 in nine of the 16 exam networks.
+- Causes: the lane rules ran before the forbidden turns were taken out; a lane closed to cars held all ways on of a road; netconvert
+  drops the ways on beside some restrictions with `except`; a junction join swallowed an 8 m piece of road beyond the box; netconvert reads
+  `oneway:bus=no` on a two-way road as one direction for buses only. Each has a rule and a test now.
+- The exam said "no harm" all the time, because random trips are routed around such a road. A comparison of the ways before and after a
+  change did not show it either where the fault was in the first import. What found it was a list of main roads without a way in or out,
+  which needs no other network: `plain_finish.drivable.roads_without_a_way_through` in every build report.
+- The number can also reward a fault. Luxembourg had 1,948 teleports with the lane rules and 2,558 (+610 +- 126, ten seeds) once a
+  main road that OSM shows open was open: 600 of 20,167 random trips took it as a short cut. Its only other way on had been a cobbled
+  living street. Whether cars may take a turn is decided by the map (arrows, the same street going on), not by the teleports. Against the
+  build before all lane rules (2,369) there is no clear difference.
+
 ### 2026-12-22 A road that goes straight on through a large junction is no U-turn
 
 - Symptom: a main road of Hamburg with 19,028 vehicles a day had no candidate route to the border. The filter for routes that turn

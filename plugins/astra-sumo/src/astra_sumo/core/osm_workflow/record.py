@@ -89,6 +89,10 @@ def _changes(build: Mapping[str, Any]) -> dict[str, Any]:
             "thin_split_or_merge_nodes": (lanes.get("thin_nodes") or {}).get("node_count"),
             "turns_lost_in_the_final_compile": drivable.get("lost_turn_count"),
             "undrivable_paths": drivable.get("undrivable_path_count"),
+            "main_roads_without_a_way_through": drivable.get("roads_without_a_way_through_count"),
+            "turns_held_by_closed_lanes": drivable.get("turns_held_by_closed_lanes_count"),
+            "turns_taken_from_closed_lanes": (lanes.get("held_turns") or {}).get("connection_count"),
+            "roads_given_their_ways_back": (lanes.get("ways_from_the_vehicle_build") or {}).get("approach_count"),
             "master_rebuilds": grouping.get("master_rebuild_count"),
             "node_file": {"path": grouping.get("node_file"), "sha256": grouping.get("node_file_sha256")}}
 

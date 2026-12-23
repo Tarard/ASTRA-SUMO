@@ -8,7 +8,7 @@ says which tests there are, in which order, and what each can and cannot show. T
 
 | Test | Question | How | Cannot show |
 |---|---|---|---|
-| Exam on hand-made networks | Does a build rule harm other cities? | ASTRA rebuilds published networks that people cleaned by hand (16 in the last round), each from the map of its date; the same random trips are moved onto both networks; ten seeds, paired with the build before the change | That the network is right, or a gain: most cases are at 100 %, congested ones move by one to three points between seeds |
+| Exam on hand-made networks | Does a build rule harm other cities? | ASTRA rebuilds published networks that people cleaned by hand (16 in the last round), each from the map of its date; the same random trips are moved onto both networks; ten seeds, paired with the build before the change | That the network is right, or a gain: most cases are at 100 %, congested ones move by one to three points between seeds. Nor that every road can be driven: random trips are routed around a road without a way through, and no number shows it |
 | Drivable paths | Can a car still drive every path, following the lanes? | Every path lane by lane before and after a build rule, and 100 fixed trips with one seed that must all arrive | Whether a path is used |
 | Fault count against the city's data | Did the rule repair what it says? | Lanes and turns per approach against the city's lane table and OpenStreetMap's tags, before and after | Traffic. The table has errors of its own: see the check of the yardstick below |
 | Stations given to the twin | Can the network carry the counted traffic? | Share of counted vehicles that came onto their section, five seeds | Closeness to reality: a calibrator holds these counts |
