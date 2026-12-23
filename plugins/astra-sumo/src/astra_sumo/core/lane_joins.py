@@ -511,17 +511,72 @@ def _fits(arrow: str, turn_deg: float, beside_straight: bool) -> bool:
     return (turn_deg if arrow == "L" else -turn_deg) > (TURN_BESIDE_STRAIGHT_DEG if beside_straight else -ARROW_TOLERANCE_DEG)
 
 
+def _match_sides(painted: Sequence[Collection[str]], ways: Sequence[str], turn: Mapping[str, float],
+                 kerb_to_middle: str) -> list[str] | None:
+    """Match ``ways`` (kerb to middle) uniquely to sides in ``kerb_to_middle``, or None when ambiguous."""
+    if not 2 <= len(ways) <= 3:
+        return None
+    painted_sides = [name for name in kerb_to_middle if any(name in lane for lane in painted)]
+    if len(ways) == len(painted_sides):
+        candidates = [painted_sides]
+    elif all(painted):
+        return None
+    elif len(ways) == 3:
+        candidates = [list(kerb_to_middle)]
+    else:
+        candidates = [[a, b] for at, a in enumerate(kerb_to_middle) for b in kerb_to_middle[at + 1:]
+                      if set(painted_sides) <= {a, b}]
+    has_gap = not all(painted)
+    matched = [sides for sides in candidates
+               if all(_fits(name, turn[to_edge], has_gap or "T" in sides) for name, to_edge in zip(sides, ways))]
+    return matched[0] if len(matched) == 1 else None
+
+
+def _wanted_lanes(net: LaneNet, lanes: Sequence[int], painted: Sequence[Collection[str]],
+                  links: Mapping[int, set[tuple[str, int]]], sides: Sequence[str],
+                  ways: Sequence[str]) -> dict[str, list[int]] | None:
+    """The car lanes wanted for each way on, from kerb to middle, or None when an unpainted lane cannot be fitted."""
+    way_of = dict(zip(sides, ways))
+    order = {to_edge: at for at, to_edge in enumerate(ways)}
+    painted_sides = {name for lane in painted for name in lane}
+    painted_count = {to_edge: sum(name in lane for lane in painted) for name, to_edge in zip(sides, ways)}
+    wanted: dict[str, list[int]] = {to_edge: [] for to_edge in ways}
+    for pos, (index, lane) in enumerate(zip(lanes, painted)):
+        if lane:
+            chosen = {way_of[name] for name in lane}
+        else:
+            lo = max((order[way_of[name]] for p in range(pos) for name in painted[p]), default=0)
+            hi = min((order[way_of[name]] for p in range(pos + 1, len(lanes)) for name in painted[p]), default=len(ways) - 1)
+            had_way = any(to_edge in order for to_edge, _ in links[index])
+            kept = {to_edge for to_edge, _ in links[index]
+                    if to_edge in order and lo <= order[to_edge] <= hi
+                    and painted_count[to_edge] < len(net.car_lanes(to_edge))}
+            if kept:
+                chosen = kept
+            elif not had_way and links[index]:
+                chosen = set()
+            elif "T" in way_of and "T" not in painted_sides and lo <= order[way_of["T"]] <= hi:
+                chosen = {way_of["T"]}
+            else:
+                return None
+        for to_edge in chosen:
+            wanted[to_edge].append(index)
+    return wanted
+
+
 def painted_lane_connections(net: LaneNet, arrows: Mapping[str, Sequence[Collection[str]]],
                              banned_turns: Collection[tuple[str, str]] = (), *, only_with_dead_lane: bool = True) -> list[dict[str, Any]]:
     """Connect the lanes of an approach as they are painted, taking connections away as well as adding them.
 
-    Only where the paint is plain: every car lane has an arrow and the arrows name as many sides as the approach has
-    ways on (a turn back left out). Sides and ways are matched in their order across the node, and the match is dropped
-    when a way plainly bends another way than its arrow. Every way on keeps at least one lane: no turn between two edges
-    is opened or lost. An approach is left alone when a road on has fewer lanes than are painted for it, when a new
-    connection would lead into a lane that another road feeds at a node without a signal, and when its connections
-    would cross. With ``only_with_dead_lane`` only approaches with a car lane that leads nowhere are changed.
-    The new connections replace the old ones in ``net.links``.
+    Only where the paint is plain: at least one car lane has an arrow, and the ways on (a turn back left out) match
+    sides across the node uniquely without a way bending another way than its side. Lanes with an arrow are connected as
+    painted. A lane without an arrow keeps the ways it has if they fit without crossing or overflowing a painted road;
+    otherwise it takes the straight-on way when the approach has one and no painted lane claims it alone. Every way on
+    keeps at least one lane: no turn between two edges is opened or lost, and no lane that had a way ends with none. An
+    approach is left alone when a road on has fewer lanes than are wanted for it, when a new connection would lead into
+    a lane that another road feeds at a node without a signal, when an unpainted lane cannot be fitted without a guess,
+    and when its connections would cross. With ``only_with_dead_lane`` only approaches with a car lane that leads
+    nowhere are changed. The new connections replace the old ones in ``net.links``.
     """
     banned = set(banned_turns)
     side = -1.0 if net.left_hand else 1.0
@@ -529,7 +584,7 @@ def painted_lane_connections(net: LaneNet, arrows: Mapping[str, Sequence[Collect
     for edge_id, painted in sorted(arrows.items()):
         links = net.car_links(edge_id)
         lanes = sorted(links)
-        if len(lanes) < 2 or len(painted) != len(lanes) or not all(painted) or not any(links.values()):
+        if len(lanes) < 2 or len(painted) != len(lanes) or not any(painted) or not any(links.values()):
             continue
         if only_with_dead_lane and all(links.values()):
             continue
@@ -537,9 +592,11 @@ def painted_lane_connections(net: LaneNet, arrows: Mapping[str, Sequence[Collect
         ways = sorted((to_edge for to_edge, angle in turn.items() if net.edges[to_edge][1] != net.edges[edge_id][0]
                        and abs(angle) <= TURN_BACK_DEG), key=lambda to_edge: (side * turn[to_edge], to_edge))
         kerb_to_middle = "LTR" if net.left_hand else "RTL"
-        sides = [name for name in kerb_to_middle if any(name in lane for lane in painted)]
-        if (len(ways) < 2 or len(ways) != len(sides) or any((edge_id, to_edge) in banned for to_edge in ways)
-                or not all(_fits(name, turn[to_edge], "T" in sides) for name, to_edge in zip(sides, ways))):
+        sides = _match_sides(painted, ways, turn, kerb_to_middle)
+        if sides is None or any((edge_id, to_edge) in banned for to_edge in ways):
+            continue
+        wanted_by_way = _wanted_lanes(net, lanes, painted, links, sides, ways)
+        if wanted_by_way is None:
             continue
         node_id = net.edges[edge_id][1]
         others = set() if net.node_types.get(node_id, "").startswith("traffic_light") else {
@@ -547,9 +604,8 @@ def painted_lane_connections(net: LaneNet, arrows: Mapping[str, Sequence[Collect
             for targets in net.car_links(other).values() for target in targets}
         new: dict[str, set[tuple[int, int]]] = {}
         for name, to_edge in zip(sides, ways):
-            wanted = [index for index, lane in zip(lanes, painted) if name in lane]
             now = {(index, to_lane) for index, targets in links.items() for target, to_lane in targets if target == to_edge}
-            new[to_edge] = _lanes_into(wanted, now, net.car_lanes(to_edge), name == sides[-1] and name != "T")
+            new[to_edge] = _lanes_into(wanted_by_way[to_edge], now, net.car_lanes(to_edge), name == sides[-1] and name != "T")
         old = {to_edge: {(index, to_lane) for index, targets in links.items() for target, to_lane in targets if target == to_edge}
                for to_edge in ways}
         order = {to_edge: at for at, to_edge in enumerate(ways)}
