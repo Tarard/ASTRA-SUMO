@@ -356,6 +356,7 @@ def _plan_signals(r: _Run) -> None:
     r.signal_plan: dict[str, Any] = {"status": "not_applicable", "reason": "layers_share_the_signals_of_the_master"}
     if not _for_cars_alone(r) or not Path(r.net_file).is_file():
         return
+    from ..tls.series import join_series_signals
     from ..twin_supply import replanned_network
 
     folder = r.output_dir / "passenger"
@@ -363,8 +364,14 @@ def _plan_signals(r: _Run) -> None:
     source = Path(r.net_file)
     r.signal_plan = {"source": str(source), **replanned_network(source, folder / f"{r.prefix}_passenger.net.xml",
                                                                timeout_seconds=r.timeout_seconds)}
-    if r.signal_plan["file"]:
-        r.net_file = Path(r.signal_plan["file"])
+    if not r.signal_plan["file"]:
+        return
+    r.net_file = Path(r.signal_plan["file"])
+    # A new plan gives a stop line beside a junction a program of its own again: put it back on the junction's.
+    in_step = r.net_file.with_suffix(".series.xml")
+    r.signal_plan["series_signals"] = join_series_signals(r.net_file, in_step)
+    if in_step.is_file():
+        in_step.replace(r.net_file)
 
 
 def _audit_network(r: _Run) -> None:
