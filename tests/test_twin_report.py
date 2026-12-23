@@ -105,6 +105,77 @@ def _run(folder: Path, net: Path, detectors: dict[str, tuple[str, str, str]], ob
 STATION = {"station": ("ab", "0 1", "fit")}
 
 
+@pytest.mark.parametrize("method", ["calibrators", "whole_trips"])
+def test_vehicle_km_compare_only_roads_with_a_volume(net: Path, tmp_path: Path, method: str) -> None:
+    detectors = {"held": ("ab", "0 1", "holdout"), "first": ("bc", "0 1", "fit"), "last": ("de", "0 1", "fit")}
+    counts = {"held": 10, "first": 20, "last": 30}
+    folder = _run(tmp_path / method, net, detectors, counts, counts, settings={"fit_method": method})
+    run = load_run(folder)
+    run.end = run.manifest["window"]["end"] = 86400
+    fit = folder / "fit"
+    fit.mkdir()
+    (fit / "sampled-1.rou.xml").write_text(
+        '<routes><route id="through" edges="ab bc cd de"/><vehicle depart="0" route="through"/>'
+        '<vehicle depart="1" route="through"/><vehicle depart="86400" route="through"/></routes>')
+    (fit / "sampled-2.rou.xml").write_text(
+        '<routes><vehicle depart="2"><route edges="ab bbn"/></vehicle></routes>')
+    flows = "road-flows.xml" if method == "calibrators" else "edge-flows.xml"
+    (folder / "run" / flows).write_text(
+        '<data><interval begin="0" end="86400"><edge id="ab" entered="2" departed="8"/>'
+        '<edge id="bc" entered="3" departed="1"/><edge id="bbn" entered="9" departed="0"/>'
+        '</interval><interval begin="86400" end="87300"><edge id="ab" entered="5" departed="5"/></interval></data>')
+    _table(folder / "road-volumes.csv", ["edge_id", "source", "vehicles_per_day"],
+           [["ab", "model", 10], ["bc", "unknown", ""], ["cd", "counted on the day", 0], ["de", "road class", 700], ["bbn", "model", 500]])
+
+    km = twin_report([run])["headline"]["vehicle_km"]
+
+    ab, bc, cd, de = (run.net.getEdge(edge).getLength() / 1000 for edge in ("ab", "bc", "cd", "de"))
+    fitted = 3 * ab + 2 * (bc + cd + de)
+    drivable = fitted if method == "whole_trips" else 2 * (bc + cd + de)
+    assert km["fitted"]["mean"] == pytest.approx(fitted, abs=0.0001)
+    assert km["drivable"]["mean"] == pytest.approx(drivable, abs=0.0001)
+    assert km["drivable_share"]["mean"] == pytest.approx(drivable / fitted, abs=0.0001)
+    assert km["driven"]["mean"] == pytest.approx(10 * ab + 4 * bc, abs=0.0001)
+    assert km["covered_road_km"]["mean"] == pytest.approx(ab + cd, abs=0.0001)
+    assert km["volume_table"]["mean"] == pytest.approx(10 * ab, abs=0.0001)
+    assert km["driven_on_covered_roads"]["mean"] == pytest.approx(10 * ab, abs=0.0001)
+    assert km["driven_share_of_table"]["mean"] == pytest.approx(1, abs=0.0001)
+
+
+def test_vehicle_km_keep_missing_or_partial_evidence_unknown(net: Path, tmp_path: Path) -> None:
+    folder = _run(tmp_path / "short", net, STATION, {"station": 10}, {"station": 10}, settings={"fit_method": "whole_trips"})
+    run = load_run(folder)
+    (folder / "run/edge-flows.add.xml").write_text('<additional><edgeData edges="ab"/></additional>')
+    (folder / "run/edge-flows.xml").write_text(
+        '<data><interval begin="0" end="21600"><edge id="ab" entered="3" departed="0"/></interval></data>')
+    km = twin_report([run])["headline"]["vehicle_km"]
+    for key in ("fitted", "drivable", "driven", "volume_table", "driven_on_covered_roads"):
+        assert km[key]["value"] == "unknown" and km[key]["reason"]
+
+
+def test_vehicle_km_use_the_common_window_and_count_starts_on_side_roads(net: Path, tmp_path: Path) -> None:
+    runs = []
+    for seed in (1, 2):
+        folder = _run(tmp_path / str(seed), net, {"side": ("bnb", "0", "fit")}, {"side": 10}, {"side": 10},
+                      settings={"fit_method": "calibrators", "seed": seed})
+        (folder / "fit").mkdir()
+        (folder / "fit/sampled-1.rou.xml").write_text(
+            '<routes><vehicle depart="10"><route edges="bnb bc cd"/></vehicle>'
+            '<vehicle depart="3600"><route edges="bnb bc cd"/></vehicle></routes>')
+        (folder / "run/road-flows.xml").write_text(
+            f'<data><interval begin="0" end="3600"><edge id="bc" entered="{seed}" departed="0"/></interval>'
+            '<interval begin="3600" end="7200"><edge id="bc" entered="9" departed="0"/></interval></data>')
+        runs.append(load_run(folder))
+    runs[1].end = 3600
+    km = twin_report(runs)["headline"]["vehicle_km"]
+    length = sum(runs[0].net.getEdge(edge).getLength() for edge in ("bc", "cd")) / 1000
+    assert km["drivable"] == km["fitted"]
+    assert km["fitted"]["mean"] == pytest.approx(length, abs=0.0001)
+    bc = runs[0].net.getEdge("bc").getLength() / 1000
+    assert [km["driven"][key] for key in ("mean", "min", "max")] == pytest.approx([1.5 * bc, bc, 2 * bc], abs=0.0001)
+    assert km["volume_table"]["value"] == "unknown"
+
+
 def test_a_section_on_the_road_of_an_input_is_no_evidence_downstream_or_upstream(net: Path, tmp_path: Path) -> None:
     # bc and cd are one road (nothing joins at c): with an input on either, the other shows the same vehicles.
     for number, (given, held) in enumerate((("bc", "cd"), ("cd", "bc"))):

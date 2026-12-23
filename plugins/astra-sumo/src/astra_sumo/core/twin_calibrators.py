@@ -20,6 +20,7 @@ import sys
 import xml.etree.ElementTree as ET
 from bisect import bisect_right
 from collections import Counter, defaultdict
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -198,20 +199,21 @@ def _numbered_routes(route_file: Path) -> dict[int, tuple[str, ...]]:
     return found
 
 
-def _route_edges(route_file: Path) -> list[tuple[str, ...]]:
-    """The edges of every vehicle of a route file, in file order."""
+def vehicle_routes(route_file: Path) -> Iterator[tuple[str | None, tuple[str, ...]]]:
+    """The departure and edges of each vehicle in file order, with inline or named routes."""
     named: dict[str, tuple[str, ...]] = {}
-    driven: list[tuple[str, ...]] = []
     for _event, element in ET.iterparse(route_file, events=("end",)):
         if element.tag == "route" and element.get("id"):
             named[element.get("id", "")] = tuple((element.get("edges") or "").split())
         elif element.tag == "vehicle":
             inner = element.find("route")
             edges = named.get(element.get("route", "")) if inner is None else tuple((inner.get("edges") or "").split())
-            if edges:
-                driven.append(edges)
+            yield element.get("depart"), edges or ()
             element.clear()
-    return driven
+
+
+def _route_edges(route_file: Path) -> list[tuple[str, ...]]:
+    return [edges for _, edges in vehicle_routes(route_file) if edges]
 
 
 def sample_route_usage(*, net_file: Path, edge_data_file: Path, output_dir: Path, begin: int, end: int,
