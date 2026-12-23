@@ -4,8 +4,8 @@ A calibrator (https://sumo.dlr.de/docs/Simulation/Calibrator.html) sits at the s
 removes vehicles so that the edge carries a given flow in each interval. With one on every counted edge the
 counts decide how many vehicles drive there; what remains to choose is where a vehicle goes after the counted
 edge. That comes from routes SUMO's own tools fit to the counts: random routes between the borders of the
-network (``randomTrips.py``), then ``routeSampler.py`` in two steps, first on routes that cross several counted
-edges, then on all routes for what the first step left unmet. Each counted edge gets the remainders of the
+network (``randomTrips.py``) without detours (``DETOUR_LIMIT``), then ``routeSampler.py`` in two steps, first on
+routes that cross several counted edges, then on all routes for what the first step left unmet. Each counted edge gets the remainders of the
 fitted routes from that edge on, weighted by how many fitted vehicles took them.
 
 A count enforced by a calibrator is not evidence for the twin. Evidence is a detector on an edge without a
@@ -33,6 +33,7 @@ VEHICLE_TYPE_ID = "evidence_car"
 DEFAULT_LENGTH_M = 5.0  # SUMO's passenger car
 SEVERAL_COUNTED_EDGES = 2  # the first routeSampler step uses routes that cross at least this many counted edges
 TURN_BACK_DEGREES = 150.0  # a turn sharper than this between the same two junctions is a turn back
+DETOUR_LIMIT = 1.3  # a candidate route takes at most this many times the fastest way between its ends on an empty network
 PRIORITY_FACTOR = 5.0  # duarouter --weights.priority-factor for the candidate routes
 # SUMO's calibrator deletes every vehicle that enters its edge while a lane of the edge is slower than
 # ``jamThreshold`` times the speed limit, holds more vehicles than one per (vehicle length and gap plus one
@@ -84,6 +85,67 @@ def _turns_back(ends: dict[str, tuple[str, str, float, float]], first: str, seco
     junction made of parts a road can go straight on that way."""
     one, two = ends.get(first), ends.get(second)
     return one is not None and two is not None and one[:2] == two[1::-1] and abs((one[3] - two[2] + 180) % 360 - 180) > TURN_BACK_DEGREES
+
+
+def _comes_back(ends: dict[str, tuple[str, str, float, float]], edges: tuple[str, ...]) -> bool:
+    """A route that comes back on a road in the other direction, at once or after a way round the block. The two directions of a
+    road are seen where they join the same two junctions; carriageways with junctions of their own are not."""
+    between: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for edge in edges:
+        if edge in ends:
+            start, stop = ends[edge][:2]
+            if any(_turns_back(ends, earlier, edge) for earlier in between[stop, start]):
+                return True
+            between[start, stop].append(edge)
+    return False
+
+
+def _free_flow_seconds(net_file: Path) -> dict[str, float]:
+    """The time over every edge at its speed limit."""
+    seconds = {}
+    for _event, element in ET.iterparse(net_file, events=("end",)):
+        if element.tag == "edge":
+            lanes = element.findall("lane")
+            if element.get("from") and lanes:
+                seconds[element.get("id", "")] = float(lanes[0].get("length", 0)) / max(float(lane.get("speed", 1)) for lane in lanes)
+            element.clear()
+    return seconds
+
+
+def _direct_routes(net_file: Path, ends: dict[str, tuple[str, str, float, float]], routes: dict[tuple[str, ...], int], counted: set[str],
+                   output_dir: Path, *, timeout_seconds: float) -> dict[str, Any]:
+    """The routes without a detour: at most ``DETOUR_LIMIT`` times the fastest way between their ends, and never back on a road
+    in the other direction. routeSampler takes the vehicles a counted road needs from any candidate, also from the few that
+    wander, and can send hundreds an hour round one block. A counted edge that would lose its last route keeps the quickest
+    of them; the report names the edge and how many times the fastest way that route takes."""
+    seconds = _free_flow_seconds(net_file)
+    pairs = sorted({(edges[0], edges[-1]) for edges in routes})
+    root = ET.Element("trips")
+    ET.SubElement(root, "vType", id="passenger", vClass="passenger")
+    for number, (first, last) in enumerate(pairs):
+        ET.SubElement(root, "trip", id=str(number), type="passenger", depart=str(number), attrib={"from": first, "to": last})
+    trips, fastest = _write(root, output_dir / "fastest.trips.xml"), output_dir / "fastest.rou.xml"
+    routed = run_command(["duarouter", "-n", str(net_file), "--route-files", str(trips), "-o", str(fastest), "--ignore-errors", "true",
+                          "--no-warnings", "true", "--no-step-log", "true"], cwd=output_dir, timeout_seconds=timeout_seconds)
+    if routed.status != "pass" or not fastest.is_file():
+        return {"error": (routed.stderr or routed.error)[-800:]}
+
+    def drive(edges: tuple[str, ...]) -> float:
+        return sum(seconds[edge] for edge in edges)
+
+    quickest = {(edges[0], edges[-1]): drive(edges) for edges in _route_edges(fastest)}
+    detour = {edges: drive(edges) / quickest[edges[0], edges[-1]] if quickest.get((edges[0], edges[-1])) else 1.0 for edges in routes}
+    long = {edges for edges in routes if detour[edges] > DETOUR_LIMIT + 1e-9}
+    back = {edges for edges in routes if _comes_back(ends, edges)}
+    kept = {edges: count for edges, count in routes.items() if edges not in long and edges not in back}
+    kept_for = {}
+    for edge in sorted(counted - {edge for edges in kept for edge in edges}):
+        if only := [edges for edges in routes if edge in edges]:
+            best = min(only, key=lambda edges: (drive(edges), edges))
+            kept[best] = routes[best]
+            kept_for[edge] = round(detour[best], 2)
+    return {"routes": kept, "report": {"limit": DETOUR_LIMIT, "left_out_too_long": len(long), "left_out_coming_back": len(back - long),
+                                        "counted_edges_kept_with_a_detour": kept_for}}
 
 
 def _route_edges(route_file: Path) -> list[tuple[str, ...]]:
@@ -145,6 +207,10 @@ def sample_route_usage(*, net_file: Path, edge_data_file: Path, output_dir: Path
             turned_back += edges not in crossing
             continue
         crossing.setdefault(edges, len(counted & set(edges)))
+    direct = _direct_routes(net_file, ends, crossing, counted, output_dir, timeout_seconds=timeout_seconds)
+    if "error" in direct:
+        return {"status": "blocked", "reason": "duarouter failed on the fastest ways", "error": direct["error"]}
+    crossing = direct["routes"]
 
     def candidates(name: str, at_least: int, power: int) -> tuple[Path, int]:
         root = ET.Element("routes")
@@ -183,7 +249,7 @@ def sample_route_usage(*, net_file: Path, edge_data_file: Path, output_dir: Path
     driven = [edges for step in steps for edges in _route_edges(step["demand"])]
     crossings = sum(len(counted & set(edges)) for edges in driven)
     return {"status": "measured" if driven else "blocked", "reason": "" if driven else "routeSampler chose no vehicle",
-            "random_routes": len(crossing), "random_routes_turning_back_left_out": turned_back,
+            "random_routes": len(crossing), "random_routes_turning_back_left_out": turned_back, "detours": direct["report"],
             "routes_over_several_counted_edges": several_count,
             "routes_over_a_counted_edge": every_count, "vehicles": len(driven),
             "counted_crossings_per_vehicle": round(crossings / len(driven), 3) if driven else None,
