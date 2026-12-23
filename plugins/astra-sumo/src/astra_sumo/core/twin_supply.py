@@ -61,8 +61,10 @@ def actuated_programs(net_file: Path, output: Path, *, min_green_s: float = MIN_
             "min_green_s": min_green_s, "max_green_s": max_green_s}
 
 
-# The longest phase that is red for every link and still counts as the clearance between two greens.
-CLEARANCE_S = 5.0
+# The longest phase that is red for every link and still counts as the clearance between two greens. In programs planned by
+# netconvert for the network's own links it lasts up to 6 s, at a junction 80 m wide (Hamburg, 246 programs); the phases a
+# layer cut leaves without a link last 9 s and more (Hamburg and Zurich).
+CLEARANCE_S = 8.0
 
 
 # How long a phase lasts that serves only links the network does not have, when it is shortened.

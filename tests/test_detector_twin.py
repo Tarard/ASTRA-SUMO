@@ -14,6 +14,7 @@ import pytest
 from astra_sumo.core.detector_twin import build_local_routes, edge_constraints, map_detectors, mean_counts, read_counts, run_detector_twin
 from astra_sumo.core.detector_twin import MappedDetector
 from astra_sumo.core.osm_workflow.cleanup import _plan_signals
+from astra_sumo.core.twin_supply import served_programs
 
 needs_sumo = pytest.mark.skipif(not shutil.which("netconvert") or not shutil.which("sumo"), reason="SUMO required")
 
@@ -483,6 +484,10 @@ def test_programs_with_phases_that_serve_no_link_are_planned_again_for_the_netwo
     counts = _write(tmp_path / "counts.csv", ["detector_id", "begin", "end", "count"],
                     [["approach", 900 * number, 900 * number + 900, 60] for number in range(2)])
     before = net.read_bytes()
+    # Six seconds of red for everybody clear a wide junction; they are no phase of an approach that is gone.
+    wide = tmp_path / "wide.net.xml"
+    wide.write_text(text.replace("</tlLogic>", f'<phase duration="6" state="{"r" * links}"/></tlLogic>', 1), encoding="utf-8")
+    assert served_programs(wide, tmp_path / "wide.add.xml")["file"] is None
 
     def cycle(net_file: Path) -> float:
         return sum(float(phase.get("duration")) for phase in ET.parse(net_file).getroot().find("tlLogic"))
