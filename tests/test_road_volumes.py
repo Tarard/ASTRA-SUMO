@@ -12,7 +12,7 @@ import pytest
 import sumolib
 
 from astra_sumo.core.command_runner import resolve_sumo_program
-from astra_sumo.core.road_volumes import RANGES, road_volumes, volumes_by_edge
+from astra_sumo.core.road_volumes import RANGES, road_volumes, volumes_by_edge, volumes_of_tables
 from astra_sumo.tools.digital_twin_tools import sumo_detector_twin, sumo_twin_report
 
 pytestmark = pytest.mark.skipif(not shutil.which("netconvert") or not shutil.which("sumo"), reason="SUMO required")
@@ -133,3 +133,30 @@ def test_a_two_way_volume_is_shared_by_the_road_and_not_by_the_piece(tmp_path: P
     rows = road_volumes(net, {}, [lines], output_dir=tmp_path)
     assert rows["volumes_not_used"]["direction_of_a_two_way_volume_unknown"] >= 1
     assert _rows(tmp_path / "road-volumes.csv")["much"]["note"] == "more_than_the_lanes_carry"
+
+
+def test_where_two_tables_contradict_each_other_neither_is_used(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sumolib.net.Net, "convertLonLat2XY", lambda self, x, y: (x, y))
+    # A main road through a junction of two parts, 14 m apart: the count of a small arm (1,300) lies beside the piece between them.
+    nodes = {"w": (0, 300), "m1": (400, 300), "m2": (414, 300), "e": (814, 300), "n": (400, 600), "s": (414, 0)}
+    edges = [("west", "w", "m1", "primary"), ("piece", "m1", "m2", "primary"), ("east", "m2", "e", "primary"),
+             ("north", "n", "m1", "residential"), ("south", "m2", "s", "residential")]
+    (tmp_path / "n.nod.xml").write_text("<nodes>" + "".join(f'<node id="{n}" x="{x}" y="{y}"/>' for n, (x, y) in nodes.items()) + "</nodes>", encoding="utf-8")
+    (tmp_path / "n.edg.xml").write_text("<edges>" + "".join(
+        f'<edge id="{e}" from="{a}" to="{b}" numLanes="2" speed="13.9" type="highway.{kind}"/>' for e, a, b, kind in edges) + "</edges>", encoding="utf-8")
+    subprocess.run([resolve_sumo_program("netconvert"), "-n", str(tmp_path / "n.nod.xml"), "-e", str(tmp_path / "n.edg.xml"), "-o", str(tmp_path / "n.net.xml"),
+                    "--no-turnarounds"], check=True, capture_output=True)
+    net = sumolib.net.readNet(str(tmp_path / "n.net.xml"))
+    counts = _table(tmp_path / "counts.csv", [{"geometry": f"POINT ({x} 300)", "directions": "both", "vehicles_per_day": volume, "kind": "measured", "year": 2025}
+                                              for x, volume in ((200, 21000), (407, 1300), (614, 26000))])
+    city_map = _table(tmp_path / "map.csv", [{"geometry": "LINESTRING (0 300, 814 300)", "directions": "both", "vehicles_per_day": 24000, "kind": "modelled", "year": 2019}])
+    # One table alone has nothing to contradict it.
+    assert volumes_of_tables(net, [counts], counts_year=2026)[0]["piece"][0] == 1300
+    doubts: dict[str, str] = {}
+    first, second = volumes_of_tables(net, [counts, city_map], counts_year=2026, not_used=doubts)
+    assert set(first) == set(second) == {"west", "east"} and first["west"][0] == 21000
+    assert doubts == {"piece": "the_sources_disagree: 1300 (measured 0 to 3 years before), 24000 (model)"}
+    report = road_volumes(net, {}, [counts, city_map], output_dir=tmp_path, counts_year=2026)
+    assert report["volumes_not_used"] == {"the_sources_disagree": 1}
+    row = _rows(tmp_path / "road-volumes.csv")["piece"]
+    assert row["source"] == "unknown" and "1300" in row["note"] and "24000" in row["note"]

@@ -140,6 +140,9 @@ How the numbers here were measured:
 - So `road-volumes.csv` names the best source per road and marks where the simulation leaves its range (`RANGES` in
   `core/road_volumes.py`). The map was probably made with the stations' counts, and at the junctions it was no closer than
   the road class (30 against 27 %). The ranges are Hamburg's and Paris's; another city can differ.
+- 23 Dec: a junction count goes to the nearest road, which can be another arm: a main road got the 650 vehicles a day of a side street where the
+  city's map has 32,000. Now, where the ranges of two tables have no value in common, neither is used: 72 of 1,060 road pieces in
+  Hamburg that have both. Real changes since the map of 2019 are lost with them. The figures above were made before this.
 
 ### 2026-12-22 Lane counts: neither the photo nor the city's table is the truth alone
 

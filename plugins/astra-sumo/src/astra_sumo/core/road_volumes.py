@@ -21,6 +21,7 @@ from .detector_demand import write_csv
 from .twin_report import MIN_SECTIONS_PER_CLASS, _straight_on, corridor_of, road_class, road_of
 
 HOURS = 24
+SOURCES_DISAGREE = "the_sources_disagree"
 # True daily volume over the volume of the source, 10th and 90th percentile, against ordinary Tuesdays of November and December 2026
 # (docs/experiment-log.md). A measured volume by the years it is older than the counts; one older still is not used.
 RANGES = {
@@ -208,6 +209,23 @@ def volumes_by_edge(net: Any, table: Path, *, without_stations: Collection[str] 
     return volumes
 
 
+def volumes_of_tables(net: Any, tables: Sequence[Path], *, not_used: dict[str, str] | None = None, **options: Any) -> list[dict[str, tuple[float, str, str]]]:
+    """``volumes_by_edge`` of every table. Where the ranges (``RANGES``) that two tables give for a road have no value in common, one of
+    them is wrong and nothing here tells which: a count can lie beside another arm of its junction, or the road can have changed since. Then none
+    is used, and ``not_used`` names both."""
+    doubts = {} if not_used is None else not_used
+    known = [volumes_by_edge(net, table, not_used=doubts, **options) for table in tables]
+    for edge in sorted({edge for table in known for edge in table}):
+        said = [table[edge] for table in known if edge in table]
+        low = max(volume * RANGES[source][0] for volume, source, _origin in said)
+        high = min(volume * RANGES[source][1] for volume, source, _origin in said)
+        if low > high:
+            for table in known:
+                table.pop(edge, None)
+            doubts[edge] = f"{SOURCES_DISAGREE}: " + ", ".join(f"{volume:.0f} ({source})" for volume, source, _origin in said)
+    return known
+
+
 def simulated_hours(flows_file: Path, *, begin: int) -> dict[str, list[float]]:
     """Vehicles that entered each edge in each hour, from SUMO's edge data."""
     hours: dict[str, list[float]] = defaultdict(lambda: [0.0] * HOURS)
@@ -229,8 +247,7 @@ def road_volumes(net: Any, counted: Mapping[str, Sequence[float]], tables: Seque
     tables then say nothing about the corridor of a held-out section either (``volumes_by_edge``).
     """
     not_used: dict[str, str] = {}
-    known = [volumes_by_edge(net, table, without_stations=without_stations, away_from=away_from, counts_year=counts_year,
-                             not_used=not_used) for table in tables]
+    known = volumes_of_tables(net, tables, without_stations=without_stations, away_from=away_from, counts_year=counts_year, not_used=not_used)
     of_day = {edge: sum(hours) for edge, hours in counted.items()}
     # A yearly mean becomes the day of the counts by what the counted sections say of the same table.
     scales = []
@@ -288,6 +305,6 @@ def road_volumes(net: Any, counted: Mapping[str, Sequence[float]], tables: Seque
                            "range": RANGES.get(source), **{key: round(summary[source][key], 2) for key in (
                                "km", "compared_km", "inside_km", "below_km", "above_km")}}
                           for source in (*RANGES, "unknown") if source in summary],
-            "volumes_not_used": dict(Counter(row["note"] for row in days if row["note"])),
+            "volumes_not_used": dict(Counter(row["note"].partition(":")[0] for row in days if row["note"])),
             "claim_boundary": "The volume of a road without a count is an estimate; its range holds 80 % of the true values found "
                               "for that source in Hamburg and Paris. The simulated volume is not evidence for it."}
