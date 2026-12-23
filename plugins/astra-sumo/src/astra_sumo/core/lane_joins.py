@@ -63,6 +63,8 @@ class Lane:
     car: bool
     width: float
     shape: str
+    to_left: bool = True  # a car may change to the lane on its left (``changeLeft``), and to the right
+    to_right: bool = True
 
 
 @dataclass
@@ -123,7 +125,9 @@ def read_lane_net(net_file: Path) -> LaneNet:
                 for lane in element.findall("lane"):
                     attributes = lane.attrib if "allow" in lane.attrib or "disallow" in lane.attrib else element.attrib
                     rows.append(Lane(int(lane.get("index", "0")), "passenger" in _permission_set(attributes),
-                                     float(lane.get("width", DEFAULT_LANE_WIDTH_M)), lane.get("shape", "")))
+                                     float(lane.get("width", DEFAULT_LANE_WIDTH_M)), lane.get("shape", ""),
+                                     *(name not in lane.attrib or bool({"passenger", "all"} & set(lane.attrib[name].split()))
+                                       for name in ("changeLeft", "changeRight"))))
                 rows.sort(key=lambda lane: lane.index)
                 net.edges[edge_id] = (element.get("from", ""), element.get("to", ""))
                 net.lanes[edge_id] = rows
@@ -416,7 +420,8 @@ def crossed_lane_connections(net: LaneNet, banned_turns: Collection[tuple[str, s
 
 def _replace_all(net: LaneNet, edge_id: str, new: Mapping[str, set[tuple[int, int]]]) -> list[dict[str, Any]]:
     """Put new connections (from lane, to lane) of an approach in place of the old ones, per road on, and say what
-    changed. Nothing changes when a path that a car could drive before would be out of reach (``undrivable_paths``)."""
+    changed. Nothing changes when a path that a car could drive before would be out of reach (``undrivable_paths``), or
+    a car lane of a road on that a car could get into before (``_lanes_out_of_reach``)."""
     old: dict[str, set[tuple[int, int]]] = {to_edge: set() for to_edge in new}
     for index, targets in net.car_links(edge_id).items():
         for to_edge, to_lane in targets:
@@ -426,13 +431,29 @@ def _replace_all(net: LaneNet, edge_id: str, new: Mapping[str, set[tuple[int, in
     # Only a bus lane between car lanes can put a turn out of reach: without one there is nothing to compare.
     parted = any(len(set(_car_lane_groups(net, name).values())) > 1 for name in (edge_id, *changed))
     before = set(undrivable_paths(net)) if parted and changed else set()
+    out_of_reach = {to_edge: _lanes_out_of_reach(net, to_edge) for to_edge in changed}
     rows = [_replace(net, edge_id, to_edge, old[to_edge], new[to_edge]) for to_edge in changed]
-    if parted and changed and not set(undrivable_paths(net)) <= before:
+    if (any(not _lanes_out_of_reach(net, to_edge) <= lanes for to_edge, lanes in out_of_reach.items())
+            or parted and changed and not set(undrivable_paths(net)) <= before):
         for to_edge in changed:
             _replace(net, edge_id, to_edge, new[to_edge], old[to_edge])
         net.undone.append(edge_id)
         return []
     return rows
+
+
+def _lanes_out_of_reach(net: LaneNet, edge_id: str) -> set[int]:
+    """The car lanes of a road that no connection leads into and that no car may change into from a lane beside them."""
+    lanes = {lane.index: lane for lane in net.lanes[edge_id] if lane.car}
+    reached: set[int] = set()
+    todo = [to_lane for other in net.incoming.get(net.edges[edge_id][0], ()) for targets in net.car_links(other).values()
+            for to_edge, to_lane in targets if to_edge == edge_id]
+    while todo:
+        index = todo.pop()
+        if index in lanes and index not in reached:
+            reached.add(index)
+            todo += [index + 1] * lanes[index].to_left + [index - 1] * lanes[index].to_right
+    return set(lanes) - reached
 
 
 def _replace(net: LaneNet, edge_id: str, to_edge: str, old: set[tuple[int, int]], new: set[tuple[int, int]]) -> dict[str, Any]:
@@ -578,7 +599,7 @@ def painted_lane_connections(net: LaneNet, arrows: Mapping[str, Sequence[Collect
     keeps at least one lane: no turn between two edges is opened or lost, and no lane that had a way ends with none. An
     approach is left alone when a road on has fewer lanes than are wanted for it, when a new connection would lead into
     a lane that another road feeds at a node without a signal, when an unpainted lane cannot be fitted without a guess,
-    and when its connections would cross. Where the sides do not match one to one, ``_dealt_by_direction`` tries again. The
+    when its connections would cross, and when a lane ahead that no car may change into would lose its last way in. Where the sides do not match one to one, ``_dealt_by_direction`` tries again. The
     new connections replace the old ones in ``net.links``.
 
     Every approach is judged, not only one with a lane that leads nowhere. On a Hamburg network of December 2026 that changes 27

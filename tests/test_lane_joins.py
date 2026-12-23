@@ -239,6 +239,25 @@ def test_paint_is_followed_only_where_it_is_plain(tmp_path: Path) -> None:
     assert painted_lane_connections(net, {"in": [{"R"}, {"T"}, {"T"}]}, banned_turns=[("in", "right")]) == []
 
 
+@pytest.mark.parametrize("barred", [True, False])
+def test_paint_does_not_take_the_last_way_into_a_lane_that_cars_may_not_change_into(tmp_path: Path, barred: bool) -> None:
+    # Adlergestell, Berlin (way 318210358, turn:lanes=left|none|none|none): the left lane also goes straight on, into the
+    # turning lane of the next junction. Lines on the road ahead (change:lanes) keep all others out of that lane.
+    links = [(0, "ahead", 0), (1, "ahead", 1), (2, "ahead", 2), (3, "ahead", 3), (3, "left", 0)]
+    _approach(tmp_path / "n.net.xml", 4, 4, links)
+    file = tmp_path / "n.net.xml"
+    if barred:
+        file.write_text(file.read_text(encoding="utf-8").replace(
+            '<lane id="ahead_2" ', '<lane id="ahead_2" changeLeft="authority" '), encoding="utf-8")
+    net = read_lane_net(file)
+
+    rows = painted_lane_connections(net, {"in": [set(), set(), set(), {"L"}]})
+
+    assert bool(rows) != barred
+    assert _ways(net)[3] == (["ahead3", "left0"] if barred else ["left0"])
+    assert net.undone == (["in"] if barred else [])
+
+
 def test_paint_is_followed_where_a_painted_side_has_no_road_or_two_ways_share_one(tmp_path: Path) -> None:
     links = [(0, "right", 0), (0, "ahead", 0)]
     net = _approach(tmp_path / "n.net.xml", 3, 2, links)
