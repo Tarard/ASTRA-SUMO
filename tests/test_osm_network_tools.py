@@ -2948,6 +2948,61 @@ def test_settle_master_signals_drops_a_join_with_more_links_than_sumo_loads(tmp_
         1, ["cluster_A_B"], {"cluster_A_B": split_junctions.JUNCTION_LINK_LIMIT + 1})
 
 
+@pytest.mark.parametrize("around", [False, True])
+@pytest.mark.parametrize(("crashing", "status", "left_out"), [
+    ({"CD"}, "fail", {"CD"}),
+    ({"AB", "IJ"}, "fail", {"AB", "IJ"}),
+    ({"AB", "CD", "EF", "GH", "IJ"}, "fail", {"AB", "CD", "EF", "GH", "IJ"}),
+    ({"CD"}, "timeout", {"AB", "CD", "EF", "GH", "IJ"}),  # no search: every build could take as long again
+    ({""}, "fail", None),  # it crashes without the joins too
+])
+def test_settle_master_signals_leaves_out_the_joins_netconvert_crashes_on(
+    tmp_path: Path, monkeypatch, crashing: set[str], status: str, left_out: set[str] | None, around: bool,
+) -> None:
+    """In the first join round and in the last one, which joins the signals around a junction."""
+    from astra_sumo.core import osm_network, split_junctions
+
+    net_file, node_file = tmp_path / "master.net.xml", tmp_path / "groups.nod.xml"
+    net_file.write_text("<net/>", encoding="utf-8")
+    node_file.write_text("<nodes/>", encoding="utf-8")
+    monkeypatch.setattr(osm_network, "_signal_node_file_master_check", lambda *_: {
+        "status": "pass", "not_applied_count": 0, "series_traps": [], "long_centre_cycles": {}, "long_joined_cycles": {}})
+    monkeypatch.setattr(osm_network, "_JOIN_ROUNDS", 1)
+    for name, answer in (("read_net", split_junctions.NetView()), ("osm_turn_restrictions", []), ("restriction_changes", [])):
+        monkeypatch.setattr(split_junctions, name, lambda *_, answer=answer: answer)
+    pairs = ["AB", "CD", "EF", "GH", "IJ"]
+    monkeypatch.setattr(split_junctions, "split_junction_groups", lambda *_, **__: {
+        "edge_m": 1.0, "controller_edge_m": 7.5, "span_m": 30.0, "linker_edge_count": 2, "controller_linker_edge_count": 0,
+        "skipped": [], "groups": [] if around else [{"nodes": list(pair)} for pair in pairs]})
+    monkeypatch.setattr(split_junctions, "junctions_around_signals",
+                        lambda *_, **__: [list(pair) for pair in pairs] if around else [])
+    built: list[set[str]] = []
+
+    def regroup(**fallbacks: Any) -> dict[str, Any]:
+        built.append({"".join(nodes) for nodes in fallbacks["joins"]})
+        return {"status": "measured", "node_file": str(node_file), "node_file_sha256": "0" * 64}
+
+    def rebuild() -> dict[str, Any]:
+        failed = "" in crashing or built[-1] & crashing
+        return {"status": status, "returncode": -11} if failed else {"status": "pass", "returncode": 0}
+
+    grouping, result = osm_network._settle_master_signals(
+        {"status": "measured", "node_file": str(node_file), "node_file_sha256": "0" * 64}, {"status": "pass"},
+        net_file=net_file, osm_file=tmp_path / "area.osm.xml", regroup=regroup, rebuild=rebuild)
+
+    joining = grouping["split_junction_joins"]
+    if left_out is None:
+        assert result["status"] == "fail" and "netconvert_failed_joins" not in joining and len(built) == 2
+        return
+    assert result["status"] == "pass" and built[-1] == set(pairs) - left_out
+    names = {f"cluster_{pair[0]}_{pair[1]}": list(pair) for pair in left_out}
+    assert joining["netconvert_failed_joins"] == names and joining["dropped_joins"] == sorted(names)
+    assert joining["join_count"] == len(pairs) - len(left_out)
+    failure = next(row["netconvert_failure"] for row in joining["rounds"] if "netconvert_failure" in row)
+    assert (failure["status"], failure["returncode"]) == (status, -11)
+    assert bool(failure["not_tested_alone"]) == (status == "timeout") and failure["builds_to_find_it"] == len(built) - 1
+
+
 @pytest.mark.parametrize(("for_cars", "kept"), [(None, False), (90.0, True), (120.0, False), ("failed", False)])
 def test_settle_master_signals_judges_a_long_join_by_the_programs_the_cars_get(
     tmp_path: Path, monkeypatch, for_cars: float | str | None, kept: bool,

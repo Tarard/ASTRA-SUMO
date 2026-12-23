@@ -44,6 +44,8 @@ How the numbers here were measured:
   with it (run r3-j30).
 - One seed says little: the same network and demand gave 179, 311 and 828 teleports by 08:00 with three seeds. A cycle limit of 120 s gave
   272, 330 and 234 against 263, 255 and 288: no difference. Compare with three seeds, one change at a time.
+- One join of seven nodes made netconvert 1.27.1 crash (-11) every time, and the whole Dublin N7 network failed with it. A round that
+  does not build now loses the joins that fail; there one of 343.
 - A main road with 23,000 vehicles a day could not enter: its piece beyond the box was 38 m long and began where another road joined.
   Roads go on now until 100 m lie outside.
 

@@ -1072,6 +1072,8 @@ _SERIES_HORIZON_CAP_S = 3600
 _SERIES_MIN_COMMON_GREEN_SHARE = 0.5
 _SIGNAL_REBUILD_ROUNDS = 14
 _JOIN_ROUNDS = 1
+# Builds spent on finding which joins of a round netconvert cannot build; the joins still in question then all go.
+_FAILED_JOIN_BUILDS = 16
 # Whether a group of a later join round that contains junctions joined earlier becomes one join with them. Off, such
 # a group waited for good: on the Hamburg twin network the two halves of one intersection (junction 266197514, a
 # signalised join of 17 nodes and an unsignalised join of 4) stayed two junctions with nine edges of 0.2-6 m between
@@ -2342,6 +2344,40 @@ def _pocket_joins(joined_view: Any, fresh: list[list[str]], geometry_groups: lis
     return grown, pocketed
 
 
+def _joins_that_build(names: list[str], build: Callable[[set[str]], bool], limit: int) -> tuple[set[str], set[str], int] | None:
+    """Which joins of a round that failed as a whole can stay: the joins kept, those left out though not proven to fail
+    alone, and the builds spent. None when the network does not build without any of them either.
+
+    ``build`` builds the network with the given joins of the round and says whether it was written. A part that fails is
+    halved until the join that fails is alone; the last build is the one of the joins kept."""
+    if not build(set()):
+        return None
+    kept: set[str] = set()
+    unproven: set[str] = set()
+    built: set[str] = set()
+    builds = 1
+    failing = [list(names)]
+    while failing:
+        part = failing.pop(0)
+        if len(part) == 1:
+            continue
+        for half in (part[:len(part) // 2], part[len(part) // 2:]):
+            if builds >= limit:
+                unproven.update(half)
+                continue
+            built = kept | set(half)
+            builds += 1
+            if build(built):
+                kept = built
+            else:
+                failing.append(half)
+    if built != kept:
+        builds += 1
+        if not build(kept):
+            return None
+    return kept, unproven, builds
+
+
 def _settle_master_signals(
     signal_grouping: dict[str, Any], result: dict[str, Any], *, net_file: Path, osm_file: Path,
     regroup: Callable[..., dict[str, Any]], rebuild: Callable[[], dict[str, Any]],
@@ -2376,6 +2412,9 @@ def _settle_master_signals(
 
     ``exits`` are the nodes outside the box where a road leaves the network. They are part of no join: a junction near
     the border would swallow the last piece of the road, and nobody could leave there.
+
+    A round whose joins netconvert cannot build (it crashes on some) loses those joins and not the network
+    (_joins_that_build): ``netconvert_failed_joins`` names them.
 
     ``cycles_for_cars`` gives the cycles of the master planned for its car roads alone (_cycles_for_cars). Where it is given,
     a join over the cycle limit goes only when it is over the limit there as well.
@@ -2630,6 +2669,32 @@ def _settle_master_signals(
             break
         signal_grouping = regrouped
         result = rebuild()
+        if result.get("status") != "pass" and join_state == "guard" and fresh:
+            failure = {"status": result.get("status"), "returncode": result.get("returncode")}
+
+            def build_with(names: set[str]) -> bool:
+                nonlocal signal_grouping, result
+                out = {cluster_id(nodes) for nodes in fresh} - names
+                parts = [nodes for cluster in sorted(out & set(merged_from)) for nodes in merged_from[cluster][0]]
+                attempt = regrouped_with([nodes for nodes in [*joins, *parts] if cluster_id(nodes) not in out])
+                if attempt.get("status") == "blocked":
+                    return False
+                signal_grouping, result = attempt, rebuild()
+                return result.get("status") == "pass" and net_file.is_file()
+
+            # Each build of a search after a timeout could take as long again: the joins of the round then all go.
+            settled_joins = _joins_that_build([cluster_id(nodes) for nodes in fresh], build_with,
+                                              1 if result.get("status") == "timeout" else _FAILED_JOIN_BUILDS)
+            if settled_joins is not None:
+                kept_joins, unproven, builds = settled_joins
+                failed = {cluster_id(nodes): list(nodes) for nodes in fresh if cluster_id(nodes) not in kept_joins}
+                drop(set(failed))
+                dropped_joins |= set(failed)
+                fresh = [nodes for nodes in fresh if cluster_id(nodes) in kept_joins]
+                joining["rounds"][-1]["netconvert_failure"] = {**failure, "builds_to_find_it": builds, "joins_left_out": sorted(failed),
+                                                               "not_tested_alone": sorted(unproven)}
+                joining.setdefault("netconvert_failed_joins", {}).update(failed)
+                joining.update(join_count=len(joins), dropped_joins=sorted(dropped_joins))
     final = rounds[-1] if rounds else {"status": "blocked", "reason": "master_build_failed"}
     finishing: dict[str, Any] = {"status": "not_applicable"}
     if finish is not None and rounds and result.get("status") == "pass" and net_file.is_file():
@@ -3053,6 +3118,11 @@ def build_osm_network(
                     and "not_applied_count" in signal_grouping["master_check"]):
                 signal_warnings.append(f"{signal_grouping['master_check']['not_applied_count']} signal node file "
                                        "rows did not take effect in the master.")
+            failed_joins = signal_grouping["split_junction_joins"].get("netconvert_failed_joins") or {}
+            if failed_joins:
+                signal_warnings.append(f"netconvert could not build the network with {len(failed_joins)} junction joins, which were left out: "
+                                       + ", ".join(sorted(failed_joins)[:_STOP_LINE_CENTRE_LIMIT])
+                                       + ". Their junctions stay as mapped.")
             crossing = signal_grouping["split_junction_joins"].get("crossing_green_joins") or {}
             if crossing:
                 signal_warnings.append(f"{len(crossing)} joined junctions give two crossing car streams full green, and SUMO registers no "

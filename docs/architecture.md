@@ -108,6 +108,8 @@ Domain packages never import `tools` or `server`. Commands that take a JSON requ
   passes them without coming from or going to the junction, over at most 15 m of road, up to 85 m across. A signalised junction
   with more than three arms and traffic of its own stays a junction. A crossing area without a signal is such a junction when
   every car road into it comes from a signal within that distance. `split_junction_joins` in the build report lists the joins.
+- netconvert crashes on some joins. A join round it cannot build loses only the joins that fail, found by halving the round;
+  the build names them in a warning and in `split_junction_joins.netconvert_failed_joins`. After a timeout the whole round goes.
 - A joined junction may hold two crossing car streams that get full green together without SUMO registering the conflict. The
   build names these junctions in a warning and keeps the join.
 - No actuated cycle of a network for cars alone is longer than 120 s, a usual upper limit for city signals: the maximum greens
