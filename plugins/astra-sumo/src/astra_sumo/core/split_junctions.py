@@ -399,7 +399,8 @@ def junctions_around_signals(view: NetView, positions: Mapping[str, Collection[t
     takes its nearest signals first and stays within ``span_m``. The larger junction takes first, and a signalised junction with
     more than three arms and streams of its own is not taken by a smaller one. A node in ``apart`` is part of none.
 
-    A controller that signals several nodes is taken whole or not at all: a join never splits one.
+    A controller that signals several nodes is taken whole or not at all: a join never splits one. A node whose every road comes
+    from and leads to the group is taken in as well, whoever may use it (a bus lane that crosses a cycle path inside the junction).
 
     A junction without a signal is such a centre as well when every car road into it comes from a signal within ``reach_m``, from
     two or more of them: the stop lines stand around it, and it is their junction.
@@ -436,6 +437,21 @@ def junctions_around_signals(view: NetView, positions: Mapping[str, Collection[t
     def span(nodes: Iterable[str]) -> float:
         points = [point for node_id in nodes for point in ((positions or {}).get(node_id) or [view.junctions[node_id][1:]])]
         return max((math.dist(a, b) for a in points for b in points), default=0.0)
+
+    def enclosed(group: set[str]) -> set[str]:
+        """The nodes whose every road, one for vehicles among them, comes from and leads to the group: left out, they would be
+        the end of a road that turns back into the junction (see pocket_nodes)."""
+        found: set[str] = set()
+        while True:
+            inside = group | found
+            around = {view.edges[edge_id][1] for node_id in inside for edge_id in view.outgoing.get(node_id, ()) if edges[edge_id][4]}
+            fresh = {node_id for node_id in around - inside - taken - set(apart) if not partners.get(node_id)
+                     and view.outgoing.get(node_id) and all(edges[edge_id][1] in inside for edge_id in view.outgoing[node_id])
+                     and all(edges[edge_id][0] in inside for edge_id in view.incoming[node_id])
+                     and min(max(edges[edge_id][2], default=math.inf) for edge_id in view.incoming[node_id] + view.outgoing[node_id]) <= reach_m}
+            if not fresh or span(inside | fresh) > span_m:
+                return found
+            found |= fresh
 
     origins = _signals_before(view)
 
@@ -500,6 +516,8 @@ def junctions_around_signals(view: NetView, positions: Mapping[str, Collection[t
             continue
         if centre in open_centres and not open_centres[centre] <= group:
             continue
+        if len(group) > 1:
+            group |= enclosed(group)
         taken |= group
         if len(group) > 1:
             groups.append(sorted(group))

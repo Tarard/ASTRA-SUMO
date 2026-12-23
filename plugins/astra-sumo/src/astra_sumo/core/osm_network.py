@@ -1383,6 +1383,22 @@ def _program_cycles(path: Path, prefix: str) -> dict[str, float]:
     return cycles
 
 
+def _cycles_for_cars(net_file: Path, work_file: Path, *, netconvert_binary: str, cwd: Path, timeout_seconds: float,
+                     command_runner: Callable[..., Any]) -> dict[str, float]:
+    """The cycle of every joined junction when the master is cut to its car roads and its signals are planned for those.
+
+    Foot and cycle crossings lengthen the programs of the master. A network for cars alone gets its own programs at the end
+    of the build, so its joins are judged by these. An empty answer (the cut failed) leaves the judgement to the master."""
+    command_runner([netconvert_binary, "--sumo-net-file", str(net_file), "--keep-edges.by-vclass", "passenger",
+                    "--tls.rebuild", "true", "--tls.default-type", "actuated", "--output-file", str(work_file)],
+                   cwd=cwd, timeout_seconds=timeout_seconds)
+    if not work_file.is_file():
+        return {}
+    cycles = _program_cycles(work_file, "cluster_")
+    work_file.unlink()
+    return cycles
+
+
 class _ProgramDurations:
     """The phase durations of every program of one streamed file, as written: ``cycles(prefix)`` is then
     ``_program_cycles(path, prefix)`` without another read of the file."""
@@ -2329,6 +2345,7 @@ def _settle_master_signals(
     lane_width_patch: Path | None = None, turn_patch: Path | None = None,
     finish: Callable[[list[tuple[str, str]]], dict[str, Any]] | None = None,
     geometry_groups: Callable[[], dict[str, Any]] | None = None, exits: Collection[str] = (),
+    cycles_for_cars: Callable[[], dict[str, float]] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Check the master against its signal node file and rebuild it while the check finds something to change.
 
@@ -2356,6 +2373,9 @@ def _settle_master_signals(
 
     ``exits`` are the nodes outside the box where a road leaves the network. They are part of no join: a junction near
     the border would swallow the last piece of the road, and nobody could leave there.
+
+    ``cycles_for_cars`` gives the cycles of the master planned for its car roads alone (_cycles_for_cars). Where it is given,
+    a join over the cycle limit goes only when it is over the limit there as well.
     """
     from .split_junctions import (AROUND_SIGNAL_SPAN_M, JUNCTION_LINK_LIMIT, cluster_id, crossing_green_joins, junctions_around_signals,
                                   merge_with_earlier_joins, osm_turn_restrictions, read_net, restriction_changes,
@@ -2436,7 +2456,13 @@ def _settle_master_signals(
             by_cluster: dict[str, list[dict[str, Any]]] = {}
             for row in changes:
                 by_cluster.setdefault(cluster_id(row["group"]), []).append(row)
-            dropped = {*check["long_joined_cycles"], *oversized, *pocketed}
+            too_long = check["long_joined_cycles"]
+            if cycles_for_cars is not None and too_long:
+                alone = cycles_for_cars()
+                joining.setdefault("cycles_for_cars_alone", {}).update({cluster: alone.get(cluster) for cluster in too_long})
+                too_long = {cluster: cycle for cluster, cycle in too_long.items()
+                            if alone.get(cluster, math.inf) > _STOP_LINE_CYCLE_LIMIT_S}
+            dropped = {*too_long, *oversized, *pocketed}
             if pocketed:
                 joining.setdefault("pocket_dropped_joins", {}).update(pocketed)
             for cluster, rows in sorted(by_cluster.items()):
@@ -2458,13 +2484,13 @@ def _settle_master_signals(
             dropped_joins |= dropped
             current = joining["rounds"][-1]
             current.update(restriction_change_count=len(changes), restriction_changes=changes[:_STOP_LINE_CENTRE_LIMIT],
-                           long_joined_cycles=check["long_joined_cycles"], oversized_joins=oversized,
+                           long_joined_cycles=too_long, oversized_joins=oversized,
                            crossing_green_joins=crossing, dropped_joins=sorted(dropped))
             joining.update(
                 restriction_change_count=sum(row.get("restriction_change_count", 0) for row in joining["rounds"]),
                 restriction_changes=[change for row in joining["rounds"]
                                      for change in row.get("restriction_changes", ())][:_STOP_LINE_CENTRE_LIMIT],
-                long_joined_cycles=check["long_joined_cycles"], dropped_joins=sorted(dropped_joins),
+                long_joined_cycles=too_long, dropped_joins=sorted(dropped_joins),
                 oversized_joins={cluster: count for row in joining["rounds"]
                                  for cluster, count in row.get("oversized_joins", {}).items()},
                 crossing_green_joins={cluster: pairs for row in joining["rounds"]
@@ -2669,6 +2695,7 @@ def build_osm_network(
     clip_source_ways_to_bbox: bool = True,
     sumo_home: Path | None = None,
     traffic_side: str = "right",
+    signals_for_cars_alone: bool = False,
 ) -> dict[str, Any]:
     """Build from selected source ways, preserving every selected way's geometry.
 
@@ -2676,6 +2703,8 @@ def build_osm_network(
     it does not geometrically clip them at the rectangle boundary.
     multimodal_modes (bicycle, pedestrian; default both) selects the lane options
     of netconvert_profile="multimodal" and is rejected by every other profile.
+    signals_for_cars_alone says that the caller plans the signals again for the car roads
+    alone, so joined junctions are held to the cycle limit with those programs.
     """
     crash_retries: list[dict[str, Any]] = []
     command_runner = _retrying_crashed_commands(command_runner, crash_retries)
@@ -3012,6 +3041,9 @@ def build_osm_network(
                 signal_grouping, result, net_file=net_file, osm_file=filtered_osm, lane_width_patch=lane_width_patch,
                 turn_patch=turn_patch, regroup=group_signals, finish=finish_on_plain if plain_prefix is not None else None,
                 geometry_groups=geometry_joins if split_junctions.GEOMETRY_JOIN_DISTANCE_M is not None else None, exits=exits,
+                cycles_for_cars=(lambda: _cycles_for_cars(
+                    net_file, logs_dir / f"{prefix}_cars_alone.net.xml", netconvert_binary=netconvert_binary, cwd=root,
+                    timeout_seconds=timeout_seconds, command_runner=command_runner)) if signals_for_cars_alone else None,
                 rebuild=lambda: _result_to_dict(command_runner(command, cwd=root, timeout_seconds=timeout_seconds)))
             # A master that was not built has no check to count rows in: the build fails on its netconvert result.
             if (signal_grouping["master_check"]["status"] != "pass"

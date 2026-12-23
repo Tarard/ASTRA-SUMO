@@ -182,6 +182,8 @@ def _build_master(r: _Run) -> None:
                                                timeout_seconds=min(float(r.timeout_seconds), 120.0))
     if _supports_keyword(build_osm_network, "traffic_side"):
         r.build_kwargs["traffic_side"] = r.traffic_side_report["traffic_side"]
+    if _supports_keyword(build_osm_network, "signals_for_cars_alone"):
+        r.build_kwargs["signals_for_cars_alone"] = _for_cars_alone(r)
     r.build_report = build_osm_network(**r.build_kwargs)
     r.build_gate = _build_gate_value(r.build_report)
     if r.build_gate not in {"pass", "review_required"}:
@@ -340,6 +342,11 @@ def _check_connectivity(r: _Run) -> None:
                 r.connectivity_quality["network_quality"] = "connected-core"
 
 
+def _for_cars_alone(r: _Run) -> bool:
+    """Whether the build hands over the cars' network of a multimodal master and no other layer of it."""
+    return r.build_kwargs["netconvert_profile"] == "multimodal" and list(r.requested_network_layers or ()) == ["vehicle"]
+
+
 def _plan_signals(r: _Run) -> None:
     """Plan the signals of a network for cars alone again, for the links it has.
 
@@ -347,8 +354,7 @@ def _plan_signals(r: _Run) -> None:
     for, cars would wait through the phases of footways and cycle paths that are not there: 99 of 265 programs in Hamburg held
     such phases. The network before this step stays beside it (``signal_plan.source``)."""
     r.signal_plan: dict[str, Any] = {"status": "not_applicable", "reason": "layers_share_the_signals_of_the_master"}
-    if (r.build_kwargs["netconvert_profile"] != "multimodal" or list(r.requested_network_layers or ()) != ["vehicle"]
-            or not Path(r.net_file).is_file()):
+    if not _for_cars_alone(r) or not Path(r.net_file).is_file():
         return
     from ..twin_supply import replanned_network
 

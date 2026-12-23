@@ -2910,6 +2910,45 @@ def test_settle_master_signals_drops_a_join_with_more_links_than_sumo_loads(tmp_
         1, ["cluster_A_B"], {"cluster_A_B": split_junctions.JUNCTION_LINK_LIMIT + 1})
 
 
+@pytest.mark.parametrize(("for_cars", "kept"), [(None, False), (90.0, True), (120.0, False), ("failed", False)])
+def test_settle_master_signals_judges_a_long_join_by_the_programs_the_cars_get(
+    tmp_path: Path, monkeypatch, for_cars: float | str | None, kept: bool,
+) -> None:
+    from astra_sumo.core import osm_network, split_junctions
+
+    net_file = tmp_path / "master.net.xml"
+    net_file.write_text("<net/>", encoding="utf-8")
+    node_file = tmp_path / "groups.nod.xml"
+    node_file.write_text("<nodes/>", encoding="utf-8")
+    current: list[list[str]] = []
+    # With its foot crossings the joined junction runs for 173 s.
+    monkeypatch.setattr(osm_network, "_signal_node_file_master_check", lambda *_: {
+        "status": "pass", "not_applied_count": 0, "series_traps": [], "long_centre_cycles": {},
+        "long_joined_cycles": {split_junctions.cluster_id(nodes): 173.0 for nodes in current}})
+    monkeypatch.setattr(osm_network, "_narrow_passenger_lanes", lambda *_: {})
+    monkeypatch.setattr(split_junctions, "read_net", lambda *_: split_junctions.NetView())
+    monkeypatch.setattr(split_junctions, "osm_turn_restrictions", lambda *_: [])
+    monkeypatch.setattr(split_junctions, "restriction_changes", lambda *_: [])
+    monkeypatch.setattr(osm_network, "_JOIN_ROUNDS", 1)
+    monkeypatch.setattr(split_junctions, "split_junction_groups", lambda *_, **__: {
+        "edge_m": 1.0, "controller_edge_m": 7.5, "span_m": 30.0, "linker_edge_count": 1,
+        "controller_linker_edge_count": 0, "skipped": [], "groups": [{"nodes": ["A", "B"]}]})
+
+    def regroup(**fallbacks):
+        current[:] = [list(nodes) for nodes in fallbacks["joins"]]
+        return {"status": "measured", "node_file": str(node_file), "node_file_sha256": "0" * 64}
+
+    grouping, _ = osm_network._settle_master_signals(
+        {"status": "measured", "node_file": str(node_file), "node_file_sha256": "0" * 64}, {"status": "pass"},
+        net_file=net_file, osm_file=tmp_path / "area.osm.xml", regroup=regroup, rebuild=lambda: {"status": "pass"},
+        cycles_for_cars=None if for_cars is None else lambda: {} if for_cars == "failed" else {"cluster_A_B": for_cars})
+
+    joining = grouping["split_junction_joins"]
+    assert (joining["join_count"], joining["dropped_joins"]) == ((1, []) if kept else (0, ["cluster_A_B"]))
+    assert joining.get("cycles_for_cars_alone") == (
+        None if for_cars is None else {"cluster_A_B": None if for_cars == "failed" else for_cars})
+
+
 def test_settle_master_signals_names_a_join_whose_crossing_streams_both_get_full_green_and_keeps_it(
     tmp_path: Path, monkeypatch,
 ) -> None:

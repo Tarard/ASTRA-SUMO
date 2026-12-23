@@ -280,6 +280,10 @@ def test_signals_around_a_junction_without_one_make_it_one_junction() -> None:
         return net
 
     assert junctions_around_signals(view()) == [["Q", "S", "U", "W"]]
+    # A bus lane from S to U that crosses a cycle path at B: no car turns there, and every road of B stays inside.
+    bus = {"b1": (("S", "B", 6.0), set()), "b2": (("B", "U", 6.0), set())}
+    assert junctions_around_signals(view(**bus)) == [["B", "Q", "S", "U", "W"]]
+    assert junctions_around_signals(view(**bus, b3=(("B", "far", 30.0), set()))) == [["Q", "S", "U", "W"]]
     # One road that comes in past no signal: the drivers at U give way, and the signals stay what they are.
     assert junctions_around_signals(view(x1=(("x", "U", 50.0), {"e1"}))) == []
 
