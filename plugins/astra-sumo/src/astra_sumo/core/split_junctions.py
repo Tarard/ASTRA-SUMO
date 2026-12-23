@@ -401,7 +401,7 @@ def junctions_around_signals(view: NetView, positions: Mapping[str, Collection[t
 
     A controller that signals several nodes is taken whole or not at all: a join never splits one. A node whose every road for
     vehicles comes from and leads to the group is taken in as well (a bus lane that crosses a cycle path inside the junction).
-    Signals closer than SPLIT_EDGE_M are one signal, whoever passes the second one. A junction that is wider than ``span_m``
+    Signals with a road under SPLIT_EDGE_M between them are one signal, whoever passes the second one. A junction that is wider than ``span_m``
     already takes what does not make it wider still.
 
     A junction without a signal is such a centre as well when every car road into it comes from a signal within ``reach_m``, from
@@ -493,8 +493,8 @@ def junctions_around_signals(view: NetView, positions: Mapping[str, Collection[t
             for node_id, length in sorted(near.items(), key=lambda row: (row[1], row[0])):
                 if node_id in distance or node_id in taken or node_id not in usable or length > reach_m:
                     continue
-                # Two signals closer than one car is long are one signal, as in the rounds before.
-                close = signalised(node_id) and length < SPLIT_EDGE_M
+                # Two signals with a road between them that is shorter than one car are one signal, as in the rounds before.
+                close = signalised(node_id) and any(other in distance and signalised(other) and piece < SPLIT_EDGE_M for other, piece in beside(node_id))
                 if not close and signalised(node_id) and own_streams(node_id) and arms(node_id) > 3 and arms(node_id) >= arms(centre):
                     continue
                 if close or all(edges[start][0] in distance or edges[end][1] in distance for start, end in ways[node_id]):
