@@ -61,8 +61,10 @@ def actuated_programs(net_file: Path, output: Path, *, min_green_s: float = MIN_
             "min_green_s": min_green_s, "max_green_s": max_green_s}
 
 
-# The longest phase that is red for every link and still counts as the clearance between two greens.
-CLEARANCE_S = 5.0
+# The longest phase that is red for every link and still counts as the clearance between two greens. In programs planned by
+# netconvert for the network's own links it lasts up to 6 s, at a junction 80 m wide (Hamburg, 246 programs); the phases a
+# layer cut leaves without a link last 9 s and more (Hamburg and Zurich).
+CLEARANCE_S = 8.0
 
 
 # How long a phase lasts that serves only links the network does not have, when it is shortened.
@@ -171,7 +173,8 @@ def replanned_network(net_file: Path, output: Path, *, timeout_seconds: float = 
     1,119 and collisions from 217 to 30 (two seeds each).
 
     Nothing is written when no program of the network has such a phase: its programs may be somebody's own and
-    stay. The signal indices of the copy differ from the network's, so programs made for one do not fit the other.
+    stay. Every program keeps its type, fixed-time or actuated. The signal indices of the copy differ from the
+    network's, so programs made for one do not fit the other.
     """
     from .command_runner import run_command
 
@@ -180,7 +183,8 @@ def replanned_network(net_file: Path, output: Path, *, timeout_seconds: float = 
         return {"status": "no_effect", "file": None, "programs_with_unserved_phases": 0}
     Path(probe["file"]).unlink()
     result = run_command(["netconvert", "--sumo-net-file", str(net_file), "--tls.rebuild", "true",
-                          "--output-file", str(output)], cwd=output.parent, timeout_seconds=timeout_seconds)
+                          "--offset.disable-normalization", "true",
+                          "--junctions.internal-link-detail", "25", "--precision", "6", "--output-file", str(output)], cwd=output.parent, timeout_seconds=timeout_seconds)
     if result.status != "pass" or not output.is_file():
         return {"status": "blocked", "reason": "netconvert_could_not_plan_the_programs_again", "file": None,
                 "programs_with_unserved_phases": probe["programs_without_unserved_phases"],

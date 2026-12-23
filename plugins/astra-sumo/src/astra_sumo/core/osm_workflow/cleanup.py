@@ -182,6 +182,8 @@ def _build_master(r: _Run) -> None:
                                                timeout_seconds=min(float(r.timeout_seconds), 120.0))
     if _supports_keyword(build_osm_network, "traffic_side"):
         r.build_kwargs["traffic_side"] = r.traffic_side_report["traffic_side"]
+    if _supports_keyword(build_osm_network, "signals_for_cars_alone"):
+        r.build_kwargs["signals_for_cars_alone"] = _for_cars_alone(r)
     r.build_report = build_osm_network(**r.build_kwargs)
     r.build_gate = _build_gate_value(r.build_report)
     if r.build_gate not in {"pass", "review_required"}:
@@ -309,6 +311,7 @@ def _cut_layers(r: _Run) -> None:
             sumo_binary=r.sumo_binary,
             timeout_seconds=r.timeout_seconds,
             osm_file=r.osm_file,
+            signals_planned_again=_for_cars_alone(r),
         )
         # The passenger gates below run on the vehicle layer.
         r.net_file = r.network_layers_section["gate_net_file"]
@@ -338,6 +341,49 @@ def _check_connectivity(r: _Run) -> None:
                 r.connectivity_report = r.connected_core_connectivity_report
                 r.connectivity_quality = dict(r.connected_core_quality)
                 r.connectivity_quality["network_quality"] = "connected-core"
+
+
+def _for_cars_alone(r: _Run) -> bool:
+    """Whether the build hands over the cars' network of a multimodal master and no other layer of it."""
+    return r.build_kwargs["netconvert_profile"] == "multimodal" and list(r.requested_network_layers or ()) == ["vehicle"]
+
+
+def _plan_signals(r: _Run) -> None:
+    """Plan the signals of a network for cars alone again, for the links it has.
+
+    The layers cut from one master keep its programs, so that they share one signal timeline. Where no other layer was asked
+    for, cars would wait through the phases of footways and cycle paths that are not there: 99 of 265 programs in Hamburg held
+    such phases. The network before this step stays beside it (``signal_plan.source``)."""
+    r.signal_plan: dict[str, Any] = {"status": "not_applicable", "reason": "layers_share_the_signals_of_the_master"}
+    if not _for_cars_alone(r) or not Path(r.net_file).is_file():
+        return
+    from ..artifact_io import copy_file_atomic
+    from ..tls.actuated import set_jam_threshold
+    from ..tls.series import join_series_signals
+    from ..twin_supply import replanned_network
+
+    folder = r.output_dir / "passenger"
+    folder.mkdir(parents=True, exist_ok=True)
+    source = Path(r.net_file)
+    r.signal_plan = {"source": str(source), **replanned_network(source, folder / f"{r.prefix}_passenger.net.xml",
+                                                               timeout_seconds=r.timeout_seconds)}
+    if r.signal_plan["status"] == "blocked":
+        r.signal_plan["warnings"] = [
+            "The signals could not be planned again for cars alone, so the network keeps the programs of the multimodal master with "
+            "the phases of footways and cycle paths it does not have. Inspect signal_plan.error before driving it."]
+        return
+    if r.signal_plan["file"]:
+        r.net_file = Path(r.signal_plan["file"])
+        # A new plan gives a stop line beside a junction a program of its own again: put it back on the junction's.
+        in_step = r.net_file.with_suffix(".series.xml")
+        r.signal_plan["series_signals"] = join_series_signals(r.net_file, in_step)
+        if in_step.is_file():
+            in_step.replace(r.net_file)
+    else:
+        r.net_file = folder / f"{r.prefix}_passenger.net.xml"
+        copy_file_atomic(source, r.net_file)
+        r.signal_plan["file"] = str(r.net_file)
+    r.signal_plan["programs_with_a_jam_threshold"] = set_jam_threshold(r.net_file)
 
 
 def _audit_network(r: _Run) -> None:
@@ -435,6 +481,7 @@ def _decide_gates(r: _Run) -> None:
         r.tls_report,
         r.tls_aggregation_report or {},
         r.network_layers_section or {},
+        r.signal_plan,
         r.raw_connectivity_report,
         r.connected_core_report or {},
         r.connected_core_connectivity_report or {},
@@ -501,6 +548,9 @@ def _decide_gates(r: _Run) -> None:
     if r.network_layers_section is not None:
         r.gate_status["network_layers"] = r.network_layers_section["gate"]
         r.gate_status["master_tls_cycles"] = str(r.network_layers_section["master_tls_cycles"].get("gate", "blocked"))
+    if r.signal_plan["status"] != "not_applicable":
+        # The network can be driven with the old programs, but cars wait through phases that serve nobody.
+        r.gate_status["signal_plan"] = "review_required" if r.signal_plan["status"] == "blocked" else "pass"
     r.gate_status["traffic_side"] = str(r.traffic_side_report.get("gate", "review_required"))
     # A blocked topology audit means suspicious dense junction clusters were found: a review item, not a broken
     # network.
@@ -532,6 +582,7 @@ def _decide_gates(r: _Run) -> None:
             "network_layers": r.network_layers_section,
             "master_tls_cycles": (None if r.network_layers_section is None
                                   else r.network_layers_section["master_tls_cycles"]),
+            "signal_plan": r.signal_plan,
             "traffic_side": r.traffic_side_report,
         },
         review_when_blocked=r.topology_review_when_blocked,
@@ -716,6 +767,7 @@ def _assemble_report(r: _Run) -> None:
         "connected_core": r.connected_core_report or {},
         "connected_core_connectivity": r.connected_core_connectivity_report or {},
         "connectivity": r.connectivity_report,
+        "signal_plan": r.signal_plan,
         "topology_audit": r.topology_audit_report or {},
         "routeability_audit": r.routeability_audit_report or {},
         "connection_mode_audit": r.connection_mode_audit_report or {},
@@ -827,6 +879,7 @@ _STAGES = (
     _audit_and_join_signals,
     _cut_layers,
     _check_connectivity,
+    _plan_signals,
     _audit_network,
     _decide_gates,
     _assemble_report,

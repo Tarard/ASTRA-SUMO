@@ -130,6 +130,12 @@
   twice `timeout_seconds`. The core gets no signal identity check. `connectivity: partial` means no strictly
   connected core was found but the largest passenger component covers at least 98 % of passenger edges; treat that
   result as a diagnostic.
+- Where only the vehicle layer was asked for, the handed-over network is `passenger/<prefix>_passenger.net.xml`: the same roads
+  and links with signal programs planned for them (`signal_plan`, its `source` is the network before). `no_effect` means that
+  no program had a phase without a link; the programs then stay. Every actuated program carries `jam-threshold` 30, SUMO's
+  remedy for lanes that also turn with give-way green (`programs_with_a_jam_threshold`). `blocked` means that the
+  signals could not be planned: the network then keeps the phases of footways and cycle paths, a warning says so and
+  `gate_status.signal_plan` is `review_required`.
 - `claim_tiers.highest_passed_tier` and each tier's `failed_gates` say which checks still block a stronger claim.
 - `workflow_review_html_file` is the review page the run writes itself. `warnings` report that review variants were
   created; the TLS variant path is `tls_aggregation_variant_file`. No variant is adopted until reviewed.

@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.osm_border import continuing_ways, way_ends
+from astra_sumo.core.osm_border import continuing_ways, road_ends_outside, way_ends
 from astra_sumo.core.osm_network import build_overpass_query, filter_osm_by_highways, parse_bbox
 
 # The box ends at longitude 10.000. A street runs east out of it to node x; a side street leaves x to the south and
@@ -41,6 +41,15 @@ def test_a_road_goes_on_one_way_beyond_the_box_and_nothing_else_does(tmp_path: P
             "after": (STREET, ["far", "farther"]), "north": (SIDE, ["x", "n"])}
 
     assert _filter(tmp_path, ways) == ({"street", "side", "next"}, [])
+
+
+def test_a_road_goes_on_until_a_hundred_metres_of_it_lie_outside(tmp_path: Path, monkeypatch) -> None:
+    # Fruchtallee, Hamburg: the next way in was 38 m long, and the one after it 17 m.
+    monkeypatch.setitem(NODES, "p", (10.0015, 53.005))
+    monkeypatch.setitem(NODES, "q", (10.0018, 53.005))
+    ways = {"street": (STREET, ["x", "a"]), "short": (STREET, ["p", "x"]), "shorter": (STREET, ["q", "p"]), "before": (STREET, ["far", "q"]),
+            "too far": (STREET, ["farther", "far"]), "joins": (SIDE, ["n", "p"])}
+    assert _filter(tmp_path, ways) == ({"street", "short", "shorter", "before"}, [])
 
 
 def test_a_road_whose_next_piece_is_missing_is_named(tmp_path: Path) -> None:
@@ -92,6 +101,16 @@ def test_the_nodes_where_roads_leave_the_network_are_known(tmp_path: Path) -> No
     assert stats["exit_nodes_outside_the_box"] == ["far"]
 
 
+def test_a_node_outside_the_box_that_cars_only_leave_is_an_entry() -> None:
+    # Quaibruecke, Zurich: two one-way roads begin at x, and the road before them is not in the network.
+    begins = [way_ends("bridge", STREET, ["x", "a"]), way_ends("quay", SIDE, ["x", "s", "back"])]
+    assert road_ends_outside(begins, {"a", "back"}) == ["x"]
+    assert road_ends_outside([*begins, way_ends("before", STREET, ["far", "x"])], {"a", "back"}) == ["far"]
+    # Two roads that only arrive, and a two-way street that is a junction of its own.
+    assert road_ends_outside([way_ends("one", STREET, ["a", "x"]), way_ends("two", SIDE, ["back", "x"])], {"a", "back"}) == ["x"]
+    assert road_ends_outside([*begins, way_ends("both", {"highway": "residential"}, ["x", "n"])], {"a", "back"}) == ["n"]
+
+
 def test_a_road_that_comes_into_the_box_gets_the_piece_before_it() -> None:
     kept = [way_ends("street", STREET, ["x", "a"])]
     assert continuing_ways(kept, [way_ends("before", STREET, ["far", "x"])], NODES, {"a"}) == (["before"], [])
@@ -99,4 +118,4 @@ def test_a_road_that_comes_into_the_box_gets_the_piece_before_it() -> None:
 
 def test_the_download_asks_for_the_roads_that_meet_the_box_beyond_its_border() -> None:
     query = build_overpass_query(parse_bbox(BOX), timeout=60)
-    assert "- node(w.box)(53,9.99,53.01,10);" in query and "way(bn.beyond)" in query
+    assert "- node(w.box)(53,9.99,53.01,10);" in query and "way(bn.beyond)" in query and "(.box; .next; .after; .last;);" in query

@@ -124,7 +124,10 @@ def build_overpass_query(
             # The car roads that meet a road of the box beyond the border: the filter keeps those that continue it.
             f"(node(w.box); - node(w.box)({overpass_bbox});)->.beyond;",
             f'way(bn.beyond)["highway"~"{CONTINUING_ROADS}"]->.next;',
-            "(.box; .next;);",
+            # and two ways further, for a road whose next way is short
+            f'node(w.next);way(bn)["highway"~"{CONTINUING_ROADS}"]->.after;',
+            f'node(w.after);way(bn)["highway"~"{CONTINUING_ROADS}"]->.last;',
+            "(.box; .next; .after; .last;);",
             "(._;>;);",
             "out body;",
             "",
@@ -483,7 +486,7 @@ def filter_osm_by_highways(
     long: the road then leaves the network there instead of turning into a side street (osm_border). A selected road
     whose continuation the source does not hold is named in ``roads_cut_at_the_box``.
     """
-    from .osm_border import CONTINUING_ROADS, WayEnds, continuing_ways, road_ends_outside, way_ends
+    from .osm_border import CONTINUING_ROADS, WayEnds, road_ends_outside, roads_beyond, way_ends
     from .road.road_scope import HIGHWAY_CLASS_PRESETS
 
     requested_forced_way_ids = set(forced_way_ids or ())
@@ -583,8 +586,8 @@ def filter_osm_by_highways(
             kept_railway_ways += int(keep_railway and highway is None)
         elif highway is not None:
             dropped_ways += 1
-    continued, cut = continuing_ways(kept_roads, [road for _, road in other_roads.values()], points_by_id,
-                                     bbox_node_refs or set())
+    continued, cut = roads_beyond(kept_roads, [road for _, road in other_roads.values()], points_by_id,
+                                  bbox_node_refs or set())
     for way_id in continued:
         position, road = other_roads[way_id]
         kept_way_positions.add(position)
@@ -1067,8 +1070,10 @@ _SERIES_STORAGE_M = 15.0
 _SERIES_WALK_LANES = 4
 _SERIES_HORIZON_CAP_S = 3600
 _SERIES_MIN_COMMON_GREEN_SHARE = 0.5
-_SIGNAL_REBUILD_ROUNDS = 10
+_SIGNAL_REBUILD_ROUNDS = 14
 _JOIN_ROUNDS = 1
+# Builds spent on finding which joins of a round netconvert cannot build; the joins still in question then all go.
+_FAILED_JOIN_BUILDS = 16
 # Whether a group of a later join round that contains junctions joined earlier becomes one join with them. Off, such
 # a group waited for good: on the Hamburg twin network the two halves of one intersection (junction 266197514, a
 # signalised join of 17 nodes and an unsignalised join of 4) stayed two junctions with nine edges of 0.2-6 m between
@@ -1380,6 +1385,22 @@ def _program_cycles(path: Path, prefix: str) -> dict[str, float]:
         if element.tag == "tlLogic" and element.get("id", "").startswith(prefix):
             cycles[element.get("id")] = round(sum(float(phase.get("duration", "0"))
                                                   for phase in element.findall("phase")), 6)
+    return cycles
+
+
+def _cycles_for_cars(net_file: Path, work_file: Path, *, netconvert_binary: str, cwd: Path, timeout_seconds: float,
+                     command_runner: Callable[..., Any]) -> dict[str, float]:
+    """The cycle of every joined junction when the master is cut to its car roads and its signals are planned for those.
+
+    Foot and cycle crossings lengthen the programs of the master. A network for cars alone gets its own programs at the end
+    of the build, so its joins are judged by these. An empty answer (the cut failed) leaves the judgement to the master."""
+    command_runner([netconvert_binary, "--sumo-net-file", str(net_file), "--keep-edges.by-vclass", "passenger",
+                    "--tls.rebuild", "true", "--tls.default-type", "actuated", "--output-file", str(work_file)],
+                   cwd=cwd, timeout_seconds=timeout_seconds)
+    if not work_file.is_file():
+        return {}
+    cycles = _program_cycles(work_file, "cluster_")
+    work_file.unlink()
     return cycles
 
 
@@ -2323,12 +2344,47 @@ def _pocket_joins(joined_view: Any, fresh: list[list[str]], geometry_groups: lis
     return grown, pocketed
 
 
+def _joins_that_build(names: list[str], build: Callable[[set[str]], bool], limit: int) -> tuple[set[str], set[str], int] | None:
+    """Which joins of a round that failed as a whole can stay: the joins kept, those left out though not proven to fail
+    alone, and the builds spent. None when the network does not build without any of them either.
+
+    ``build`` builds the network with the given joins of the round and says whether it was written. A part that fails is
+    halved until the join that fails is alone; the last build is the one of the joins kept."""
+    if not build(set()):
+        return None
+    kept: set[str] = set()
+    unproven: set[str] = set()
+    built: set[str] = set()
+    builds = 1
+    failing = [list(names)]
+    while failing:
+        part = failing.pop(0)
+        if len(part) == 1:
+            continue
+        for half in (part[:len(part) // 2], part[len(part) // 2:]):
+            if builds >= limit:
+                unproven.update(half)
+                continue
+            built = kept | set(half)
+            builds += 1
+            if build(built):
+                kept = built
+            else:
+                failing.append(half)
+    if built != kept:
+        builds += 1
+        if not build(kept):
+            return None
+    return kept, unproven, builds
+
+
 def _settle_master_signals(
     signal_grouping: dict[str, Any], result: dict[str, Any], *, net_file: Path, osm_file: Path,
     regroup: Callable[..., dict[str, Any]], rebuild: Callable[[], dict[str, Any]],
     lane_width_patch: Path | None = None, turn_patch: Path | None = None,
     finish: Callable[[list[tuple[str, str]]], dict[str, Any]] | None = None,
     geometry_groups: Callable[[], dict[str, Any]] | None = None, exits: Collection[str] = (),
+    cycles_for_cars: Callable[[], dict[str, float]] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Check the master against its signal node file and rebuild it while the check finds something to change.
 
@@ -2356,9 +2412,16 @@ def _settle_master_signals(
 
     ``exits`` are the nodes outside the box where a road leaves the network. They are part of no join: a junction near
     the border would swallow the last piece of the road, and nobody could leave there.
+
+    A round whose joins netconvert cannot build (it crashes on some) loses those joins and not the network
+    (_joins_that_build): ``netconvert_failed_joins`` names them.
+
+    ``cycles_for_cars`` gives the cycles of the master planned for its car roads alone (_cycles_for_cars). Where it is given,
+    a join over the cycle limit goes only when it is over the limit there as well.
     """
-    from .split_junctions import (JUNCTION_LINK_LIMIT, cluster_id, merge_with_earlier_joins, osm_turn_restrictions,
-                                  read_net, restriction_changes, split_junction_groups)
+    from .split_junctions import (AROUND_SIGNAL_SPAN_M, JUNCTION_LINK_LIMIT, cluster_id, crossing_green_joins, junctions_around_signals,
+                                  merge_with_earlier_joins, osm_turn_restrictions, read_net, restriction_changes,
+                                  split_junction_groups)
 
     rounds: list[dict[str, Any]] = []
     traps_seen: dict[tuple[str, ...], dict[str, Any]] = {}
@@ -2377,6 +2440,7 @@ def _settle_master_signals(
     dropped_groups: set[frozenset[str]] = set()
     pocket_grown: set[str] = set()
     first_view: Any = None  # the net before any join: merged joins are checked against it
+    last_round = False
     merged_from: dict[str, tuple[list[list[str]], dict[str, list[dict[str, str]]]]] = {}
 
     def drop(clusters: set[str]) -> None:
@@ -2430,10 +2494,17 @@ def _settle_master_signals(
             changes = restriction_changes(base_view, joined_view, fresh, restrictions)
             oversized = {cluster: count for cluster in map(cluster_id, fresh)
                          if (count := joined_view.link_counts.get(cluster, 0)) > JUNCTION_LINK_LIMIT}
+            crossing = crossing_green_joins(net_file, [cluster_id(nodes) for nodes in fresh])
             by_cluster: dict[str, list[dict[str, Any]]] = {}
             for row in changes:
                 by_cluster.setdefault(cluster_id(row["group"]), []).append(row)
-            dropped = {*check["long_joined_cycles"], *oversized, *pocketed}
+            too_long = check["long_joined_cycles"]
+            if cycles_for_cars is not None and too_long:
+                alone = cycles_for_cars()
+                joining.setdefault("cycles_for_cars_alone", {}).update({cluster: alone.get(cluster) for cluster in too_long})
+                too_long = {cluster: cycle for cluster, cycle in too_long.items()
+                            if alone.get(cluster, math.inf) > _STOP_LINE_CYCLE_LIMIT_S}
+            dropped = {*too_long, *oversized, *pocketed}
             if pocketed:
                 joining.setdefault("pocket_dropped_joins", {}).update(pocketed)
             for cluster, rows in sorted(by_cluster.items()):
@@ -2455,15 +2526,17 @@ def _settle_master_signals(
             dropped_joins |= dropped
             current = joining["rounds"][-1]
             current.update(restriction_change_count=len(changes), restriction_changes=changes[:_STOP_LINE_CENTRE_LIMIT],
-                           long_joined_cycles=check["long_joined_cycles"], oversized_joins=oversized,
-                           dropped_joins=sorted(dropped))
+                           long_joined_cycles=too_long, oversized_joins=oversized,
+                           crossing_green_joins=crossing, dropped_joins=sorted(dropped))
             joining.update(
                 restriction_change_count=sum(row.get("restriction_change_count", 0) for row in joining["rounds"]),
                 restriction_changes=[change for row in joining["rounds"]
                                      for change in row.get("restriction_changes", ())][:_STOP_LINE_CENTRE_LIMIT],
-                long_joined_cycles=check["long_joined_cycles"], dropped_joins=sorted(dropped_joins),
+                long_joined_cycles=too_long, dropped_joins=sorted(dropped_joins),
                 oversized_joins={cluster: count for row in joining["rounds"]
                                  for cluster, count in row.get("oversized_joins", {}).items()},
+                crossing_green_joins={cluster: pairs for row in joining["rounds"]
+                                      for cluster, pairs in row.get("crossing_green_joins", {}).items()},
                 deleted_turn_count=sum(len(rows) for rows in deletions.values()),
                 deleted_turns=dict(sorted(deletions.items())))
             if dropped:
@@ -2471,7 +2544,7 @@ def _settle_master_signals(
                 fresh = [nodes for nodes in fresh if cluster_id(nodes) not in dropped]
             changed = bool(dropped)
             guarded.append((base_view, [list(nodes) for nodes in fresh]))
-            join_state = "pending" if len(joining["rounds"]) < _JOIN_ROUNDS + bool(geometry_found) else "done"
+            join_state = "done" if last_round else "pending"
             base_view = None
         quiet = not (new_traps or long or changed)
         widened = False
@@ -2487,8 +2560,18 @@ def _settle_master_signals(
                 geometry = geometry_groups()
                 geometry_found = geometry.pop("groups", [])
                 joining["geometry_joins"] = geometry
-            found = split_junction_groups(base_view, excluded=excluded, exits=exits,
-                                          geometry_groups=() if joining["rounds"] else geometry_found)
+            found: dict[str, Any] = {"groups": []}
+            if len(joining["rounds"]) < _JOIN_ROUNDS + bool(geometry_found):
+                found = split_junction_groups(base_view, excluded=excluded, exits=exits,
+                                              geometry_groups=() if joining["rounds"] else geometry_found)
+            if all(frozenset(row["nodes"]) in dropped_groups for row in found["groups"]):
+                # The last round: the signals around each junction, now that the junctions themselves are settled.
+                last_round = True
+                places = {cluster_id(nodes): [first_view.junctions[node_id][1:] for node_id in nodes if node_id in first_view.junctions]
+                          for nodes in joins}
+                around = junctions_around_signals(base_view, places, apart=excluded | set(exits))
+                found = {"edge_m": 0.0, "controller_edge_m": 0.0, "span_m": AROUND_SIGNAL_SPAN_M, "linker_edge_count": 0,
+                         "controller_linker_edge_count": 0, "skipped": [], **found, "groups": [{"nodes": nodes} for nodes in around]}
             # Groups that touch an earlier join would need that join's restrictions checked again; they wait. A
             # group that was dropped as it is does not come back.
             fresh = [row["nodes"] for row in found["groups"]
@@ -2514,12 +2597,14 @@ def _settle_master_signals(
                         "median_linker_edge_count": found.get("median_linker_edge_count", 0),
                         "road_linker_edge_count": found.get("road_linker_edge_count", 0),
                         "geometry_group_count": found.get("geometry_group_count", 0),
+                        "junctions_inside_a_signal": found.get("inside_signal_groups", [])[:_STOP_LINE_CENTRE_LIMIT],
                         "geometry_groups_not_in_net": found.get("geometry_groups_not_in_net", 0),
                         "skipped_groups": found["skipped"][:_STOP_LINE_CENTRE_LIMIT],
                         "skipped_group_count": len(found["skipped"])}
             joining["rounds"].append({**measured, "new_join_count": len(fresh),
                                       "merged_with_earlier_joins": merged_count,
-                                      "waiting_group_count": len(found["groups"]) - len(fresh)})
+                                      "waiting_group_count": len(found["groups"]) - len(fresh),
+                                      "signals_around_junctions": last_round})
             if len(joining["rounds"]) == 1:
                 joining.update(measured)
             if fresh:
@@ -2584,6 +2669,32 @@ def _settle_master_signals(
             break
         signal_grouping = regrouped
         result = rebuild()
+        if result.get("status") != "pass" and join_state == "guard" and fresh:
+            failure = {"status": result.get("status"), "returncode": result.get("returncode")}
+
+            def build_with(names: set[str]) -> bool:
+                nonlocal signal_grouping, result
+                out = {cluster_id(nodes) for nodes in fresh} - names
+                parts = [nodes for cluster in sorted(out & set(merged_from)) for nodes in merged_from[cluster][0]]
+                attempt = regrouped_with([nodes for nodes in [*joins, *parts] if cluster_id(nodes) not in out])
+                if attempt.get("status") == "blocked":
+                    return False
+                signal_grouping, result = attempt, rebuild()
+                return result.get("status") == "pass" and net_file.is_file()
+
+            # Each build of a search after a timeout could take as long again: the joins of the round then all go.
+            settled_joins = _joins_that_build([cluster_id(nodes) for nodes in fresh], build_with,
+                                              1 if result.get("status") == "timeout" else _FAILED_JOIN_BUILDS)
+            if settled_joins is not None:
+                kept_joins, unproven, builds = settled_joins
+                failed = {cluster_id(nodes): list(nodes) for nodes in fresh if cluster_id(nodes) not in kept_joins}
+                drop(set(failed))
+                dropped_joins |= set(failed)
+                fresh = [nodes for nodes in fresh if cluster_id(nodes) in kept_joins]
+                joining["rounds"][-1]["netconvert_failure"] = {**failure, "builds_to_find_it": builds, "joins_left_out": sorted(failed),
+                                                               "not_tested_alone": sorted(unproven)}
+                joining.setdefault("netconvert_failed_joins", {}).update(failed)
+                joining.update(join_count=len(joins), dropped_joins=sorted(dropped_joins))
     final = rounds[-1] if rounds else {"status": "blocked", "reason": "master_build_failed"}
     finishing: dict[str, Any] = {"status": "not_applicable"}
     if finish is not None and rounds and result.get("status") == "pass" and net_file.is_file():
@@ -2652,6 +2763,7 @@ def build_osm_network(
     clip_source_ways_to_bbox: bool = True,
     sumo_home: Path | None = None,
     traffic_side: str = "right",
+    signals_for_cars_alone: bool = False,
 ) -> dict[str, Any]:
     """Build from selected source ways, preserving every selected way's geometry.
 
@@ -2659,6 +2771,8 @@ def build_osm_network(
     it does not geometrically clip them at the rectangle boundary.
     multimodal_modes (bicycle, pedestrian; default both) selects the lane options
     of netconvert_profile="multimodal" and is rejected by every other profile.
+    signals_for_cars_alone says that the caller plans the signals again for the car roads
+    alone, so joined junctions are held to the cycle limit with those programs.
     """
     crash_retries: list[dict[str, Any]] = []
     command_runner = _retrying_crashed_commands(command_runner, crash_retries)
@@ -2995,12 +3109,24 @@ def build_osm_network(
                 signal_grouping, result, net_file=net_file, osm_file=filtered_osm, lane_width_patch=lane_width_patch,
                 turn_patch=turn_patch, regroup=group_signals, finish=finish_on_plain if plain_prefix is not None else None,
                 geometry_groups=geometry_joins if split_junctions.GEOMETRY_JOIN_DISTANCE_M is not None else None, exits=exits,
+                cycles_for_cars=(lambda: _cycles_for_cars(
+                    net_file, logs_dir / f"{prefix}_cars_alone.net.xml", netconvert_binary=netconvert_binary, cwd=root,
+                    timeout_seconds=timeout_seconds, command_runner=command_runner)) if signals_for_cars_alone else None,
                 rebuild=lambda: _result_to_dict(command_runner(command, cwd=root, timeout_seconds=timeout_seconds)))
             # A master that was not built has no check to count rows in: the build fails on its netconvert result.
             if (signal_grouping["master_check"]["status"] != "pass"
                     and "not_applied_count" in signal_grouping["master_check"]):
                 signal_warnings.append(f"{signal_grouping['master_check']['not_applied_count']} signal node file "
                                        "rows did not take effect in the master.")
+            failed_joins = signal_grouping["split_junction_joins"].get("netconvert_failed_joins") or {}
+            if failed_joins:
+                signal_warnings.append(f"netconvert could not build the network with {len(failed_joins)} junction joins, which were left out: "
+                                       + ", ".join(sorted(failed_joins)[:_STOP_LINE_CENTRE_LIMIT])
+                                       + ". Their junctions stay as mapped.")
+            crossing = signal_grouping["split_junction_joins"].get("crossing_green_joins") or {}
+            if crossing:
+                signal_warnings.append(f"{len(crossing)} joined junctions give two crossing car streams full green, and SUMO registers no "
+                                       "conflict: " + ", ".join(sorted(crossing)[:_STOP_LINE_CENTRE_LIMIT]))
         elif signal_grouping is not None and result.get("status") == "pass" and net_file.is_file():
             from .lane_joins import drivable_review, read_lane_net
 
@@ -3022,6 +3148,7 @@ def build_osm_network(
             ),
         )
         from .osm_access import correct_osm_access_permissions
+        from .tls.series import join_series_signals
         from .tls.tls_reference_cleanup import build_tls_reference_cleanup_variant
 
         tls_cleanup = {"status": "not_run"}
@@ -3045,6 +3172,12 @@ def build_osm_network(
             if result.get("status") == "pass" and tls_cleanup["status"] == "pass" and net_file.is_file()
             else {"status": "not_run", "changed_lane_count": 0}
         )
+        series = {"changed": [], "left": []}
+        if _GROUP_CROSSING_SIGNALS and access_correction.get("status") not in {"not_run", "blocked"}:
+            candidate = logs_dir / f"{prefix}_series.net.xml"
+            series = join_series_signals(net_file, candidate)
+            if series["changed"]:
+                net_file = candidate
     except (OSError, ET.ParseError, error.URLError, error.HTTPError, RuntimeError, ValueError) as exc:
         return _failure(
             f"{type(exc).__name__}: {exc}",
@@ -3142,6 +3275,7 @@ def build_osm_network(
         },
         "osm_access_correction": access_correction,
         "tls_reference_cleanup": tls_cleanup,
+        "series_signals": series,
         "artifacts": {
             "command_record": str(command_record.resolve()),
             "netconvert_log": str(netconvert_log.resolve()),
@@ -3202,6 +3336,7 @@ def build_osm_network(
         "netconvert_output_original_names": origin_name_output,
         "osm_access_correction": access_correction,
         "tls_reference_cleanup": tls_cleanup,
+        "series_signals": series,
         **(
             {
                 "forced_construction_type_overlay_file": str(

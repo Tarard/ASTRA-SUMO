@@ -13,7 +13,7 @@ import gzip
 import math
 import re
 import xml.etree.ElementTree as ET
-from collections.abc import Collection, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -128,6 +128,24 @@ SKIP_ROUNDABOUT_RING_JOINS = True
 # the group is taken into the join (netconvert and the human net join it); otherwise the join is dropped.
 # None leaves pockets alone.
 POCKET_EDGE_M: float | None = 1.0
+# A junction without a signal that lies inside a signalised intersection: every car road into it comes from the stop lines
+# of one signalised junction over at most INSIDE_SIGNAL_ARRIVE_M, and a way on comes back to that junction within
+# INSIDE_SIGNAL_RETURN_M. The signal then does not know the conflict it causes there: at Kennedybruecke in Hamburg one
+# stream had 78 of 90 s of green up to such a merge and the right of way in it, and the other starved behind it (97 of 490
+# vehicles an hour). The junction is joined to the signal, and where a neighbour makes the group too wide, without it.
+# Both lengths were chosen with this case in view (9.9 m and 10.2 m there). Among 18 built networks only Hamburg has such
+# places. A merge whose way on leaves the intersection is no such place: joining one unsignalised approach to a signal
+# centre took Hanover from 99.9 to 88.5 % arrived (2026-12-11).
+# Stop lines, foot crossings and small merges around a signalised junction are part of it: a node belongs to the junction
+# when no car passes it without coming from or going into the junction, over at most AROUND_SIGNAL_M (summed over the pieces).
+# As signals of their own they stop a car twice, each with its own program. Limits from 60 junctions in Hamburg that AI
+# agents joined from aerial photos (36 of them found whole, 15 with the rules above) and from the hand-made networks of the
+# exam: of the new groups that can be judged there, 90 are one junction or one signal and 6 are more (10 m: 66 and 5, 20 m: 99 and 10). A
+# joined junction may be AROUND_SIGNAL_SPAN_M wide; at 75 m four of the 36 fall away.
+AROUND_SIGNAL_M = 15.0
+AROUND_SIGNAL_SPAN_M = 85.0
+INSIDE_SIGNAL_ARRIVE_M = 10.0
+INSIDE_SIGNAL_RETURN_M = 16.0
 # SUMO does not load a net with a junction of more links than this ("Junction logic ... is larger than allowed").
 JUNCTION_LINK_LIMIT = 256
 _WAY_ID = re.compile(r"-?(\d+)")
@@ -250,13 +268,17 @@ def merge_with_earlier_joins(
 
 def pocket_nodes(view: NetView, junction: str, edge_m: float) -> set[str]:
     """The nodes of ``view`` whose every edge runs to or from ``junction``, with an edge each way and one of them
-    shorter than ``edge_m`` on every lane (see POCKET_EDGE_M)."""
+    shorter than ``edge_m`` on every lane (see POCKET_EDGE_M). Only nodes that vehicles reach count: nobody stops inside
+    the junction for the end of a footway or a cycle path."""
     neighbours = {view.edges[edge_id][1] for edge_id in view.outgoing.get(junction, ())}         | {view.edges[edge_id][0] for edge_id in view.incoming.get(junction, ())}
     found = set()
     for node_id in neighbours - {junction}:
         incoming, outgoing = view.incoming.get(node_id, []), view.outgoing.get(node_id, [])
-        if incoming and outgoing and all(view.edges[edge_id][0] == junction for edge_id in incoming)                 and all(view.edges[edge_id][1] == junction for edge_id in outgoing)                 and any(max(view.edges[edge_id][2], default=0.0) < edge_m for edge_id in incoming + outgoing):
-            found.add(node_id)
+        if (all(view.edges[edge_id][0] == junction for edge_id in incoming)
+                and all(view.edges[edge_id][1] == junction for edge_id in outgoing)):
+            incoming, outgoing = ([edge_id for edge_id in edges if view.edges[edge_id][4]] for edges in (incoming, outgoing))
+            if incoming and outgoing and any(max(view.edges[edge_id][2], default=0.0) < edge_m for edge_id in incoming + outgoing):
+                found.add(node_id)
     return found
 
 
@@ -305,6 +327,237 @@ def access_junction_pairs(node_file: Path, edge_file: Path, *, distance_m: float
                   and len(neighbours[a]) >= 3 and len(neighbours[b]) >= 3)
 
 
+def _signalised(view: NetView, node_id: str) -> bool:
+    return view.junctions.get(node_id, ("",))[0].startswith("traffic_light")
+
+
+def _signals_before(view: NetView) -> Callable[[str, float], tuple[set[str | None], set[str]]]:
+    """A function of a car edge and a length: the signalised junctions its cars come from within that length (None: from
+    elsewhere), and the nodes on the way."""
+    before: dict[str, set[str]] = {}  # car edge: the car edges that lead into it
+    for edge_id, onward in view.passenger_links.items():
+        for to_edge in onward:
+            if view.edges[to_edge][1] != view.edges[edge_id][0]:  # a turn back is no way
+                before.setdefault(to_edge, set()).add(edge_id)
+
+    def origins(edge_id: str, rest_m: float, seen: frozenset[str] = frozenset()) -> tuple[set[str | None], set[str]]:
+        start, rest_m = view.edges[edge_id][0], rest_m - max(view.edges[edge_id][2], default=math.inf)
+        if rest_m < 0 or edge_id in seen or not before.get(edge_id):
+            return {None}, set()
+        if _signalised(view, start):
+            return {start}, set()
+        found, between = set(), {start}
+        for earlier in before[edge_id]:
+            more, nodes = origins(earlier, rest_m, seen | {edge_id})
+            found |= more
+            between |= nodes
+        return found, between
+
+    return origins
+
+
+def junctions_inside_a_signal(view: NetView, apart: Collection[str] = ()) -> list[set[str]]:
+    """The signalised junctions with the junctions without a signal that lie inside their intersection (see
+    INSIDE_SIGNAL_ARRIVE_M) and the nodes between the two. A node in ``apart`` is part of none."""
+    origins = _signals_before(view)
+
+    def signalised(node_id: str) -> bool:
+        return _signalised(view, node_id)
+
+    def length(edge_id: str) -> float:
+        return max(view.edges[edge_id][2], default=math.inf)
+
+    def returns(edge_id: str, signal: str, rest_m: float, seen: frozenset[str]) -> bool:
+        rest_m -= length(edge_id)
+        if rest_m < 0 or edge_id in seen:
+            return False
+        return view.edges[edge_id][1] == signal or not signalised(view.edges[edge_id][1]) and any(
+            returns(onward, signal, rest_m, seen | {edge_id}) for onward in view.passenger_links.get(edge_id, ()))
+
+    groups: dict[str, set[str]] = {}
+    for node_id in sorted(view.junctions):
+        arriving = [edge_id for edge_id in view.incoming.get(node_id, ()) if edge_id in view.passenger_links]
+        if signalised(node_id) or len(arriving) < 2:
+            continue
+        ways = [origins(edge_id, INSIDE_SIGNAL_ARRIVE_M) for edge_id in arriving]
+        signals = set().union(*(found for found, _ in ways))
+        if len(signals) != 1 or None in signals:
+            continue
+        signal = signals.pop()
+        nodes = {node_id, signal}.union(*(between for _, between in ways))
+        leaving = set().union(*(view.passenger_links[edge_id] for edge_id in arriving))
+        if not nodes & set(apart) and any(returns(edge_id, signal, INSIDE_SIGNAL_RETURN_M, frozenset()) for edge_id in leaving):
+            groups.setdefault(signal, set()).update(nodes)
+    return [nodes for _, nodes in sorted(groups.items())]
+
+
+def junctions_around_signals(view: NetView, positions: Mapping[str, Collection[tuple[float, float]]] | None = None, *,
+                             reach_m: float = AROUND_SIGNAL_M, span_m: float = AROUND_SIGNAL_SPAN_M,
+                             apart: Collection[str] = ()) -> list[list[str]]:
+    """The signalised junctions of ``view`` with the signals around them that belong to them (see AROUND_SIGNAL_M) and the
+    nodes between, as node lists. ``positions`` gives the places of the original nodes of a junction joined earlier; a group
+    takes its nearest signals first and stays within ``span_m``. The larger junction takes first, and a signalised junction with
+    more than three arms and streams of its own is not taken by a smaller one. A node in ``apart`` is part of none.
+
+    A controller that signals several nodes is taken whole or not at all: a join never splits one. A node whose every road for
+    vehicles comes from and leads to the group is taken in as well (a bus lane that crosses a cycle path inside the junction).
+    So are the nodes on a car way that leaves
+    the group and comes straight back into it. Signals with a road under SPLIT_EDGE_M between them are one signal, whoever passes the second one. A junction that is wider than ``span_m``
+    already takes what does not make it wider still.
+
+    A junction without a signal is such a centre as well when every car road into it comes from a signal within ``reach_m``, from
+    two or more of them: the stop lines stand around it, and it is their junction.
+    """
+    edges = view.edges
+    incoming: dict[str, list[str]] = {}
+    outgoing: dict[str, list[str]] = {}
+    for edge_id, (start, end, _, car, _) in edges.items():
+        if car:
+            incoming.setdefault(end, []).append(edge_id)
+            outgoing.setdefault(start, []).append(edge_id)
+    ways: dict[str, list[tuple[str, str]]] = {}  # node: the car ways through it, a turn back left out
+    for edge_id, onward in view.passenger_links.items():
+        ways.setdefault(edges[edge_id][1], []).extend(
+            (edge_id, to_edge) for to_edge in onward if edges[to_edge][1] != edges[edge_id][0])
+
+    def signalised(node_id: str) -> bool:
+        return _signalised(view, node_id)
+
+    def own_streams(node_id: str) -> bool:
+        """Whether streams part or meet at a node: cars do more than drive straight through."""
+        starts, ends = ([way[side] for way in ways[node_id]] for side in (0, 1))
+        return len(set(starts)) < len(starts) or len(set(ends)) < len(ends)
+
+    def arms(node_id: str) -> int:
+        return len({edges[edge_id][0] for edge_id in incoming.get(node_id, ())} | {edges[edge_id][1] for edge_id in outgoing.get(node_id, ())})
+
+    def beside(node_id: str) -> Iterator[tuple[str, float]]:
+        for edge_id in incoming.get(node_id, ()):
+            yield edges[edge_id][0], max(edges[edge_id][2], default=math.inf)
+        for edge_id in outgoing.get(node_id, ()):
+            yield edges[edge_id][1], max(edges[edge_id][2], default=math.inf)
+
+    def span(nodes: Iterable[str]) -> float:
+        points = [point for node_id in nodes for point in ((positions or {}).get(node_id) or [view.junctions[node_id][1:]])]
+        return max((math.dist(a, b) for a in points for b in points), default=0.0)
+
+    vehicles_from: dict[str, list[str]] = {}
+    vehicles_to: dict[str, list[str]] = {}
+    for edge_id, (start, end, _, _, vehicle) in edges.items():
+        if vehicle:
+            vehicles_from.setdefault(start, []).append(edge_id)
+            vehicles_to.setdefault(end, []).append(edge_id)
+
+    def enclosed(group: set[str]) -> set[str]:
+        """The nodes whose every road for vehicles comes from and leads to the group, at most ``reach_m`` long: left
+        out, cars would stop there inside the junction (see pocket_nodes). A junction that nothing else joins keeps its short dead
+        ends, unless a signal stands there or no car has room (POCKET_EDGE_M)."""
+        found: set[str] = set()
+        while True:
+            inside = group | found
+            fresh = set()
+            for node_id in {edges[edge_id][1] for member in inside for edge_id in vehicles_from.get(member, ())} - inside - taken - set(apart):
+                roads = vehicles_from.get(node_id, []) + vehicles_to.get(node_id, [])
+                if (vehicles_from.get(node_id) and not partners.get(node_id) and all({edges[edge_id][0], edges[edge_id][1]} - {node_id} <= inside for edge_id in roads)
+                        and min(max(edges[edge_id][2], default=math.inf) for edge_id in roads) <= (reach_m if len(group) > 1 or signalised(node_id) else POCKET_EDGE_M or 0.0)):
+                    fresh.add(node_id)
+            if not fresh or span(inside | fresh) > max(span_m, span(group)):
+                return found
+            found |= fresh
+
+    def left_and_entered_again(group: set[str], around: Collection[str]) -> set[str]:
+        """The nodes of ``around`` on car ways that leave the group and come back into it within twice ``reach_m``, without turning
+        back: with them outside, one stream passes the junction twice and waits for two greens."""
+        found: set[str] = set()
+        todo = [(edge_id, frozenset(), 0.0) for member in group for edge_id in outgoing.get(member, ())]
+        while todo:
+            edge_id, passed, length = todo.pop()
+            start, end, lengths, _, _ = edges[edge_id]
+            length += max(lengths, default=math.inf)
+            if length > 2 * reach_m:
+                continue
+            if end in group:
+                found |= passed
+            elif end in around and end not in passed and not partners.get(end):
+                todo += [(onward, passed | {end}, length) for onward in view.passenger_links.get(edge_id, ()) if edges[onward][1] != start]
+        return found
+
+    origins = _signals_before(view)
+
+    def stop_lines(node_id: str) -> set[str | None]:
+        """The signals every car road into a node comes from; None among them where one comes from elsewhere."""
+        return set().union(*(origins(edge_id, reach_m)[0] for edge_id in {start for start, _ in ways[node_id]}))
+
+    usable = {node_id for node_id in view.junctions if ways.get(node_id)} - set(apart)
+    partners: dict[str, set[str]] = {}  # node: the nodes that share a controller with it
+    for nodes in view.controller_nodes.values():
+        for node_id in nodes if len(nodes) > 1 else ():
+            partners.setdefault(node_id, set()).update(nodes)
+    open_centres = {node_id: signals for node_id in usable if not signalised(node_id) and own_streams(node_id)
+                    if len(signals := stop_lines(node_id)) > 1 and None not in signals}
+    taken: set[str] = set()
+    groups: list[list[str]] = []
+    for centre in sorted((node_id for node_id in usable if signalised(node_id) or node_id in open_centres), key=lambda node_id: (-own_streams(node_id), -arms(node_id), node_id)):
+        if centre in taken:
+            continue
+        distance = {centre: 0.0}
+        grown = True
+        while grown:
+            grown = False
+            near: dict[str, float] = {}
+            for node_id, so_far in distance.items():
+                for other, length in beside(node_id):
+                    near[other] = min(near.get(other, math.inf), so_far + length)
+            for node_id, length in sorted(near.items(), key=lambda row: (row[1], row[0])):
+                if node_id in distance or node_id in taken or node_id not in usable or length > reach_m:
+                    continue
+                # Two signals with a road between them that is shorter than one car are one signal, as in the rounds before.
+                close = signalised(node_id) and any(other in distance and signalised(other) and piece < SPLIT_EDGE_M for other, piece in beside(node_id))
+                if not close and signalised(node_id) and own_streams(node_id) and arms(node_id) > 3 and arms(node_id) >= arms(centre):
+                    continue
+                if close or all(edges[start][0] in distance or edges[end][1] in distance for start, end in ways[node_id]):
+                    distance[node_id] = length
+                    grown = True
+
+        def reached(start: str, stop: str, roads: Mapping[str, list[str]], end: int) -> set[str]:
+            """The nodes of the surroundings that cars reach from ``start`` (or come from, with the roads that arrive) before ``stop``."""
+            found, todo = {start}, [start]
+            while todo:
+                for edge_id in roads.get(todo.pop(), ()):
+                    other = edges[edge_id][end]
+                    if other in distance and other not in found:
+                        found.add(other)
+                        if other != stop:
+                            todo.append(other)
+            return found
+
+        def on_the_way(node_id: str) -> set[str]:
+            """The nodes on the car ways between a signal and the centre, in either direction."""
+            return {node_id} | (reached(node_id, centre, outgoing, 1) & reached(centre, node_id, incoming, 0)) | (
+                reached(centre, node_id, outgoing, 1) & reached(node_id, centre, incoming, 0))
+
+        group = {centre}
+        widest = max(span_m, span(group))
+        for node_id in sorted((node_id for node_id in distance if node_id != centre and signalised(node_id)), key=lambda node_id: (node_id not in open_centres.get(centre, ()), distance[node_id], node_id)):
+            wider = group | on_the_way(node_id)
+            for partner in set().union(*(partners.get(member, ()) for member in wider)) - wider:
+                wider |= on_the_way(partner) if partner in distance else {partner}
+            if wider <= distance.keys() and span(wider) <= widest:
+                group = wider
+        if not set().union(*(partners.get(member, ()) for member in group)) <= group:
+            continue
+        if centre in open_centres and not open_centres[centre] <= group:
+            continue
+        passed_twice = left_and_entered_again(group, distance.keys())
+        if span(group | passed_twice) <= widest:
+            group |= passed_twice
+        group |= enclosed(group)
+        taken |= group
+        if len(group) > 1:
+            groups.append(sorted(group))
+    return groups
+
+
 def split_junction_groups(
     view: NetView, *, edge_m: float | None = None, span_m: float | None = None, excluded: Iterable[str] = (),
     controller_edge_m: float | None = None, geometry_groups: Iterable[Iterable[str]] = (), exits: Iterable[str] = (),
@@ -334,6 +587,9 @@ def split_junction_groups(
 
     ``exits`` are nodes where a road leaves the network. Nothing links them, and the rest of their group is joined
     without them: a junction near the border would else swallow the last piece of the road and nobody could leave there.
+
+    A junction without a signal inside a signalised intersection (``junctions_inside_a_signal``) is linked to it. Where the
+    group is too wide, these are joined first and the rest of the group is judged without them.
     """
     edge_m = SPLIT_EDGE_M if edge_m is None else edge_m
     span_m = SPLIT_SPAN_M if span_m is None else span_m
@@ -406,7 +662,10 @@ def split_junction_groups(
             continue
         geometry_count += 1
         by_geometry += [(nodes[0], other) for other in nodes[1:]]
-    links = plain + by_road + by_geometry
+    inside_signal = [nodes for nodes in junctions_inside_a_signal(view, excluded | exits)
+                     if all(multi[tl_id] <= nodes for node_id in nodes for tl_id in node_controllers.get(node_id, ()))]
+    by_inside = [(sorted(nodes)[0], other) for nodes in inside_signal for other in sorted(nodes)[1:]]
+    links = plain + by_road + by_geometry + by_inside
 
     def grouping(pairs: list[tuple[str, str]]) -> tuple[list[set[str]], set[str], set[frozenset[str]]]:
         """The node groups the linked pairs form, each closed over its multi-node controllers, the linked nodes, and
@@ -512,6 +771,16 @@ def split_junction_groups(
         if span(nodes) <= limit(nodes, seeded, merged, level) or level + 1 >= len(layers) or nodes & excluded:
             judge(nodes, seeded, merged, level)
             return
+        first = [part for part in inside_signal if part <= nodes and span(part) <= max(span_m, JOIN_SPAN_M)]
+        if first:
+            for part in first:
+                judge(part, part, set(), level)
+            left = nodes - set().union(*first)
+            rest_parts, rest_seeded, rest_merged = grouping([pair for pair in layers[level][0] if pair[0] in left and pair[1] in left])
+            for part in sorted(rest_parts, key=lambda rows: sorted(rows)):
+                if part <= left:  # else a controller reaches into the joined junction, and a join never splits one
+                    settle(part, rest_seeded, rest_merged, level)
+            return
         reason = layers[level + 1][1]
         if level == 0 and reason == "controller_or_median_group_too_wide":
             reason = "controller_group_too_wide" if nodes & controller_linked else "median_group_too_wide"
@@ -543,6 +812,7 @@ def split_junction_groups(
             "linker_edge_count": len(plain) + len(wider), "controller_linker_edge_count": len(by_controller),
             "road_linker_edge_count": len(by_road),
             "median_linker_edge_count": len(by_median),
+            "inside_signal_groups": [sorted(nodes) for nodes in inside_signal],
             "geometry_group_count": geometry_count, "geometry_groups_not_in_net": geometry_unknown,
             "groups": kept, "skipped": skipped}
 
@@ -711,3 +981,91 @@ def restriction_changes(
             changes.append({**row, "status": status, "group": sorted(nodes),
                             "links": [] if lost else [list(link) for link in sorted(links)]})
     return changes
+
+
+def _segments_cross(
+    a: tuple[float, float], b: tuple[float, float], c: tuple[float, float], d: tuple[float, float],
+) -> bool:
+    """True when open segments ab and cd cross properly."""
+    def ccw(p1: tuple[float, float], p2: tuple[float, float], p3: tuple[float, float]) -> float:
+        return (p3[1] - p1[1]) * (p2[0] - p1[0]) - (p2[1] - p1[1]) * (p3[0] - p1[0])
+
+    d1, d2 = ccw(c, d, a), ccw(c, d, b)
+    d3, d4 = ccw(a, b, c), ccw(a, b, d)
+    return (((d1 > 0.0 and d2 < 0.0) or (d1 < 0.0 and d2 > 0.0))
+            and ((d3 > 0.0 and d4 < 0.0) or (d3 < 0.0 and d4 > 0.0)))
+
+
+def _lanes_cross(first: list[tuple[float, float]], second: list[tuple[float, float]]) -> bool:
+    xs1, ys1 = [p[0] for p in first], [p[1] for p in first]
+    xs2, ys2 = [p[0] for p in second], [p[1] for p in second]
+    if max(xs1) < min(xs2) or max(xs2) < min(xs1) or max(ys1) < min(ys2) or max(ys2) < min(ys1):
+        return False
+    return any(_segments_cross(first[i], first[i + 1], second[j], second[j + 1])
+               for i in range(len(first) - 1) for j in range(len(second) - 1))
+
+
+def crossing_green_joins(net_file: Path, clusters: Collection[str]) -> dict[str, list[list[int]]]:
+    """Joined junctions in ``net_file`` where two crossing car streams get full green ('G') together.
+
+    When a join collapses an acute-angle loop into a two-arm bend whose centroid sits behind the remaining road
+    endpoints, netconvert routes both internal lanes around that side so they cross while giving both 'G' and
+    ``foes="00"``. Returns ``{cluster_id: [[link_a, link_b], ...]}`` for pairs from different incoming edges.
+
+    The build names these joins and keeps them. Undoing the join took whole intersections apart for one pair of streams
+    (12 nodes into 7 and 5 in Hamburg, 13 nodes into none in Zurich), and more signals then stood behind one another.
+    """
+    from .osm_access import _permission_set
+
+    target = set(clusters)
+    path = Path(net_file)
+    if not target or not path.is_file():
+        return {}
+    internal_shapes: dict[str, tuple[str, list[tuple[float, float]]]] = {}
+    phases: dict[str, list[str]] = {}
+    conns_by_cluster: dict[str, list[tuple[str, int, str, str]]] = {}
+    for element in _elements(path):
+        if element.tag == "edge" and element.get("function") == "internal":
+            edge_id = element.get("id") or ""
+            cluster = edge_id[1:].rsplit("_", 1)[0] if edge_id.startswith(":") else ""
+            if cluster not in target:
+                continue
+            for lane in element.findall("lane"):
+                attributes = lane.attrib if "allow" in lane.attrib or "disallow" in lane.attrib else element.attrib
+                if "passenger" not in _permission_set(attributes):
+                    continue
+                points = [tuple(float(v) for v in pt.split(",")[:2]) for pt in (lane.get("shape") or "").split()]
+                if len(points) >= 2:
+                    internal_shapes[lane.get("id") or ""] = (cluster, points)
+        elif element.tag == "tlLogic":
+            tl_id = element.get("id") or ""
+            if tl_id:
+                phases.setdefault(tl_id, []).extend(phase.get("state") or "" for phase in element.findall("phase"))
+        elif element.tag == "connection" and not (element.get("from") or "").startswith(":"):
+            via = element.get("via") or ""
+            tl_id, link_index = element.get("tl"), element.get("linkIndex")
+            if via in internal_shapes and tl_id and link_index is not None:
+                cluster = internal_shapes[via][0]
+                conns_by_cluster.setdefault(cluster, []).append(
+                    (element.get("from") or "", int(link_index), tl_id, via))
+
+    found: dict[str, list[list[int]]] = {}
+    for cluster, conns in sorted(conns_by_cluster.items()):
+        pairs: set[tuple[int, int]] = set()
+        for i in range(len(conns)):
+            from1, idx1, tl1, via1 = conns[i]
+            pts1 = internal_shapes[via1][1]
+            for j in range(i + 1, len(conns)):
+                from2, idx2, tl2, via2 = conns[j]
+                if from1 == from2 or tl1 != tl2:
+                    continue
+                pair = (min(idx1, idx2), max(idx1, idx2))
+                if pair in pairs:
+                    continue
+                tl_states = phases.get(tl1, ())
+                if any(idx1 < len(state) and idx2 < len(state) and state[idx1] == "G" and state[idx2] == "G"
+                       for state in tl_states) and _lanes_cross(pts1, internal_shapes[via2][1]):
+                    pairs.add(pair)
+        if pairs:
+            found[cluster] = [list(pair) for pair in sorted(pairs)]
+    return found

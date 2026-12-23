@@ -24,7 +24,7 @@ The [command and MCP tool catalog](mcp-tool-catalog.md) lists every command.
 
 ## The build is a list of stages
 
-`astra build` runs `run_osm_cleanup_workflow` in `core/osm_workflow/cleanup.py`: nine stage functions over one
+`astra build` runs `run_osm_cleanup_workflow` in `core/osm_workflow/cleanup.py`: ten stage functions over one
 run-state object, in this order. A stage that sets the result ends the run.
 
 1. Plan: check the request, resolve the area, derive the network plan from the requested traffic layers.
@@ -32,10 +32,11 @@ run-state object, in this order. A stage that sets the result ends the run.
 3. Signals: audit the traffic lights of the master and join each physical cluster under one controller.
 4. Layers: cut the requested layers from the master; the passenger gates then run on the vehicle layer.
 5. Connectivity: measure passenger connectivity; fall back to the largest connected core when it is not strict.
-6. Audits: topology, routeability, Connection Mode, boundary completeness and the standard NEMA scan.
-7. Gates: collect warnings, set every gate and decide the status.
-8. Report: assemble the report of the run.
-9. Review page and record: the review HTML, `workflow.manifest.json` and `network-handoff.json`.
+6. Signal plan: where only the vehicle layer was asked for, plan every signal program again for the links it has.
+7. Audits: topology, routeability, Connection Mode, boundary completeness and the standard NEMA scan.
+8. Gates: collect warnings, set every gate and decide the status.
+9. Report: assemble the report of the run.
+10. Review page and record: the review HTML, `workflow.manifest.json` and `network-handoff.json`.
 
 A comparison with a reference network is a separate step after the build
 (`astra network compare-reference`). It never changes what the build produced.
@@ -100,11 +101,27 @@ Domain packages never import `tools` or `server`. Commands that take a JSON requ
 - One real intersection is one junction: nodes linked by an edge too short to hold a car (under 7.5 m) are joined,
   and so are two signals that close to each other, up to 75 m across. A signal next to an unsignalised junction
   stays apart. The human reference networks have almost no such short edge between two signalised junctions.
+  A junction without a signal that lies inside a signalised intersection is joined to it: every car road into it comes from
+  the stop lines of that signal within 10 m, and a way on returns to the signal within 16 m. A neighbour that would make
+  the joined junction too wide is then left out.
+- The signals around a junction belong to it: stop lines, foot crossings and the nodes between are joined to it when no car
+  passes them without coming from or going to the junction, over at most 15 m of road, up to 85 m across. A signalised junction
+  with more than three arms and traffic of its own stays a junction. A crossing area without a signal is such a junction when
+  every car road into it comes from a signal within that distance. `split_junction_joins` in the build report lists the joins.
+- netconvert crashes on some joins. A join round it cannot build loses only the joins that fail, found by halving the round;
+  the build names them in a warning and in `split_junction_joins.netconvert_failed_joins`. After a timeout the whole round goes.
+- A joined junction may hold two crossing car streams that get full green together without SUMO registering the conflict. The
+  build names these junctions in a warning and keeps the join.
+- Signals of foot crossings and stop lines away from a junction stay in a network for cars alone, although nobody walks in it: they
+  stop cars in reality. On a Hamburg network of December 2026 that is 74 of 231 car controllers, red for cars 9 % of the cycle.
+  The build does not pass `--tls.discard-simple`: it would also drop the stop lines that give a joined junction its signal.
+- Layers cut from one master share its signal timeline. A network for cars alone gets programs planned for its own links
+  (`signal_plan` in the build report), and its joined junctions are held to the cycle limit of 90 s with those programs.
 - A junction join stays when a turn restriction through its nodes cannot be stated on the joined junction or when
   its controller stands in series with a neighbouring signal; both are listed in the build report. Taken apart,
   the nodes stay unsignalised between the stop lines.
-- A road that leaves the box goes on for one more way beyond it, so that it leaves the network there. Without that
-  piece all its lanes would turn into a side street that comes back into the box. The download asks for these ways; an
+- A road that leaves the box goes on beyond it for the next way, and further until 100 m of it lie outside, so that it leaves
+  the network there. Without that piece all its lanes would turn into a side street that comes back into the box. The download asks for these ways; an
   extract given by the user may lack them, and the build then names the roads (`filter_stats.roads_cut_at_the_box`).
   The node where such a road ends takes part in no junction join, however near a junction is.
 - Cars can enter and leave every main road. A turn that only a lane closed to cars leads into goes to the car lane beside
@@ -126,9 +143,9 @@ Domain packages never import `tools` or `server`. Commands that take a JSON requ
 - Lanes keep going where the road does, and in their order: where two lanes of an approach lead into one road
   crossed, the same lanes are connected in the order they lie in. A car lane that leads nowhere takes over one of the
   ways of the nearest lane that has several, or gets the free lane next to its neighbour's target, unless its painted
-  arrow (`turn:lanes`) names another way; at a signal a lane that another road feeds counts as free. Where every lane of
-  such an approach has an arrow and the arrows name as many sides as roads go on, the lanes follow the paint. Where one
-  carriageway goes on with fewer or more car lanes, the ending lane merges into its neighbour's lane by turns (a
+  arrow (`turn:lanes`) names another way; at a signal a lane that another road feeds counts as free. Where the arrows of
+  an approach fit its ways on clearly, the lanes follow the paint, also when every lane leads somewhere: a way takes the
+  painted side nearest to its direction. Where one carriageway goes on with fewer or more car lanes, the ending lane merges into its neighbour's lane by turns (a
   `zipper` node) and the new lane gets a feeder; a node where a carriageway splits or merges over 20 m or more becomes a
   band 2 m deep, so the two edges keep their length. No turn between two edges is opened that was not there, and a
   change that would put a path out of reach is undone. `plain_finish.lane_joins` in the build report lists each.

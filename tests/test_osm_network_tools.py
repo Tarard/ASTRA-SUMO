@@ -464,9 +464,11 @@ def test_vehicle_only_cleanup_cuts_its_vehicle_layer_from_a_multimodal_master(tm
     # Only the vehicle layer is written and gated; the master's bicycle and pedestrian networks are not measured.
     assert not mocks["measure_mode_components"].called
     assert list(report["network_layers"]) == ["vehicle"]
-    assert report["master_net_file"] == str(master) and report["net_file"] == str(vehicle_file)
+    # Connectivity is measured on the layer; its signals are then planned for cars alone, and the audits see that network.
+    planned = tmp_path / "out" / "passenger" / "sumo_osm_cleanup_passenger.net.xml"
+    assert report["master_net_file"] == str(master) and report["net_file"] == str(planned)
     for name in _VEHICLE_LAYER_GATE_STAGES:
-        assert _gate_network(mocks[name]) == vehicle_file, name
+        assert _gate_network(mocks[name]) == (vehicle_file if name == "summarize_passenger_connectivity" else planned), name
     assert report["gate_status"]["network_layers"] == "pass"
     assert report["master_tls_cycles"]["status"] == "measured"
     assert (report["status"], report["review_required_gates"]) == ("pass", [])
@@ -511,7 +513,22 @@ def test_requested_vehicle_layer_alone_skips_the_mode_component_measurement(tmp_
     assert mocks["derive_network_layer"].call_count == 1
     assert not mocks["measure_mode_components"].called
     assert list(report["network_layers"]) == ["vehicle"]
-    assert report["net_file"] == str(tmp_path / "vehicle_layer.net.xml")
+    assert report["signal_plan"]["source"] == str(tmp_path / "vehicle_layer.net.xml")
+
+
+def test_a_network_for_cars_whose_signals_could_not_be_planned_again_needs_review(tmp_path: Path, monkeypatch) -> None:
+    _patch_cleanup_stages_without_tls(monkeypatch, tmp_path)
+    # A build whose signals were planned passes this gate; a failed plan leaves the foot and cycle phases in, and must say so.
+    for plan, gate in (({"status": "no_effect", "file": None}, "pass"),
+                       ({"status": "blocked", "reason": "netconvert_could_not_plan_the_programs_again", "file": None,
+                         "error": "Quitting (on error)."}, "review_required")):
+        monkeypatch.setattr("astra_sumo.core.twin_supply.replanned_network", lambda *args, plan=plan, **kwargs: dict(plan))
+        report = run_osm_cleanup_workflow(output_dir=tmp_path / gate, bbox="13.6,50.9,13.9,51.1", profile="standard",
+                                          traffic_layers="passenger,bicycle", network_layers="vehicle")
+        assert (report["gate_status"]["signal_plan"], report["status"]) == (gate, gate)
+        named = [entry["reason"] for entry in report["review_required_gates"] if entry["gate"] == "signal_plan"]
+        assert named == ([] if gate == "pass" else ["netconvert_could_not_plan_the_programs_again"])
+        assert any("signals could not be planned again" in warning for warning in report["warnings"]) == (gate != "pass")
 
 
 def test_fragmented_mode_network_caps_the_cleanup_at_review(tmp_path: Path, monkeypatch) -> None:
@@ -551,6 +568,27 @@ def test_blocked_vehicle_layer_fails_the_cleanup_and_keeps_gates_on_the_master(t
     assert (report["status"], report["claim_status"]) == ("fail", "construction-invalid")
     assert report["passenger_gate_net_file"] == str(master)
     assert any("vehicle network layer was not written" in warning for warning in report["warnings"])
+
+
+@pytest.mark.parametrize(("failed", "usable"), [
+    (["controlled_link_timelines_equal"], True), (["controlled_link_timelines_equal", "lane_ids_equal"], False)])
+def test_a_timeline_that_differs_does_not_block_a_network_whose_signals_are_planned_again(
+    tmp_path: Path, monkeypatch, failed: list[str], usable: bool,
+) -> None:
+    from astra_sumo.core import twin_supply
+
+    monkeypatch.setattr(twin_supply, "replanned_network", lambda *_, **__: {"status": "no_effect", "file": None})
+    mocks = _patch_cleanup_stages_without_tls(monkeypatch, tmp_path)
+    mocks["derive_network_layer"].return_value.update(
+        status="blocked", reason="layer_identity_check_failed",
+        identity={"status": "blocked", "reason": "layer_identity_check_failed", "failed_checks": failed})
+    report = run_osm_cleanup_workflow(output_dir=tmp_path / "out", bbox="13.6,50.9,13.9,51.1",
+                                      profile="standard", traffic_layers="passenger")
+
+    vehicle = report["network_layers"]["vehicle"]
+    assert (vehicle["gate"], vehicle["reason"]) == (
+        ("pass", "signal_timelines_differ_until_planned_again") if usable else ("blocked", "layer_identity_check_failed"))
+    assert report["passenger_gate_net_file"] == str(tmp_path / ("vehicle_layer.net.xml" if usable else "network.net.xml"))
 
 
 def test_written_but_blocked_vehicle_layer_keeps_the_review_reasons_of_other_layers(tmp_path: Path, monkeypatch) -> None:
@@ -2910,6 +2948,147 @@ def test_settle_master_signals_drops_a_join_with_more_links_than_sumo_loads(tmp_
         1, ["cluster_A_B"], {"cluster_A_B": split_junctions.JUNCTION_LINK_LIMIT + 1})
 
 
+@pytest.mark.parametrize("around", [False, True])
+@pytest.mark.parametrize(("crashing", "status", "left_out"), [
+    ({"CD"}, "fail", {"CD"}),
+    ({"AB", "IJ"}, "fail", {"AB", "IJ"}),
+    ({"AB", "CD", "EF", "GH", "IJ"}, "fail", {"AB", "CD", "EF", "GH", "IJ"}),
+    ({"CD"}, "timeout", {"AB", "CD", "EF", "GH", "IJ"}),  # no search: every build could take as long again
+    ({""}, "fail", None),  # it crashes without the joins too
+])
+def test_settle_master_signals_leaves_out_the_joins_netconvert_crashes_on(
+    tmp_path: Path, monkeypatch, crashing: set[str], status: str, left_out: set[str] | None, around: bool,
+) -> None:
+    """In the first join round and in the last one, which joins the signals around a junction."""
+    from astra_sumo.core import osm_network, split_junctions
+
+    net_file, node_file = tmp_path / "master.net.xml", tmp_path / "groups.nod.xml"
+    net_file.write_text("<net/>", encoding="utf-8")
+    node_file.write_text("<nodes/>", encoding="utf-8")
+    monkeypatch.setattr(osm_network, "_signal_node_file_master_check", lambda *_: {
+        "status": "pass", "not_applied_count": 0, "series_traps": [], "long_centre_cycles": {}, "long_joined_cycles": {}})
+    monkeypatch.setattr(osm_network, "_JOIN_ROUNDS", 1)
+    for name, answer in (("read_net", split_junctions.NetView()), ("osm_turn_restrictions", []), ("restriction_changes", [])):
+        monkeypatch.setattr(split_junctions, name, lambda *_, answer=answer: answer)
+    pairs = ["AB", "CD", "EF", "GH", "IJ"]
+    monkeypatch.setattr(split_junctions, "split_junction_groups", lambda *_, **__: {
+        "edge_m": 1.0, "controller_edge_m": 7.5, "span_m": 30.0, "linker_edge_count": 2, "controller_linker_edge_count": 0,
+        "skipped": [], "groups": [] if around else [{"nodes": list(pair)} for pair in pairs]})
+    monkeypatch.setattr(split_junctions, "junctions_around_signals",
+                        lambda *_, **__: [list(pair) for pair in pairs] if around else [])
+    built: list[set[str]] = []
+
+    def regroup(**fallbacks: Any) -> dict[str, Any]:
+        built.append({"".join(nodes) for nodes in fallbacks["joins"]})
+        return {"status": "measured", "node_file": str(node_file), "node_file_sha256": "0" * 64}
+
+    def rebuild() -> dict[str, Any]:
+        failed = "" in crashing or built[-1] & crashing
+        return {"status": status, "returncode": -11} if failed else {"status": "pass", "returncode": 0}
+
+    grouping, result = osm_network._settle_master_signals(
+        {"status": "measured", "node_file": str(node_file), "node_file_sha256": "0" * 64}, {"status": "pass"},
+        net_file=net_file, osm_file=tmp_path / "area.osm.xml", regroup=regroup, rebuild=rebuild)
+
+    joining = grouping["split_junction_joins"]
+    if left_out is None:
+        assert result["status"] == "fail" and "netconvert_failed_joins" not in joining and len(built) == 2
+        return
+    assert result["status"] == "pass" and built[-1] == set(pairs) - left_out
+    names = {f"cluster_{pair[0]}_{pair[1]}": list(pair) for pair in left_out}
+    assert joining["netconvert_failed_joins"] == names and joining["dropped_joins"] == sorted(names)
+    assert joining["join_count"] == len(pairs) - len(left_out)
+    failure = next(row["netconvert_failure"] for row in joining["rounds"] if "netconvert_failure" in row)
+    assert (failure["status"], failure["returncode"]) == (status, -11)
+    assert bool(failure["not_tested_alone"]) == (status == "timeout") and failure["builds_to_find_it"] == len(built) - 1
+
+
+@pytest.mark.parametrize(("for_cars", "kept"), [(None, False), (90.0, True), (120.0, False), ("failed", False)])
+def test_settle_master_signals_judges_a_long_join_by_the_programs_the_cars_get(
+    tmp_path: Path, monkeypatch, for_cars: float | str | None, kept: bool,
+) -> None:
+    from astra_sumo.core import osm_network, split_junctions
+
+    net_file = tmp_path / "master.net.xml"
+    net_file.write_text("<net/>", encoding="utf-8")
+    node_file = tmp_path / "groups.nod.xml"
+    node_file.write_text("<nodes/>", encoding="utf-8")
+    current: list[list[str]] = []
+    # With its foot crossings the joined junction runs for 173 s.
+    monkeypatch.setattr(osm_network, "_signal_node_file_master_check", lambda *_: {
+        "status": "pass", "not_applied_count": 0, "series_traps": [], "long_centre_cycles": {},
+        "long_joined_cycles": {split_junctions.cluster_id(nodes): 173.0 for nodes in current}})
+    monkeypatch.setattr(osm_network, "_narrow_passenger_lanes", lambda *_: {})
+    monkeypatch.setattr(split_junctions, "read_net", lambda *_: split_junctions.NetView())
+    monkeypatch.setattr(split_junctions, "osm_turn_restrictions", lambda *_: [])
+    monkeypatch.setattr(split_junctions, "restriction_changes", lambda *_: [])
+    monkeypatch.setattr(osm_network, "_JOIN_ROUNDS", 1)
+    monkeypatch.setattr(split_junctions, "split_junction_groups", lambda *_, **__: {
+        "edge_m": 1.0, "controller_edge_m": 7.5, "span_m": 30.0, "linker_edge_count": 1,
+        "controller_linker_edge_count": 0, "skipped": [], "groups": [{"nodes": ["A", "B"]}]})
+
+    def regroup(**fallbacks):
+        current[:] = [list(nodes) for nodes in fallbacks["joins"]]
+        return {"status": "measured", "node_file": str(node_file), "node_file_sha256": "0" * 64}
+
+    grouping, _ = osm_network._settle_master_signals(
+        {"status": "measured", "node_file": str(node_file), "node_file_sha256": "0" * 64}, {"status": "pass"},
+        net_file=net_file, osm_file=tmp_path / "area.osm.xml", regroup=regroup, rebuild=lambda: {"status": "pass"},
+        cycles_for_cars=None if for_cars is None else lambda: {} if for_cars == "failed" else {"cluster_A_B": for_cars})
+
+    joining = grouping["split_junction_joins"]
+    assert (joining["join_count"], joining["dropped_joins"]) == ((1, []) if kept else (0, ["cluster_A_B"]))
+    assert joining.get("cycles_for_cars_alone") == (
+        None if for_cars is None else {"cluster_A_B": None if for_cars == "failed" else for_cars})
+
+
+def test_settle_master_signals_names_a_join_whose_crossing_streams_both_get_full_green_and_keeps_it(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    from astra_sumo.core import osm_network, split_junctions
+
+    net_file = tmp_path / "master.net.xml"
+    net_file.write_text(
+        '<net>\n'
+        '  <edge id=":cluster_A_B_0" function="internal"><lane id=":cluster_A_B_0_0" index="0" allow="passenger" shape="0,0 10,10"/></edge>\n'
+        '  <edge id=":cluster_A_B_1" function="internal"><lane id=":cluster_A_B_1_0" index="0" allow="passenger" shape="0,10 10,0"/></edge>\n'
+        '  <edge id=":cluster_C_D_0" function="internal"><lane id=":cluster_C_D_0_0" index="0" allow="passenger" shape="20,0 30,0"/></edge>\n'
+        '  <edge id=":cluster_C_D_1" function="internal"><lane id=":cluster_C_D_1_0" index="0" allow="passenger" shape="30,4 20,4"/></edge>\n'
+        '  <tlLogic id="cluster_A_B" type="actuated" programID="0" offset="0"><phase duration="30" state="GG"/></tlLogic>\n'
+        '  <tlLogic id="cluster_C_D" type="actuated" programID="0" offset="0"><phase duration="30" state="GG"/></tlLogic>\n'
+        '  <connection from="e1" to="o1" via=":cluster_A_B_0_0" tl="cluster_A_B" linkIndex="0"/>\n'
+        '  <connection from="e2" to="o2" via=":cluster_A_B_1_0" tl="cluster_A_B" linkIndex="1"/>\n'
+        '  <connection from="e3" to="o3" via=":cluster_C_D_0_0" tl="cluster_C_D" linkIndex="0"/>\n'
+        '  <connection from="e4" to="o4" via=":cluster_C_D_1_0" tl="cluster_C_D" linkIndex="1"/>\n'
+        '</net>\n',
+        encoding="utf-8",
+    )
+    node_file = tmp_path / "groups.nod.xml"
+    node_file.write_text("<nodes/>", encoding="utf-8")
+    monkeypatch.setattr(osm_network, "_signal_node_file_master_check", lambda *_: {
+        "status": "pass", "not_applied_count": 0, "series_traps": [], "long_centre_cycles": {}, "long_joined_cycles": {}})
+    monkeypatch.setattr(split_junctions, "read_net", lambda *_: split_junctions.NetView())
+    monkeypatch.setattr(split_junctions, "osm_turn_restrictions", lambda *_: [])
+    monkeypatch.setattr(split_junctions, "restriction_changes", lambda *_: [])
+    monkeypatch.setattr(split_junctions, "split_junction_groups", lambda *_, **__: {
+        "edge_m": 1.0, "controller_edge_m": 7.5, "span_m": 30.0, "linker_edge_count": 2,
+        "controller_linker_edge_count": 0, "skipped": [], "groups": [{"nodes": ["A", "B"]}, {"nodes": ["C", "D"]}]})
+    joins_seen: list[list[list[str]]] = []
+
+    def regroup(**fallbacks: Any) -> dict[str, Any]:
+        joins_seen.append([list(nodes) for nodes in fallbacks["joins"]])
+        return {"status": "measured", "node_file": str(node_file), "node_file_sha256": "0" * 64}
+
+    grouping, result = osm_network._settle_master_signals(
+        {"status": "measured", "node_file": str(node_file), "node_file_sha256": "0" * 64}, {"status": "pass"},
+        net_file=net_file, osm_file=tmp_path / "area.osm.xml", regroup=regroup, rebuild=lambda: {"status": "pass"})
+
+    joining = grouping["split_junction_joins"]
+    assert (result["status"], joins_seen) == ("pass", [[["A", "B"], ["C", "D"]]])
+    assert (joining["join_count"], joining["dropped_joins"], joining["crossing_green_joins"]) == (
+        2, [], {"cluster_A_B": [[0, 1]]})
+
+
 def test_settle_master_signals_joins_the_split_part_of_a_dropped_geometry_cluster(tmp_path: Path, monkeypatch) -> None:
     from astra_sumo.core import osm_network, split_junctions
 
@@ -2949,7 +3128,7 @@ def test_settle_master_signals_joins_the_split_part_of_a_dropped_geometry_cluste
     assert searches == [([["A", "B", "C"]], set()), ([], set())]
     assert (result["status"], joins_seen) == ("pass", [[["A", "B", "C"]], [], [["A", "B"]]])
     assert (joining["join_count"], joining["dropped_joins"], [row["new_join_count"] for row in joining["rounds"]]) == (
-        1, ["cluster_A_B_C"], [1, 1])
+        1, ["cluster_A_B_C"], [1, 1, 0])  # the last round looks for signals around the junctions
 
 
 def test_settle_master_signals_hands_the_geometry_join_groups_to_the_join_round(tmp_path: Path, monkeypatch) -> None:

@@ -8,14 +8,14 @@
   <node id="2" lat="48.0000" lon="10.9990"><tag k="highway" v="traffic_signals"/></node>
   <node id="3" lat="48.0000" lon="10.99935"><tag k="highway" v="traffic_signals"/></node>
   <node id="4" lat="48.0000" lon="11.0010"><tag k="highway" v="traffic_signals"/><tag k="crossing" v="traffic_signals"/></node>
-  <node id="5" lat="48.0000" lon="11.00127"><tag k="highway" v="traffic_signals"/><tag k="crossing" v="traffic_signals"/></node>
+  <node id="5" lat="48.0000" lon="11.0014"><tag k="highway" v="traffic_signals"/><tag k="crossing" v="traffic_signals"/></node>
   <node id="6" lat="48.0000" lon="11.0025"/>
   <node id="11" lat="48.0006" lon="10.9990"/>
   <node id="12" lat="47.9994" lon="10.9990"/>
   <node id="13" lat="48.0006" lon="10.99935"/>
   <node id="14" lat="47.9994" lon="10.99935"/>
   <node id="21" lat="48.0006" lon="11.0010"/>
-  <node id="22" lat="47.9994" lon="11.00127"/>
+  <node id="22" lat="47.9994" lon="11.0014"/>
   <way id="100">
     <nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="4"/><nd ref="5"/><nd ref="6"/>
     <tag k="highway" v="secondary"/>

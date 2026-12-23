@@ -20,8 +20,8 @@ CAR, FOOT = "passenger bus", "pedestrian"
 def painted_at_random(net) -> None:
     pick = random.Random(len(net.car_links("mid")))
     for _ in range(4):
-        arrows = {"mid": [{pick.choice("LTR")} for _ in net.car_lanes("mid")]}
-        painted_lane_connections(net, arrows, only_with_dead_lane=False)
+        arrows = {"mid": [set(pick.choice(["L", "T", "R", "TR", "LT", ""])) for _ in net.car_lanes("mid")]}
+        painted_lane_connections(net, arrows)
 
 
 RULES = (painted_at_random, crossed_lane_connections, shared_exit_connections, dead_lane_connections, lane_count_connections,
@@ -229,7 +229,6 @@ def test_paint_is_followed_only_where_it_is_plain(tmp_path: Path) -> None:
         return bool(painted_lane_connections(net, {"in": painted}))
 
     assert changed([{"R"}, {"T"}, {"T"}])
-    assert not changed([{"R"}, {"T"}, {"L"}])  # a side without a road
     assert not changed([{"R"}, {"T"}, set()])  # a lane without an arrow
     assert not changed([{"T"}, {"R"}, {"T"}])  # painted so that the ways cross
     assert not changed([{"R"}, {"T"}, {"T"}], ahead=1)  # the road ahead has no second lane
@@ -240,12 +239,109 @@ def test_paint_is_followed_only_where_it_is_plain(tmp_path: Path) -> None:
     assert painted_lane_connections(net, {"in": [{"R"}, {"T"}, {"T"}]}, banned_turns=[("in", "right")]) == []
 
 
-def test_paint_alone_does_not_change_an_approach_whose_lanes_all_go_on(tmp_path: Path) -> None:
+@pytest.mark.parametrize("barred", [True, False])
+def test_paint_does_not_take_the_last_way_into_a_lane_that_cars_may_not_change_into(tmp_path: Path, barred: bool) -> None:
+    # Adlergestell, Berlin (way 318210358, turn:lanes=left|none|none|none): the left lane also goes straight on, into the
+    # turning lane of the next junction. Lines on the road ahead (change:lanes) keep all others out of that lane.
+    links = [(0, "ahead", 0), (1, "ahead", 1), (2, "ahead", 2), (3, "ahead", 3), (3, "left", 0)]
+    _approach(tmp_path / "n.net.xml", 4, 4, links)
+    file = tmp_path / "n.net.xml"
+    if barred:
+        file.write_text(file.read_text(encoding="utf-8").replace(
+            '<lane id="ahead_2" ', '<lane id="ahead_2" changeLeft="authority" '), encoding="utf-8")
+    net = read_lane_net(file)
+
+    rows = painted_lane_connections(net, {"in": [set(), set(), set(), {"L"}]})
+
+    assert bool(rows) != barred
+    assert _ways(net)[3] == (["ahead3", "left0"] if barred else ["left0"])
+    assert net.undone == (["in"] if barred else [])
+
+
+def test_paint_is_followed_where_a_painted_side_has_no_road_or_two_ways_share_one(tmp_path: Path) -> None:
+    links = [(0, "right", 0), (0, "ahead", 0)]
+    net = _approach(tmp_path / "n.net.xml", 3, 2, links)
+    # No road to the left: the lane painted for it is left to the rules for lanes that lead nowhere.
+    assert painted_lane_connections(net, {"in": [{"R"}, {"T"}, {"L"}]}) and _ways(net) == {0: ["right0"], 1: ["ahead0"], 2: []}
+    # Willy-Brandt-Strasse, Hamburg (way 142954643): the middle lane went straight on as well as left.
+    fork = ({"left": ("j", "c", [CAR] * 2), "back": ("j", "d", [CAR])}, [("in", 2, "back", 0)])
+    links = [(0, "ahead", 0), (1, "left", 0), (1, "ahead", 1), (2, "left", 1)]
+    net = _approach(tmp_path / "m.net.xml", 3, 2, links, more=fork, left="100,10 100,110", back="95,10 40,110")
+    assert painted_lane_connections(net, {"in": [{"T"}, {"T"}, {"L"}]})
+    assert _ways(net) == {0: ["ahead0"], 1: ["ahead1"], 2: ["back0", "left1"]}
+
+
+def test_paint_is_followed_where_all_lanes_go_on_as_well(tmp_path: Path) -> None:
     links = [(0, "right", 0), (0, "ahead", 0), (1, "ahead", 1)]
     painted = {"in": [{"R"}, {"T"}]}
     net = _approach(tmp_path / "n.net.xml", 2, 2, links)
+    assert len(painted_lane_connections(net, painted)) == 1 and _ways(net) == {0: ["right0"], 1: ["ahead1"]}
+
+
+def test_painted_lanes_handle_a_gap_in_the_middle_as_in_hamburg(tmp_path: Path) -> None:
+    # Neuer Jungfernstieg, Hamburg (way 141050980): left|left|none|right|right, two ways on (-80 deg and +34 deg).
+    more = ({"right": ("j", "c", [CAR] * 2), "left": ("j", "d", [CAR] * 3)}, [])
+    links = [(0, "right", 1), (1, "left", 0), (2, "left", 1), (3, "left", 2)]
+    painted = {"in": [{"R"}, {"R"}, set(), {"L"}, {"L"}]}
+    net = _approach(tmp_path / "hh.net.xml", 5, 1, links, more=more, right="110,-10 127,-108", left="110,10 193,66")
+
+    rows = painted_lane_connections(net, painted)
+
+    assert _ways(net) == {0: ["right0"], 1: ["right1"], 2: ["left0"], 3: ["left1"], 4: ["left2"]}
+    assert {row["to"] for row in rows} == {"right", "left"}
     assert painted_lane_connections(net, painted) == []
-    assert len(painted_lane_connections(net, painted, only_with_dead_lane=False)) == 1 and _ways(net) == {0: ["right0"], 1: ["ahead1"]}
+
+    # If the left road has only two lanes, the middle lane cannot keep its way without crossing or losing it.
+    narrow = ({"right": ("j", "c", [CAR] * 2), "left": ("j", "d", [CAR] * 2)}, [])
+    stuck = _approach(tmp_path / "narrow.net.xml", 5, 1, [(0, "right", 1), (1, "left", 0), (2, "left", 1)],
+                      more=narrow, right="110,-10 127,-108", left="110,10 193,66")
+    assert painted_lane_connections(stuck, painted) == []
+
+    # Where a third road goes straight on and no painted lane claims it, an empty middle lane takes it safely.
+    three = _approach(tmp_path / "three.net.xml", 3, 1, [(0, "right", 0), (0, "ahead", 0), (0, "left", 0)])
+    assert len(painted_lane_connections(three, {"in": [{"R"}, set(), {"L"}]})) == 2
+    assert _ways(three) == {0: ["right0"], 1: ["ahead0"], 2: ["left0"]}
+
+
+def test_an_unpainted_lane_stays_untouched_when_straight_on_is_not_free(tmp_path: Path) -> None:
+    # Lane 2 has no arrow and already turns left; lanes 0 and 1 follow their arrows while lane 2 keeps its turn.
+    kept = _approach(tmp_path / "kept.net.xml", 3, 1, [(0, "right", 0), (0, "ahead", 0), (2, "left", 0)])
+    assert len(painted_lane_connections(kept, {"in": [{"R"}, {"T"}, set()]})) == 1
+    assert _ways(kept) == {0: ["right0"], 1: ["ahead0"], 2: ["left0"]}
+
+    # Lane 2 has no arrow and no way, while painted lane 1 claims straight on: lane 2 stays untouched despite a free lane.
+    claimed = _approach(tmp_path / "claimed.net.xml", 3, 2, [(0, "right", 0), (1, "ahead", 0)])
+    assert painted_lane_connections(claimed, {"in": [{"R"}, {"T"}, set()]}) == []
+    assert _ways(claimed) == {0: ["right0"], 1: ["ahead0"], 2: []}
+
+    # Without a straight-on road, a dead empty lane between two painted turns stays untouched.
+    more = ({"right": ("j", "c", [CAR] * 2), "left": ("j", "d", [CAR] * 2)}, [])
+    no_straight = _approach(tmp_path / "no_straight.net.xml", 3, 1, [(0, "right", 0), (2, "left", 1)], more=more)
+    assert painted_lane_connections(no_straight, {"in": [{"R"}, set(), {"L"}]}) == []
+    assert _ways(no_straight) == {0: ["right0"], 1: [], 2: ["left1"]}
+
+
+@pytest.mark.parametrize("side", [1, -1])
+def test_painted_lanes_handle_an_empty_value_at_the_edge(tmp_path: Path, side: int) -> None:
+    near, far = ("R", "L") if side > 0 else ("L", "R")
+    # Empty lane at the kerb, dead: takes straight on, painted lane takes the far turn.
+    kerb_dead = _approach(tmp_path / "kd.net.xml", 2, 1, [(1, "ahead", 0), (1, "left", 0)], side=side)
+    assert len(painted_lane_connections(kerb_dead, {"in": [set(), {far}]})) == 1
+    assert _ways(kerb_dead) == {0: ["ahead0"], 1: ["left0"]}
+
+    # Empty lane at the kerb holding both ways while the painted turn lane is dead: keeps straight on, drops the full turn.
+    kerb_both = _approach(tmp_path / "kb.net.xml", 2, 1, [(0, "ahead", 0), (0, "left", 0)], side=side)
+    assert len(painted_lane_connections(kerb_both, {"in": [set(), {far}]})) == 1
+    assert _ways(kerb_both) == {0: ["ahead0"], 1: ["left0"]}
+
+    # Empty lane at the middle edge, dead: takes straight on beside a painted kerb turn.
+    middle_dead = _approach(tmp_path / "md.net.xml", 2, 1, [(0, "right", 0), (0, "ahead", 0)], side=side)
+    assert len(painted_lane_connections(middle_dead, {"in": [{near}, set()]})) == 1
+    assert _ways(middle_dead) == {0: ["right0"], 1: ["ahead0"]}
+
+    # A banned turn leaves the approach untouched.
+    banned = _approach(tmp_path / "ban.net.xml", 2, 1, [(0, "ahead", 0), (0, "left", 0)], side=side)
+    assert painted_lane_connections(banned, {"in": [set(), {far}]}, banned_turns=[("in", "left")]) == []
 
 
 def test_arrows_are_read_for_the_car_lanes_of_the_edge_in_its_direction(tmp_path: Path) -> None:
