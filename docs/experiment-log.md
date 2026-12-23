@@ -42,7 +42,9 @@ How the numbers here were measured:
   `--weights.priority-factor 5` the ways are the same with `--weights.random-factor 2` and without it (1,401 of 1,401 in Hamburg; found a second
   time on 400 trips). ASTRA has given both since 13 December (bd9ed1b0).
 - Rule: the preference is given as edge times (`--weight-files`), and the random factor works beside it. Without the random factor the edge times
-  give the ways of duarouter's own option for 1,397 of 1,401 trips; with it about one trip in nine gets another way.
+  give the ways of duarouter's own option for 1,397 of 1,401 trips between 400 drawn edges on one Hamburg network, and for 230 of 250 between
+  random ends on another; the rest are nearly equal ways (17 of the 20 within 2 % of the cost, one 14 % apart). With it about one trip in eight or
+  nine gets another way, on both.
 - What it touches: every fit by calibrators or whole trips from 13 to 23 December 2026, in Hamburg, Zurich, Paris and Madrid, here, in the README and
   in `docs/hamburg-twin.md`. Seeds differed in the ends of the trips and in the simulation, not in the way between two ends. The numbers stand as
   measured. What more ways change in them nobody has measured.

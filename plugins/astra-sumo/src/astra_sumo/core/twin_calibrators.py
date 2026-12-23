@@ -143,8 +143,9 @@ def _passes_through(edges: tuple[str, ...], destination_only: set[str]) -> bool:
 
 def _preferred_times(net_file: Path) -> dict[str, float]:
     """The time of every edge as duarouter's ``--weights.priority-factor`` counts it: an edge of a lower road class seems slower, up to 1 + factor times.
-    duarouter 1.27.1 drops its random factor when that option is set, without a word, so the preference is given as edge times instead: without a random
-    factor 1,397 of 1,401 ways in Hamburg are the ones of the option. Edges inside junctions count too, with their waits."""
+    duarouter 1.27.1 drops its random factor when that option is set, without a word, so the preference is given as edge times instead. Without a random
+    factor the ways are nearly those of the option: 1,397 of 1,401 trips between 400 drawn edges on one Hamburg network, 230 of 250 between random
+    ends on another, the rest nearly equal ways. Edges inside junctions count too, with their waits."""
     edges: dict[str, tuple[float, int]] = {}
     waits: dict[str, float] = {}
     for _event, element in ET.iterparse(net_file, events=("end",)):
