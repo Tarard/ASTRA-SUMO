@@ -112,10 +112,30 @@ def _free_flow_seconds(net_file: Path) -> dict[str, float]:
     return seconds
 
 
+def _destination_roads(net_file: Path) -> set[str]:
+    """Edges that only traffic with a destination there may use, by the OpenStreetMap tags the network keeps as ``param``. SUMO knows no such
+    permission. The most specific of the four tags decides, as in OpenStreetMap."""
+    found = set()
+    for _event, element in ET.iterparse(net_file, events=("end",)):
+        if element.tag == "edge":
+            tags = {param.get("key"): param.get("value", "") for param in element.findall("param")}
+            allowed = next((tags[key] for key in ("motorcar", "motor_vehicle", "vehicle", "access") if key in tags), "")
+            if element.get("from") and "destination" in allowed.split(";"):
+                found.add(element.get("id", ""))
+            element.clear()
+    return found
+
+
+def _passes_through(edges: tuple[str, ...], destination_only: set[str]) -> bool:
+    """Whether a route uses a road for destination traffic only between its start and its end. At its start or its end it may."""
+    others = [number for number, edge in enumerate(edges) if edge not in destination_only]
+    return bool(others) and any(edge in destination_only for edge in edges[others[0]:others[-1]])
+
+
 def _direct_routes(net_file: Path, ends: dict[str, tuple[str, str, float, float]], routes: dict[tuple[str, ...], int], counted: set[str],
                    output_dir: Path, *, timeout_seconds: float) -> dict[str, Any]:
-    """The routes without a detour: at most ``DETOUR_LIMIT`` times the fastest way between their ends, and never back on a road
-    in the other direction. routeSampler takes the vehicles a counted road needs from any candidate, also from the few that
+    """The routes without a detour: at most ``DETOUR_LIMIT`` times the fastest way between their ends, never back on a road
+    in the other direction, and not through a road for destination traffic only. routeSampler takes the vehicles a counted road needs from any candidate, also from the few that
     wander, and can send hundreds an hour round one block. A counted edge that would lose its last route keeps the quickest
     of them; the report names the edge and how many times the fastest way that route takes."""
     seconds = _free_flow_seconds(net_file)
@@ -137,7 +157,9 @@ def _direct_routes(net_file: Path, ends: dict[str, tuple[str, str, float, float]
     detour = {edges: drive(edges) / quickest[edges[0], edges[-1]] if quickest.get((edges[0], edges[-1])) else 1.0 for edges in routes}
     long = {edges for edges in routes if detour[edges] > DETOUR_LIMIT + 1e-9}
     back = {edges for edges in routes if _comes_back(ends, edges)}
-    kept = {edges: count for edges, count in routes.items() if edges not in long and edges not in back}
+    destination_only = _destination_roads(net_file)
+    through = {edges for edges in routes if _passes_through(edges, destination_only)}
+    kept = {edges: count for edges, count in routes.items() if edges not in long and edges not in back and edges not in through}
     kept_for = {}
     for edge in sorted(counted - {edge for edges in kept for edge in edges}):
         if only := [edges for edges in routes if edge in edges]:
@@ -145,6 +167,7 @@ def _direct_routes(net_file: Path, ends: dict[str, tuple[str, str, float, float]
             kept[best] = routes[best]
             kept_for[edge] = round(detour[best], 2)
     return {"routes": kept, "report": {"limit": DETOUR_LIMIT, "left_out_too_long": len(long), "left_out_coming_back": len(back - long),
+                                        "left_out_through_destination_only_roads": len(through - long - back),
                                         "counted_edges_kept_with_a_detour": kept_for}}
 
 
