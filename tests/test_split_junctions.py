@@ -307,6 +307,23 @@ def test_a_signal_that_cars_only_reach_from_a_junction_and_leave_to_it_belongs_t
     assert junctions_around_signals(view("priority", 12.0)) == []
 
 
+def test_a_junction_takes_in_a_road_that_leaves_it_and_comes_straight_back() -> None:
+    from astra_sumo.core.split_junctions import junctions_around_signals
+
+    # Schaeferkampsallee, Hamburg: the main road left the joined junction C and entered it again 22 m on, for a second green.
+    def view(middle: float) -> NetView:
+        roads = {"w": ("w", "C", 80.0), "o1": ("C", "A", 4.5), "o2": ("A", "B", middle), "o3": ("B", "C", 0.2), "e": ("C", "e", 80.0),
+                 "n1": ("n", "N", 80.0), "n2": ("N", "C", 9.0), "n3": ("C", "N", 9.0), "n4": ("N", "n", 80.0)}
+        net = NetView(edges={key: (start, end, [size], True, True) for key, (start, end, size) in roads.items()},
+                      passenger_links={"w": {"o1", "n3"}, "o1": {"o2"}, "o2": {"o3"}, "o3": {"e"}, "n1": {"n2"}, "n2": {"e", "o1"}, "n3": {"n4", "n2"}})
+        net.junctions = {node: ("traffic_light" if node == "C" else "priority", 0.0, 0.0) for node in "wenNABC"}
+        return net
+
+    # N lies on a street of its own: only a turn back leads from there into C again.
+    assert junctions_around_signals(view(17.6)) == [["A", "B", "C"]]
+    assert junctions_around_signals(view(40.0)) == []
+
+
 def test_a_junction_takes_its_nearest_signals_and_stays_within_the_width() -> None:
     from astra_sumo.core.split_junctions import junctions_around_signals
 

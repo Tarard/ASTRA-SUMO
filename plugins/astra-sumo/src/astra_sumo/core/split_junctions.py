@@ -401,7 +401,8 @@ def junctions_around_signals(view: NetView, positions: Mapping[str, Collection[t
 
     A controller that signals several nodes is taken whole or not at all: a join never splits one. A node whose every road for
     vehicles comes from and leads to the group is taken in as well (a bus lane that crosses a cycle path inside the junction).
-    Signals with a road under SPLIT_EDGE_M between them are one signal, whoever passes the second one. A junction that is wider than ``span_m``
+    So are the nodes on a car way that leaves
+    the group and comes straight back into it. Signals with a road under SPLIT_EDGE_M between them are one signal, whoever passes the second one. A junction that is wider than ``span_m``
     already takes what does not make it wider still.
 
     A junction without a signal is such a centre as well when every car road into it comes from a signal within ``reach_m``, from
@@ -463,6 +464,23 @@ def junctions_around_signals(view: NetView, positions: Mapping[str, Collection[t
             if not fresh or span(inside | fresh) > max(span_m, span(group)):
                 return found
             found |= fresh
+
+    def left_and_entered_again(group: set[str], around: Collection[str]) -> set[str]:
+        """The nodes of ``around`` on car ways that leave the group and come back into it within twice ``reach_m``, without turning
+        back: with them outside, one stream passes the junction twice and waits for two greens."""
+        found: set[str] = set()
+        todo = [(edge_id, frozenset(), 0.0) for member in group for edge_id in outgoing.get(member, ())]
+        while todo:
+            edge_id, passed, length = todo.pop()
+            start, end, lengths, _, _ = edges[edge_id]
+            length += max(lengths, default=math.inf)
+            if length > 2 * reach_m:
+                continue
+            if end in group:
+                found |= passed
+            elif end in around and end not in passed and not partners.get(end):
+                todo += [(onward, passed | {end}, length) for onward in view.passenger_links.get(edge_id, ()) if edges[onward][1] != start]
+        return found
 
     origins = _signals_before(view)
 
@@ -530,6 +548,9 @@ def junctions_around_signals(view: NetView, positions: Mapping[str, Collection[t
             continue
         if centre in open_centres and not open_centres[centre] <= group:
             continue
+        passed_twice = left_and_entered_again(group, distance.keys())
+        if span(group | passed_twice) <= widest:
+            group |= passed_twice
         group |= enclosed(group)
         taken |= group
         if len(group) > 1:
