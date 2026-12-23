@@ -118,8 +118,8 @@ Domain packages never import `tools` or `server`. Commands that take a JSON requ
 - A junction join stays when a turn restriction through its nodes cannot be stated on the joined junction or when
   its controller stands in series with a neighbouring signal; both are listed in the build report. Taken apart,
   the nodes stay unsignalised between the stop lines.
-- A road that leaves the box goes on for one more way beyond it, so that it leaves the network there. Without that
-  piece all its lanes would turn into a side street that comes back into the box. The download asks for these ways; an
+- A road that leaves the box goes on beyond it for the next way, and further until 100 m of it lie outside, so that it leaves
+  the network there. Without that piece all its lanes would turn into a side street that comes back into the box. The download asks for these ways; an
   extract given by the user may lack them, and the build then names the roads (`filter_stats.roads_cut_at_the_box`).
   The node where such a road ends takes part in no junction join, however near a junction is.
 - Cars can enter and leave every main road. A turn that only a lane closed to cars leads into goes to the car lane beside

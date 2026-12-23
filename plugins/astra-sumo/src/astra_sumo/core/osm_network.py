@@ -124,7 +124,10 @@ def build_overpass_query(
             # The car roads that meet a road of the box beyond the border: the filter keeps those that continue it.
             f"(node(w.box); - node(w.box)({overpass_bbox});)->.beyond;",
             f'way(bn.beyond)["highway"~"{CONTINUING_ROADS}"]->.next;',
-            "(.box; .next;);",
+            # and two ways further, for a road whose next way is short
+            f'node(w.next);way(bn)["highway"~"{CONTINUING_ROADS}"]->.after;',
+            f'node(w.after);way(bn)["highway"~"{CONTINUING_ROADS}"]->.last;',
+            "(.box; .next; .after; .last;);",
             "(._;>;);",
             "out body;",
             "",
@@ -483,7 +486,7 @@ def filter_osm_by_highways(
     long: the road then leaves the network there instead of turning into a side street (osm_border). A selected road
     whose continuation the source does not hold is named in ``roads_cut_at_the_box``.
     """
-    from .osm_border import CONTINUING_ROADS, WayEnds, continuing_ways, road_ends_outside, way_ends
+    from .osm_border import CONTINUING_ROADS, WayEnds, road_ends_outside, roads_beyond, way_ends
     from .road.road_scope import HIGHWAY_CLASS_PRESETS
 
     requested_forced_way_ids = set(forced_way_ids or ())
@@ -583,8 +586,8 @@ def filter_osm_by_highways(
             kept_railway_ways += int(keep_railway and highway is None)
         elif highway is not None:
             dropped_ways += 1
-    continued, cut = continuing_ways(kept_roads, [road for _, road in other_roads.values()], points_by_id,
-                                     bbox_node_refs or set())
+    continued, cut = roads_beyond(kept_roads, [road for _, road in other_roads.values()], points_by_id,
+                                  bbox_node_refs or set())
     for way_id in continued:
         position, road = other_roads[way_id]
         kept_way_positions.add(position)

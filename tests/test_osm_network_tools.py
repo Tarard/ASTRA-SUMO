@@ -464,9 +464,11 @@ def test_vehicle_only_cleanup_cuts_its_vehicle_layer_from_a_multimodal_master(tm
     # Only the vehicle layer is written and gated; the master's bicycle and pedestrian networks are not measured.
     assert not mocks["measure_mode_components"].called
     assert list(report["network_layers"]) == ["vehicle"]
-    assert report["master_net_file"] == str(master) and report["net_file"] == str(vehicle_file)
+    # Connectivity is measured on the layer; its signals are then planned for cars alone, and the audits see that network.
+    planned = tmp_path / "out" / "passenger" / "sumo_osm_cleanup_passenger.net.xml"
+    assert report["master_net_file"] == str(master) and report["net_file"] == str(planned)
     for name in _VEHICLE_LAYER_GATE_STAGES:
-        assert _gate_network(mocks[name]) == vehicle_file, name
+        assert _gate_network(mocks[name]) == (vehicle_file if name == "summarize_passenger_connectivity" else planned), name
     assert report["gate_status"]["network_layers"] == "pass"
     assert report["master_tls_cycles"]["status"] == "measured"
     assert (report["status"], report["review_required_gates"]) == ("pass", [])
@@ -511,7 +513,7 @@ def test_requested_vehicle_layer_alone_skips_the_mode_component_measurement(tmp_
     assert mocks["derive_network_layer"].call_count == 1
     assert not mocks["measure_mode_components"].called
     assert list(report["network_layers"]) == ["vehicle"]
-    assert report["net_file"] == str(tmp_path / "vehicle_layer.net.xml")
+    assert report["signal_plan"]["source"] == str(tmp_path / "vehicle_layer.net.xml")
 
 
 def test_fragmented_mode_network_caps_the_cleanup_at_review(tmp_path: Path, monkeypatch) -> None:

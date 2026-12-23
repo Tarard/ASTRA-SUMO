@@ -4,11 +4,12 @@ An extract for a box holds the ways that touch the box, each of them whole. A wa
 ends at a node outside the box, and the way that goes on from there is not in the extract. Where a side street at
 that node comes back into the box it is, and netconvert then connects every lane of the road to that side street,
 the only way left: on a five-lane street in Madrid all five lanes turned right into one residential lane.
-``continuing_ways`` finds the ways that go straight on from such an end, so that the road leaves the network there,
-and the roads that an extract cuts off this way.
+``roads_beyond`` finds the ways that go straight on from such an end, as far as BEYOND_M, so that the road leaves the
+network there, and the roads that an extract cuts off this way.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Collection, Iterable, Iterator, Mapping, Sequence
 
@@ -16,6 +17,8 @@ from .osm_lanes import (_CAR_ACCESS, _CLOSED_TO_CARS, STRAIGHT_ON_DEG, _bearing,
                         is_reversed)
 
 # The road classes that go on beyond the box, as a pattern Overpass and Python both read.
+BEYOND_M = 100.0
+METRES_PER_DEGREE = 111_320.0
 CONTINUING_ROADS = "^((motorway|trunk|primary|secondary|tertiary)(_link)?|unclassified|residential|living_street)$"
 
 
@@ -82,6 +85,37 @@ def continuing_ways(kept: Iterable[WayEnds], others: Iterable[WayEnds], position
             if 0 < room < arrives and not any(row[3] for row in onward):
                 cut.add(way.way_id)
     return sorted(continued), sorted(cut)
+
+
+def roads_beyond(kept: Iterable[WayEnds], others: Iterable[WayEnds], positions: Mapping[str, tuple[float, ...] | None],
+                 inside: Collection[str]) -> tuple[list[str], list[str]]:
+    """``continuing_ways``, and what goes on from there until a road has BEYOND_M of its own outside the box.
+
+    One way can be short: Fruchtallee in Hamburg came in on a way of 38 m that begins where another main road joins. The road
+    itself, 23,000 vehicles a day, was one way further out and could not enter the network.
+    """
+    others = list(others)
+    by_id = {way.way_id: way for way in others}
+    first, cut = continuing_ways(kept, others, positions, inside)
+    reach = {way_id: _length_m(by_id[way_id], positions) for way_id in first}
+    ahead = list(first)
+    while ahead:
+        way_id = ahead.pop()
+        if reach[way_id] >= BEYOND_M:
+            continue
+        onward, _ = continuing_ways([by_id[way_id]], [way for way in others if way.way_id != way_id], positions, inside)
+        for further in onward:
+            if further not in reach:
+                reach[further] = reach[way_id] + _length_m(by_id[further], positions)
+                ahead.append(further)
+    return sorted(reach), cut
+
+
+def _length_m(way: WayEnds, positions: Mapping[str, tuple[float, ...] | None]) -> float:
+    """The length of a way between the nodes whose place is known."""
+    points = [point for node in way.refs if (point := positions.get(node)) is not None]
+    return sum(math.hypot((x2 - x1) * math.cos(math.radians(y1)), y2 - y1) * METRES_PER_DEGREE
+               for (x1, y1, *_), (x2, y2, *_) in zip(points, points[1:]))
 
 
 def road_ends_outside(roads: Iterable[WayEnds], inside: Collection[str]) -> list[str]:

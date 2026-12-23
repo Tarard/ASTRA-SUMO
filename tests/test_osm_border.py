@@ -43,6 +43,15 @@ def test_a_road_goes_on_one_way_beyond_the_box_and_nothing_else_does(tmp_path: P
     assert _filter(tmp_path, ways) == ({"street", "side", "next"}, [])
 
 
+def test_a_road_goes_on_until_a_hundred_metres_of_it_lie_outside(tmp_path: Path, monkeypatch) -> None:
+    # Fruchtallee, Hamburg: the next way in was 38 m long, and the one after it 17 m.
+    monkeypatch.setitem(NODES, "p", (10.0015, 53.005))
+    monkeypatch.setitem(NODES, "q", (10.0018, 53.005))
+    ways = {"street": (STREET, ["x", "a"]), "short": (STREET, ["p", "x"]), "shorter": (STREET, ["q", "p"]), "before": (STREET, ["far", "q"]),
+            "too far": (STREET, ["farther", "far"]), "joins": (SIDE, ["n", "p"])}
+    assert _filter(tmp_path, ways) == ({"street", "short", "shorter", "before"}, [])
+
+
 def test_a_road_whose_next_piece_is_missing_is_named(tmp_path: Path) -> None:
     ways = {"street": (STREET, ["a", "x"]), "side": (SIDE, ["x", "s", "back"])}
     assert _filter(tmp_path, ways) == ({"street", "side"}, ["street"])
@@ -109,4 +118,4 @@ def test_a_road_that_comes_into_the_box_gets_the_piece_before_it() -> None:
 
 def test_the_download_asks_for_the_roads_that_meet_the_box_beyond_its_border() -> None:
     query = build_overpass_query(parse_bbox(BOX), timeout=60)
-    assert "- node(w.box)(53,9.99,53.01,10);" in query and "way(bn.beyond)" in query
+    assert "- node(w.box)(53,9.99,53.01,10);" in query and "way(bn.beyond)" in query and "(.box; .next; .after; .last;);" in query
