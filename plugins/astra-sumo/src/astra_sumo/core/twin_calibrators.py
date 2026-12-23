@@ -162,8 +162,8 @@ def vehicle_routes(route_file: Path) -> Iterator[tuple[str | None, tuple[str, ..
             element.clear()
 
 
-def _route_edges(route_file: Path) -> Iterator[tuple[str, ...]]:
-    return (edges for _, edges in vehicle_routes(route_file) if edges)
+def _route_edges(route_file: Path) -> list[tuple[str, ...]]:
+    return [edges for _, edges in vehicle_routes(route_file) if edges]
 
 
 def sample_route_usage(*, net_file: Path, edge_data_file: Path, output_dir: Path, begin: int, end: int,

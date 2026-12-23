@@ -121,11 +121,11 @@ def test_vehicle_km_compare_only_roads_with_a_volume(net: Path, tmp_path: Path, 
         '<routes><vehicle depart="2"><route edges="ab bbn"/></vehicle></routes>')
     flows = "road-flows.xml" if method == "calibrators" else "edge-flows.xml"
     (folder / "run" / flows).write_text(
-        '<data><interval begin="0" end="86400"><edge id="ab" sampledSeconds="200" speed="5"/>'
-        '<edge id="bc" sampledSeconds="40" speed="10"/><edge id="bbn" sampledSeconds="100" speed="10"/>'
-        '</interval><interval begin="86400" end="87300"><edge id="ab" sampledSeconds="100" speed="10"/></interval></data>')
+        '<data><interval begin="0" end="86400"><edge id="ab" entered="2" departed="8"/>'
+        '<edge id="bc" entered="3" departed="1"/><edge id="bbn" entered="9" departed="0"/>'
+        '</interval><interval begin="86400" end="87300"><edge id="ab" entered="5" departed="5"/></interval></data>')
     _table(folder / "road-volumes.csv", ["edge_id", "source", "vehicles_per_day"],
-           [["ab", "model", 10], ["bc", "unknown", ""], ["cd", "counted on the day", 0], ["bbn", "model", 500]])
+           [["ab", "model", 10], ["bc", "unknown", ""], ["cd", "counted on the day", 0], ["de", "road class", 700], ["bbn", "model", 500]])
 
     km = twin_report([run])["headline"]["vehicle_km"]
 
@@ -135,11 +135,11 @@ def test_vehicle_km_compare_only_roads_with_a_volume(net: Path, tmp_path: Path, 
     assert km["fitted"]["mean"] == pytest.approx(fitted, abs=0.0001)
     assert km["drivable"]["mean"] == pytest.approx(drivable, abs=0.0001)
     assert km["drivable_share"]["mean"] == pytest.approx(drivable / fitted, abs=0.0001)
-    assert km["driven"]["mean"] == 1.4
+    assert km["driven"]["mean"] == pytest.approx(10 * ab + 4 * bc, abs=0.0001)
     assert km["covered_road_km"]["mean"] == pytest.approx(ab + cd, abs=0.0001)
     assert km["volume_table"]["mean"] == pytest.approx(10 * ab, abs=0.0001)
-    assert km["driven_on_covered_roads"]["mean"] == 1
-    assert km["driven_share_of_table"]["mean"] == pytest.approx(1 / (10 * ab), abs=0.0001)
+    assert km["driven_on_covered_roads"]["mean"] == pytest.approx(10 * ab, abs=0.0001)
+    assert km["driven_share_of_table"]["mean"] == pytest.approx(1, abs=0.0001)
 
 
 def test_vehicle_km_keep_missing_or_partial_evidence_unknown(net: Path, tmp_path: Path) -> None:
@@ -147,7 +147,7 @@ def test_vehicle_km_keep_missing_or_partial_evidence_unknown(net: Path, tmp_path
     run = load_run(folder)
     (folder / "run/edge-flows.add.xml").write_text('<additional><edgeData edges="ab"/></additional>')
     (folder / "run/edge-flows.xml").write_text(
-        '<data><interval begin="0" end="21600"><edge id="ab" sampledSeconds="300" speed="5"/></interval></data>')
+        '<data><interval begin="0" end="21600"><edge id="ab" entered="3" departed="0"/></interval></data>')
     km = twin_report([run])["headline"]["vehicle_km"]
     for key in ("fitted", "drivable", "driven", "volume_table", "driven_on_covered_roads"):
         assert km[key]["value"] == "unknown" and km[key]["reason"]
@@ -163,15 +163,16 @@ def test_vehicle_km_use_the_common_window_and_count_starts_on_side_roads(net: Pa
             '<routes><vehicle depart="10"><route edges="bnb bc cd"/></vehicle>'
             '<vehicle depart="3600"><route edges="bnb bc cd"/></vehicle></routes>')
         (folder / "run/road-flows.xml").write_text(
-            f'<data><interval begin="0" end="3600"><edge id="bc" sampledSeconds="100" speed="{seed}"/></interval>'
-            '<interval begin="3600" end="7200"><edge id="bc" sampledSeconds="200" speed="5"/></interval></data>')
+            f'<data><interval begin="0" end="3600"><edge id="bc" entered="{seed}" departed="0"/></interval>'
+            '<interval begin="3600" end="7200"><edge id="bc" entered="9" departed="0"/></interval></data>')
         runs.append(load_run(folder))
     runs[1].end = 3600
     km = twin_report(runs)["headline"]["vehicle_km"]
     length = sum(runs[0].net.getEdge(edge).getLength() for edge in ("bc", "cd")) / 1000
     assert km["drivable"] == km["fitted"]
     assert km["fitted"]["mean"] == pytest.approx(length, abs=0.0001)
-    assert km["driven"] == {"mean": 0.15, "min": 0.1, "max": 0.2}
+    bc = runs[0].net.getEdge("bc").getLength() / 1000
+    assert [km["driven"][key] for key in ("mean", "min", "max")] == pytest.approx([1.5 * bc, bc, 2 * bc], abs=0.0001)
     assert km["volume_table"]["value"] == "unknown"
 
 

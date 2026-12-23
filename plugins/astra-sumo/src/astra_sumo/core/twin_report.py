@@ -626,7 +626,7 @@ def _fitted_km(run: Run, lengths: Mapping[str, float]) -> dict[str, Any]:
 
 
 def _driven_km(run: Run, lengths: Mapping[str, float]) -> Counter | dict[str, str]:
-    """SUMO's mean speed (m/s) times vehicle-seconds on each edge, including partial traversals."""
+    """Vehicles that came onto each edge times its length. Mean speed times vehicle-seconds would add a car length each time."""
     folder = run.folder / "run"
     path = folder / "road-flows.xml"
     begin, end = run.begin + run.warmup, run.end + run.warmup
@@ -651,11 +651,10 @@ def _driven_km(run: Run, lengths: Mapping[str, float]) -> Counter | dict[str, st
                 for edge in interval:
                     name = edge.attrib["id"]
                     if name in lengths:
-                        seconds = float(edge.attrib["sampledSeconds"])
-                        distance = seconds * float(edge.attrib["speed"]) if seconds else 0
-                        if not math.isfinite(distance) or distance < 0:
-                            return unknown("invalid_distance_in_edge_flows")
-                        driven[name] += distance / 1000
+                        vehicles = float(edge.attrib["entered"]) + float(edge.attrib["departed"])
+                        if not math.isfinite(vehicles) or vehicles < 0:
+                            return unknown("invalid_vehicles_in_edge_flows")
+                        driven[name] += vehicles * lengths[name]
             interval.clear()
     except (OSError, ET.ParseError, KeyError, ValueError):
         return unknown("missing_or_unreadable_edge_flows")
@@ -663,14 +662,14 @@ def _driven_km(run: Run, lengths: Mapping[str, float]) -> Counter | dict[str, st
 
 
 def _volume_km(run: Run, lengths: Mapping[str, float], driven: Counter | dict[str, str]) -> dict[str, Any]:
-    """Compare a daily volume only with a full day of travel on exactly the roads with a source."""
+    """Compare a daily volume only with a full day of travel on exactly the roads with a source; a class mean is a guess."""
     fields = ("covered_road_km", "volume_table", "driven_on_covered_roads", "driven_share_of_table")
     if run.end - run.begin != 24 * HOUR:
         return dict.fromkeys(fields, unknown("volume_table_requires_a_full_day"))
     try:
         with (run.folder / "road-volumes.csv").open(encoding="utf-8", newline="") as stream:
             volumes = {row["edge_id"]: float(row["vehicles_per_day"]) for row in csv.DictReader(stream)
-                       if row["edge_id"] in lengths and row["source"] not in {None, "", "unknown"} and row["vehicles_per_day"]}
+                       if row["edge_id"] in lengths and row["source"] not in {None, "", "unknown", "road class"} and row["vehicles_per_day"]}
     except (OSError, KeyError, ValueError, csv.Error):
         return dict.fromkeys(fields, unknown("missing_or_unreadable_road_volumes"))
     if not volumes:
