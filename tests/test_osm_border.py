@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.osm_border import continuing_ways, way_ends
+from astra_sumo.core.osm_border import continuing_ways, road_ends_outside, way_ends
 from astra_sumo.core.osm_network import build_overpass_query, filter_osm_by_highways, parse_bbox
 
 # The box ends at longitude 10.000. A street runs east out of it to node x; a side street leaves x to the south and
@@ -90,6 +90,16 @@ def test_the_nodes_where_roads_leave_the_network_are_known(tmp_path: Path) -> No
                                    bbox=parse_bbox(BOX))
     # x is a junction, back and a lie in the box.
     assert stats["exit_nodes_outside_the_box"] == ["far"]
+
+
+def test_a_node_outside_the_box_that_cars_only_leave_is_an_entry() -> None:
+    # Quaibruecke, Zurich: two one-way roads begin at x, and the road before them is not in the network.
+    begins = [way_ends("bridge", STREET, ["x", "a"]), way_ends("quay", SIDE, ["x", "s", "back"])]
+    assert road_ends_outside(begins, {"a", "back"}) == ["x"]
+    assert road_ends_outside([*begins, way_ends("before", STREET, ["far", "x"])], {"a", "back"}) == ["far"]
+    # Two roads that only arrive, and a two-way street that is a junction of its own.
+    assert road_ends_outside([way_ends("one", STREET, ["a", "x"]), way_ends("two", SIDE, ["back", "x"])], {"a", "back"}) == ["x"]
+    assert road_ends_outside([*begins, way_ends("both", {"highway": "residential"}, ["x", "n"])], {"a", "back"}) == ["n"]
 
 
 def test_a_road_that_comes_into_the_box_gets_the_piece_before_it() -> None:
