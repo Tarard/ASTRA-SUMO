@@ -9,7 +9,7 @@ from ..xml_stream import rewrite_indented
 # An actuated program counts a loop only when every way on of its lane has the full green. A lane that goes straight on and
 # also turns with give-way green has none, and its green can end after 5 s with a queue before it: 498 of 1,491 lane greens on a
 # Hamburg network of December 2026. With this parameter SUMO uses every loop and ignores a car that has stood on one for so many
-# seconds, 30 as its manual suggests (Simulation/Traffic_Lights, Detectors). There, teleports by 08:00 fell from 932 to 564 (one seed).
+# seconds, 30 as its manual suggests (Simulation/Traffic_Lights, Detectors).
 JAM_THRESHOLD_S = 30.0
 
 

@@ -368,6 +368,9 @@ def _plan_signals(r: _Run) -> None:
     r.signal_plan = {"source": str(source), **replanned_network(source, folder / f"{r.prefix}_passenger.net.xml",
                                                                timeout_seconds=r.timeout_seconds)}
     if r.signal_plan["status"] == "blocked":
+        r.signal_plan["warnings"] = [
+            "The signals could not be planned again for cars alone, so the network keeps the programs of the multimodal master with "
+            "the phases of footways and cycle paths it does not have. Inspect signal_plan.error before driving it."]
         return
     if r.signal_plan["file"]:
         r.net_file = Path(r.signal_plan["file"])
@@ -479,6 +482,7 @@ def _decide_gates(r: _Run) -> None:
         r.tls_report,
         r.tls_aggregation_report or {},
         r.network_layers_section or {},
+        r.signal_plan,
         r.raw_connectivity_report,
         r.connected_core_report or {},
         r.connected_core_connectivity_report or {},
@@ -545,6 +549,9 @@ def _decide_gates(r: _Run) -> None:
     if r.network_layers_section is not None:
         r.gate_status["network_layers"] = r.network_layers_section["gate"]
         r.gate_status["master_tls_cycles"] = str(r.network_layers_section["master_tls_cycles"].get("gate", "blocked"))
+    if r.signal_plan["status"] != "not_applicable":
+        # The network can be driven with the old programs, but cars wait through phases that serve nobody.
+        r.gate_status["signal_plan"] = "review_required" if r.signal_plan["status"] == "blocked" else "pass"
     r.gate_status["traffic_side"] = str(r.traffic_side_report.get("gate", "review_required"))
     # A blocked topology audit means suspicious dense junction clusters were found: a review item, not a broken
     # network.
@@ -576,6 +583,7 @@ def _decide_gates(r: _Run) -> None:
             "network_layers": r.network_layers_section,
             "master_tls_cycles": (None if r.network_layers_section is None
                                   else r.network_layers_section["master_tls_cycles"]),
+            "signal_plan": r.signal_plan,
             "traffic_side": r.traffic_side_report,
         },
         review_when_blocked=r.topology_review_when_blocked,

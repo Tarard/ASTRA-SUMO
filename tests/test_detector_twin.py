@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 import shutil
 import subprocess
 import xml.etree.ElementTree as ET
@@ -14,7 +15,7 @@ import pytest
 from astra_sumo.core.detector_twin import build_local_routes, edge_constraints, map_detectors, mean_counts, read_counts, run_detector_twin
 from astra_sumo.core.detector_twin import MappedDetector
 from astra_sumo.core.osm_workflow.cleanup import _plan_signals
-from astra_sumo.core.twin_supply import served_programs
+from astra_sumo.core.twin_supply import replanned_network, served_programs
 
 needs_sumo = pytest.mark.skipif(not shutil.which("netconvert") or not shutil.which("sumo"), reason="SUMO required")
 
@@ -512,6 +513,13 @@ def test_programs_with_phases_that_serve_no_link_are_planned_again_for_the_netwo
                               completion_seconds=300, fit_method="calibrators")
     assert clean["stages"]["signal_replan"]["status"] == "no_effect" and "network" not in clean["artifacts"]
     assert f'<net-file value="{built}"/>' in Path(clean["artifacts"]["sumo_config"]).read_text(encoding="utf-8")
+    # The programs keep their type: a fixed-time signal does not become an actuated one.
+    for kind in ("static", "actuated"):
+        typed = tmp_path / f"{kind}.net.xml"
+        typed.write_text(re.sub(r'(<tlLogic [^>]*type=")[^"]*', rf"\g<1>{kind}", net.read_text(encoding="utf-8")), encoding="utf-8")
+        planned = replanned_network(typed, tmp_path / f"{kind}-planned.net.xml")
+        assert planned["status"] == "measured"
+        assert [logic.get("type") for logic in ET.parse(planned["file"]).getroot().iter("tlLogic")] == [kind]
     # A build for cars alone ends with this step; layers that share the signals of one network keep them.
     for layers, file, status in ((["vehicle"], net, "measured"), (["vehicle"], built, "no_effect"),
                                  (["vehicle", "pedestrian"], net, "not_applicable")):

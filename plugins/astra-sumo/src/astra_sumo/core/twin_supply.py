@@ -173,7 +173,8 @@ def replanned_network(net_file: Path, output: Path, *, timeout_seconds: float = 
     1,119 and collisions from 217 to 30 (two seeds each).
 
     Nothing is written when no program of the network has such a phase: its programs may be somebody's own and
-    stay. The signal indices of the copy differ from the network's, so programs made for one do not fit the other.
+    stay. Every program keeps its type, fixed-time or actuated. The signal indices of the copy differ from the
+    network's, so programs made for one do not fit the other.
     """
     from .command_runner import run_command
 
@@ -182,7 +183,7 @@ def replanned_network(net_file: Path, output: Path, *, timeout_seconds: float = 
         return {"status": "no_effect", "file": None, "programs_with_unserved_phases": 0}
     Path(probe["file"]).unlink()
     result = run_command(["netconvert", "--sumo-net-file", str(net_file), "--tls.rebuild", "true",
-                          "--tls.default-type", "actuated", "--offset.disable-normalization", "true",
+                          "--offset.disable-normalization", "true",
                           "--junctions.internal-link-detail", "25", "--precision", "6", "--output-file", str(output)], cwd=output.parent, timeout_seconds=timeout_seconds)
     if result.status != "pass" or not output.is_file():
         return {"status": "blocked", "reason": "netconvert_could_not_plan_the_programs_again", "file": None,

@@ -516,6 +516,21 @@ def test_requested_vehicle_layer_alone_skips_the_mode_component_measurement(tmp_
     assert report["signal_plan"]["source"] == str(tmp_path / "vehicle_layer.net.xml")
 
 
+def test_a_network_for_cars_whose_signals_could_not_be_planned_again_needs_review(tmp_path: Path, monkeypatch) -> None:
+    _patch_cleanup_stages_without_tls(monkeypatch, tmp_path)
+    # A build whose signals were planned passes this gate; a failed plan leaves the foot and cycle phases in, and must say so.
+    for plan, gate in (({"status": "no_effect", "file": None}, "pass"),
+                       ({"status": "blocked", "reason": "netconvert_could_not_plan_the_programs_again", "file": None,
+                         "error": "Quitting (on error)."}, "review_required")):
+        monkeypatch.setattr("astra_sumo.core.twin_supply.replanned_network", lambda *args, plan=plan, **kwargs: dict(plan))
+        report = run_osm_cleanup_workflow(output_dir=tmp_path / gate, bbox="13.6,50.9,13.9,51.1", profile="standard",
+                                          traffic_layers="passenger,bicycle", network_layers="vehicle")
+        assert (report["gate_status"]["signal_plan"], report["status"]) == (gate, gate)
+        named = [entry["reason"] for entry in report["review_required_gates"] if entry["gate"] == "signal_plan"]
+        assert named == ([] if gate == "pass" else ["netconvert_could_not_plan_the_programs_again"])
+        assert any("signals could not be planned again" in warning for warning in report["warnings"]) == (gate != "pass")
+
+
 def test_fragmented_mode_network_caps_the_cleanup_at_review(tmp_path: Path, monkeypatch) -> None:
     mocks = _patch_cleanup_stages_without_tls(monkeypatch, tmp_path)
     mocks["measure_mode_components"].return_value = {

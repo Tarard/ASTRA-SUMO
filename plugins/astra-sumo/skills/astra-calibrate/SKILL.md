@@ -100,7 +100,7 @@ All are optional keys of `supply` in the request. A key given with a `fit_method
 | | `webster` | `dynamic`, `route_sampler` | fixed-time cycle and green splits by Webster's method for the fitted demand; `flow_ratio_above_capacity` names the signals the demand oversaturates |
 | `min_green_s`, `max_green_s` | 5, 60 | all | limits for `actuated`; `webster` uses only the minimum |
 | `signal_program_file` | none | all | your own programs, with `signal_timing: network` only |
-| `unserved_phases` | `replan` | all | netconvert plans every signal program again when a phase serves no link (`stages.signal_replan`); the run uses the copy `network.net.xml` in its output directory. With a `signal_program_file` it acts as `shorten` |
+| `unserved_phases` | `replan` | all | netconvert plans every signal program again when a phase serves no link (`stages.signal_replan`), and each keeps its type, fixed-time or actuated; the run uses the copy `network.net.xml` in its output directory. With a `signal_program_file` it acts as `shorten` |
 | | `shorten` | all | holds such a phase at 5 s (`stages.supply.programs_without_unserved_phases`) |
 | | `skip` | all | leaves it out, which makes many signals green for cars all the time |
 | | `keep` | all | runs the programs as built |

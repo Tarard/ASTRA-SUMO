@@ -23,20 +23,29 @@ How the numbers here were measured:
 
 - Symptom: the calibrated Hamburg twin stood still in the morning. At Kennedybruecke, Theodor-Heuss-Platz and Schaeferkampsallee one
   intersection was several signals in a row, metres apart, each with its own program.
-- 141 pairs of such signals were joined by hand at 60 places from aerial photos. The build joined none of them; with the signals around
-  a junction taken in (15 m of road, 85 m across) it joins 101, and 6 pairs that were kept apart by hand. 15 and 85 m were chosen with
-  these joins and the hand-made exam networks in view; the 10 and 16 m of the rule for a merge inside a signal with Kennedybruecke alone.
+- AI agents judged 96 places one by one from aerial photos and joined 141 pairs of such signals; no person checked them. The build joined
+  none of these pairs; with the signals around a junction taken in (15 m of road, 85 m across) it joins 101, and 7 of 20 pairs the agents
+  kept apart. 15 and 85 m were chosen with these joins and the hand-made exam networks in view; the 10 and 16 m of the rule for a merge
+  inside a signal with Kennedybruecke alone. So the count is no independent test of the rule.
 - A joined junction was dropped for a cycle of 173 s that came from foot and cycle phases a network for cars does not have. Planned
   for cars alone the same junctions fit into 90 s. Such a build now judges them by those programs and hands the network over with them.
 - A main road that leaves the joined junction and enters it again needs two greens: 12 of 90 s at Schaeferkampsallee, 21 once the
   22 m between were inside. A signal left 0.2 m outside locked 12 of 200 cars at Schimmelstrasse, Zurich, for good.
-- TAVF Hamburg exam, ten seeds, joins and new signal plan together: time loss 158 to 116 s, teleports 1.5 to 0.3, all arrive.
+- TAVF Hamburg exam, ten seeds, joins and new signal plan together: time loss 158 to 116 s, teleports 1.5 to 0.3, all arrive. That was
+  build arnd6, before the arrow rule at every approach, the jam threshold and the cycle limit; the exam has not been driven with them.
 - The whole city still jammed (border demand, seed 1, teleports by 08:00: 5,838 before, 5,197 joined, 4,570 with stop lines on the
   junction's program). Tried and worse, driving at 06:30 against 2,154 with actuated programs: fixed greens 4,061, fixed greens with
   splits fitted to the demand 3,009, with offsets as well 3,481. Detector loops of 8 or 20 m instead of points: 628 and 740 teleports by
   07:00 against 246.
 - A join can cost green: a wide one gets an extra phase and a longer clearing time. One that looked harmless in a cut-out took a main
   road from 21 to 13 s. Compare demand and green over the whole network after every round of joins.
+- SUMO uses a loop of an actuated signal only when every way on of its lane has the full green, so greens ended with a queue before them.
+  Its own remedy is a jam threshold (30 s). Teleports by 08:00, seed 1, rerouting on: 932 without it (run r3-j0, stopped at 08:09) and 564
+  with it (run r3-j30).
+- One seed says little: the same network and demand gave 179, 311 and 828 teleports by 08:00 with three seeds. A cycle limit of 120 s gave
+  272, 330 and 234 against 263, 255 and 288: no difference. Compare with three seeds, one change at a time.
+- A main road with 23,000 vehicles a day could not enter: its piece beyond the box was 38 m long and began where another road joined.
+  Roads go on now until 100 m lie outside.
 
 ### 2026-12-23 Main roads that cars could not leave, and an exam that did not show it
 

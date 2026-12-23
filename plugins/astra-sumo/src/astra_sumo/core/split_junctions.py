@@ -138,9 +138,9 @@ POCKET_EDGE_M: float | None = 1.0
 # centre took Hanover from 99.9 to 88.5 % arrived (2026-12-11).
 # Stop lines, foot crossings and small merges around a signalised junction are part of it: a node belongs to the junction
 # when no car passes it without coming from or going into the junction, over at most AROUND_SIGNAL_M (summed over the pieces).
-# As signals of their own they stop a car twice, each with its own program. Limits from 60 junctions in Hamburg joined by
-# hand from aerial photos (36 of them found whole, 15 with the rules above) and from the hand-made networks of the exam: of the
-# new groups that can be judged there, 90 are one junction or one signal and 6 are more (10 m: 66 and 5, 20 m: 99 and 10). A
+# As signals of their own they stop a car twice, each with its own program. Limits from 60 junctions in Hamburg that AI
+# agents joined from aerial photos (36 of them found whole, 15 with the rules above) and from the hand-made networks of the
+# exam: of the new groups that can be judged there, 90 are one junction or one signal and 6 are more (10 m: 66 and 5, 20 m: 99 and 10). A
 # joined junction may be AROUND_SIGNAL_SPAN_M wide; at 75 m four of the 36 fall away.
 AROUND_SIGNAL_M = 15.0
 AROUND_SIGNAL_SPAN_M = 85.0
