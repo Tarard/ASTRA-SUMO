@@ -539,3 +539,37 @@ def test_a_later_group_becomes_one_join_with_the_earlier_joins_it_contains() -> 
     # A merged group that was dropped before does not come back.
     dropped = {frozenset(wholes[0])}
     assert merge_with_earlier_joins(groups[:1], joins, dropped) == (joins, [], {})
+
+
+def test_crossing_green_joins_flags_crossing_full_green_streams_and_ignores_merges_and_yielding(tmp_path: Path) -> None:
+    from astra_sumo.core.split_junctions import crossing_green_joins
+
+    net_file = tmp_path / "crossing.net.xml"
+    net_file.write_text(
+        '<net>\n'
+        '  <edge id=":cluster_X_Y_0" function="internal"><lane id=":cluster_X_Y_0_0" index="0" allow="passenger" shape="0,0 10,10"/></edge>\n'
+        '  <edge id=":cluster_X_Y_1" function="internal"><lane id=":cluster_X_Y_1_0" index="0" allow="passenger" shape="0,10 10,0"/></edge>\n'
+        '  <edge id=":cluster_Y_Z_0" function="internal"><lane id=":cluster_Y_Z_0_0" index="0" allow="passenger" shape="0,0 10,10"/></edge>\n'
+        '  <edge id=":cluster_Y_Z_1" function="internal"><lane id=":cluster_Y_Z_1_0" index="0" allow="passenger" shape="0,10 10,0"/></edge>\n'
+        '  <edge id=":cluster_M_N_0" function="internal"><lane id=":cluster_M_N_0_0" index="0" allow="passenger" shape="0,0 10,5"/></edge>\n'
+        '  <edge id=":cluster_M_N_1" function="internal"><lane id=":cluster_M_N_1_0" index="0" allow="passenger" shape="0,10 10,5"/></edge>\n'
+        '  <edge id=":cluster_F_G_0" function="internal"><lane id=":cluster_F_G_0_0" index="0" allow="passenger" shape="0,0 10,10"/></edge>\n'
+        '  <edge id=":cluster_F_G_1" function="internal"><lane id=":cluster_F_G_1_0" index="0" allow="passenger" shape="0,10 10,0"/></edge>\n'
+        '  <tlLogic id="cluster_X_Y" type="actuated" programID="0" offset="0"><phase duration="30" state="GG"/></tlLogic>\n'
+        '  <tlLogic id="cluster_Y_Z" type="actuated" programID="0" offset="0"><phase duration="30" state="Gg"/></tlLogic>\n'
+        '  <tlLogic id="cluster_M_N" type="actuated" programID="0" offset="0"><phase duration="30" state="GG"/></tlLogic>\n'
+        '  <tlLogic id="cluster_F_G" type="actuated" programID="0" offset="0"><phase duration="30" state="GG"/></tlLogic>\n'
+        '  <connection from="e1" to="o1" via=":cluster_X_Y_0_0" tl="cluster_X_Y" linkIndex="0"/>\n'
+        '  <connection from="e2" to="o2" via=":cluster_X_Y_1_0" tl="cluster_X_Y" linkIndex="1"/>\n'
+        '  <connection from="e3" to="o3" via=":cluster_Y_Z_0_0" tl="cluster_Y_Z" linkIndex="0"/>\n'
+        '  <connection from="e4" to="o4" via=":cluster_Y_Z_1_0" tl="cluster_Y_Z" linkIndex="1"/>\n'
+        '  <connection from="e5" to="o5" via=":cluster_M_N_0_0" tl="cluster_M_N" linkIndex="0"/>\n'
+        '  <connection from="e6" to="o5" via=":cluster_M_N_1_0" tl="cluster_M_N" linkIndex="1"/>\n'
+        '  <connection from="e7" to="o6" via=":cluster_F_G_0_0" tl="cluster_F_G" linkIndex="0"/>\n'
+        '  <connection from="e7" to="o7" via=":cluster_F_G_1_0" tl="cluster_F_G" linkIndex="1"/>\n'
+        '</net>\n',
+        encoding="utf-8",
+    )
+    assert crossing_green_joins(net_file, ["cluster_X_Y", "cluster_Y_Z", "cluster_M_N", "cluster_F_G"]) == {
+        "cluster_X_Y": [[0, 1]],
+    }

@@ -791,3 +791,90 @@ def restriction_changes(
             changes.append({**row, "status": status, "group": sorted(nodes),
                             "links": [] if lost else [list(link) for link in sorted(links)]})
     return changes
+
+
+def _segments_cross(
+    a: tuple[float, float], b: tuple[float, float], c: tuple[float, float], d: tuple[float, float],
+) -> bool:
+    """True when open segments ab and cd cross properly."""
+    def ccw(p1: tuple[float, float], p2: tuple[float, float], p3: tuple[float, float]) -> float:
+        return (p3[1] - p1[1]) * (p2[0] - p1[0]) - (p2[1] - p1[1]) * (p3[0] - p1[0])
+
+    d1, d2 = ccw(c, d, a), ccw(c, d, b)
+    d3, d4 = ccw(a, b, c), ccw(a, b, d)
+    return (((d1 > 0.0 and d2 < 0.0) or (d1 < 0.0 and d2 > 0.0))
+            and ((d3 > 0.0 and d4 < 0.0) or (d3 < 0.0 and d4 > 0.0)))
+
+
+def _lanes_cross(first: list[tuple[float, float]], second: list[tuple[float, float]]) -> bool:
+    xs1, ys1 = [p[0] for p in first], [p[1] for p in first]
+    xs2, ys2 = [p[0] for p in second], [p[1] for p in second]
+    if max(xs1) < min(xs2) or max(xs2) < min(xs1) or max(ys1) < min(ys2) or max(ys2) < min(ys1):
+        return False
+    return any(_segments_cross(first[i], first[i + 1], second[j], second[j + 1])
+               for i in range(len(first) - 1) for j in range(len(second) - 1))
+
+
+def crossing_green_joins(net_file: Path, clusters: Collection[str]) -> dict[str, list[list[int]]]:
+    """Joined junctions in ``net_file`` where two crossing vehicle streams get full green ('G') together.
+
+    When a join collapses an acute-angle loop into a two-arm bend whose centroid sits behind the remaining road
+    endpoints, netconvert routes both internal lanes around that side so they cross while giving both 'G' and
+    ``foes="00"``. Returns ``{cluster_id: [[link_a, link_b], ...]}`` for pairs from different incoming edges.
+    """
+    from .network.network_layers import VEHICLE_LAYER_CLASSES
+    from .osm_access import _permission_set
+
+    target = set(clusters)
+    path = Path(net_file)
+    if not target or not path.is_file():
+        return {}
+    vehicle_classes = frozenset(VEHICLE_LAYER_CLASSES)
+    internal_shapes: dict[str, tuple[str, list[tuple[float, float]]]] = {}
+    phases: dict[str, list[str]] = {}
+    conns_by_cluster: dict[str, list[tuple[str, int, str, str]]] = {}
+    for element in _elements(path):
+        if element.tag == "edge" and element.get("function") == "internal":
+            edge_id = element.get("id") or ""
+            cluster = edge_id[1:].rsplit("_", 1)[0] if edge_id.startswith(":") else ""
+            if cluster not in target:
+                continue
+            for lane in element.findall("lane"):
+                attributes = lane.attrib if "allow" in lane.attrib or "disallow" in lane.attrib else element.attrib
+                if not (frozenset(_permission_set(attributes)) & vehicle_classes):
+                    continue
+                points = [tuple(float(v) for v in pt.split(",")[:2]) for pt in (lane.get("shape") or "").split()]
+                if len(points) >= 2:
+                    internal_shapes[lane.get("id") or ""] = (cluster, points)
+        elif element.tag == "tlLogic":
+            tl_id = element.get("id") or ""
+            if tl_id:
+                phases.setdefault(tl_id, []).extend(phase.get("state") or "" for phase in element.findall("phase"))
+        elif element.tag == "connection" and not (element.get("from") or "").startswith(":"):
+            via = element.get("via") or ""
+            tl_id, link_index = element.get("tl"), element.get("linkIndex")
+            if via in internal_shapes and tl_id and link_index is not None:
+                cluster = internal_shapes[via][0]
+                conns_by_cluster.setdefault(cluster, []).append(
+                    (element.get("from") or "", int(link_index), tl_id, via))
+
+    found: dict[str, list[list[int]]] = {}
+    for cluster, conns in sorted(conns_by_cluster.items()):
+        pairs: set[tuple[int, int]] = set()
+        for i in range(len(conns)):
+            from1, idx1, tl1, via1 = conns[i]
+            pts1 = internal_shapes[via1][1]
+            for j in range(i + 1, len(conns)):
+                from2, idx2, tl2, via2 = conns[j]
+                if from1 == from2 or tl1 != tl2:
+                    continue
+                pair = (min(idx1, idx2), max(idx1, idx2))
+                if pair in pairs:
+                    continue
+                tl_states = phases.get(tl1, ())
+                if any(idx1 < len(state) and idx2 < len(state) and state[idx1] == "G" and state[idx2] == "G"
+                       for state in tl_states) and _lanes_cross(pts1, internal_shapes[via2][1]):
+                    pairs.add(pair)
+        if pairs:
+            found[cluster] = [list(pair) for pair in sorted(pairs)]
+    return found
