@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import csv
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -46,14 +45,6 @@ def _build_net(folder: Path, nodes: list[tuple[str, float, float]], edges: list[
         capture_output=True,
     )
     return net_file
-
-
-def _write_table(path: Path, fieldnames: list[str], rows: list[dict[str, object]]) -> Path:
-    with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fieldnames)
-        writer.writeheader()
-        writer.writerows(rows)
-    return path
 
 
 def test_finding_2_calibrator_shortfall_keeps_missing_counted_edges(tmp_path: Path) -> None:
