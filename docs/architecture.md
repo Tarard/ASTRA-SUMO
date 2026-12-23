@@ -110,6 +110,9 @@ Domain packages never import `tools` or `server`. Commands that take a JSON requ
   every car road into it comes from a signal within that distance. `split_junction_joins` in the build report lists the joins.
 - A joined junction may hold two crossing car streams that get full green together without SUMO registering the conflict. The
   build names these junctions in a warning and keeps the join.
+- Signals of foot crossings and stop lines away from a junction stay in a network for cars alone, although nobody walks in it: they
+  stop cars in reality. On a Hamburg network of December 2026 that is 74 of 231 car controllers, red for cars 9 % of the cycle.
+  The build does not pass `--tls.discard-simple`: it would also drop the stop lines that give a joined junction its signal.
 - Layers cut from one master share its signal timeline. A network for cars alone gets programs planned for its own links
   (`signal_plan` in the build report), and its joined junctions are held to the cycle limit of 90 s with those programs.
 - A junction join stays when a turn restriction through its nodes cannot be stated on the joined junction or when
