@@ -3022,6 +3022,7 @@ def build_osm_network(
             ),
         )
         from .osm_access import correct_osm_access_permissions
+        from .tls.series import join_series_signals
         from .tls.tls_reference_cleanup import build_tls_reference_cleanup_variant
 
         tls_cleanup = {"status": "not_run"}
@@ -3045,6 +3046,12 @@ def build_osm_network(
             if result.get("status") == "pass" and tls_cleanup["status"] == "pass" and net_file.is_file()
             else {"status": "not_run", "changed_lane_count": 0}
         )
+        series = {"changed": [], "left": []}
+        if _GROUP_CROSSING_SIGNALS and access_correction.get("status") not in {"not_run", "blocked"}:
+            candidate = logs_dir / f"{prefix}_series.net.xml"
+            series = join_series_signals(net_file, candidate)
+            if series["changed"]:
+                net_file = candidate
     except (OSError, ET.ParseError, error.URLError, error.HTTPError, RuntimeError, ValueError) as exc:
         return _failure(
             f"{type(exc).__name__}: {exc}",
@@ -3142,6 +3149,7 @@ def build_osm_network(
         },
         "osm_access_correction": access_correction,
         "tls_reference_cleanup": tls_cleanup,
+        "series_signals": series,
         "artifacts": {
             "command_record": str(command_record.resolve()),
             "netconvert_log": str(netconvert_log.resolve()),
@@ -3202,6 +3210,7 @@ def build_osm_network(
         "netconvert_output_original_names": origin_name_output,
         "osm_access_correction": access_correction,
         "tls_reference_cleanup": tls_cleanup,
+        "series_signals": series,
         **(
             {
                 "forced_construction_type_overlay_file": str(
