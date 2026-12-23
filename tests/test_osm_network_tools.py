@@ -2910,7 +2910,7 @@ def test_settle_master_signals_drops_a_join_with_more_links_than_sumo_loads(tmp_
         1, ["cluster_A_B"], {"cluster_A_B": split_junctions.JUNCTION_LINK_LIMIT + 1})
 
 
-def test_settle_master_signals_drops_a_join_whose_crossing_streams_both_get_full_green(
+def test_settle_master_signals_names_a_join_whose_crossing_streams_both_get_full_green_and_keeps_it(
     tmp_path: Path, monkeypatch,
 ) -> None:
     from astra_sumo.core import osm_network, split_junctions
@@ -2952,9 +2952,9 @@ def test_settle_master_signals_drops_a_join_whose_crossing_streams_both_get_full
         net_file=net_file, osm_file=tmp_path / "area.osm.xml", regroup=regroup, rebuild=lambda: {"status": "pass"})
 
     joining = grouping["split_junction_joins"]
-    assert (result["status"], joins_seen) == ("pass", [[["A", "B"], ["C", "D"]], [["C", "D"]]])
+    assert (result["status"], joins_seen) == ("pass", [[["A", "B"], ["C", "D"]]])
     assert (joining["join_count"], joining["dropped_joins"], joining["crossing_green_joins"]) == (
-        1, ["cluster_A_B"], {"cluster_A_B": [[0, 1]]})
+        2, [], {"cluster_A_B": [[0, 1]]})
 
 
 def test_settle_master_signals_joins_the_split_part_of_a_dropped_geometry_cluster(tmp_path: Path, monkeypatch) -> None:

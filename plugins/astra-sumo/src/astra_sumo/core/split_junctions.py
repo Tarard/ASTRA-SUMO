@@ -260,13 +260,17 @@ def merge_with_earlier_joins(
 
 def pocket_nodes(view: NetView, junction: str, edge_m: float) -> set[str]:
     """The nodes of ``view`` whose every edge runs to or from ``junction``, with an edge each way and one of them
-    shorter than ``edge_m`` on every lane (see POCKET_EDGE_M)."""
+    shorter than ``edge_m`` on every lane (see POCKET_EDGE_M). Only nodes that vehicles reach count: nobody stops inside
+    the junction for the end of a footway or a cycle path."""
     neighbours = {view.edges[edge_id][1] for edge_id in view.outgoing.get(junction, ())}         | {view.edges[edge_id][0] for edge_id in view.incoming.get(junction, ())}
     found = set()
     for node_id in neighbours - {junction}:
         incoming, outgoing = view.incoming.get(node_id, []), view.outgoing.get(node_id, [])
-        if incoming and outgoing and all(view.edges[edge_id][0] == junction for edge_id in incoming)                 and all(view.edges[edge_id][1] == junction for edge_id in outgoing)                 and any(max(view.edges[edge_id][2], default=0.0) < edge_m for edge_id in incoming + outgoing):
-            found.add(node_id)
+        if (all(view.edges[edge_id][0] == junction for edge_id in incoming)
+                and all(view.edges[edge_id][1] == junction for edge_id in outgoing)):
+            incoming, outgoing = ([edge_id for edge_id in edges if view.edges[edge_id][4]] for edges in (incoming, outgoing))
+            if incoming and outgoing and any(max(view.edges[edge_id][2], default=0.0) < edge_m for edge_id in incoming + outgoing):
+                found.add(node_id)
     return found
 
 
@@ -816,20 +820,21 @@ def _lanes_cross(first: list[tuple[float, float]], second: list[tuple[float, flo
 
 
 def crossing_green_joins(net_file: Path, clusters: Collection[str]) -> dict[str, list[list[int]]]:
-    """Joined junctions in ``net_file`` where two crossing vehicle streams get full green ('G') together.
+    """Joined junctions in ``net_file`` where two crossing car streams get full green ('G') together.
 
     When a join collapses an acute-angle loop into a two-arm bend whose centroid sits behind the remaining road
     endpoints, netconvert routes both internal lanes around that side so they cross while giving both 'G' and
     ``foes="00"``. Returns ``{cluster_id: [[link_a, link_b], ...]}`` for pairs from different incoming edges.
+
+    The build names these joins and keeps them. Undoing the join took whole intersections apart for one pair of streams
+    (12 nodes into 7 and 5 in Hamburg, 13 nodes into none in Zurich), and more signals then stood behind one another.
     """
-    from .network.network_layers import VEHICLE_LAYER_CLASSES
     from .osm_access import _permission_set
 
     target = set(clusters)
     path = Path(net_file)
     if not target or not path.is_file():
         return {}
-    vehicle_classes = frozenset(VEHICLE_LAYER_CLASSES)
     internal_shapes: dict[str, tuple[str, list[tuple[float, float]]]] = {}
     phases: dict[str, list[str]] = {}
     conns_by_cluster: dict[str, list[tuple[str, int, str, str]]] = {}
@@ -841,7 +846,7 @@ def crossing_green_joins(net_file: Path, clusters: Collection[str]) -> dict[str,
                 continue
             for lane in element.findall("lane"):
                 attributes = lane.attrib if "allow" in lane.attrib or "disallow" in lane.attrib else element.attrib
-                if not (frozenset(_permission_set(attributes)) & vehicle_classes):
+                if "passenger" not in _permission_set(attributes):
                     continue
                 points = [tuple(float(v) for v in pt.split(",")[:2]) for pt in (lane.get("shape") or "").split()]
                 if len(points) >= 2:

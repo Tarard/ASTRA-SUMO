@@ -518,6 +518,10 @@ def test_pocket_nodes_find_a_turn_around_node_only_the_joined_junction_reaches()
     # Long pocket edges store a car; a node with a way on (X) is no pocket.
     assert pocket_nodes(build({**joined, "jp": ("J", "P", 5.5), "pj": ("P", "J", 5.5)}), "J", 1.0) == set()
     assert pocket_nodes(build({**joined, "py": ("P", "Y", 30.0)}), "J", 1.0) == set()
+    # The end of a footway inside the junction stops no vehicle: 31 joins in Hamburg and 43 in Zurich fell to such nodes.
+    footway = build(joined)
+    footway.edges.update({key: ("J", "P", [0.2], False, False) if key == "jp" else ("P", "J", [0.2], False, False) for key in ("jp", "pj")})
+    assert pocket_nodes(footway, "J", 1.0) == set()
 
 
 def test_a_later_group_becomes_one_join_with_the_earlier_joins_it_contains() -> None:

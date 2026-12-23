@@ -20,7 +20,7 @@ CAR, FOOT = "passenger bus", "pedestrian"
 def painted_at_random(net) -> None:
     pick = random.Random(len(net.car_links("mid")))
     for _ in range(4):
-        arrows = {"mid": [{pick.choice("LTR")} for _ in net.car_lanes("mid")]}
+        arrows = {"mid": [set(pick.choice(["L", "T", "R", "TR", "LT", ""])) for _ in net.car_lanes("mid")]}
         painted_lane_connections(net, arrows, only_with_dead_lane=False)
 
 

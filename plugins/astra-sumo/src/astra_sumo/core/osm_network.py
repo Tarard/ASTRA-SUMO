@@ -2434,7 +2434,7 @@ def _settle_master_signals(
             by_cluster: dict[str, list[dict[str, Any]]] = {}
             for row in changes:
                 by_cluster.setdefault(cluster_id(row["group"]), []).append(row)
-            dropped = {*check["long_joined_cycles"], *oversized, *pocketed, *crossing}
+            dropped = {*check["long_joined_cycles"], *oversized, *pocketed}
             if pocketed:
                 joining.setdefault("pocket_dropped_joins", {}).update(pocketed)
             for cluster, rows in sorted(by_cluster.items()):
@@ -3005,6 +3005,10 @@ def build_osm_network(
                     and "not_applied_count" in signal_grouping["master_check"]):
                 signal_warnings.append(f"{signal_grouping['master_check']['not_applied_count']} signal node file "
                                        "rows did not take effect in the master.")
+            crossing = signal_grouping["split_junction_joins"].get("crossing_green_joins") or {}
+            if crossing:
+                signal_warnings.append(f"{len(crossing)} joined junctions give two crossing car streams full green, and SUMO registers no "
+                                       "conflict: " + ", ".join(sorted(crossing)[:_STOP_LINE_CENTRE_LIMIT]))
         elif signal_grouping is not None and result.get("status") == "pass" and net_file.is_file():
             from .lane_joins import drivable_review, read_lane_net
 
