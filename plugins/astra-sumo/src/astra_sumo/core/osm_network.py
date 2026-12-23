@@ -2101,7 +2101,7 @@ def _finish_master_on_plain(
     follow lane by lane although every turn is there (lane_joins.drivable_review).
     """
     from .lane_joins import (add_connection_rows, drivable_review, lane_joins, missing_connections, read_lane_net,
-                             write_node_patch)
+                             turns_against_osm, write_node_patch)
     from .plain_network import compile_plain, plain_files, remove_passenger_turns
 
     turns = sorted(set(turns))
@@ -2155,7 +2155,9 @@ def _finish_master_on_plain(
                   returncode=compiled["returncode"], lane_joins=joins)
     if compiled["status"] != "pass":
         return {**report, "reason": compiled["reason"], "stderr_tail": compiled["stderr_tail"]}
-    report["drivable"] = drivable_review(read_lane_net(net_file), read_lane_net(staged_net), turns)
+    finished = read_lane_net(staged_net)
+    report["drivable"] = drivable_review(read_lane_net(net_file), finished, turns,
+                                         () if osm_file is None else turns_against_osm(finished, osm_file))
     os.replace(staged_net, net_file)
     return {**report, "status": "pass", "master_sha256": _file_sha256(net_file)}
 

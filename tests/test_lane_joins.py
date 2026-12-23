@@ -11,7 +11,7 @@ import sumolib
 from astra_sumo.core.lane_joins import (crossed_lane_connections, dead_lane_connections, lane_count_connections, lane_joins,
                                         drivable_review, lanes_without_a_way, painted_arrows, painted_lane_connections,
                                         held_turn_connections, held_turns, parted_road_connections,
-                                        reference_connections_for, roads_without_a_way_through,
+                                        reference_connections_for, roads_without_a_way_through, turns_against_osm,
                                         read_lane_net, shared_exit_connections, thin_node_shapes, undrivable_paths)
 
 needs_sumo = pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
@@ -436,6 +436,26 @@ def test_a_turn_that_only_a_closed_lane_has_goes_to_the_car_lane_beside_it(tmp_p
 
     assert net.car_links("in") == {0: {("ahead", 0), ("right", 0)}} and held_turns(net) == []
     assert {(row["to"], row["fromLane"], row["toLane"]) for row in lane_joins(file)["connections"]} == {("ahead", "0", "0"), ("right", "0", "0")}
+
+
+def test_no_new_turn_is_given_where_a_restriction_speaks_of_the_road(tmp_path: Path) -> None:
+    # TAVF Hamburg: only_right_turn, except=bicycle. The cycle lane leads straight on, and its connection does not say why.
+    edges = {"7#0": ("a", "j", [CAR, "bicycle"]), "8": ("j", "b", [CAR]), "-9#1": ("j", "c", [CAR]), "5": ("j", "d", [CAR])}
+    file = _net(tmp_path / "n.net.xml", edges, [("7#0", 1, "8", 0), ("7#0", 1, "-9#1", 0), ("7#0", 1, "5", 0)])
+
+    def given(*relations: tuple[str, str]) -> set[str]:
+        osm = tmp_path / "in.osm.xml"
+        osm.write_text("<osm>" + "".join(
+            f'<relation id="{at}"><member type="way" ref="7" role="from"/><member type="node" ref="1" role="via"/>'
+            f'<member type="way" ref="{to}" role="to"/><tag k="type" v="restriction"/><tag k="restriction" v="{kind}"/>'
+            f'<tag k="except" v="bicycle"/></relation>' for at, (kind, to) in enumerate(relations)) + "</osm>", encoding="utf-8")
+        assert len(turns_against_osm(read_lane_net(file), osm)) == 3 - len(result := {
+            row["to"] for row in lane_joins(file, osm_file=osm)["connections"]})
+        return result
+
+    assert given() == {"8", "-9#1", "5"}
+    assert given(("only_right_turn", "9")) == {"-9#1"}
+    assert given(("no_left_turn", "5")) == {"8", "-9#1"}
 
 
 def test_a_road_left_with_its_turn_back_gets_its_ways_on_from_the_vehicle_build(tmp_path: Path) -> None:

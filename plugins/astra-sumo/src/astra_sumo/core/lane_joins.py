@@ -246,16 +246,17 @@ def roads_without_a_way_through(net: LaneNet, classes: Collection[str] = MAIN_RO
     return sorted(rows, key=lambda row: ("out" not in row["fault"] and "way in" not in row["fault"], row["edge"]))
 
 
-def drivable_review(before: LaneNet, after: LaneNet, banned_turns: Collection[tuple[str, str]] = ()) -> dict[str, Any]:
+def drivable_review(before: LaneNet, after: LaneNet, banned_turns: Collection[tuple[str, str]] = (),
+                    kept_shut: Collection[tuple[str, str]] = ()) -> dict[str, Any]:
     """What a car cannot drive in ``after``: turns between two roads that ``before`` had and that nobody forbids, paths
     over several roads that no lane carries through (``undrivable_paths``), turns that only a lane closed to cars leads
-    into (``held_turns``) and main roads without a way through (``roads_without_a_way_through``)."""
+    into (``held_turns``, those in ``kept_shut`` left out) and main roads without a way through (``roads_without_a_way_through``)."""
     def turns(net: LaneNet) -> set[tuple[str, str]]:
         return {(edge_id, to_edge) for edge_id in net.edges for targets in net.car_links(edge_id).values() for to_edge, _ in targets}
 
     lost = sorted(turns(before) - turns(after) - set(banned_turns))
     paths = undrivable_paths(after)
-    held = held_turns(after, banned_turns)
+    held = held_turns(after, {*banned_turns, *kept_shut})
     roads = roads_without_a_way_through(after)
     return {"status": "measured" if lost or paths or held or roads else "no_effect",
             "turns_held_by_closed_lanes_count": len(held), "turns_held_by_closed_lanes": [list(turn) for turn in held[:REPORT_ROW_LIMIT]],
@@ -263,6 +264,24 @@ def drivable_review(before: LaneNet, after: LaneNet, banned_turns: Collection[tu
             "lost_turn_count": len(lost),
             "lost_turns": [list(turn) for turn in lost[:REPORT_ROW_LIMIT]], "undrivable_path_count": len(paths),
             "undrivable_paths": [list(path) for path in paths[:REPORT_ROW_LIMIT]]}
+
+
+def turns_against_osm(net: LaneNet, osm_file: Path) -> set[tuple[str, str]]:
+    """The turns between car roads of one node that an OSM turn restriction names, or that a mandatory one leaves out.
+
+    Read by way, whatever node the restriction speaks of and whatever classes it excepts: a rule that gives a road a new
+    turn stays away from all of them. netconvert marks such a turn on the connection only where the lane has cars."""
+    from .split_junctions import osm_turn_restrictions
+
+    def way(edge_id: str) -> str:
+        return edge_id.lstrip("-").split("#")[0]
+
+    by_way: dict[str, list[tuple[bool, str]]] = {}
+    for row in osm_turn_restrictions(osm_file):
+        by_way.setdefault(row["from"], []).append((row["restriction"].startswith("only_"), row["to"]))
+    return {(edge_id, to_edge) for edge_id, (_, node_id) in net.edges.items() if way(edge_id) in by_way
+            for to_edge in net.outgoing.get(node_id, ())
+            if any((way(to_edge) == named) != mandatory for mandatory, named in by_way[way(edge_id)])}
 
 
 def held_turn_connections(net: LaneNet, banned_turns: Collection[tuple[str, str]] = ()) -> list[dict[str, Any]]:
@@ -862,8 +881,9 @@ def lane_joins(net_file: Path, *, banned_turns: Collection[tuple[str, str]] = ()
             targets.difference_update([target for target in targets if (edge_id, target[0]) in banned])
     arrows = {} if osm_file is None else painted_arrows(osm_file, net)
     before = _car_connections(net)
-    held = held_turn_connections(net, banned_turns)
-    given_back = [] if reference_connections is None else reference_connections_for(net, reference_connections, banned_turns)
+    kept_shut = set(banned_turns) | (set() if osm_file is None else turns_against_osm(net, osm_file))
+    held = held_turn_connections(net, kept_shut)
+    given_back = [] if reference_connections is None else reference_connections_for(net, reference_connections, kept_shut)
     crossed = crossed_lane_connections(net, banned_turns)
     painted = painted_lane_connections(net, arrows, banned_turns)
     shared = shared_exit_connections(net, banned_turns, arrows)
