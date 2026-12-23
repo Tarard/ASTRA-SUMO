@@ -171,6 +171,51 @@ def test_a_node_where_a_road_leaves_the_network_is_left_out_of_a_join() -> None:
     assert [row["nodes"] for row in split_junction_groups(view, geometry_groups=groups, exits=["X"])["groups"]] == [["A", "B"]]
 
 
+def _merge_inside(*, back_m: float = 10.2, bridge_m: float = 4.5, quay_m: float = 9.7, neighbour_x: float = -80.0,
+                  other_road: bool = False, turn_back: bool = False) -> NetView:
+    """Kennedybruecke, Hamburg: from the signal S two streams run over short edges into the merge M, one of them past the
+    shape node Q, and from M back to S. The next junction N hangs on S by an edge of 0.2 m."""
+    edges = {"bridge": ("S", "M", [bridge_m], True, True), "quay1": ("S", "Q", [0.2], True, True), "quay2": ("Q", "M", [quay_m], True, True),
+             "on": ("M", "S", [back_m], True, True), "out": ("S", "x", [90.0], True, True), "side": ("M", "y", [90.0], True, True),
+             "west": ("N", "S", [0.2], True, True), "south": ("z", "S", [90.0], True, True), "n1": ("n1", "N", [90.0], True, True),
+             "n2": ("n2", "N", [90.0], True, True), "back": ("S", "z", [90.0], True, True)}
+    links = {"west": {"bridge"}, "south": {"quay1"}, "quay1": {"quay2"}, "quay2": {"on", "side"}, "bridge": {"on"}, "on": {"out"},
+             "n1": {"west"}, "n2": {"west"}}
+    if other_road:
+        edges["other"] = ("o", "M", [3.0], True, True)
+        links["other"] = {"on"}
+    if turn_back:  # the way on from M leaves; only a turn back leads to S again
+        edges["on"] = ("M", "w", [3.0], True, True)
+        edges["home"] = ("M", "S", [4.0], True, True)
+        links |= {"quay2": {"on"}, "bridge": {"on"}, "on": set()}
+    view = NetView(edges=edges, passenger_links=links, junctions={
+        "S": ("traffic_light", 0.0, 0.0), "M": ("priority", 6.0, 0.0), "Q": ("priority", 1.0, 1.0), "N": ("priority", neighbour_x, 0.0)})
+    for edge_id, (start, end, *_) in edges.items():
+        view.outgoing.setdefault(start, []).append(edge_id)
+        view.incoming.setdefault(end, []).append(edge_id)
+    return view
+
+
+def test_a_merge_inside_a_signalised_intersection_is_joined_to_it_without_the_far_neighbour() -> None:
+    def groups(**changes) -> list[list[str]]:
+        return [row["nodes"] for row in split_junction_groups(_merge_inside(**changes))["groups"]]
+
+    # With N the junction would be 86 m wide, and before this rule nothing at all was joined.
+    assert groups() == [["M", "Q", "S"]]
+    # A neighbour that fits is joined as well, as by the edges too short for a car.
+    assert groups(neighbour_x=-10.0) == [["M", "N", "Q", "S"]]
+
+
+@pytest.mark.parametrize("changes", [{"back_m": 16.5}, {"bridge_m": 10.5}, {"quay_m": 9.9}, {"other_road": True}, {"turn_back": True}])
+def test_a_merge_is_inside_only_when_all_its_roads_come_from_the_signal_and_the_way_on_returns(changes: dict) -> None:
+    from astra_sumo.core.split_junctions import junctions_inside_a_signal
+
+    assert junctions_inside_a_signal(_merge_inside()) == [{"M", "Q", "S"}]
+    assert junctions_inside_a_signal(_merge_inside(**changes)) == []
+    # Neither is it where the merge or the signal must stay as it is.
+    assert junctions_inside_a_signal(_merge_inside(), apart={"M"}) == []
+
+
 def test_geometry_groups_keep_the_stop_line_signals_of_a_cluster() -> None:
     # S is a signal on the approach to junction A, with the road before and after it as its only neighbours. The
     # split rule leaves such a node apart; a cluster that names it keeps it, or the joined junction has no signal.

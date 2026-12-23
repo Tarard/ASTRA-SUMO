@@ -128,6 +128,16 @@ SKIP_ROUNDABOUT_RING_JOINS = True
 # the group is taken into the join (netconvert and the human net join it); otherwise the join is dropped.
 # None leaves pockets alone.
 POCKET_EDGE_M: float | None = 1.0
+# A junction without a signal that lies inside a signalised intersection: every car road into it comes from the stop lines
+# of one signalised junction over at most INSIDE_SIGNAL_ARRIVE_M, and a way on comes back to that junction within
+# INSIDE_SIGNAL_RETURN_M. The signal then does not know the conflict it causes there: at Kennedybruecke in Hamburg one
+# stream had 78 of 90 s of green up to such a merge and the right of way in it, and the other starved behind it (97 of 490
+# vehicles an hour). The junction is joined to the signal, and where a neighbour makes the group too wide, without it.
+# Both lengths were chosen with this case in view (9.9 m and 10.2 m there). Among 18 built networks only Hamburg has such
+# places. A merge whose way on leaves the intersection is no such place: joining one unsignalised approach to a signal
+# centre took Hanover from 99.9 to 88.5 % arrived (2026-12-11).
+INSIDE_SIGNAL_ARRIVE_M = 10.0
+INSIDE_SIGNAL_RETURN_M = 16.0
 # SUMO does not load a net with a junction of more links than this ("Junction logic ... is larger than allowed").
 JUNCTION_LINK_LIMIT = 256
 _WAY_ID = re.compile(r"-?(\d+)")
@@ -305,6 +315,59 @@ def access_junction_pairs(node_file: Path, edge_file: Path, *, distance_m: float
                   and len(neighbours[a]) >= 3 and len(neighbours[b]) >= 3)
 
 
+def junctions_inside_a_signal(view: NetView, apart: Collection[str] = ()) -> list[set[str]]:
+    """The signalised junctions with the junctions without a signal that lie inside their intersection (see
+    INSIDE_SIGNAL_ARRIVE_M) and the nodes between the two. A node in ``apart`` is part of none."""
+    def signalised(node_id: str) -> bool:
+        return view.junctions.get(node_id, ("",))[0].startswith("traffic_light")
+
+    before: dict[str, set[str]] = {}  # car edge: the car edges that lead into it
+    for edge_id, onward in view.passenger_links.items():
+        for to_edge in onward:
+            if view.edges[to_edge][1] != view.edges[edge_id][0]:  # a turn back is no way
+                before.setdefault(to_edge, set()).add(edge_id)
+
+    def length(edge_id: str) -> float:
+        return max(view.edges[edge_id][2], default=math.inf)
+
+    def origins(edge_id: str, rest_m: float, seen: frozenset[str]) -> tuple[set[str | None], set[str]]:
+        """The signalised junctions an edge comes from within ``rest_m`` (None: from elsewhere) and the nodes on the way."""
+        start, rest_m = view.edges[edge_id][0], rest_m - length(edge_id)
+        if rest_m < 0 or edge_id in seen or not before.get(edge_id):
+            return {None}, set()
+        if signalised(start):
+            return {start}, set()
+        found, between = set(), {start}
+        for earlier in before[edge_id]:
+            more, nodes = origins(earlier, rest_m, seen | {edge_id})
+            found |= more
+            between |= nodes
+        return found, between
+
+    def returns(edge_id: str, signal: str, rest_m: float, seen: frozenset[str]) -> bool:
+        rest_m -= length(edge_id)
+        if rest_m < 0 or edge_id in seen:
+            return False
+        return view.edges[edge_id][1] == signal or not signalised(view.edges[edge_id][1]) and any(
+            returns(onward, signal, rest_m, seen | {edge_id}) for onward in view.passenger_links.get(edge_id, ()))
+
+    groups: dict[str, set[str]] = {}
+    for node_id in sorted(view.junctions):
+        arriving = [edge_id for edge_id in view.incoming.get(node_id, ()) if edge_id in view.passenger_links]
+        if signalised(node_id) or len(arriving) < 2:
+            continue
+        ways = [origins(edge_id, INSIDE_SIGNAL_ARRIVE_M, frozenset()) for edge_id in arriving]
+        signals = set().union(*(found for found, _ in ways))
+        if len(signals) != 1 or None in signals:
+            continue
+        signal = signals.pop()
+        nodes = {node_id, signal}.union(*(between for _, between in ways))
+        leaving = set().union(*(view.passenger_links[edge_id] for edge_id in arriving))
+        if not nodes & set(apart) and any(returns(edge_id, signal, INSIDE_SIGNAL_RETURN_M, frozenset()) for edge_id in leaving):
+            groups.setdefault(signal, set()).update(nodes)
+    return [nodes for _, nodes in sorted(groups.items())]
+
+
 def split_junction_groups(
     view: NetView, *, edge_m: float | None = None, span_m: float | None = None, excluded: Iterable[str] = (),
     controller_edge_m: float | None = None, geometry_groups: Iterable[Iterable[str]] = (), exits: Iterable[str] = (),
@@ -334,6 +397,9 @@ def split_junction_groups(
 
     ``exits`` are nodes where a road leaves the network. Nothing links them, and the rest of their group is joined
     without them: a junction near the border would else swallow the last piece of the road and nobody could leave there.
+
+    A junction without a signal inside a signalised intersection (``junctions_inside_a_signal``) is linked to it. Where the
+    group is too wide, these are joined first and the rest of the group is judged without them.
     """
     edge_m = SPLIT_EDGE_M if edge_m is None else edge_m
     span_m = SPLIT_SPAN_M if span_m is None else span_m
@@ -406,7 +472,10 @@ def split_junction_groups(
             continue
         geometry_count += 1
         by_geometry += [(nodes[0], other) for other in nodes[1:]]
-    links = plain + by_road + by_geometry
+    inside_signal = [nodes for nodes in junctions_inside_a_signal(view, excluded | exits)
+                     if all(multi[tl_id] <= nodes for node_id in nodes for tl_id in node_controllers.get(node_id, ()))]
+    by_inside = [(sorted(nodes)[0], other) for nodes in inside_signal for other in sorted(nodes)[1:]]
+    links = plain + by_road + by_geometry + by_inside
 
     def grouping(pairs: list[tuple[str, str]]) -> tuple[list[set[str]], set[str], set[frozenset[str]]]:
         """The node groups the linked pairs form, each closed over its multi-node controllers, the linked nodes, and
@@ -512,6 +581,16 @@ def split_junction_groups(
         if span(nodes) <= limit(nodes, seeded, merged, level) or level + 1 >= len(layers) or nodes & excluded:
             judge(nodes, seeded, merged, level)
             return
+        first = [part for part in inside_signal if part <= nodes and span(part) <= max(span_m, JOIN_SPAN_M)]
+        if first:
+            for part in first:
+                judge(part, part, set(), level)
+            left = nodes - set().union(*first)
+            rest_parts, rest_seeded, rest_merged = grouping([pair for pair in layers[level][0] if pair[0] in left and pair[1] in left])
+            for part in sorted(rest_parts, key=lambda rows: sorted(rows)):
+                if part <= left:  # else a controller reaches into the joined junction, and a join never splits one
+                    settle(part, rest_seeded, rest_merged, level)
+            return
         reason = layers[level + 1][1]
         if level == 0 and reason == "controller_or_median_group_too_wide":
             reason = "controller_group_too_wide" if nodes & controller_linked else "median_group_too_wide"
@@ -543,6 +622,7 @@ def split_junction_groups(
             "linker_edge_count": len(plain) + len(wider), "controller_linker_edge_count": len(by_controller),
             "road_linker_edge_count": len(by_road),
             "median_linker_edge_count": len(by_median),
+            "inside_signal_groups": [sorted(nodes) for nodes in inside_signal],
             "geometry_group_count": geometry_count, "geometry_groups_not_in_net": geometry_unknown,
             "groups": kept, "skipped": skipped}
 

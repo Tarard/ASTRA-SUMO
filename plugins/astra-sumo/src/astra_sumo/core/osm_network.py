@@ -2514,6 +2514,7 @@ def _settle_master_signals(
                         "median_linker_edge_count": found.get("median_linker_edge_count", 0),
                         "road_linker_edge_count": found.get("road_linker_edge_count", 0),
                         "geometry_group_count": found.get("geometry_group_count", 0),
+                        "junctions_inside_a_signal": found.get("inside_signal_groups", [])[:_STOP_LINE_CENTRE_LIMIT],
                         "geometry_groups_not_in_net": found.get("geometry_groups_not_in_net", 0),
                         "skipped_groups": found["skipped"][:_STOP_LINE_CENTRE_LIMIT],
                         "skipped_group_count": len(found["skipped"])}
