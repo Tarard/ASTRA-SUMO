@@ -55,6 +55,11 @@ LONG_INTERVAL_S = 900
 FLOW_PIECE_S = 300
 WATCH_EVERY_S = 10.0  # how often a running simulation is looked at
 TIME_TO_TELEPORT_S = 300.0
+# What a rerouted vehicle knows: the travel times of the last ten minutes. SUMO averages over ``adaptation-steps`` intervals, 180 by default: with
+# intervals of 30 s that is an hour and a half, and nobody avoids a jam that has just begun.
+REROUTE_INTERVAL_S = 60
+REROUTE_STEPS = 10
+LOCAL_TRAFFIC = "local_traffic"  # vehicle type of those with a destination on a road for destination traffic only
 
 
 def _write(root: ET.Element, path: Path) -> Path:
@@ -154,6 +159,56 @@ def _ways_between(net_file: Path, pairs: list[tuple[str, str]], destination_only
     if routed.status != "pass" or not found.is_file():
         return (routed.stderr or routed.error)[-800:]
     return {pairs[number]: edges for number, edges in _numbered_routes(found).items()}
+
+
+def close_destination_roads(net_file: Path, demand_files: list[Path], run_dir: Path, *, timeout_seconds: float) -> dict[str, Any]:
+    """Keep rerouted vehicles off the roads for destination traffic only. SUMO's rerouting knows permissions of vehicle classes and nothing else, and
+    leads vehicles through such a road when it is faster. So these roads are closed to class ``passenger`` while the simulation runs, and a
+    vehicle that starts or ends there, or has no other way, gets class ``private``. That class is used only when it may drive exactly where
+    ``passenger`` may. Returns the ``additional`` file, the demand with the types, and how many vehicles got one; ``additional`` is None
+    when there is nothing to close, with the reason."""
+    closed = _destination_roads(net_file)
+    if not closed:
+        return {"additional": None, "demand": demand_files, "reason": "no_road_for_destination_traffic_only"}
+    for _event, lane in ET.iterparse(net_file, events=("end",)):
+        if lane.tag == "lane":
+            allowed, forbidden = (lane.get("allow") or "").split(), (lane.get("disallow") or "").split()
+            open_to = {name: name in allowed or "all" in allowed if allowed else not {name, "all"} & set(forbidden) for name in ("passenger", "private")}
+            if open_to["passenger"] != open_to["private"]:
+                return {"additional": None, "demand": demand_files, "reason": "class_private_has_other_permissions_than_passenger"}
+        elif lane.tag == "edge":
+            lane.clear()
+    through = sorted({(edges[0], edges[-1]) for file in demand_files for edges in _route_edges(file) if _passes_through(edges, closed)})
+    legal = _ways_between(net_file, through, closed, run_dir, "legal", timeout_seconds=timeout_seconds) if through else {}
+    if isinstance(legal, str):
+        return {"error": legal}
+    no_other_way = {pair for pair in through if pair not in legal or _passes_through(legal[pair], closed)}
+    counts, demand = Counter(), []
+    for file in demand_files:
+        typed = run_dir / f"typed-{Path(file).name}"
+        with typed.open("w", encoding="utf-8") as out:
+            out.write("<routes>\n")
+            for _event, vehicle in ET.iterparse(file, events=("end",)):
+                if vehicle.tag != "vehicle":
+                    continue
+                edges = tuple((vehicle.find("route").get("edges") or "").split())
+                if edges[0] in closed or edges[-1] in closed or (edges[0], edges[-1]) in no_other_way:
+                    vehicle.set("type", LOCAL_TRAFFIC)
+                    counts["vehicles_with_a_destination_there"] += 1
+                elif _passes_through(edges, closed):
+                    counts["vehicles_led_round"] += 1
+                out.write(ET.tostring(vehicle, encoding="unicode").strip() + "\n")
+                vehicle.clear()
+            out.write("</routes>\n")
+        demand.append(typed)
+    root = ET.Element("additional")
+    ET.SubElement(root, "vType", id=LOCAL_TRAFFIC, vClass="private")
+    interval = ET.SubElement(ET.SubElement(root, "rerouter", id="destination_only", edges=min(closed), probability="0"),
+                             "interval", begin="0", end="1000000")
+    for edge in sorted(closed):
+        ET.SubElement(interval, "closingReroute", id=edge, disallow="passenger")
+    return {"additional": _write(root, run_dir / "destination-roads.add.xml"), "demand": demand, "reason": "", "roads": len(closed),
+            **{key: counts[key] for key in ("vehicles_with_a_destination_there", "vehicles_led_round")}}
 
 
 def _direct_routes(net_file: Path, ends: dict[str, tuple[str, str, float, float]], routes: dict[tuple[str, ...], int], counted: set[str],
@@ -463,7 +518,8 @@ def run_calibrated(*, net_file: Path, run_dir: Path, additional_files: list[Path
     rerouting = "" if reroute_period_s is None else (
         '    <routing>\n        <device.rerouting.probability value="1"/>\n'
         f'        <device.rerouting.period value="{reroute_period_s:g}"/>\n'
-        f'        <device.rerouting.adaptation-interval value="{max(1.0, reroute_period_s / 2):g}"/>\n    </routing>\n')
+        f'        <device.rerouting.adaptation-interval value="{REROUTE_INTERVAL_S}"/>\n'
+        f'        <device.rerouting.adaptation-steps value="{REROUTE_STEPS}"/>\n    </routing>\n')
     config = run_dir / "twin.sumocfg"
     config.write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n<configuration>\n    <input>\n'

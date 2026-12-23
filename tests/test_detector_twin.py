@@ -540,6 +540,13 @@ def test_whole_trips_give_labelled_volumes_at_sections_that_were_held_out(net: P
     assert closeness["twin"]["bias_percent"]["mean"] == pytest.approx(100 * (simulated - counted) / counted, abs=0.1)
     assert "holdout" not in stages["comparison"]["scorecards"]
     assert "from_the_first_counted_section" in closeness["demand_and_supply"]
+    # The same trips with full junctions and signals, and with a choice of way.
+    micro = run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "micro", completion_seconds=600,
+                              fit_method="whole_trips", supply={"whole_trips_model": "microscopic", "reroute_period_s": 300})
+    assert micro["status"] == "measured" and micro["label"] == "whole trips in the microscopic model", micro
+    assert (micro["stages"]["supply"]["model"], micro["stages"]["supply"]["junction_control"]) == ("microscopic", "full")
+    assert micro["stages"]["supply"]["roads_for_destination_traffic"]["reason"] == "no_road_for_destination_traffic_only"
+    assert micro["stages"]["run"]["vehicles"]["inserted"] == micro["stages"]["fit"]["vehicles"]
     with pytest.raises(ValueError, match="whole_trips takes neither"):
         run_detector_twin(net_file=net, detectors_csv=detectors, counts_csv=counts, output_dir=tmp_path / "t2",
                           fit_method="whole_trips", supply={"mesoscopic": True})

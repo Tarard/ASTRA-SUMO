@@ -58,6 +58,7 @@ from .twin_calibrators import (
     JAM_THRESHOLD,
     TIME_TO_TELEPORT_S,
     calibrator_shortfall,
+    close_destination_roads,
     run_calibrated,
     sample_route_usage,
     write_calibrators,
@@ -1044,6 +1045,9 @@ def _until(values: dict[Any, int], end: int) -> dict[Any, int]:
 WHOLE_TRIPS_LABEL = "volumes, not queues or travel times"
 # The mesoscopic model with junctions that hold a vehicle back only where SUMO's limited control asks for it. With full
 # junction control the whole trips of a city day lock, as they do in the microscopic model.
+WHOLE_TRIPS_MICROSCOPIC_LABEL = "whole trips in the microscopic model"
+# Vehicles enter as those of the calibrators do. SUMO's defaults, right lane and standing, would make every entry a bottleneck.
+WHOLE_TRIPS_MICROSCOPIC_OPTIONS = ("--default.departlane", "best", "--default.departspeed", "max")
 WHOLE_TRIPS_OPTIONS = ("--mesosim", "true", "--meso-junction-control.limited", "true")
 
 
@@ -1079,23 +1083,41 @@ def _run_whole_trips(report: dict[str, Any], finish: Any, *, net_file: Path, out
     if signal_program is not None:
         additional.insert(0, signal_program)
         report["artifacts"]["signal_programs"] = str(signal_program)
+    microscopic, reroute = supply.get("whole_trips_model") == "microscopic", supply.get("reroute_period_s")
+    options, label = (WHOLE_TRIPS_MICROSCOPIC_OPTIONS, WHOLE_TRIPS_MICROSCOPIC_LABEL) if microscopic else (WHOLE_TRIPS_OPTIONS, WHOLE_TRIPS_LABEL)
+    demand, closing = [Path(path) for path in usage["demand_files"]], None
+    if reroute is not None:
+        closing = close_destination_roads(net_file, demand, run_dir, timeout_seconds=timeout_seconds)
+        if "error" in closing:
+            return finish("blocked", "duarouter_failed_on_the_ways_round_closed_roads")
+        demand = closing["demand"]
+        if closing["additional"] is not None:
+            additional.append(closing["additional"])
+            # The first way of a vehicle that is led round names a road now closed to it: it gets another one before it departs.
+            options = (*options, "--ignore-route-errors", "true")
     report["stages"]["supply"] = {
         "status": "measured", "signal_timing": supply.get("signal_timing", "network"), **supply_report,
-        "signal_program_file": None if signal_program is None else str(signal_program),
-        "time_to_teleport_s": teleport_s, "model": "mesoscopic", "junction_control": "limited",
-        "claim_boundary": "Junctions hold almost no vehicle back in this model: it does not test whether the network "
-                          "or its signals can carry the flow."}
+        "signal_program_file": None if signal_program is None else str(signal_program), "time_to_teleport_s": teleport_s,
+        "model": "microscopic" if microscopic else "mesoscopic", "junction_control": "full" if microscopic else "limited",
+        "reroute_period_s": None if reroute is None else float(reroute),
+        "roads_for_destination_traffic": None if closing is None else {
+            key: value for key, value in closing.items() if key not in {"additional", "demand"}},
+        "claim_boundary": ("The run tests whether network and signals carry the fitted trips." if microscopic else
+                           "Junctions hold almost no vehicle back in this model: it does not test whether the network "
+                           "or its signals can carry the flow.") + (
+                               "" if reroute is None else " With rerouting a vehicle keeps its start and its end but not its fitted way: the "
+                               "flow at the counted sections is then a result of the run.")}
     report["window"].update(warmup_s=0, simulation_begin=begin, simulation_end=end + completion_seconds)
     for warning in report["warnings"]:
         say(warning)
     say(f"driving {clock(begin, window['second_zero_s'])} to {clock(end + completion_seconds, window['second_zero_s'])} in SUMO")
     run = run_calibrated(net_file=net_file, run_dir=run_dir, additional_files=additional, begin=begin,
                          end=end + completion_seconds, step_length=step_length, seed=seed, time_to_teleport_s=teleport_s,
-                         sumo_binary=sumo_binary, sumo_options=(*WHOLE_TRIPS_OPTIONS, *run_options),
-                         timeout_seconds=timeout_seconds, route_files=tuple(Path(path) for path in usage["demand_files"]),
+                         sumo_binary=sumo_binary, sumo_options=(*options, *run_options),
+                         timeout_seconds=timeout_seconds, route_files=tuple(demand), reroute_period_s=None if reroute is None else float(reroute),
                          counts_end=end, stop_at_gridlock=bool(supply.get("stop_at_gridlock", False)),
                          second_zero=window["second_zero_s"])
-    run["label"] = report["label"] = WHOLE_TRIPS_LABEL
+    run["label"] = report["label"] = label
     report["stages"]["run"] = run
     stopped = run.get("reason", "") if "message" in run else ""
     if stopped:
@@ -1132,7 +1154,7 @@ def _run_whole_trips(report: dict[str, Any], finish: Any, *, net_file: Path, out
     scores = _scorecards(simulated, active, roles, known, window=window, validation_counts_csv=validation_counts_csv,
                          zero_counts=zero_counts)
     report["stages"]["comparison"] = {"status": "measured", **_fit_metrics(comparison, roles), **scores}
-    report["warnings"].append(f"this run gives {WHOLE_TRIPS_LABEL}")
+    report["warnings"].append(f"this run gives {label}")
     inserted, teleports = run["vehicles"].get("inserted", 0), run["teleports"]
     late = usage["vehicles"] - inserted
     if stopped:
@@ -1391,7 +1413,10 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     every program again for this network, the run uses the copy ``network.net.xml`` in the output directory, see
     ``twin_supply.replanned_network``; with a ``signal_program_file`` it acts as ``shorten``), ``shorten`` (such a
     phase is held at 5 s), ``skip`` (left out) or ``keep``, see ``twin_supply.served_programs``;
-    ``reroute_period_s`` (calibrators only: every vehicle looks for the fastest path to its destination that often);
+    ``reroute_period_s`` (calibrators and whole_trips: every vehicle looks for the fastest path to its destination that often, by the travel
+    times of the last ten minutes; whole trips then keep off roads for destination traffic only, see
+    ``twin_calibrators.close_destination_roads``, calibrators do not);
+    ``whole_trips_model`` (whole_trips only): ``mesoscopic`` (default) or ``microscopic``, with full junctions and signals;
     ``vehicle_type_file`` (calibrators only): the ``vehicle-type.json`` of
     ``twin_vehicle_type.fit_vehicle_type``, a car fitted to cited evidence on queue spacing and discharge headway;
     ``stop_at_gridlock`` (calibrators and whole_trips, default false: the run ends when the gridlock rule of the report is met, and
@@ -1435,10 +1460,10 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     signal_program = None if signal_program is None else Path(signal_program).resolve(strict=True)
     if set(supply) - {"signal_timing", "signal_program_file", "time_to_teleport_s", "min_green_s", "max_green_s",
                       "mesoscopic", "ignore_junction_blocker_s", "reroute_period_s", "unserved_phases",
-                      "calibrator_jam_threshold", "stop_at_gridlock", "vehicle_type_file"}:
+                      "calibrator_jam_threshold", "stop_at_gridlock", "vehicle_type_file", "whole_trips_model"}:
         raise ValueError("supply takes signal_timing, signal_program_file, time_to_teleport_s, min_green_s, "
                          "max_green_s, mesoscopic, ignore_junction_blocker_s, reroute_period_s, unserved_phases, "
-                         "calibrator_jam_threshold, stop_at_gridlock and vehicle_type_file")
+                         "calibrator_jam_threshold, stop_at_gridlock, vehicle_type_file and whole_trips_model")
     if supply.get("signal_timing", "network") not in {"network", "actuated", "arms", "webster"} or (
             signal_program is not None and supply.get("signal_timing", "network") != "network"):
         raise ValueError("supply.signal_timing must be network, actuated, arms or webster, and only network takes a "
@@ -1453,8 +1478,10 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
     mesoscopic = bool(supply.get("mesoscopic", False))
     if supply.get("unserved_phases", "replan") not in {"replan", "shorten", "skip", "keep"}:
         raise ValueError("supply.unserved_phases is replan, shorten, skip or keep")
-    if supply.get("reroute_period_s") is not None and (not enforced or not float(supply["reroute_period_s"]) > 0):
-        raise ValueError("supply.reroute_period_s is a positive number of seconds and belongs to fit_method calibrators")
+    if supply.get("reroute_period_s") is not None and (not (enforced or whole_trips) or not float(supply["reroute_period_s"]) > 0):
+        raise ValueError("supply.reroute_period_s is a positive number of seconds and belongs to fit_method calibrators and whole_trips")
+    if "whole_trips_model" in supply and (not whole_trips or supply["whole_trips_model"] not in {"mesoscopic", "microscopic"}):
+        raise ValueError("supply.whole_trips_model is mesoscopic or microscopic and belongs to fit_method whole_trips")
     jam_threshold = supply.get("calibrator_jam_threshold")
     if jam_threshold is not None and (not enforced or not 0 <= float(jam_threshold) <= 1):
         raise ValueError("supply.calibrator_jam_threshold is between 0 and 1 and belongs to fit_method calibrators")
