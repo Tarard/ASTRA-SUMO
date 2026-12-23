@@ -100,10 +100,10 @@ def framework(name):
     t(668, 72, 'A task in plain language', 20, T['ink'], 550)
     arrow('M800,104 L800,136')
     # left: inputs
-    card(48, 176, 340, 396)
-    eyebrow(80, 220, 'OPEN DATA')
-    rows(80, 266, 276, [('OpenStreetMap', 'a place, a bbox or an OSM file'), ('Detector counts', 'Hamburg, Paris, Zurich'), ('Signal states', 'observed, for replay'), ('Signalised intersections', 'lane by lane, Hamburg'), ('Aerial imagery', 'for review')], step=62)
-    arrow('M396,385 L440,385')
+    card(48, 229, 340, 396)
+    eyebrow(80, 273, 'OPEN DATA')
+    rows(80, 319, 276, [('OpenStreetMap', 'a place, a bbox or an OSM file'), ('Detector counts', 'Hamburg, Paris, Zurich'), ('Signal states', 'observed, for replay'), ('Signalised intersections', 'lane by lane, Hamburg'), ('Aerial imagery', 'for review')], step=62)
+    arrow('M396,427 L440,427')
     # centre: the plugin
     card(448, 144, 704, 566, 34)
     eyebrow(484, 190, 'ASTRA PLUGIN')
