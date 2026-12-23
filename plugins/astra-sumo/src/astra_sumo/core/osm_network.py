@@ -14,7 +14,7 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator, Mapping, NamedTuple
+from typing import Any, Callable, Collection, Iterable, Iterator, Mapping, NamedTuple
 from urllib import error, parse, request
 import xml.etree.ElementTree as ET
 
@@ -410,7 +410,7 @@ _LANE_ACCESS_OPTION = "--osm.lane-access"
 def _state_lane_tags(osm_file: Path) -> dict[str, Any]:
     """Write the inferred lane counts and the fitted lane access tags into the filtered extract (ASTRA's own copy,
     never the source file)."""
-    from .osm_lanes import fit_lane_access, infer_lane_counts
+    from .osm_lanes import fit_lane_access, idle_exceptions, infer_lane_counts
 
     with _open_xml(osm_file, "rt") as handle:
         tree = ET.parse(handle)
@@ -437,7 +437,12 @@ def _state_lane_tags(osm_file: Path) -> dict[str, Any]:
         for key, value in changes.items():
             if value is not None:
                 ET.SubElement(elements[way_id], "tag", k=key, v=value)
-    if inferred or fitted:
+    two_way = {way_id: keys for way_id, (tags, _nodes) in ways.items() if tags.get("highway") and (keys := idle_exceptions(tags))}
+    for way_id, keys in two_way.items():
+        for tag in elements[way_id].findall("tag"):
+            if tag.get("k") in keys:
+                elements[way_id].remove(tag)
+    if inferred or fitted or two_way:
         # The writer stages under a name nothing else has: the source file may lie in the same folder.
         with atomic_writer(osm_file) as raw:
             with (gzip.GzipFile(filename="", mode="wb", fileobj=raw) if osm_file.suffix == ".gz" else nullcontext(raw)) as handle:
@@ -452,6 +457,7 @@ def _state_lane_tags(osm_file: Path) -> dict[str, Any]:
         "lane_access": {"status": "measured" if closed or left_out else "no_effect",
                         "ways_with_a_lane_closed_to_cars": len(closed), "lanes_closed_to_cars": sum(closed.values()),
                         "ways_without_a_car_lane": no_car_lane[:_STOP_LINE_CENTRE_LIMIT],
+                        "two_way_roads_with_a_bus_exception": sorted(two_way)[:_STOP_LINE_CENTRE_LIMIT],
                         "ways_with_fitted_tags": len(fitted), "ways_with_tags_left_out": len(left_out),
                         "left_out": dict(sorted(left_out.items())[:_STOP_LINE_CENTRE_LIMIT])}}
 
@@ -477,7 +483,7 @@ def filter_osm_by_highways(
     long: the road then leaves the network there instead of turning into a side street (osm_border). A selected road
     whose continuation the source does not hold is named in ``roads_cut_at_the_box``.
     """
-    from .osm_border import CONTINUING_ROADS, WayEnds, continuing_ways, way_ends
+    from .osm_border import CONTINUING_ROADS, WayEnds, continuing_ways, road_ends_outside, way_ends
     from .road.road_scope import HIGHWAY_CLASS_PRESETS
 
     requested_forced_way_ids = set(forced_way_ids or ())
@@ -585,6 +591,7 @@ def filter_osm_by_highways(
         kept_way_ids.add(way_id)
         kept_node_refs.update(road.refs)
     dropped_ways_outside_bbox -= len(continued)
+    exits = road_ends_outside([*kept_roads, *(other_roads[way_id][1] for way_id in continued)], bbox_node_refs or set())
     del points_by_id
     kept_relation_positions = {position for position, refs in restriction_refs if refs & kept_way_ids}
     kept_node_count = _write_kept_osm(source, target, {"node": kept_node_refs, "way": kept_way_positions,
@@ -604,6 +611,7 @@ def filter_osm_by_highways(
                 "bbox_selection_mode": "whole_ways_intersecting_bbox",
                 "ways_continued_beyond_the_box": continued,
                 "roads_cut_at_the_box": cut,
+                "exit_nodes_outside_the_box": exits,
                 "geometry_clipped": False,
                 "trimmed_ways": 0,
                 "dropped_ways_outside_bbox": dropped_ways_outside_bbox,
@@ -2074,7 +2082,7 @@ def _finish_master_on_plain(
     *, net_file: Path, plain_prefix: Path, edited_connections: Path, staged_net: Path, turns: Iterable[tuple[str, str]],
     netconvert_binary: str, options: Iterable[str], edge_patches: Iterable[Path] = (), cwd: Path | None = None,
     timeout_seconds: float = 600.0, command_runner: Callable[..., Any] = run_command,
-    lane_join_nodes: Path | None = None, osm_file: Path | None = None,
+    lane_join_nodes: Path | None = None, osm_file: Path | None = None, reference_connections: Path | None = None,
 ) -> dict[str, Any]:
     """Compile the final master from the plain files of the last import, without the forbidden ``turns``.
 
@@ -2122,7 +2130,7 @@ def _finish_master_on_plain(
     nodes: list[dict[str, str]] = []
     if lane_join_nodes is not None:
         lane_join_nodes = Path(lane_join_nodes).resolve()
-        joins = lane_joins(net_file, banned_turns=turns, osm_file=osm_file)
+        joins = lane_joins(net_file, banned_turns=turns, osm_file=osm_file, reference_connections=reference_connections)
         stated, nodes = joins.pop("connections"), joins.pop("nodes")
         replaced = joins.pop("removed_connections")
     if stated or nodes:
@@ -2284,13 +2292,13 @@ def _geometry_join_groups(
 
 
 def _pocket_joins(joined_view: Any, fresh: list[list[str]], geometry_groups: list[list[str]], blocked: set[str],
-                  grown_before: set[str]) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+                  grown_before: set[str], exits: Collection[str] = ()) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
     """The joins of a round that left a U-turn pocket (split_junctions.POCKET_EDGE_M) in ``joined_view``.
 
     Returns the joins that take their pocket nodes in, by cluster id with their new nodes, and the joins to drop,
     by cluster id with their pocket nodes. A pocket node is taken in when one of netconvert's own clusters
     (``geometry_groups``) that shares a node with the join holds it, it is in no join and not ``blocked``, and the
-    join did not grow before (``grown_before``)."""
+    join did not grow before (``grown_before``). An end of the network (``exits``) is no pocket."""
     from . import split_junctions
 
     grown: dict[str, list[str]] = {}
@@ -2302,7 +2310,7 @@ def _pocket_joins(joined_view: Any, fresh: list[list[str]], geometry_groups: lis
         cluster = split_junctions.cluster_id(nodes)
         if cluster not in joined_view.junctions:
             continue
-        pockets = split_junctions.pocket_nodes(joined_view, cluster, split_junctions.POCKET_EDGE_M)
+        pockets = split_junctions.pocket_nodes(joined_view, cluster, split_junctions.POCKET_EDGE_M) - set(exits)
         if not pockets:
             continue
         held = {node_id for group in geometry_groups if set(group) & set(nodes) for node_id in group}
@@ -2318,7 +2326,7 @@ def _settle_master_signals(
     regroup: Callable[..., dict[str, Any]], rebuild: Callable[[], dict[str, Any]],
     lane_width_patch: Path | None = None, turn_patch: Path | None = None,
     finish: Callable[[list[tuple[str, str]]], dict[str, Any]] | None = None,
-    geometry_groups: Callable[[], dict[str, Any]] | None = None,
+    geometry_groups: Callable[[], dict[str, Any]] | None = None, exits: Collection[str] = (),
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Check the master against its signal node file and rebuild it while the check finds something to change.
 
@@ -2343,6 +2351,9 @@ def _settle_master_signals(
     included, when a join replaces the edge's node, so a <delete> row cannot keep a restriction at a joined
     junction; a missing row in the plain connections can. The finished master is checked against the restrictions
     once more. Without ``finish`` a join that changes a restriction is dropped.
+
+    ``exits`` are the nodes outside the box where a road leaves the network. They are part of no join: a junction near
+    the border would swallow the last piece of the road, and nobody could leave there.
     """
     from .split_junctions import (JUNCTION_LINK_LIMIT, cluster_id, merge_with_earlier_joins, osm_turn_restrictions,
                                   read_net, restriction_changes, split_junction_groups)
@@ -2403,7 +2414,7 @@ def _settle_master_signals(
         pocketed: dict[str, list[str]] = {}
         if join_state == "guard":
             joined_view = read_net(net_file)
-            grown, pocketed = _pocket_joins(joined_view, fresh, geometry_found, excluded, pocket_grown)
+            grown, pocketed = _pocket_joins(joined_view, fresh, geometry_found, excluded, pocket_grown, exits)
             if grown:
                 # The grown joins are built and guarded again before the round counts as settled.
                 joining.setdefault("pocket_joins", {}).update(
@@ -2474,7 +2485,7 @@ def _settle_master_signals(
                 geometry = geometry_groups()
                 geometry_found = geometry.pop("groups", [])
                 joining["geometry_joins"] = geometry
-            found = split_junction_groups(base_view, excluded=excluded,
+            found = split_junction_groups(base_view, excluded=excluded, exits=exits,
                                           geometry_groups=() if joining["rounds"] else geometry_found)
             # Groups that touch an earlier join would need that join's restrictions checked again; they wait. A
             # group that was dropped as it is does not come back.
@@ -2959,12 +2970,15 @@ def build_osm_network(
                     edited_connections=logs_dir / f"{prefix}_plain_finished.con.xml",
                     staged_net=logs_dir / f"{prefix}_plain_finished.net.xml",
                     lane_join_nodes=logs_dir / f"{prefix}_lane_joins.nod.xml", osm_file=filtered_osm,
+                    reference_connections=logs_dir / f"{prefix}_signal_groups" / "vehicle_reference.con.xml",
                     edge_patches=[lane_width_patch] if lane_width_patch is not None else [],
                     options=["--precision", str(effective_precision), "--junctions.internal-link-detail", "25",
                              *traffic_side_options, *turnaround_options, OSM_ORIGINAL_NAME_OUTPUT_OPTION,
                              *(["--walkingareas"] if "--walkingareas" in profile_options else []),
                              *_signal_program_options(profile_options)],
                     cwd=root, timeout_seconds=timeout_seconds, command_runner=command_runner)
+
+            exits = set(filter_stats.get("exit_nodes_outside_the_box", ()))
 
             def geometry_joins() -> dict[str, Any]:
                 return _geometry_join_groups(
@@ -2978,7 +2992,7 @@ def build_osm_network(
             signal_grouping, result = _settle_master_signals(
                 signal_grouping, result, net_file=net_file, osm_file=filtered_osm, lane_width_patch=lane_width_patch,
                 turn_patch=turn_patch, regroup=group_signals, finish=finish_on_plain if plain_prefix is not None else None,
-                geometry_groups=geometry_joins if split_junctions.GEOMETRY_JOIN_DISTANCE_M is not None else None,
+                geometry_groups=geometry_joins if split_junctions.GEOMETRY_JOIN_DISTANCE_M is not None else None, exits=exits,
                 rebuild=lambda: _result_to_dict(command_runner(command, cwd=root, timeout_seconds=timeout_seconds)))
             # A master that was not built has no check to count rows in: the build fails on its netconvert result.
             if (signal_grouping["master_check"]["status"] != "pass"
@@ -3042,6 +3056,10 @@ def build_osm_network(
         warnings.append(f"{drivable['undrivable_path_count']} paths no car can follow lane by lane although every turn is there, "
                         f"{drivable['lost_turn_count']} turns lost in the final compile: "
                         "netconvert_signal_grouping.plain_finish.drivable")
+    if drivable.get("roads_without_a_way_through_count"):
+        warnings.append(f"{drivable['roads_without_a_way_through_count']} main roads that cars cannot enter or leave although a road goes on: "
+                        + ", ".join(f"{row['edge']} ({row['fault']})" for row in drivable["roads_without_a_way_through"][:_STOP_LINE_CENTRE_LIMIT])
+                        + ". See netconvert_signal_grouping.plain_finish.drivable")
     if filter_stats.get("roads_cut_at_the_box"):
         warnings.append("The extract ends these roads outside the box although they go on; every lane turns into the side "
                         "street there. Use an extract that reaches further: "

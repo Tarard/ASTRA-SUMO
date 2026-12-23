@@ -10,7 +10,8 @@ import sumolib
 
 from astra_sumo.core.lane_joins import (crossed_lane_connections, dead_lane_connections, lane_count_connections, lane_joins,
                                         drivable_review, lanes_without_a_way, painted_arrows, painted_lane_connections,
-                                        parted_road_connections,
+                                        held_turn_connections, held_turns, parted_road_connections,
+                                        reference_connections_for, roads_without_a_way_through,
                                         read_lane_net, shared_exit_connections, thin_node_shapes, undrivable_paths)
 
 needs_sumo = pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
@@ -418,6 +419,58 @@ def test_a_road_fed_on_one_side_of_a_closed_lane_is_fed_on_the_other_side_too(tm
     assert undrivable_paths(net) == [] and net.car_links("in") == {0: {("mid", 0), ("mid", 2)}, 1: set()}
     # Nothing leads to a turn that is forbidden anyway.
     assert [row["from"] for row in parted_road_connections(read_lane_net(file), [("mid", "right")])] == ["side"]
+
+
+def test_a_turn_that_only_a_closed_lane_has_goes_to_the_car_lane_beside_it(tmp_path: Path) -> None:
+    # Limmatstrasse, Zurich: the left lane is for buses and trams, and netconvert gives it all the ways on.
+    edges = {"in": ("a", "j", [CAR, BUS]), "ahead": ("j", "b", [CAR, BUS]), "right": ("j", "c", [CAR]), "left": ("j", "d", [CAR])}
+    file = _net(tmp_path / "n.net.xml", edges, [("in", 1, "ahead", 1), ("in", 1, "right", 0), ("in", 1, "left", 0)])
+    # A turn that a connection with its own rights leaves to bicycles is forbidden to cars.
+    text = file.read_text(encoding="utf-8")
+    file.write_text(text.replace('to="left" fromLane="1"', 'to="left" allow="bicycle" fromLane="1"'), encoding="utf-8")
+    net = read_lane_net(file)
+    assert held_turns(net) == [("in", "ahead"), ("in", "right")] and held_turns(net, [("in", "right")]) == [("in", "ahead")]
+    assert drivable_review(net, net)["turns_held_by_closed_lanes_count"] == 2
+
+    held_turn_connections(net)
+
+    assert net.car_links("in") == {0: {("ahead", 0), ("right", 0)}} and held_turns(net) == []
+    assert {(row["to"], row["fromLane"], row["toLane"]) for row in lane_joins(file)["connections"]} == {("ahead", "0", "0"), ("right", "0", "0")}
+
+
+def test_a_road_left_with_its_turn_back_gets_its_ways_on_from_the_vehicle_build(tmp_path: Path) -> None:
+    # Schröderstiftstraße, Hamburg: no_left_turn into a service road, except=emergency.
+    edges = {"7#1": ("a", "j", [CAR] * 2), "-7#1": ("j", "a", [CAR] * 2), "8#0": ("j", "b", [CAR] * 2), "-9": ("j", "c", [CAR])}
+    file = _net(tmp_path / "n.net.xml", edges, [("7#1", 1, "-7#1", 1)])
+    reference = tmp_path / "reference.con.xml"
+    reference.write_text('<connections><connection from="7" to="8" fromLane="0" toLane="0"/><connection from="7" to="8" fromLane="1" toLane="1"/>'
+                         '<connection from="7" to="-9" fromLane="0" toLane="0"/><connection from="7" to="5" fromLane="1" toLane="0" allow="emergency"/>'
+                         '</connections>', encoding="utf-8")
+    net = read_lane_net(file)
+
+    reference_connections_for(net, reference, [("7#1", "-9")])
+
+    assert net.car_links("7#1") == {0: {("8#0", 0)}, 1: {("8#0", 1), ("-7#1", 1)}}
+    # A road that has a way on is left as it is, whatever the other build says.
+    assert reference_connections_for(net, reference) == []
+    rows = lane_joins(file, reference_connections=reference)
+    assert {(row["from"], row["to"]) for row in rows["connections"]} == {("7#1", "8#0"), ("7#1", "-9")}
+
+
+def test_main_roads_without_a_way_through_are_named(tmp_path: Path) -> None:
+    edges = {"in": ("a", "j", [CAR]), "mid": ("j", "k", [CAR]), "back": ("k", "j", [CAR]), "out": ("k", "b", [CAR]), "side": ("s", "k", [CAR])}
+    links = [("in", 0, "mid", 0), ("mid", 0, "back", 0), ("side", 0, "out", 0)]
+
+    def faults(links: list, road_class: str = "primary") -> dict[str, str]:
+        file = _net(tmp_path / "n.net.xml", edges, links, shapes={name: ["100,0 0,0" if name == "back" else "0,0 100,0"] for name in edges})
+        file.write_text(file.read_text(encoding="utf-8").replace("<edge ", f'<edge type="highway.{road_class}" '), encoding="utf-8")
+        return {row["edge"]: row["fault"] for row in roads_without_a_way_through(read_lane_net(file))}
+
+    # The turn back at k is no way on, and "back" leads nowhere either: j has no road out.
+    assert faults(links) == {"mid": "no way out", "in": "no way to an exit", "back": "no way in"}
+    assert faults(links, "residential") == {}
+    # Ends of the network are no fault, and neither is a turn back beside a way on.
+    assert faults([*links, ("mid", 0, "out", 0), ("back", 0, "mid", 0)]) == {"back": "no way in"}
 
 
 def test_a_change_that_puts_a_turn_out_of_reach_is_undone_and_named(tmp_path: Path) -> None:

@@ -307,7 +307,7 @@ def access_junction_pairs(node_file: Path, edge_file: Path, *, distance_m: float
 
 def split_junction_groups(
     view: NetView, *, edge_m: float | None = None, span_m: float | None = None, excluded: Iterable[str] = (),
-    controller_edge_m: float | None = None, geometry_groups: Iterable[Iterable[str]] = (),
+    controller_edge_m: float | None = None, geometry_groups: Iterable[Iterable[str]] = (), exits: Iterable[str] = (),
 ) -> dict[str, Any]:
     """Node groups linked by vehicle edges shorter than ``edge_m`` that start or end at a node with 3+ neighbours.
 
@@ -331,11 +331,14 @@ def split_junction_groups(
     ``geometry_groups_not_in_net`` and left out. The stop-line signals of a cluster stay in it: without them the
     joined junction has no signal between the signals of its approaches (central Dresden: 51-60 % of the 1x
     boundary load arrived, against 99 % with them).
+
+    ``exits`` are nodes where a road leaves the network. Nothing links them, and the rest of their group is joined
+    without them: a junction near the border would else swallow the last piece of the road and nobody could leave there.
     """
     edge_m = SPLIT_EDGE_M if edge_m is None else edge_m
     span_m = SPLIT_SPAN_M if span_m is None else span_m
     controller_edge_m = CONTROLLER_SPLIT_EDGE_M if controller_edge_m is None else controller_edge_m
-    excluded = set(excluded)
+    excluded, exits = set(excluded), set(exits)
     neighbours: dict[str, set[str]] = {}
     for start, end, _, _, vehicle in view.edges.values():
         if vehicle and start != end:
@@ -377,7 +380,7 @@ def split_junction_groups(
     plain, by_controller, yielding, by_road = [], [], set(), []
     plain_length: dict[tuple[str, str], float] = {}
     for edge_id, (start, end, lengths, _, vehicle) in sorted(view.edges.items()):
-        if start == end or not lengths:
+        if start == end or not lengths or start in exits or end in exits:
             continue
         if (ROAD_SPLIT_EDGE_M is not None and edge_id in view.road_edges and max(lengths) < ROAD_SPLIT_EDGE_M
                 and len(every_neighbour[start]) >= 3 and len(every_neighbour[end]) >= 3):
@@ -397,7 +400,7 @@ def split_junction_groups(
     by_median = sorted(pair for pair in yielding if pair[::-1] in yielding)
     by_geometry, geometry_count, geometry_unknown = [], 0, 0
     for nodes in geometry_groups:
-        nodes = sorted(set(nodes))
+        nodes = sorted(set(nodes) - exits)
         if len(nodes) < 2 or any(node_id not in view.junctions for node_id in nodes):
             geometry_unknown += 1
             continue
@@ -535,7 +538,7 @@ def split_junction_groups(
     for nodes in sorted(groups, key=lambda rows: sorted(rows)):
         settle(nodes, seeded, merged, 0)
     if ABSORB_APPROACH_SPLITS:
-        _absorb_approach_splits(view, kept, excluded, span)
+        _absorb_approach_splits(view, kept, excluded | exits, span)
     return {"edge_m": edge_m, "controller_edge_m": controller_edge_m, "span_m": span_m,
             "linker_edge_count": len(plain) + len(wider), "controller_linker_edge_count": len(by_controller),
             "road_linker_edge_count": len(by_road),

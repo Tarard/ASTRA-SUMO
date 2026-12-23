@@ -44,6 +44,14 @@ def is_reversed(tags: Mapping[str, str]) -> bool:
     return tags.get("oneway") in {"-1", "reverse"}
 
 
+def idle_exceptions(tags: Mapping[str, str]) -> list[str]:
+    """``oneway:bus=no`` and ``oneway:psv=no`` on a road that is two-way for everyone: they say nothing, but netconvert
+    then opens the backward direction to buses only."""
+    if is_one_way(tags) or is_reversed(tags):
+        return []
+    return [key for key in ("oneway:bus", "oneway:psv") if tags.get(key) == "no"]
+
+
 def _count(value: str | None) -> int | None:
     try:
         return int(float(value)) if value is not None else None

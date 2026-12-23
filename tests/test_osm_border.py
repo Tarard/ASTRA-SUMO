@@ -84,6 +84,14 @@ def test_the_next_piece_must_be_open_in_the_direction_of_the_road(oneway: str, r
     assert continuing_ways(kept, [other], NODES, {"a", "back"})[0] == (["next"] if goes_on else [])
 
 
+def test_the_nodes_where_roads_leave_the_network_are_known(tmp_path: Path) -> None:
+    ways = {"street": (STREET, ["a", "x"]), "side": (SIDE, ["x", "s", "back"]), "next": (STREET, ["x", "far"])}
+    stats = filter_osm_by_highways(_extract(tmp_path / "in.osm.xml", ways), tmp_path / "kept.osm.xml.gz", {"primary", "residential"},
+                                   bbox=parse_bbox(BOX))
+    # x is a junction, back and a lie in the box.
+    assert stats["exit_nodes_outside_the_box"] == ["far"]
+
+
 def test_a_road_that_comes_into_the_box_gets_the_piece_before_it() -> None:
     kept = [way_ends("street", STREET, ["x", "a"])]
     assert continuing_ways(kept, [way_ends("before", STREET, ["far", "x"])], NODES, {"a"}) == (["before"], [])

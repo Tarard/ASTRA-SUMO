@@ -160,6 +160,17 @@ def test_split_junction_groups_take_the_groups_of_a_geometry_join() -> None:
     assert (skipped["groups"], [row["reason"] for row in skipped["skipped"]]) == ([], ["excluded_after_check"])
 
 
+def test_a_node_where_a_road_leaves_the_network_is_left_out_of_a_join() -> None:
+    # Bellevue, Zurich: the last 8 m of the street beyond the box run from B to X. X links to B by length and by geometry.
+    arms = {f"{node}{arm}": (node, f"{node}{arm}x", [50.0], True, True) for node in "AB" for arm in "12"}
+    view = NetView(edges={"ab": ("A", "B", [0.2], True, True), "bx": ("B", "X", [0.5], True, True), **arms},
+                   junctions={"A": ("priority", 0.0, 0.0), "B": ("priority", 8.0, 0.0), "X": ("priority", 16.0, 0.0)})
+    groups = [["A", "B", "X"]]
+
+    assert [row["nodes"] for row in split_junction_groups(view, geometry_groups=groups)["groups"]] == [["A", "B", "X"]]
+    assert [row["nodes"] for row in split_junction_groups(view, geometry_groups=groups, exits=["X"])["groups"]] == [["A", "B"]]
+
+
 def test_geometry_groups_keep_the_stop_line_signals_of_a_cluster() -> None:
     # S is a signal on the approach to junction A, with the road before and after it as its only neighbours. The
     # split rule leaves such a node apart; a cluster that names it keeps it, or the joined junction has no signal.
