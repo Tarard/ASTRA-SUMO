@@ -21,7 +21,7 @@ How the numbers here were measured:
 
 ### 2026-12-24 Signalled roads end beside the map's signal node: an option of the build
 
-- `stop_lines_at_signal_nodes`, off by default, builds 272 of 381 moves of 3 m or more in nine cities with netconvert
+- `stop_lines_at_signal_nodes`, off by default, builds 271 of 381 moves of 3 m or more in nine cities with netconvert
   alone; shorter ones are listed. It runs on the delivered network, because cutting the car layer moves road ends
   again: 67 of 141 signalled roads in Berlin had another move in the master. Two traps of netconvert: it draws a
   junction anew when a road at it changes (state the old shape), and it numbers the links of a signal anew when one of

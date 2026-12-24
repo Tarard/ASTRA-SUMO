@@ -31,7 +31,7 @@ def _run(*arguments: str) -> None:
     assert done.returncode == 0, done.stderr
 
 
-def _net(tmp_path: Path, *, first_piece_lanes: int = 1, mid_type: str = "priority", short_piece: bool = False,
+def _net(tmp_path: Path, *, first_piece_lanes: int = 1, lanes: int = 1, mid_type: str = "priority", short_piece: bool = False,
          two_way: bool = True, shape: str | None = None) -> Path:
     """A signalled crossing at (0, 0). Way 100 leads to it from the west, in two pieces that meet at w or, 20 m before the
     crossing, at mid. The other ways are 200 to the east, 300 to the south and 400 to the north."""
@@ -44,7 +44,7 @@ def _net(tmp_path: Path, *, first_piece_lanes: int = 1, mid_type: str = "priorit
         ET.SubElement(nodes, "node", id=name, x=f"{x:.9f}", y=f"{y:.9f}", type=kind)
     split = "mid" if short_piece else "w"
     roads = [("90", "far", "w", 1), ("100#0", "w", "mid", first_piece_lanes), (ROAD, "mid", "centre", 1)] if short_piece else [
-        ("100#0", "far", "w", first_piece_lanes), (ROAD, "w", "centre", 1)]
+        ("100#0", "far", "w", first_piece_lanes), (ROAD, "w", "centre", lanes)]
     if two_way:
         roads += [("-100#1", "centre", split, 1), *([("-100#0", "mid", "w", 1)] if short_piece else [])]
     for way, end in (("200", "e"), ("300", "s"), ("400", "n")):
@@ -222,6 +222,37 @@ def test_a_road_that_ends_early_goes_on_to_the_node(tmp_path: Path) -> None:
     assert _lengths(built)[ROAD] == pytest.approx(_lengths(net)[ROAD] + 6, abs=0.5)
     _others_unchanged(net, built, {ROAD})
     assert _links(built) == _links(net)
+
+
+@pytest.mark.parametrize(("lanes", "shape", "metres"), [(2, None, -6), (3, WIDE, 6)])
+@pytest.mark.parametrize("point", [0, -1])
+def test_a_road_is_not_moved_when_one_lane_stays_behind(
+        tmp_path: Path, lanes: int, shape: str | None, metres: float, point: int) -> None:
+    net = _net(tmp_path, first_piece_lanes=lanes, lanes=lanes, shape=shape)
+    osm = _osm(tmp_path, _end(net) + metres, others_of=net)
+    whole = end_roads_at_signal_nodes(net_file=net, osm_file=osm, output_dir=tmp_path / "whole")
+    assert _row(whole)["state"] == "moved"
+    before, after = (_shapes(Path(path))[ROAD][1].split() for path in (net, whole["net_file"]))
+    assert float(after[-1].split(",")[0]) - float(before[-1].split(",")[0]) == pytest.approx(metres, abs=0.5)
+
+    def one_lane_apart(command, **options):
+        """netconvert, but the lane beside the middle one ends where it ended, or begins 5 m further on."""
+        done = run_command(command, **options)
+        if "--output-file" in command:
+            output = Path(command[command.index("--output-file") + 1])
+            tree = ET.parse(output)
+            lane = next(edge for edge in tree.iter("edge") if edge.get("id") == ROAD).find("lane")
+            points = lane.get("shape").split()
+            x, y = _shapes(net)[ROAD][0].split()[point].split(",")
+            points[point] = f"{float(x) + (5 if point == 0 else 0)},{y}"
+            lane.set("shape", " ".join(points))
+            tree.write(output)
+        return done
+
+    report = end_roads_at_signal_nodes(net_file=net, osm_file=osm, output_dir=tmp_path / "out", command_runner=one_lane_apart)
+    row = _row(report)
+    assert (row["state"], row["reasons"]) == ("not_built", ["lanes_do_not_move_together"])
+    assert (report["status"], report["net_file"]) == ("no_effect", str(net))
 
 
 def test_a_road_does_not_go_on_into_a_stream_that_crosses(tmp_path: Path) -> None:

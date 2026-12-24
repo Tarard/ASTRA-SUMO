@@ -49,7 +49,7 @@ blind comparison with aerial photos: "Passed in two of three cities, both in Low
 Ingolstadt missed the 3 m mark by two places. In all three the rule's line is nearer to the photo than the road end of
 the networks of 22 December 2026: 90 of 98 places, 7 worse. Within 3 m at about three of four. Only places the rule
 moves by 3 m or more; traffic not tested." The photos judged the rule, not the built network. Of the moves of 3 m or
-more the build makes a part: 272 of 381 in nine cities.
+more the build makes a part: 271 of 381 in nine cities.
 
 `astra network compare-reference` compares after the build: road hierarchy, road scope, junction joins, topology
 and road connectivity. `--bbox=<west,south,east,north>` clips a copy of the reference to the built area first

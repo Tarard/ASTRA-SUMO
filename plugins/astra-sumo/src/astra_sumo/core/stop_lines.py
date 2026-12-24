@@ -51,6 +51,8 @@ MIN_MOVE_M = 3.0
 MIN_LEFT_M = 1.0
 # What the finished net may differ by: the end from the node, and the length of any other road.
 END_TOLERANCE_M, LENGTH_TOLERANCE_M = 0.5, 0.1
+# How far the move of one lane may differ from that of the middle lane, and how far the start of a lane may shift.
+LANE_TOLERANCE_M, START_TOLERANCE_M = 1.0, 0.1
 SHAPE_TOLERANCE_M = 0.01
 COMPILE_LIMIT = 20
 
@@ -473,6 +475,19 @@ def _moved_shapes(before: SignalNet, after: SignalNet) -> set[str]:
             if node in after.junctions and len(shape) > 2 and not same(shape, after.junctions[node][2])}
 
 
+def _lanes_part(before: SignalNet, after: SignalNet, move: _Move) -> bool:
+    """Whether a lane of a moved road did not make the move, or begins elsewhere. The end is measured on the middle lane, and
+    netconvert can cut the other lanes at another edge of the junction."""
+    first = move.joined[-1] if move.joined else move.road
+    lanes = [[net.lanes[lane].shape for lane in net.edges[edge_id]]
+             for net, edge_id in ((before, first), (before, move.road), (after, move.road))]
+    made = [math.dist(old[-1], new[-1]) for old, new in zip(lanes[1], lanes[2])]
+    signalled = before.signalled_car_lanes(move.road)
+    middle = made[before.lanes[signalled[len(signalled) // 2]].index]
+    return (any(abs(shift - middle) > LANE_TOLERANCE_M for shift in made)
+            or any(math.dist(old[0], new[0]) > START_TOLERANCE_M for old, new in zip(lanes[0], lanes[2])))
+
+
 def _harm(before: SignalNet, after: SignalNet, moves: Mapping[str, _Move]) -> list[tuple[str, set[str]]]:
     """What the net after the moves has lost or changed besides them: the reason and the junctions where it shows."""
     piece_of = {piece: move.road for move in moves.values() for piece in move.joined}
@@ -639,6 +654,8 @@ def end_roads_at_signal_nodes(
         for road, move in moves.items():
             left = after.get(road)
             if left is not None and left["node"] == state_of[road]["node"] and abs(left["move_m"]) <= END_TOLERANCE_M:
+                if _lanes_part(net, built, move):
+                    failed[road] = "lanes_do_not_move_together"
                 continue
             # Short pieces that overlap measure longer than the one road they become.
             if (left is not None and left["node"] == state_of[road]["node"] and move.joined and not move.corrected
