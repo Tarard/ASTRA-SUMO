@@ -49,8 +49,11 @@ has the signal. With `stop_lines_at_signal_nodes` the build moves the end to the
 Leave it off unless the user asks for it. What is known about the rule, from a blind comparison with aerial photos:
 
 "Passed in two of three cities, both in Lower Saxony (Brunswick, Hanover); Ingolstadt missed the 3 m mark by two
-places. In all three the rule's line is nearer to the photo than today's: 90 of 98 places, 7 worse. Within 3 m at
-about three of four. Only places the rule moves by 3 m or more; traffic not tested."
+places. In all three the rule's line is nearer to the photo than the road end of the networks of 22 December 2026: 90
+of 98 places, 7 worse. Within 3 m at about three of four. Only places the rule moves by 3 m or more; traffic not
+tested." The photos judged the rule, not the built network. Of the moves of 3 m or more the build makes a part: 272 of
+381 in nine cities. Seen afterwards, not tested by itself: moving a road end forward was worse at 5 of 16 places,
+moving it back at 2 of 82.
 
 - The change is in `net_file` only (`stop_lines/*_stop_lines.net.xml`). The written layers, the connected core and
   the master stay as they are. The audits run on the changed network.
@@ -59,15 +62,19 @@ about three of four. Only places the rule moves by 3 m or more; traffic not test
 - `stop_lines.roads` has a row for every signalled road: `node`, `move_m` (minus = back), `state`, `reasons`, the
   length before and after, and `joined_pieces`. `silent`: the rule does not speak (no signal node on the way; three or
   more car road ends meet at the node; it is the nearest node of approaches from different directions; more than 20 m;
-  the node is on another OSM way). `not_built`: the rule speaks and the road stays as it was.
+  the node is on another OSM way). `in_place`: the road ends at the node. `not_moved`: the move is under 3 m, which
+  the comparison with photos did not cover; it is listed with its metres and not built. `not_built`: the rule speaks
+  and the road stays as it was.
 - A road whose node lies before the start of a short last piece is joined with the pieces before it. The joined road
   keeps the id of the last piece; the ids in `joined_pieces` are gone from `net_file`, so map detectors after the
   build. Pieces with a signal, a pedestrian crossing, a branch or other lanes between them stay apart.
-- Gap: about half of the roads that end too early (before the node) are not built, and about a quarter of those that
-  end too late. Count them in `stop_lines.counts` and `stop_lines.reasons` and name them; they are no result of the
-  rule.
+- Gap: of the moves of 3 m or more, about half of the roads that end too early (before the node) are not built, and
+  about a quarter of those that end too late. Count them in `stop_lines.counts` and `stop_lines.reasons` and name
+  them; they are no result of the rule.
 - A move is taken only when every other road keeps its length within 0.1 m, and connections, lanes, right of way and
-  signal programs stay. That says nothing about queues, travel times or the place of detectors.
+  signal programs stay. That says nothing about queues or travel times.
+- SUMO places the loops of actuated signals itself, up to 2 s of driving before the end of the road. In nine cities every
+  loop was there and on its lane after the moves. On a road of a few metres it can lie closer to the end than before.
 
 ## Reading the build result
 

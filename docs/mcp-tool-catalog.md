@@ -43,11 +43,13 @@ their reasons in `review_required_gates`, the review page and the one-screen rec
 
 `stop_lines_at_signal_nodes` (`false` by default) ends each signalled road of the returned `net_file` at the signal
 node of the map, where the rule speaks for the road and netconvert can build it. `stop_lines` in the result and
-`stop_lines/stop_lines.json` have a row for every signalled road: moved, in place, silent or not built, with the
-reason. The written layers and the master stay as they are. What is known about the rule, from a blind comparison with
-aerial photos: "Passed in two of three cities, both in Lower Saxony (Brunswick, Hanover); Ingolstadt missed the 3 m
-mark by two places. In all three the rule's line is nearer to the photo than today's: 90 of 98 places, 7 worse. Within
-3 m at about three of four. Only places the rule moves by 3 m or more; traffic not tested."
+`stop_lines/stop_lines.json` have a row for every signalled road: moved, in place, under 3 m and not moved, silent or
+not built, with the reason. The written layers and the master stay as they are. What is known about the rule, from a
+blind comparison with aerial photos: "Passed in two of three cities, both in Lower Saxony (Brunswick, Hanover);
+Ingolstadt missed the 3 m mark by two places. In all three the rule's line is nearer to the photo than the road end of
+the networks of 22 December 2026: 90 of 98 places, 7 worse. Within 3 m at about three of four. Only places the rule
+moves by 3 m or more; traffic not tested." The photos judged the rule, not the built network. Of the moves of 3 m or
+more the build makes a part: 272 of 381 in nine cities.
 
 `astra network compare-reference` compares after the build: road hierarchy, road scope, junction joins, topology
 and road connectivity. `--bbox=<west,south,east,north>` clips a copy of the reference to the built area first

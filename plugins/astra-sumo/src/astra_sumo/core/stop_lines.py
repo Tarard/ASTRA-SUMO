@@ -5,6 +5,7 @@ netconvert ends a road where the junction polygon begins. The rule moves the end
 from 50 m before the end to 40 m after it and takes the signal node beside that way that is nearest to the end. It is
 silent, and the road stays, where three or more car road ends meet at the node, where the node is the nearest one for
 approaches from different directions, where the move is over 20 m and where the node is on another OSM way than the road.
+A move under 3 m is listed with its metres and not built, because only the longer ones were compared with aerial photos.
 
 The move is built by netconvert from patch files, never by hand:
 
@@ -42,8 +43,10 @@ APART_RAD = 0.7
 CROSSING_ENDS = 3
 # The way of a lane goes on, or comes from, a lane that bends less than this.
 BACK_BEND_RAD, FORWARD_BEND_RAD = 0.7, 0.9
-# An end this near to the node stays.
+# An end this near to the node is at the node.
 AT_THE_NODE_M = 0.1
+# A shorter move, measured to 0.1 m, is listed and not built: only moves from here on were compared with photos.
+MIN_MOVE_M = 3.0
 # A road that would be shorter than this is joined with the piece before it.
 MIN_LEFT_M = 1.0
 # What the finished net may differ by: the end from the node, and the length of any other road.
@@ -52,9 +55,10 @@ SHAPE_TOLERANCE_M = 0.01
 COMPILE_LIMIT = 20
 
 WHAT_IS_KNOWN = (
-    "Passed in two of three cities, both in Lower Saxony (Brunswick, Hanover); Ingolstadt missed the 3 m mark by two places. "
-    "In all three the rule's line is nearer to the photo than today's: 90 of 98 places, 7 worse. Within 3 m at about three of "
-    "four. Only places the rule moves by 3 m or more; traffic not tested.")
+    "Passed in two of three cities, both in Lower Saxony (Brunswick, Hanover); Ingolstadt missed the 3 m mark by two "
+    "places. In all three the rule's line is nearer to the photo than the road end of the networks of 22 December "
+    "2026: 90 of 98 places, 7 worse. Within 3 m at about three of four. Only places the rule moves by 3 m or more; "
+    "traffic not tested.")
 
 Point = tuple[float, float]
 Link = tuple[str, str, str, str]  # from edge, from lane, to edge, to lane
@@ -529,6 +533,8 @@ def _plan(net: SignalNet, rows: list[dict[str, Any]]) -> dict[str, _Move]:
             row["state"] = "silent"
         elif abs(row["move_m"]) <= AT_THE_NODE_M:
             row["state"] = "in_place"
+        elif round(abs(row["move_m"]), 1) < MIN_MOVE_M:
+            row.update(state="not_moved", reasons=["move_under_3_m"])
         else:
             planned = (_plan_back(net, row["road"], -row["move_m"], turns) if row["move_m"] < 0
                        else _plan_forward(net, row["road"], row["move_m"], inner_lanes))

@@ -69,6 +69,11 @@ def _lengths(net: Path) -> dict[str, float]:
     return {edge.get("id"): float(edge.find("lane").get("length")) for edge in ET.parse(net).iter("edge") if not edge.get("function")}
 
 
+def _shapes(net: Path) -> dict[str, list[str]]:
+    return {edge.get("id"): [lane.get("shape") for lane in edge.findall("lane")]
+            for edge in ET.parse(net).iter("edge") if not edge.get("function")}
+
+
 def _links(net: Path) -> set[tuple[str | None, ...]]:
     return {tuple(row.get(key) for key in ("from", "to", "fromLane", "toLane", "tl", "linkIndex", "state"))
             for row in ET.parse(net).iter("connection") if not row.get("from").startswith(":")}
@@ -131,6 +136,15 @@ def test_an_end_on_the_signal_node_stays(tmp_path: Path) -> None:
     assert _row(report)["state"] == "in_place"
 
 
+def test_a_move_under_three_metres_is_listed_and_not_built(tmp_path: Path) -> None:
+    net = _net(tmp_path)
+    report = end_roads_at_signal_nodes(net_file=net, osm_file=_osm(tmp_path, _end(net) - 2, others_of=net), output_dir=tmp_path / "out")
+    row = _row(report)
+    assert (row["state"], row["move_m"], row["reasons"]) == ("not_moved", pytest.approx(-2, abs=0.05), ["move_under_3_m"])
+    assert report["counts"] == {"in_place": 3, "not_moved": 1} and report["reasons"] == {"move_under_3_m": 1}
+    assert (report["status"], report["net_file"]) == ("no_effect", str(net))
+
+
 def test_a_road_that_ends_late_is_shortened_and_nothing_else_changes(tmp_path: Path) -> None:
     net = _net(tmp_path)
     osm = _osm(tmp_path, _end(net) - 6, others_of=net)
@@ -142,6 +156,10 @@ def test_a_road_that_ends_late_is_shortened_and_nothing_else_changes(tmp_path: P
     assert _lengths(built)[ROAD] == pytest.approx(_lengths(net)[ROAD] - 6, abs=0.05)
     _others_unchanged(net, built, {ROAD})
     assert _links(built) == _links(net)
+    # The approaches that end at their node are in the file as they were.
+    assert [_row(report, road)["state"] for road in ("-200", "-300", "-400")] == ["in_place"] * 3
+    assert {road: shape for road, shape in _shapes(built).items() if road != ROAD} == {
+        road: shape for road, shape in _shapes(net).items() if road != ROAD}
     row = _row(report)
     assert (row["state"], row["node"], row["move_m"]) == ("moved", "1", pytest.approx(-6, abs=0.05))
     assert row["length_before_m"] - row["length_after_m"] == pytest.approx(6, abs=0.05)
