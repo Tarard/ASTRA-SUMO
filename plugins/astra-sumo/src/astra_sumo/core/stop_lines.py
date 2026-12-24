@@ -80,12 +80,14 @@ class _Lane:
 
 @dataclass
 class SignalNet:
-    lanes: dict[str, _Lane] = field(default_factory=dict)  # internal lanes and crossings as well
+    lanes: dict[str, _Lane] = field(default_factory=dict)  # internal lanes, crossings and walking areas as well
     edges: dict[str, list[str]] = field(default_factory=dict)  # normal edge: its lanes by index
     attributes: dict[str, dict[str, str]] = field(default_factory=dict)  # normal edge: its attributes
     links: dict[Link, dict[str, str]] = field(default_factory=dict)  # between normal edges: the other attributes
     onward: dict[str, list[tuple[str, str]]] = field(default_factory=dict)  # lane: (lane, first internal lane)
     incoming: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
+    feeders: dict[str, list[tuple[str, bool]]] = field(default_factory=dict)  # lane: (lane or walking area before, signal)
+    inner: set[str] = field(default_factory=set)  # internal lanes of vehicles
     inside: dict[str, str] = field(default_factory=dict)  # internal lane: the internal lane after it
     junctions: dict[str, tuple[str, Point, tuple[Point, ...]]] = field(default_factory=dict)  # type, place, shape
     right_of_way: dict[str, list[dict[str, str]]] = field(default_factory=dict)  # junction: its request rows
@@ -124,7 +126,7 @@ def read_signal_net(net_file: Path) -> SignalNet:
         if element.tag == "location":
             net.projection = element.get("projParameter", "!")
             net.offset = _points(element.get("netOffset", "0,0"))[0]
-        elif element.tag == "edge" and element.get("function") != "walkingarea":
+        elif element.tag == "edge":
             edge_id, function = element.get("id", ""), element.get("function", "normal")
             rows = sorted(element.findall("lane"), key=lambda lane: int(lane.get("index", "0")))
             for lane in rows:
@@ -138,7 +140,9 @@ def read_signal_net(net_file: Path) -> SignalNet:
                     next((param.get("value", "") for param in lane.findall("param") if param.get("key") == "origId"), ""))
             if function == "crossing":
                 net.crossings.setdefault(_junction_of(edge_id), []).append(edge_id)
-            elif function != "internal":
+            elif function == "internal":
+                net.inner.update(lane.get("id", "") for lane in rows)
+            elif function != "walkingarea":
                 net.edges[edge_id] = [lane.get("id", "") for lane in rows]
                 net.attributes[edge_id] = dict(element.attrib)
         elif element.tag == "junction" and element.get("type") != "internal":
@@ -153,6 +157,7 @@ def read_signal_net(net_file: Path) -> SignalNet:
             link = (row.pop("from"), row.pop("fromLane"), row.pop("to"), row.pop("toLane"))
             via = row.pop("via", "")
             start, end = f"{link[0]}_{link[1]}", f"{link[2]}_{link[3]}"
+            net.feeders.setdefault(via or end, []).append((start, "tl" in row))
             if link[0] in net.edges and link[2] in net.edges:
                 net.links[link] = row
                 net.onward.setdefault(start, []).append((end, via))
@@ -488,6 +493,58 @@ def _lanes_part(before: SignalNet, after: SignalNet, move: _Move) -> bool:
             or any(math.dist(old[0], new[0]) > START_TOLERANCE_M for old, new in zip(lanes[0], lanes[2])))
 
 
+def _loop_place(net: SignalNet, lane_id: str) -> tuple[str, float] | None:
+    """The lane on which SUMO puts the loop of an actuated signal that serves ``lane_id``, and its place on that lane.
+
+    The rule of MSActuatedTrafficLightLogic::init (SUMO 1.27.1): 2 s of driving before the end of the lane, or less where
+    the shortest green is short. A lane that is too short sends it back over the only lane that leads into it, until a
+    lane has several or a signal lies between. A walking area counts as such a lane."""
+    lane = net.lanes[lane_id]
+    rows = [net.links[net._link(lane_id, other)] for other, _ in net.onward.get(lane_id, ())]
+    greens = []
+    gap, passing = 2.0, 1.9
+    for (signal, _), ((_, program), *parts) in net.programs.items():
+        numbers = [int(row["linkIndex"]) for row in rows if row.get("tl") == signal]
+        if not numbers or program.get("type") != "actuated":
+            continue
+        for tag, part in parts:
+            if tag == "param":
+                gap = float(part["value"]) if part.get("key") == "detector-gap" else gap
+                passing = float(part["value"]) if part.get("key") == "passing-time" else passing
+            elif tag == "phase" and any(part["state"][number] in "Gg" for number in numbers):
+                shortest = float(part.get("minDur", part["duration"]))
+                if shortest != float(part.get("maxDur", part["duration"])):
+                    greens.append(shortest)
+    if not greens:
+        return None
+    bicycles = lane.rights[0] - {"pedestrian"} == {"bicycle"}
+    speed, vehicle_m = (20 / 3.6, 2.1) if bicycles else (lane.rights[2], 7.5)
+    place = lane.length - min(gap * speed, (min(greens) / passing + 0.5) * vehicle_m)
+    while place < 0 and len(net.feeders.get(lane_id, ())) == 1:
+        before, signal_between = net.feeders[lane_id][0]
+        entry = before
+        while entry in net.inner and net.feeders.get(entry):
+            entry, signal_between = net.feeders[entry][0]
+        if signal_between:
+            break
+        lane_id = before
+        place += net.lanes[lane_id].length
+    return lane_id, max(place, 0.0)
+
+
+def _loses_a_loop(net: SignalNet, road: str) -> bool:
+    """Whether a loop for a lane of the road lies where the vehicles of that lane, or cars on a car lane, do not drive."""
+    for lane_id in net.edges[road]:
+        lane = net.lanes[lane_id]
+        vehicles = lane.rights[0] - {"pedestrian", "wheelchair"}
+        place = _loop_place(net, lane_id) if vehicles else None
+        if place is not None:
+            there = net.lanes[place[0]]
+            if (lane.car and not there.car) or not vehicles & there.rights[0]:
+                return True
+    return False
+
+
 def _harm(before: SignalNet, after: SignalNet, moves: Mapping[str, _Move]) -> list[tuple[str, set[str]]]:
     """What the net after the moves has lost or changed besides them: the reason and the junctions where it shows."""
     piece_of = {piece: move.road for move in moves.values() for piece in move.joined}
@@ -656,6 +713,8 @@ def end_roads_at_signal_nodes(
             if left is not None and left["node"] == state_of[road]["node"] and abs(left["move_m"]) <= END_TOLERANCE_M:
                 if _lanes_part(net, built, move):
                     failed[road] = "lanes_do_not_move_together"
+                elif _loses_a_loop(built, road):
+                    failed[road] = "signal_loop_where_no_car_drives"
                 continue
             # Short pieces that overlap measure longer than the one road they become.
             if (left is not None and left["node"] == state_of[road]["node"] and move.joined and not move.corrected

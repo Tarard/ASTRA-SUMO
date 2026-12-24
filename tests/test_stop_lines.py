@@ -12,7 +12,8 @@ from pyproj import Transformer
 from astra_sumo.core import osm_workflow
 from astra_sumo.core.candidate_contracts import file_sha256
 from astra_sumo.core.command_runner import run_command
-from astra_sumo.core.stop_lines import end_roads_at_signal_nodes
+from astra_sumo.core.stop_lines import _loop_place, end_roads_at_signal_nodes, read_signal_net
+from native_sumo import start_sumo
 
 pytestmark = pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
 
@@ -261,6 +262,57 @@ def test_a_road_does_not_go_on_into_a_stream_that_crosses(tmp_path: Path) -> Non
     row = _row(report)
     assert (row["state"], row["reasons"]) == ("not_built", ["another_stream_crosses_before_the_node"])
     assert report["net_file"] == str(net)
+
+
+def _net_with_a_lane_that_only_walkers_enter(tmp_path: Path) -> Path:
+    """A road of 2 lanes and 28 m to an actuated signal. Cars enter its left lane; the right one begins at a walking area."""
+    places = {"far": (-200, 0), "w": (-38, 0), "centre": (0, 0), "e": (200, 0), "s": (0, -200), "n": (0, 200)}
+    rows = ['<nodes>']
+    for name, place in places.items():
+        x, y = _lonlat(*place)
+        rows.append(f'<node id="{name}" x="{x:.9f}" y="{y:.9f}" type="{"traffic_light" if name == "centre" else "priority"}"/>')
+    (tmp_path / "n.xml").write_text("\n".join([*rows, "</nodes>"]))
+    roads = [("100#0", "far", "w", 1), (ROAD, "w", "centre", 2), ("200", "centre", "e", 1), ("-200", "e", "centre", 1),
+             ("300", "centre", "s", 1), ("-300", "s", "centre", 1), ("400", "centre", "n", 1), ("-400", "n", "centre", 1)]
+    (tmp_path / "e.xml").write_text("<edges>" + "".join(
+        f'<edge id="{road}" from="{start}" to="{end}" numLanes="{lanes}" speed="13.89"/>' for road, start, end, lanes in roads) + "</edges>")
+    (tmp_path / "c.xml").write_text(f'<connections><connection from="100#0" to="{ROAD}" fromLane="0" toLane="1"/></connections>')
+    net = tmp_path / "net.net.xml"
+    _run("-n", str(tmp_path / "n.xml"), "-e", str(tmp_path / "e.xml"), "-x", str(tmp_path / "c.xml"), "--proj.utm", "true",
+         "--no-turnarounds", "true", "--walkingareas", "true", "--tls.default-type", "actuated", "--precision", "6", "-o", str(net))
+    return net
+
+
+def _sumo_loops(net: Path) -> set[tuple[str, float]]:
+    """Where SUMO itself puts the loops of the actuated signals."""
+    sumo = start_sumo(["sumo", "-n", str(net), "--no-step-log", "--no-warnings"], label=net.name)
+    try:
+        return {(sumo.inductionloop.getLaneID(loop), round(sumo.inductionloop.getPosition(loop), 1))
+                for loop in sumo.inductionloop.getIDList()}
+    finally:
+        sumo.close()
+
+
+def test_a_road_stays_when_its_signal_loop_would_land_where_no_car_drives(tmp_path: Path) -> None:
+    net = _net_with_a_lane_that_only_walkers_enter(tmp_path)
+    before = read_signal_net(net)
+    assert _loop_place(before, f"{ROAD}_0")[0] == f"{ROAD}_0"
+    # The road 6 m shorter, as netconvert builds it: SUMO sends the loop of the right lane back to the walking area.
+    (tmp_path / "shorter.xml").write_text(f'<edges><edge id="{ROAD}" endOffset="6"/></edges>')
+    shorter = tmp_path / "shorter.net.xml"
+    _run("-s", str(net), "-e", str(tmp_path / "shorter.xml"), "--offset.disable-normalization", "true", "--precision", "6",
+         "-o", str(shorter))
+    after = read_signal_net(shorter)
+    assert "_w" in _loop_place(after, f"{ROAD}_0")[0]
+    # The rule read here is the one of the installed SUMO.
+    for path, view in ((net, before), (shorter, after)):
+        places = [_loop_place(view, lane) for road in view.edges for lane in view.signalled_car_lanes(road)]
+        assert {(lane, round(place, 1)) for lane, place in places} == _sumo_loops(path)
+
+    report = end_roads_at_signal_nodes(net_file=net, osm_file=_osm(tmp_path, _end(net) - 6, others_of=net), output_dir=tmp_path / "out")
+    row = _row(report)
+    assert (row["state"], row["reasons"]) == ("not_built", ["signal_loop_where_no_car_drives"])
+    assert (report["status"], report["net_file"]) == ("no_effect", str(net))
 
 
 def test_a_failed_compile_keeps_the_net(tmp_path: Path) -> None:

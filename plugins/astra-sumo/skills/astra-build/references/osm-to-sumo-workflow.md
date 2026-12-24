@@ -51,7 +51,7 @@ Leave it off unless the user asks for it. What is known about the rule, from a b
 "Passed in two of three cities, both in Lower Saxony (Brunswick, Hanover); Ingolstadt missed the 3 m mark by two
 places. In all three the rule's line is nearer to the photo than the road end of the networks of 22 December 2026: 90
 of 98 places, 7 worse. Within 3 m at about three of four. Only places the rule moves by 3 m or more; traffic not
-tested." The photos judged the rule, not the built network. Of the moves of 3 m or more the build makes a part: 271 of
+tested." The photos judged the rule, not the built network. Of the moves of 3 m or more the build makes a part: 270 of
 381 in nine cities. Seen afterwards, not tested by itself: moving a road end forward was worse at 5 of 16 places,
 moving it back at 2 of 82.
 
@@ -73,10 +73,13 @@ moving it back at 2 of 82.
   them; they are no result of the rule.
 - A move is taken only when every lane of the road makes it, every other road keeps its length within 0.1 m, and
   connections, lanes, right of way and signal programs stay. That says nothing about queues or travel times.
-- A moved road can be very short: in nine cities 5 of 271 are under 3 m, the shortest 1.2 m. Two of them were under
+- A moved road can be very short: in nine cities 5 of 270 are under 3 m, the shortest 1.2 m. Two of them were under
   0.3 m before.
-- SUMO places the loops of actuated signals itself, up to 2 s of driving before the end of the road. In nine cities every
-  loop was there and on its lane after the moves. On a road of a few metres it can lie closer to the end than before.
+- SUMO places the loops of actuated signals itself: 2 s of driving before the end of the lane, less where the shortest
+  green is short, and never past the last lane that is the only way into the next. A shorter road can so send a loop
+  back onto a walking area, where it sees no car. Such a road is not built (`signal_loop_where_no_car_drives`). In
+  nine cities the 6,882 loops serve the same signal and lane as before, and none lies newly on a lane closed to cars.
+  On a road of a few metres a loop can lie closer to the end than before.
 
 ## Reading the build result
 
