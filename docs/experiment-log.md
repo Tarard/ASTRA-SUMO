@@ -948,6 +948,15 @@ held; the reading did not. Read this entry before quoting any number of the entr
 
 ## Settled
 
+### 2026-12-25 A late edit of one junction made it forget which streams cross
+
+- A slip road put into a finished network with netconvert, junction outline and signal program kept. Every road, turn
+  and stage was as ordered. But the junction's table of crossing streams was another one: a left turn no longer gave way
+  to the opposite stream, and two opposite streams 9 m apart counted as crossing. The checks of roads, turns and greens,
+  the drive at 5 % traffic and the reading of pictures had not shown it. Why netconvert wrote it so is not known.
+- `astra network check-change` compares the two files and names it. Of the 20 faults planted in each of two cities it
+  finds 20. Run it after every edit, with a list of what the edit was meant to touch.
+
 ### 2026-12-22 Stated priorities where SUMO misses a crossing: more collisions, not fewer
 
 - Symptom: 65 pairs of car streams in the big Hamburg box cross inside a junction and are not registered as conflicting.
