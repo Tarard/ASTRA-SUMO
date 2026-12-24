@@ -49,6 +49,7 @@ A comparison with a reference network is a separate step after the build
   the observation model, detector mapping, demand fitting and replay of Calibrate and Twin.
 - `core/osm_lanes.py`: lane counts for one-way main roads that OSM gives none, from the roads they continue, and the
   lane access tags fitted to the lanes, and the painted arrows of the car lanes.
+- `core/emergency_signals.py`: map signals that only an emergency vehicle switches on, which get no light.
 - `core/osm_border.py`: the roads that go on beyond the box, and those an extract cuts off there.
 - `core/twin_capacity.py`: counted peak flow against the green capacity of the next signal, reported before the fit.
 - `core/detector_twin.py`: the detector-count twin of any network, as one list of stages behind `astra twin build`;
@@ -137,6 +138,11 @@ Domain packages never import `tools` or `server`. Commands that take a JSON requ
 - `astra twin build` carries any network from two tables (detectors and counts) to a run compared with the counts.
   It uses the network's own signal programs unless `supply` says otherwise. Observed signal states enter through
   `astra twin replay`, or as a `supply.signal_program_file` written by `astra network observed-signals`.
+- A signal that OSM tags `traffic_signals=emergency` is dark until an ambulance or fire engine leaves its station. The
+  build follows the map and gives it no light; the side roads give way. It keeps the light where the build puts it
+  under one controller with other signals or counts it among the stop lines of one junction, where the tag has a second
+  value, and where the node is a signalled crossing as well. `filter_stats.emergency_signals` in the build report names
+  each such node with `no light` or `light kept` and the reason. What this does to traffic is not measured.
 - A detector given by coordinates without a direction of travel is not bound when both directions of a road are
   near it; it waits in `detector-mapping.csv` as `needs_review`.
 

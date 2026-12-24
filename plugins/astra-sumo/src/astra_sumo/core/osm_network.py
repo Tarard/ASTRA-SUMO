@@ -18,6 +18,7 @@ from typing import Any, Callable, Collection, Iterable, Iterator, Mapping, Named
 from urllib import error, parse, request
 import xml.etree.ElementTree as ET
 
+from . import emergency_signals
 from .artifact_io import atomic_writer, copy_file_atomic, write_json_atomic
 from .command_runner import run_command
 from .sumolib_load_check import SumolibLoadCheck
@@ -2746,6 +2747,7 @@ def build_osm_network(
             allowed_railways=allowed_railways,
         )
         filter_stats.update(_state_lane_tags(filtered_osm))
+        emergency_rows = emergency_signals.emergency_signal_nodes(filtered_osm)
         source_osm_sha256 = _file_sha256(source_osm)
         filtered_osm_sha256 = _file_sha256(filtered_osm)
         forced_way_report = (
@@ -2848,6 +2850,13 @@ def build_osm_network(
                     timeout_seconds=timeout_seconds, **fallbacks)
 
             signal_grouping = group_signals()
+            if any(not row["result"] for row in emergency_rows) and signal_grouping["status"] != "blocked":
+                dark_nodes = emergency_signals.keep_grouped_signals(
+                    emergency_rows, emergency_signals.signal_groups(logs_dir / f"{prefix}_signal_groups"))
+                if dark_nodes:
+                    emergency_signals.take_signals_out(filtered_osm, dark_nodes)
+                    filtered_osm_sha256 = _file_sha256(filtered_osm)
+                    signal_grouping = group_signals()
             if signal_grouping["status"] == "blocked":
                 signal_warnings.append("The vehicle-road signal reference build failed; netconvert joined the "
                                        "multimodal signals across every road class instead.")
@@ -3011,6 +3020,12 @@ def build_osm_network(
                                                "drivable": drivable_review(built, built)}
             signal_warnings.append("The rules for lanes that lead nowhere did not run: they need the plain files of a build with "
                                    "grouped signals.")
+        for row in emergency_rows:
+            if not row["result"]:
+                row.update(result="light kept", reason="signal_groups_not_known")
+        if result.get("status") == "pass" and net_file.is_file():
+            emergency_signals.lights_in_the_net(emergency_rows, net_file, (signal_grouping or {}).get("joins") or ())
+        filter_stats["emergency_signals"] = emergency_signals.summary(emergency_rows)
         _write_text(
             netconvert_log,
             "\n".join(

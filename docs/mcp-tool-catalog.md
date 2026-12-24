@@ -39,7 +39,8 @@ master and writes it as a layer; without them the master holds both and only the
 written. The result names the
 returned `net_file`, the `master_net_file`, the `network_layers`, every gate in `gate_status`, the open gates with
 their reasons in `review_required_gates`, the review page and the one-screen record (`workflow.manifest.json`,
-`network-handoff.json`).
+`network-handoff.json`). A map signal tagged `traffic_signals=emergency` gets no light unless other signals belong to its
+junction; `build.filter_stats.emergency_signals` names each one and why.
 
 `astra network compare-reference` compares after the build: road hierarchy, road scope, junction joins, topology
 and road connectivity. `--bbox=<west,south,east,north>` clips a copy of the reference to the built area first
