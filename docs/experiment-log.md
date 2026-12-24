@@ -19,6 +19,18 @@ How the numbers here were measured:
 
 ## Open
 
+### 2026-12-25 Lights with one car stage stop the cars for nobody
+
+- Symptom: lights planned with 82 to 91 % green drove 40 to 67 % and stopped the cars 130 to 280 times an hour.
+- Cause: netconvert writes 82 s of green as an actuated stage of 5 to 50 s, and SUMO ends it at the first gap of 3 s
+  and always serves the red. An empty road has a cycle of 13 s. The form that rests in green (`next="0 1"`) needs a
+  crossing in the network, and cutting out the car network drops it. In nine cities 645 lights have one car stage; 22
+  of them rest.
+- `one_stage_lights_keep_cycle` (off by default) runs the planned seconds. It mends the stops, not the room: on a test
+  road with more cars than fit the light as built passes 4 % fewer cars, and four such lights before an ordinary one
+  let the same number through. In Hamburg 53 such lights with a fixed program (91 % green) let no more cars arrive
+  that we can see from 8 to 9 h (+1.6 points, three seeds, mark 2) and fewer from 7 to 8 h, cause unknown.
+
 ### 2026-12-23 Main roads that cars could not leave, and an exam that did not show it
 
 - Symptom: all three seeds of Zurich's morning stood still. Seven of the ten approaches that stalled first queued behind one place

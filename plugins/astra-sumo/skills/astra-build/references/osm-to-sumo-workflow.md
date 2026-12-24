@@ -14,6 +14,7 @@
 | `source_osm_path` | optional frozen OSM XML (`.osm`, `.osm.xml` or `.gz`, not `.osm.pbf`); without it the bbox is downloaded from Overpass |
 | `timeout_seconds` | default 240; per call, not for the whole run: each netconvert, sumo and duarouter call and, without `source_osm_path`, each Overpass request (up to 6 attempts per tile with pauses of about five minutes in all; when the public server stays away, try later or pass an extract as `source_osm_path`) |
 | `traffic_side` | `auto` (default): left- or right-hand traffic from bundled country boundaries, no network needed; `right` or `left` sets it. Check `traffic_side` in the result; next to a left/right border the country is looked up online, and a failed lookup builds right-hand and opens the `traffic_side` review gate |
+| `one_stage_lights_keep_cycle` | `false` (default). `true`: lights with one green stage for cars run their planned cycle; see "Lights with one car stage" |
 
 ```json
 {"output_dir": "outputs/area-v1", "bbox": "<west>,<south>,<east>,<north>", "profile": "standard", "traffic_layers": "passenger"}
@@ -40,6 +41,24 @@
   times the longest expected call (minutes, not hours), because a call that hangs runs until the limit. Without
   `source_osm_path` it is also the Overpass query limit, so keep it above what the download needs. Redirect stdout
   to a file: the printed result runs to hundreds of MB.
+
+## Lights with one car stage
+
+A light on a road without a crossing street has one green for all cars; its red is for people who walk across.
+netconvert plans 77 to 82 s of green but writes an actuated stage of 5 to 50 s. SUMO ends it at the first gap of 3 s
+and serves the red each time: an empty road is stopped 277 times an hour. With `one_stage_lights_keep_cycle` such a
+light runs its planned seconds as a fixed program.
+
+- Planned cycle, as a rule 77 or 82 s green, 3 yellow, 10 or 5 red: 40 stops an hour, 86 to 91 % green. The recorded
+  foot lights of Hamburg stop the cars 35 times an hour with 65 % green: the stops are near, the green is too long.
+- It is not shown to let more cars arrive. In Hamburg 53 such lights with a fixed program (91 % green) let no more
+  cars arrive that we can see from 8 to 9 h (+1.6 points, three seeds, mark 2) and fewer from 7 to 8 h, cause unknown.
+- In a network with crossings a light that rests in green until a walker comes stays as it is. A network for cars has
+  nobody who walks, so such a light would never stop a car; it gets its planned cycle too.
+- Only the programs in `net_file` change (`one_stage_lights/*_planned_cycles.net.xml`); layers and master stay.
+  `one_stage_lights.status` is `measured` or `no_effect`; `one_stage_lights.lights` names each light.
+- `astra twin build` plans every program again when a network holds stages for links it does not have
+  (`supply.unserved_phases`, default `replan`). That undoes the option; set `keep` to run the programs as they are.
 
 ## Reading the build result
 
