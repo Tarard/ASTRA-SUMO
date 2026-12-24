@@ -2856,6 +2856,8 @@ def build_osm_network(
                 if dark_nodes:
                     emergency_signals.take_signals_out(filtered_osm, dark_nodes)
                     filtered_osm_sha256 = _file_sha256(filtered_osm)
+                    # Nothing of the first grouping may lie beside the second one.
+                    shutil.rmtree(logs_dir / f"{prefix}_signal_groups")
                     signal_grouping = group_signals()
             if signal_grouping["status"] == "blocked":
                 signal_warnings.append("The vehicle-road signal reference build failed; netconvert joined the "

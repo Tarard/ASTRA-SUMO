@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.osm_network import build_osm_network
+from astra_sumo.core.osm_network import _netconvert_profile_options, build_osm_network
 
 pytestmark = pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
 
@@ -18,19 +18,21 @@ PLACES = {"1": (51.0, 13.700), "2": (51.0, 13.703), "3": (51.0, 13.706), "4": (5
 WAYS = {"10": ("primary", ("1", "2", "8", "3", "4")), "20": ("residential", ("2", "5")), "30": ("secondary", ("6", "3", "7"))}
 
 
-def _build(tmp_path: Path, name: str, signals: dict[str, dict[str, str]], **options) -> dict:
+def _build(tmp_path: Path, name: str, signals: dict[str, dict[str, str]], places=PLACES, ways=WAYS, one_way=(), **options) -> dict:
     """Build the map with these signal nodes, each with the tags given beside highway=traffic_signals."""
     root = ET.Element("osm", version="0.6")
-    for node_id, (lat, lon) in PLACES.items():
+    for node_id, (lat, lon) in places.items():
         node = ET.SubElement(root, "node", id=node_id, lat=str(lat), lon=str(lon))
         if node_id in signals:
             for key, value in {"highway": "traffic_signals", **signals[node_id]}.items():
                 ET.SubElement(node, "tag", k=key, v=value)
-    for way_id, (highway, nodes) in WAYS.items():
+    for way_id, (highway, nodes) in ways.items():
         way = ET.SubElement(root, "way", id=way_id)
         for node_id in nodes:
             ET.SubElement(way, "nd", ref=node_id)
         ET.SubElement(way, "tag", k="highway", v=highway)
+        if way_id in one_way:
+            ET.SubElement(way, "tag", k="oneway", v="yes")
     source = tmp_path / f"{name}.osm.xml"
     ET.ElementTree(root).write(source)
     before = source.read_bytes()
@@ -102,6 +104,24 @@ def test_two_emergency_signals_at_one_junction_are_no_ordinary_light(tmp_path: P
     report = _build(tmp_path, "emergency", {node: {"traffic_signals": "emergency"} for node in ("2", "8")})
     assert not _lights(report)
     assert [row["result"] for row in _rows(report)] == ["no light", "no light"]
+
+
+def test_three_emergency_signals_where_a_station_exit_meets_a_dual_carriageway(tmp_path: Path) -> None:
+    places = {"1": (51.0, 13.700), "2": (51.0, 13.703), "3": (51.0, 13.706), "4": (51.00012, 13.706), "5": (51.00012, 13.703),
+              "6": (51.00012, 13.700), "7": (51.0003, 13.703), "8": (51.002, 13.703)}
+    ways = {"10": ("primary", ("1", "2", "3")), "11": ("primary", ("4", "5", "6")), "20": ("residential", ("2", "5", "7", "8"))}
+    maps = {"places": places, "ways": ways, "one_way": ("10", "11")}
+    ordinary = _build(tmp_path, "ordinary", {node: {} for node in ("2", "5", "7")}, **maps)
+    report = _build(tmp_path, "emergency", {node: {"traffic_signals": "emergency"} for node in ("2", "5", "7")}, **maps)
+    unsignalled = _build(tmp_path, "unsignalled", {}, **maps)
+    assert _lights(ordinary) and not _lights(report)
+    assert _content(report["net_file"]) == _content(unsignalled["net_file"])
+    assert [(row["node"], row["result"]) for row in _rows(report)] == [(node, "no light") for node in ("2", "5", "7")]
+
+
+def test_netconvert_does_not_guess_signals_where_the_rule_works() -> None:
+    # A guessed light would come back at a big junction. Only the profile without signal groups guesses.
+    assert not [option for option in _netconvert_profile_options("multimodal") if option.startswith("--tls.guess")]
 
 
 @pytest.mark.parametrize(("tags", "reason"), [
