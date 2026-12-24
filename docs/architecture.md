@@ -24,7 +24,7 @@ The [command and MCP tool catalog](mcp-tool-catalog.md) lists every command.
 
 ## The build is a list of stages
 
-`astra build` runs `run_osm_cleanup_workflow` in `core/osm_workflow/cleanup.py`: nine stage functions over one
+`astra build` runs `run_osm_cleanup_workflow` in `core/osm_workflow/cleanup.py`: ten stage functions over one
 run-state object, in this order. A stage that sets the result ends the run.
 
 1. Plan: check the request, resolve the area, derive the network plan from the requested traffic layers.
@@ -32,10 +32,11 @@ run-state object, in this order. A stage that sets the result ends the run.
 3. Signals: audit the traffic lights of the master and join each physical cluster under one controller.
 4. Layers: cut the requested layers from the master; the passenger gates then run on the vehicle layer.
 5. Connectivity: measure passenger connectivity; fall back to the largest connected core when it is not strict.
-6. Audits: topology, routeability, Connection Mode, boundary completeness and the standard NEMA scan.
-7. Gates: collect warnings, set every gate and decide the status.
-8. Report: assemble the report of the run.
-9. Review page and record: the review HTML, `workflow.manifest.json` and `network-handoff.json`.
+6. Stop lines, only when `stop_lines_at_signal_nodes` is set: end the signalled roads at the map's signal nodes.
+7. Audits: topology, routeability, Connection Mode, boundary completeness and the standard NEMA scan.
+8. Gates: collect warnings, set every gate and decide the status.
+9. Report: assemble the report of the run.
+10. Review page and record: the review HTML, `workflow.manifest.json` and `network-handoff.json`.
 
 A comparison with a reference network is a separate step after the build
 (`astra network compare-reference`). It never changes what the build produced.
@@ -49,6 +50,7 @@ A comparison with a reference network is a separate step after the build
   the observation model, detector mapping, demand fitting and replay of Calibrate and Twin.
 - `core/osm_lanes.py`: lane counts for one-way main roads that OSM gives none, from the roads they continue, and the
   lane access tags fitted to the lanes, and the painted arrows of the car lanes.
+- `core/stop_lines.py`: signalled roads that end at the signal node of the map (option of the build, off by default).
 - `core/osm_border.py`: the roads that go on beyond the box, and those an extract cuts off there.
 - `core/twin_capacity.py`: counted peak flow against the green capacity of the next signal, reported before the fit.
 - `core/detector_twin.py`: the detector-count twin of any network, as one list of stages behind `astra twin build`;

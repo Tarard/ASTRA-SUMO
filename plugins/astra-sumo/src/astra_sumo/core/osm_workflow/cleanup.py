@@ -19,6 +19,7 @@ from ..osm_network import audit_tls, build_osm_network, regional_map_baseline_fo
 from ..traffic_side import TRAFFIC_SIDES, resolve_traffic_side
 from ..routeability_audit import run_routeability_audit
 from ..standard_nema_binding import build_standard_nema_phase_binding
+from ..stop_lines import end_roads_at_signal_nodes
 from ..tls.tls_aggregation import (
     build_tls_aggregation_variant,
 )
@@ -340,6 +341,23 @@ def _check_connectivity(r: _Run) -> None:
                 r.connectivity_quality["network_quality"] = "connected-core"
 
 
+def _end_roads_at_signal_nodes(r: _Run) -> None:
+    """When asked to, end the signalled roads at the map's signal nodes. Every cut above moves road ends, so it comes last."""
+    r.stop_lines_report = None
+    if not r.stop_lines_at_signal_nodes:
+        return
+    if r.osm_file is None:
+        r.stop_lines_report = {"status": "blocked", "reason": "no_osm_file", "net_file": str(r.net_file)}
+    else:
+        r.stop_lines_report = end_roads_at_signal_nodes(
+            net_file=r.net_file, osm_file=r.osm_file, output_dir=r.output_dir / "stop_lines",
+            netconvert_binary=r.netconvert_binary, sumo_binary=r.sumo_binary, timeout_seconds=r.timeout_seconds)
+    r.net_file = Path(r.stop_lines_report["net_file"])
+    if r.stop_lines_report["status"] == "blocked":
+        r.stop_lines_report["warnings"] = [
+            f"The roads do not end at the map's signal nodes ({r.stop_lines_report['reason']}); the network is the one before."]
+
+
 def _audit_network(r: _Run) -> None:
     """Run the topology, routeability, connection-mode, boundary and NEMA audits on the passenger network."""
     r.topology_audit_report = None
@@ -438,6 +456,7 @@ def _decide_gates(r: _Run) -> None:
         r.raw_connectivity_report,
         r.connected_core_report or {},
         r.connected_core_connectivity_report or {},
+        r.stop_lines_report or {},
         r.connectivity_report,
         r.topology_audit_report or {},
         r.routeability_audit_report or {},
@@ -741,6 +760,7 @@ def _assemble_report(r: _Run) -> None:
         "netedit_status": r.netedit_report.get("netedit_status", "failed"),
         "sumo_gui_status": r.sumo_gui_report.get("sumo_gui_status", "failed"),
         "routeability_long_signal_cycles": r.routeability_long_signal_cycles,
+        **({} if r.stop_lines_report is None else {"stop_lines": r.stop_lines_report}),
     }
 
 
@@ -827,6 +847,7 @@ _STAGES = (
     _audit_and_join_signals,
     _cut_layers,
     _check_connectivity,
+    _end_roads_at_signal_nodes,
     _audit_network,
     _decide_gates,
     _assemble_report,
@@ -844,10 +865,11 @@ def run_osm_cleanup_workflow(
     network_layers: str | set[str] | None = None,
     timeout_seconds: float = 240.0,
     traffic_side: Literal["auto", "right", "left"] = "auto",
+    stop_lines_at_signal_nodes: bool = False,
 ) -> dict[str, Any]:
     r = _Run(output_dir=output_dir, bbox=bbox, profile=profile, source_osm_path=source_osm_path,
              traffic_layers=traffic_layers, network_layers=network_layers, timeout_seconds=timeout_seconds,
-             traffic_side=traffic_side)
+             traffic_side=traffic_side, stop_lines_at_signal_nodes=stop_lines_at_signal_nodes)
     for stage in _STAGES:
         stage(r)
         if r.result is not None:

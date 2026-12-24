@@ -14,6 +14,7 @@
 | `source_osm_path` | optional frozen OSM XML (`.osm`, `.osm.xml` or `.gz`, not `.osm.pbf`); without it the bbox is downloaded from Overpass |
 | `timeout_seconds` | default 240; per call, not for the whole run: each netconvert, sumo and duarouter call and, without `source_osm_path`, each Overpass request (up to 6 attempts per tile with pauses of about five minutes in all; when the public server stays away, try later or pass an extract as `source_osm_path`) |
 | `traffic_side` | `auto` (default): left- or right-hand traffic from bundled country boundaries, no network needed; `right` or `left` sets it. Check `traffic_side` in the result; next to a left/right border the country is looked up online, and a failed lookup builds right-hand and opens the `traffic_side` review gate |
+| `stop_lines_at_signal_nodes` | `false` (default). `true` ends each signalled road at the map's signal node; see "Roads that end at the signal node" |
 
 ```json
 {"output_dir": "outputs/area-v1", "bbox": "<west>,<south>,<east>,<north>", "profile": "standard", "traffic_layers": "passenger"}
@@ -40,6 +41,33 @@
   times the longest expected call (minutes, not hours), because a call that hangs runs until the limit. Without
   `source_osm_path` it is also the Overpass query limit, so keep it above what the download needs. Redirect stdout
   to a file: the printed result runs to hundreds of MB.
+
+## Roads that end at the signal node
+
+netconvert ends a road at the edge of the junction polygon, often some metres before or behind the place where the map
+has the signal. With `stop_lines_at_signal_nodes` the build moves the end to the signal node on the way of the road.
+Leave it off unless the user asks for it. What is known about the rule, from a blind comparison with aerial photos:
+
+"Passed in two of three cities, both in Lower Saxony (Brunswick, Hanover); Ingolstadt missed the 3 m mark by two
+places. In all three the rule's line is nearer to the photo than today's: 90 of 98 places, 7 worse. Within 3 m at
+about three of four. Only places the rule moves by 3 m or more; traffic not tested."
+
+- The change is in `net_file` only (`stop_lines/*_stop_lines.net.xml`). The written layers, the connected core and
+  the master stay as they are. The audits run on the changed network.
+- `stop_lines.status`: `measured` (roads moved), `no_effect` (none to move) or `blocked` with a `reason`; then
+  `net_file` is the network before the step and `warnings` says so.
+- `stop_lines.roads` has a row for every signalled road: `node`, `move_m` (minus = back), `state`, `reasons`, the
+  length before and after, and `joined_pieces`. `silent`: the rule does not speak (no signal node on the way; three or
+  more car road ends meet at the node; it is the nearest node of approaches from different directions; more than 20 m;
+  the node is on another OSM way). `not_built`: the rule speaks and the road stays as it was.
+- A road whose node lies before the start of a short last piece is joined with the pieces before it. The joined road
+  keeps the id of the last piece; the ids in `joined_pieces` are gone from `net_file`, so map detectors after the
+  build. Pieces with a signal, a pedestrian crossing, a branch or other lanes between them stay apart.
+- Gap: about half of the roads that end too early (before the node) are not built, and about a quarter of those that
+  end too late. Count them in `stop_lines.counts` and `stop_lines.reasons` and name them; they are no result of the
+  rule.
+- A move is taken only when every other road keeps its length within 0.1 m, and connections, lanes, right of way and
+  signal programs stay. That says nothing about queues, travel times or the place of detectors.
 
 ## Reading the build result
 
