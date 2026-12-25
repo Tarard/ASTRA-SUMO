@@ -190,6 +190,7 @@ def sumo_osm_cleanup_workflow(
     network_layers: str | None = None,
     timeout_seconds: float = 240.0,
     traffic_side: Literal["auto", "right", "left"] = "auto",
+    one_stage_lights_keep_cycle: bool = False,
 ) -> dict[str, Any]:
     return run_osm_cleanup_workflow(
         output_dir=Path(output_dir),
@@ -200,4 +201,5 @@ def sumo_osm_cleanup_workflow(
         network_layers=network_layers,
         timeout_seconds=timeout_seconds,
         traffic_side=traffic_side,
+        one_stage_lights_keep_cycle=one_stage_lights_keep_cycle,
     )

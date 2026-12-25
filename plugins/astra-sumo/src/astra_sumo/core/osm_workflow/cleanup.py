@@ -15,6 +15,7 @@ from ..network.network_layers import (
 )
 from ..network.network_permissions import apply_service_passenger_permissions
 from ..network.network_plan import derive_network_plan, resolve_network_layers
+from ..one_stage_lights import keep_planned_cycles
 from ..osm_network import audit_tls, build_osm_network, regional_map_baseline_for_bbox
 from ..traffic_side import TRAFFIC_SIDES, resolve_traffic_side
 from ..routeability_audit import run_routeability_audit
@@ -338,6 +339,18 @@ def _check_connectivity(r: _Run) -> None:
                 r.connectivity_report = r.connected_core_connectivity_report
                 r.connectivity_quality = dict(r.connected_core_quality)
                 r.connectivity_quality["network_quality"] = "connected-core"
+
+
+def _keep_planned_cycles(r: _Run) -> None:
+    """When asked to, let the lights with one car stage of the passenger network run their planned cycle."""
+    r.one_stage_lights_report = None
+    if r.one_stage_lights_keep_cycle:
+        # Without a usable vehicle layer the passenger network is the master, where people can walk.
+        vehicle = ((r.network_layers_section or {}).get("network_layers") or {}).get("vehicle")
+        r.one_stage_lights_report = keep_planned_cycles(
+            r.net_file, r.output_dir / "one_stage_lights",
+            network_for_cars=vehicle is not None and vehicle["gate"] != "blocked")
+        r.net_file = Path(r.one_stage_lights_report["net_file"])
 
 
 def _audit_network(r: _Run) -> None:
@@ -741,6 +754,7 @@ def _assemble_report(r: _Run) -> None:
         "netedit_status": r.netedit_report.get("netedit_status", "failed"),
         "sumo_gui_status": r.sumo_gui_report.get("sumo_gui_status", "failed"),
         "routeability_long_signal_cycles": r.routeability_long_signal_cycles,
+        **({} if r.one_stage_lights_report is None else {"one_stage_lights": r.one_stage_lights_report}),
     }
 
 
@@ -827,6 +841,7 @@ _STAGES = (
     _audit_and_join_signals,
     _cut_layers,
     _check_connectivity,
+    _keep_planned_cycles,
     _audit_network,
     _decide_gates,
     _assemble_report,
@@ -844,10 +859,11 @@ def run_osm_cleanup_workflow(
     network_layers: str | set[str] | None = None,
     timeout_seconds: float = 240.0,
     traffic_side: Literal["auto", "right", "left"] = "auto",
+    one_stage_lights_keep_cycle: bool = False,
 ) -> dict[str, Any]:
     r = _Run(output_dir=output_dir, bbox=bbox, profile=profile, source_osm_path=source_osm_path,
              traffic_layers=traffic_layers, network_layers=network_layers, timeout_seconds=timeout_seconds,
-             traffic_side=traffic_side)
+             traffic_side=traffic_side, one_stage_lights_keep_cycle=one_stage_lights_keep_cycle)
     for stage in _STAGES:
         stage(r)
         if r.result is not None:
