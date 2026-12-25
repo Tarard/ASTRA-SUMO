@@ -305,6 +305,17 @@ def _build_parser() -> argparse.ArgumentParser:
     verify_edit.add_argument("--mode", choices=("explore", "release"), default="explore")
     verify_edit.add_argument("--facts-file", help="Measure the source and candidate against the same road facts.")
     _add_output_argument(verify_edit)
+    check_change = network_sub.add_parser(
+        "check-change", help="Compare a network before and after an edit and list what broke.")
+    check_change.add_argument("before_net_file")
+    check_change.add_argument("after_net_file")
+    check_change.add_argument("output_dir")
+    check_change.add_argument("--declared", default=None,
+                              help="CSV with kind,id,to,why: what the edit was meant to change or break, with the reason.")
+    check_change.add_argument("--signal-states", nargs=2, default=None, metavar=("BEFORE", "AFTER"),
+                              help="SaveTLSSwitchStates files of one drive on each network: compares the greens as driven.")
+    check_change.add_argument("--hours", nargs=2, type=float, default=(7.0, 9.0), metavar=("FROM", "TO"))
+    _add_output_argument(check_change)
     compare_reference = network_sub.add_parser(
         "compare-reference", help="Compare a built network with a reference network of the same area.")
     compare_reference.add_argument("net_file")
@@ -542,6 +553,14 @@ def _dispatch(args: argparse.Namespace) -> int:
 
         return _emit(compare_with_reference(net_file=Path(args.net_file), reference_net_file=Path(args.reference_net_file),
             output_dir=Path(args.output_dir), bbox=args.bbox, netconvert_binary=args.netconvert_binary),
+            json_output=json_output)
+    if args.command == "network" and args.network_command == "check-change":
+        from .core.network.change_check import check_network_change
+
+        before_states, after_states = map(Path, args.signal_states) if args.signal_states else (None, None)
+        return _emit(check_network_change(before_file=Path(args.before_net_file), after_file=Path(args.after_net_file),
+            output_dir=Path(args.output_dir), declared_file=Path(args.declared) if args.declared else None,
+            before_signal_states=before_states, after_signal_states=after_states, hours=tuple(args.hours)),
             json_output=json_output)
     if args.command == "network" and args.network_command == "verify-edit":
         from .core.network.network_edit_applicability import verify_network_edit
