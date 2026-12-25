@@ -127,3 +127,44 @@ def test_the_preference_as_edge_times_gives_the_ways_of_duarouters_own_option(tm
     own = _ways_between(net, [("wa", "be")], set(), tmp_path, "own", "--weights.priority-factor", "5", timeout_seconds=60)
     preferred = _ways_between(net, [("wa", "be")], set(), tmp_path, "preferred", timeout_seconds=60, times=times)
     assert preferred == own and "ab" not in preferred["wa", "be"]
+
+
+def _a_cut_road_and_a_whole_one(folder: Path, priority: int, longer: float) -> Path:
+    """From a to b a road of 1,000 m cut by five junctions of 16 m, and one without a junction that is ``longer`` metres longer. Far off roads of
+    the lowest and the highest class."""
+    cuts = [200, 350, 500, 650, 800]
+    nodes = [f'<node id="{n}" x="{x}" y="{y}"/>' for n, x, y in (("w", -300, 0), ("a", 0, 0), ("b", 1000, 0), ("e", 1300, 0), ("p", 0, -900), ("q", 300, -900), ("r", 600, -900))]
+    nodes += [f'<node id="c{n}" x="{x}" y="300" shape="{x - 8},290 {x - 8},310 {x + 8},310 {x + 8},290"/>' for n, x in enumerate(cuts)]
+    chain = ["a", *(f"c{n}" for n in range(len(cuts))), "b"]
+    roads = [("in", "w", "a", priority, ""), ("whole", "a", "b", priority, f' length="{1000 + longer}"'), ("out", "b", "e", priority, ""),
+             ("low", "p", "q", 0, ""), ("high", "q", "r", 10, "")]
+    roads += [(f"cut{n}", x, y, priority, f' length="{1000 / 6}"') for n, (x, y) in enumerate(zip(chain, chain[1:]))]
+    (folder / "n.nod.xml").write_text("<nodes>" + "".join(nodes) + "</nodes>", encoding="utf-8")
+    (folder / "n.edg.xml").write_text("<edges>" + "".join(f'<edge id="{i}" from="{x}" to="{y}" numLanes="1" speed="14" priority="{rank}"{length}/>'
+                                                       for i, x, y, rank, length in roads) + "</edges>", encoding="utf-8")
+    subprocess.run([resolve_sumo_program("netconvert"), "-n", str(folder / "n.nod.xml"), "-e", str(folder / "n.edg.xml"), "-o", str(folder / "n.net.xml"),
+                    "--no-turnarounds", "true"], check=True, capture_output=True)
+    return folder / "n.net.xml"
+
+
+def test_a_road_cut_by_junctions_costs_no_more_than_its_length_when_junctions_cost_as_their_roads(tmp_path: Path) -> None:
+    # The cuts hold 80 m of junction and the way in and out some more, so a detour of 300 m is longer in time for every class.
+    for priority in (10, 4):
+        folder = tmp_path / str(priority)
+        folder.mkdir()
+        net = _a_cut_road_and_a_whole_one(folder, priority, 300)
+        plain, as_roads = _preferred_times(net), _preferred_times(net, junctions_as_roads=True)
+        assert {edge for edge in plain if plain[edge] != as_roads[edge]} == {edge for edge in plain if edge.startswith(":")}
+        ways = {name: _ways_between(net, [("in", "out")], set(), folder, name, timeout_seconds=60, times=times)["in", "out"]
+                for name, times in (("free", None), ("plain", plain), ("as_roads", as_roads))}
+        assert ways["as_roads"] == ways["free"] and "cut0" in ways["free"]
+        assert ("whole" in ways["plain"]) == (priority == 10)  # six times the time inside junctions; on the lower road 6 / 3.7 times
+
+
+def test_a_way_through_a_junction_costs_as_the_lower_of_its_two_roads(tmp_path: Path) -> None:
+    net = _two_main_roads_and_a_side_street(tmp_path)
+    times, plain = _preferred_times(net, junctions_as_roads=True), _preferred_times(net)
+    inside = {(link.get("from"), link.get("to")): link.get("via", "").rsplit("_", 1)[0] for link in ET.parse(net).getroot().iter("connection")}
+    # From main road to main road factor 1, into the side street of class 3 its factor, both out of the 6 of the lowest class.
+    assert abs(times[inside["an", "nb"]] / plain[inside["an", "nb"]] - 1 / 6) < 1e-6
+    assert abs(times[inside["wa", "ab"]] / plain[inside["wa", "ab"]] - (1 + 5 * 9 / 13) / 6) < 1e-6

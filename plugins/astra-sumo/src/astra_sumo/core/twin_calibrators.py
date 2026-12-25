@@ -37,6 +37,9 @@ TURN_BACK_DEGREES = 150.0  # a turn sharper than this between the same two junct
 DETOUR_LIMIT = 1.3  # a candidate route takes at most this many times the fastest way between its ends on an empty network
 DESTINATION_ONLY_S = 3600.0  # time over a road for destination traffic only, so that a legal way round is taken where there is one
 PRIORITY_FACTOR = 5.0  # how strongly candidate routes keep to main roads, as in duarouter's --weights.priority-factor
+# SUMO gives every edge inside a junction the lowest road class, so with the preference a second inside a junction costs up to 1 + factor times a second
+# on a main road, and each place where the network cuts a road makes that road dearer. True: it costs what the lower of the two roads costs.
+JUNCTIONS_COST_AS_THEIR_ROADS = False
 RANDOM_FACTOR = 2.0  # duarouter --weights.random-factor for the candidate routes: each edge counts up to twice its time
 MINOR_PENALTY_S, TURNAROUND_PENALTY_S = 1.5, 5.0  # duarouter's defaults for a way without priority and for a turn back
 # SUMO's calibrator deletes every vehicle that enters its edge while a lane of the edge is slower than
@@ -141,13 +144,15 @@ def _passes_through(edges: tuple[str, ...], destination_only: set[str]) -> bool:
     return bool(others) and any(edge in destination_only for edge in edges[others[0]:others[-1]])
 
 
-def _preferred_times(net_file: Path) -> dict[str, float]:
+def _preferred_times(net_file: Path, *, junctions_as_roads: bool = JUNCTIONS_COST_AS_THEIR_ROADS) -> dict[str, float]:
     """The time of every edge as duarouter's ``--weights.priority-factor`` counts it: an edge of a lower road class seems slower, up to 1 + factor times.
     duarouter 1.27.1 drops its random factor when that option is set, without a word, so the preference is given as edge times instead. Without a random
     factor the ways are nearly those of the option: 1,397 of 1,401 trips between 400 drawn edges on one Hamburg network, 230 of 250 between random
-    ends on another, the rest nearly equal ways. Edges inside junctions count too, with their waits."""
+    ends on another, the rest nearly equal ways. Edges inside junctions count too, with their waits: as the
+    lowest class, like in duarouter, or with ``junctions_as_roads`` as the lower class of the two roads they join."""
     edges: dict[str, tuple[float, int]] = {}
     waits: dict[str, float] = {}
+    joins: list[tuple[str, str, str]] = []
     for _event, element in ET.iterparse(net_file, events=("end",)):
         if element.tag == "edge":
             lanes = element.findall("lane")
@@ -156,12 +161,22 @@ def _preferred_times(net_file: Path) -> dict[str, float]:
                 edges[element.get("id", "")] = (float(lanes[0].get("length", "0")) / max(speed, 0.1), int(element.get("priority", "-1")))
         elif element.tag == "connection" and element.get("via"):
             inside = element.get("via", "").rsplit("_", 1)[0]
+            joins.append((element.get("from", ""), element.get("to", ""), inside))
             waits[inside] = (0.0 if element.get("tl") else TURNAROUND_PENALTY_S if element.get("dir") in {"t", "T"}
                              else MINOR_PENALTY_S if element.get("state") in {"m", "=", "s", "w"} else 0.0)
         if element.tag in {"edge", "junction", "tlLogic"}:
             element.clear()
+    # The range stays SUMO's, with the lowest class of the junctions in it, so that no road changes its price.
     classes = [priority for _time, priority in edges.values()]
     low, span = min(classes, default=0), max(classes, default=0) - min(classes, default=0)
+    if junctions_as_roads:
+        lower: dict[str, int] = {}
+        # A way with a stop inside the junction is two edges; the second is joined to the first, so the first comes first.
+        for first, last, inside in sorted(joins, key=lambda join: join[0].startswith(":")):
+            if first in edges and last in edges and inside in edges:
+                joined = min(lower.get(first, edges[first][1]), edges[last][1])
+                lower[inside] = min(joined, lower.get(inside, joined))
+        edges.update({inside: (edges[inside][0], priority) for inside, priority in lower.items()})
     return {edge: (time + waits.get(edge, 0.0)) * (1 + PRIORITY_FACTOR * (1 - (priority - low) / span) if span else 1.0)
             for edge, (time, priority) in edges.items()}
 
