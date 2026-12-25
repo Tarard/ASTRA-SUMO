@@ -25,7 +25,7 @@ Exit code 0 means `pass`, `measured` or `no_effect`; 1 means review is needed; 3
 | `astra source hamburg-signals <request.json>` | Fetch `signal-states.csv`, every switch of Hamburg's car signal groups (dl-de/by-2-0) for a bbox and a time window of about the last week; needs network access |
 | `astra network observed-signals <request.json>` | Write the recorded signal program of every junction whose car links all find their signal group in a movement table and a state table, for `supply.signal_program_file` of a twin run |
 | `astra network verify-edit <ledger.json> <new-dir>` | Build and check one typed road edit in explore or release mode |
-| `astra network check-change <before.net.xml> <after.net.xml> <new-dir>` | After any edit: list the ways, greens and crossings it broke and every change outside the declared list (`--declared <list.csv>`); `--signal-states <before> <after>` also compares the greens of two drives |
+| `astra network check-change <before.net.xml> <after.net.xml> <new-dir>` | After any edit: list the ways, greens and crossings it broke and what else changed outside the declared list, with what is not compared (`--declared <list.csv>`); `--signal-states <before> <after>` also compares the greens of two drives |
 | `astra network calibrate <net.xml> <facts.json> <out.json>` | Measure a network against dated road facts |
 
 The request of `astra build` has eight fields: `output_dir`, `bbox`, `profile`, `source_osm_path`, `traffic_layers`,
