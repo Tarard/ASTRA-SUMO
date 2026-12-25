@@ -42,7 +42,8 @@ layers written. The result names the returned `net_file`, the `master_net_file`,
 
 `one_stage_lights_keep_cycle` (`false` by default) lets the lights of the returned `net_file` that have one green
 stage for cars run the seconds of their own plan as a fixed program. As built, SUMO ends such a green at the first gap
-and serves a red that nobody asked for. `one_stage_lights` in the result names each light. It is not shown to let more
+and serves a red that nobody asked for. A light whose plan gives the cars less green than the built light can stays as
+built. `one_stage_lights` in the result names each light, with the reason where it stays. It is not shown to let more
 cars arrive.
 
 `astra network compare-reference` compares after the build: road hierarchy, road scope, junction joins, topology

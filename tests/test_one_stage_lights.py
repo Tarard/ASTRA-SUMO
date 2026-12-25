@@ -18,7 +18,7 @@ from native_sumo import start_sumo
 pytestmark = pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
 
 
-def _net(tmp_path: Path, *, crossing: bool = False, side_road: bool = False) -> Path:
+def _net(tmp_path: Path, *, crossing: bool = False, side_road: bool = False, side_rights: str = "") -> Path:
     """A road from a to b with a light at m; with a foot path across it, or with a side road from s."""
     nodes = {"a": (0, 0), "m": (400, 0), "b": (800, 0)}
     edges = [("in", "a", "m", ""), ("out", "m", "b", "")]
@@ -27,7 +27,7 @@ def _net(tmp_path: Path, *, crossing: bool = False, side_road: bool = False) -> 
         edges += [(f"{x}{y}", x, y, 'allow="pedestrian"') for x, y in (("p", "m"), ("m", "p"), ("q", "m"), ("m", "q"))]
     if side_road:
         nodes["s"] = (400, -300)
-        edges.append(("side", "s", "m", ""))
+        edges.append(("side", "s", "m", side_rights))
     files = {
         "nod": "<nodes>" + "".join(f'<node id="{name}" x="{x}" y="{y}" type="{"traffic_light" if name == "m" else "priority"}"/>'
                                    for name, (x, y) in nodes.items()) + "</nodes>",
@@ -119,6 +119,27 @@ def test_a_light_with_a_side_road_is_not_touched(tmp_path: Path) -> None:
     report = keep_planned_cycles(net, tmp_path / "out", network_for_cars=True)
     assert (report["status"], report["net_file"], report["lights"]) == ("no_effect", str(net), [])
     assert not list((tmp_path / "out").glob("*.net.xml"))
+
+
+@pytest.mark.parametrize("cut", ["a side road for buses", "a red for everybody"])
+def test_a_light_whose_plan_gives_the_cars_little_green_stays_as_built(tmp_path: Path, cut: str) -> None:
+    """The other stage belongs to a stream that is no car's: the built light ends it early, fixed seconds would not."""
+    if cut == "a side road for buses":
+        net = _net(tmp_path, side_road=True, side_rights='allow="bus"')
+    else:
+        net = _net(tmp_path)
+        tree = ET.parse(net)
+        phases = tree.getroot().find("tlLogic").findall("phase")
+        phases[0].set("duration", "42")
+        phases[-1].set("duration", "45")
+        tree.write(net)
+    before = file_sha256(net)
+    report = keep_planned_cycles(net, tmp_path / "out", network_for_cars=True)
+    assert (report["status"], report["net_file"], report["changed_count"]) == ("no_effect", str(net), 0)
+    assert (report["left_with_little_green_count"], report["left_resting_count"]) == (1, 0)
+    light = report["lights"][0]
+    assert light["signal"] == "m" and light["reason"] == "plan_gives_the_cars_less_green_than_the_built_light_can"
+    assert light["green_s"] < 0.6 * light["cycle_s"] and file_sha256(net) == before
 
 
 def test_the_build_changes_the_lights_only_when_asked(tmp_path: Path, monkeypatch) -> None:

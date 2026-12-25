@@ -6,8 +6,10 @@ stage at the first gap of 3 s and serves the red each time, wanted or not: on an
 times an hour. netconvert has a form that rests in green until a walker comes (``next="0 1"``), but it needs a crossing
 in the network. A network for cars has none, so a light that rests there never stops a car.
 
-With the option such a light keeps the seconds of its own plan as a fixed program. In a network with crossings a light
-that rests until a walker comes stays as it is.
+With the option such a light keeps the seconds of its own plan as a fixed program. Two kinds stay as built. In a network
+with crossings, a light that rests until a walker comes. And a light whose plan gives the cars less green than the built
+light can give them: its other stages belonged to streams that the network no longer has, and the built light ends them
+early, so fixed seconds would take green from the cars.
 """
 
 from __future__ import annotations
@@ -55,6 +57,21 @@ def _has_one_car_stage(program: ET.Element, links: set[int]) -> bool:
     return all(len(colours) == 1 for colours in green) and {True} in green and {False} in green
 
 
+def _green_shares(phases: list[ET.Element], link: int) -> tuple[float, float]:
+    """The green share of the cars in the plan, and the largest share the built program can give them."""
+    planned = {True: 0.0, False: 0.0}
+    longest_green = shortest_rest = 0.0
+    for phase in phases:
+        seconds, green = float(phase.get("duration", "0")), phase.get("state", "")[link] in "Gg"
+        planned[green] += seconds
+        if green:
+            longest_green += float(phase.get("maxDur", seconds))
+        else:
+            shortest_rest += float(phase.get("minDur", seconds))
+    return (planned[True] / max(planned[True] + planned[False], 1e-9),
+            longest_green / max(longest_green + shortest_rest, 1e-9))
+
+
 def keep_planned_cycles(net_file: Path, output_dir: Path, *, network_for_cars: bool) -> dict[str, Any]:
     """Write a net in which the lights with one car stage run their planned seconds, and a report that names them.
 
@@ -77,13 +94,14 @@ def keep_planned_cycles(net_file: Path, output_dir: Path, *, network_for_cars: b
             return element
         phases = element.findall("phase")
         rests = any("next" in phase.attrib for phase in phases)
-        row = {"signal": signal, "rested_in_green": rests, "changed": network_for_cars or not (rests and signal in with_crossing)}
-        rows.append(row)
-        if row["changed"]:
-            seconds = [float(phase.get("duration", "0")) for phase in phases]
-            green = sum(length for length, phase in zip(seconds, phases)
-                        if phase.get("state", "")[min(links[signal])] in "Gg")
-            row.update(cycle_s=sum(seconds), green_s=green)
+        planned, most = _green_shares(phases, min(links[signal]))
+        reason = ("rests_until_a_walker_comes" if rests and signal in with_crossing and not network_for_cars
+                  else "plan_gives_the_cars_less_green_than_the_built_light_can" if planned < most else "")
+        seconds = [float(phase.get("duration", "0")) for phase in phases]
+        row = {"signal": signal, "rested_in_green": rests, "changed": not reason, "cycle_s": sum(seconds),
+               "green_s": sum(length for length, phase in zip(seconds, phases) if phase.get("state", "")[min(links[signal])] in "Gg")}
+        rows.append(row | ({"reason": reason} if reason else {}))
+        if not reason:
             element.set("type", "static")
             for phase in phases:
                 for key in ("minDur", "maxDur", "next"):
@@ -98,7 +116,9 @@ def keep_planned_cycles(net_file: Path, output_dir: Path, *, network_for_cars: b
     report = {
         "status": "measured" if changed else "no_effect", "net_file": str(target if changed else source),
         "net_file_sha256": file_sha256(target if changed else source), "input": {"path": str(source), "sha256": file_sha256(source)},
-        "changed_count": len(changed), "left_resting_count": len(rows) - len(changed), "lights": rows,
+        "changed_count": len(changed), "lights": rows,
+        "left_resting_count": sum(row.get("reason") == "rests_until_a_walker_comes" for row in rows),
+        "left_with_little_green_count": sum(row.get("reason", "").startswith("plan_gives") for row in rows),
         "claim_boundary": "The light stops the cars as often as netconvert's plan says. That is no record of a real light, "
                           "and it is not shown to let more cars arrive."}
     report["report_file"] = str(output / "one_stage_lights.json")
