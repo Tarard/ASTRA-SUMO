@@ -338,11 +338,12 @@ def test_crossing_streams_of_which_nobody_or_the_other_one_gives_way(net, tmp_pa
 
     report = _check(tmp_path, net, _edited(net, tmp_path / "nobody.net.xml", nobody))
     assert {row["check"] for row in report["faults"]} == {"crossing streams no longer give way"}
-    assert any("nobody does now" in row["detail"] and row["road"] == "e_in" for row in report["faults"])
+    assert any("now nobody does" in row["detail"] and row["road"] == "e_in" for row in report["faults"])
     (tmp_path / "other").mkdir()
     report = _check(tmp_path / "other", net, _edited(net, tmp_path / "other.net.xml", other))
     assert not report["faults"]
     assert {row["what"] for row in report["changes_outside_declared"]} == {"who gives way"}
+    assert "s_out / w_in > e_out: before e_in, now w_in" in {row["detail"] for row in report["changes_outside_declared"]}
 
 
 def test_every_attribute_of_a_sumo_network_is_compared_or_left_out_on_purpose():

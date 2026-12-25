@@ -411,7 +411,7 @@ def _turned(relation: int) -> int:
 
 def _who(pair: Pair, relation: int) -> str:
     roads = [road for (road, _), bit in zip(pair, (FIRST_YIELDS, SECOND_YIELDS)) if relation & bit]
-    return " and ".join(roads) or "nobody"
+    return "both" if len(roads) == 2 else roads[0] if roads else "nobody"
 
 
 def _pair_words(pair: Pair) -> tuple[str, str]:
@@ -477,9 +477,9 @@ def _compare_crossings(before: _Net, after: _Net, old_raw: Mapping[Pair, int], n
                 "the junction's table had them as crossing before the edit")
         elif new[pair] == CROSSES != relation:
             faults["crossing streams no longer give way", *_pair_words(pair)] = (
-                f"they still cross; {_who(pair, relation)} gave way before the edit, nobody does now")
+                f"they still cross; before the edit {_who(pair, relation)} gave way, now nobody does")
         elif new[pair] != relation:
-            changed.append((pair, "who gives way", f"{_who(pair, relation)} > {_who(pair, new[pair])}"))
+            changed.append((pair, "who gives way", f"before {_who(pair, relation)}, now {_who(pair, new[pair])}"))
     for pair, relation in new.items():
         if relation & CROSSES and pair not in old:
             left.append((pair, "after", "the two streams met at no junction before the edit"))
