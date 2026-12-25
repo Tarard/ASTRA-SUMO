@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from astra_sumo import cli
-from astra_sumo.core.network.change_check import check_network_change, read_declared
+from astra_sumo.core.network.change_check import NOT_COMPARED, check_network_change, read_declared
 
 ARMS = {"w": (-200, 0), "e": (200, 0), "s": (0, -200), "n": (0, 200)}
 
@@ -226,6 +226,146 @@ def test_a_change_nobody_ordered_is_named_and_the_ordered_one_is_only_counted(ne
     assert {(row["what"], row["id"]) for row in report["changes_outside_declared"]} == {
         ("speed", "e_out"), ("stop line set back", "s_in")}
     assert report["changes_declared"] == {"speed": 1}
+
+
+def _road(root: ET.Element, road_id: str) -> ET.Element:
+    return next(road for road in root.iter("edge") if road.get("id") == road_id)
+
+
+def _first_link(root: ET.Element, start: str, end: str, **attributes: str) -> None:
+    _links(root, start, end)[0].attrib.update(attributes)
+
+
+def _inside(root: ET.Element, start: str, end: str) -> ET.Element:
+    via = _links(root, start, end)[0].get("via")
+    return next(lane for lane in root.iter("lane") if lane.get("id") == via)
+
+
+def _first_request(root: ET.Element, start: str, end: str) -> ET.Element:
+    junction = next(item for item in root.iter("junction") if item.get("id") == "c")
+    index = junction.get("intLanes").split().index(_links(root, start, end)[0].get("via"))
+    return next(request for request in junction.findall("request") if int(request.get("index")) == index)
+
+
+# One planted change for each thing SUMO reads of a network that changes how a car drives.
+SETTINGS = {
+    "keep clear": lambda root: _first_link(root, "w_in", "e_out", keepClear="0"),
+    "sight distance": lambda root: _first_link(root, "w_in", "e_out", visibility="30"),
+    "indirect turn": lambda root: _first_link(root, "w_in", "n_out", indirect="1"),
+    "own conflicts": lambda root: ET.SubElement(_links(root, "w_in", "e_out")[0], "conflict", foeIndex="0"),
+    "speed in the junction": lambda root: _inside(root, "w_in", "e_out").set("speed", "3"),
+    "length in the junction": lambda root: _inside(root, "w_in", "e_out").set("length", "60"),
+    "lane change in the junction": lambda root: _inside(root, "w_in", "e_out").set("changeLeft", "bus"),
+    "waits in the junction": lambda root: _first_request(root, "w_in", "e_out").set("cont", "1"),
+    "lane change, lane 0": lambda root: _road(root, "w_in").find("lane").set("changeLeft", "emergency"),
+    "friction, lane 0": lambda root: _road(root, "w_in").find("lane").set("friction", "0.5"),
+    "acceleration lane, lane 0": lambda root: _road(root, "w_in").find("lane").set("acceleration", "1"),
+    "lane width, lane 0": lambda root: _road(root, "w_in").find("lane").set("width", "2.5"),
+    "lane type, lane 0": lambda root: _road(root, "w_in").find("lane").set("type", "slow"),
+    "lane of the other direction, lane 0": lambda root: ET.SubElement(_road(root, "w_in").find("lane"), "neigh", lane="w_out_1"),
+    "access of other classes, lane 0": lambda root: _road(root, "w_in").find("lane").set("disallow", "truck"),
+    "priority": lambda root: _road(root, "w_in").set("priority", "9"),
+    "road type": lambda root: _road(root, "w_in").set("type", "slow"),
+    "routing type": lambda root: _road(root, "w_in").set("routingType", "slow"),
+    "bidi": lambda root: _road(root, "w_in").set("bidi", "w_out"),
+}
+
+
+@pytest.mark.parametrize("what", SETTINGS)
+def test_every_setting_that_changes_how_cars_drive_is_compared(net, tmp_path, what):
+    report = _check(tmp_path, net, _edited(net, tmp_path / "after.net.xml", SETTINGS[what]))
+    assert not report["faults"]
+    assert [(row["what"], row["id"]) for row in report["changes_outside_declared"]] == [(what, "w_in")]
+
+
+def test_settings_of_the_junction_and_of_the_whole_network(net, tmp_path):
+    def edit(root):
+        root.set("junctionHigherSpeed", "1")
+        next(item for item in root.iter("junction") if item.get("id") == "c").set("type", "traffic_light_right_on_red")
+        kind = ET.Element("type", id="slow")
+        ET.SubElement(kind, "restriction", vClass="passenger", speed="5")
+        root.insert(1, kind)
+        root.append(ET.Element("roundabout", nodes="c", edges="w_in s_in"))
+
+    after = _edited(net, tmp_path / "after.net.xml", edit)
+    report = _check(tmp_path, net, after, "junction,c,,right turn on red\nnetwork,roundabout,,named\n")
+    assert {(row["what"], row["id"]) for row in report["changes_outside_declared"]} == {
+        ("network", "junctionHigherSpeed"), ("speed rules of a road type", "slow")}
+    assert report["changes_declared"] == {"junction type": 1, "roundabout": 1} and not report["declared_but_unchanged"]
+
+
+def test_a_second_program_and_another_signal_group(net, tmp_path):
+    def edit(root):
+        logic = next(root.iter("tlLogic"))
+        root.insert(list(root).index(logic) + 1, ET.fromstring(ET.tostring(logic)))
+        list(root.iter("tlLogic"))[1].set("programID", "night")
+
+    report = _check(tmp_path, net, _edited(net, tmp_path / "second.net.xml", edit))
+    assert [(row["what"], row["id"]) for row in report["changes_outside_declared"]] == [("program", "c")]
+
+    def swap(root):
+        first, second = _links(root, "w_in", "e_out")[0], _links(root, "s_in", "n_out")[0]
+        one, two = first.get("linkIndex"), second.get("linkIndex")
+        first.set("linkIndex", two)
+        second.set("linkIndex", one)
+
+    (tmp_path / "group").mkdir()
+    report = _check(tmp_path / "group", net, _edited(net, tmp_path / "group.net.xml", swap))
+    assert {row["id"] for row in report["changes_outside_declared"] if row["what"] == "signal group"} == {"w_in", "s_in"}
+
+
+def test_a_way_whose_lane_inside_the_junction_is_closed_to_cars_is_lost(net, tmp_path):
+    def edit(root):
+        for link in _links(root, "w_in", "n_out"):
+            lane = next(lane for lane in root.iter("lane") if lane.get("id") == link.get("via"))
+            lane.set("allow", "bus")
+
+    report = _check(tmp_path, net, _edited(net, tmp_path / "after.net.xml", edit))
+    assert ("way lost", "w_in") in _faults(report)
+
+
+def test_crossing_streams_of_which_nobody_or_the_other_one_gives_way(net, tmp_path):
+    def nobody(root):
+        for request in next(item for item in root.iter("junction") if item.get("id") == "c").findall("request"):
+            request.set("response", "0" * len(request.get("response")))
+
+    def other(root):
+        requests = next(item for item in root.iter("junction") if item.get("id") == "c").findall("request")
+        requests.sort(key=lambda request: int(request.get("index")))
+        table = [request.get("response")[::-1] for request in requests]
+        for index, request in enumerate(requests):
+            request.set("response", "".join(row[index] for row in table)[::-1])
+
+    report = _check(tmp_path, net, _edited(net, tmp_path / "nobody.net.xml", nobody))
+    assert {row["check"] for row in report["faults"]} == {"crossing streams no longer give way"}
+    assert any("nobody does now" in row["detail"] and row["road"] == "e_in" for row in report["faults"])
+    (tmp_path / "other").mkdir()
+    report = _check(tmp_path / "other", net, _edited(net, tmp_path / "other.net.xml", other))
+    assert not report["faults"]
+    assert {row["what"] for row in report["changes_outside_declared"]} == {"who gives way"}
+
+
+def test_every_attribute_of_a_sumo_network_is_compared_or_left_out_on_purpose():
+    """Fails when a new SUMO brings an attribute: decide then whether cars drive by it."""
+    sumo = pytest.importorskip("sumo")
+    schema = Path(sumo.__file__).parent / "data" / "xsd" / "net_file.xsd"
+    if not schema.is_file():
+        pytest.skip("The SUMO package has no schema files.")
+    known = {
+        "connectionType": "from to fromLane toLane keepClear visibility via tl linkIndex indirect dir state "
+                          "pass contPos allow disallow speed length shape uncontrolled linkIndex2 changeRight changeLeft type",
+        "laneType": "id index allow disallow speed friction length width acceleration shape type changeRight changeLeft "
+                    "prefer endOffset customShape outlineShape",
+        "edgeType": "id function from to name priority length bidi type routingType shape distance spreadType crossingEdges",
+        "junctionType": "id x y z type incLanes intLanes shape name radius customShape rightOfWay fringe roundabout",
+        "requestType": "index response foes cont",
+        "stopOffsetType": "value vClasses exceptions",
+    }
+    tag = "{http://www.w3.org/2001/XMLSchema}"
+    kinds = {kind.get("name"): {item.get("name") for item in kind.iter(f"{tag}attribute")}
+             for kind in ET.parse(schema).getroot().iter(f"{tag}complexType")}
+    assert {name: kinds[name] - set(names.split()) for name, names in known.items()} == {name: set() for name in known}
+    assert len(NOT_COMPARED) == 3
 
 
 def _states(path: Path, net: Path, cycle: int, green: int, until: int = 7200) -> Path:

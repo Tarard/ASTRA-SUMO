@@ -13,6 +13,9 @@ several is no loss by itself. Pairs of crossing streams are followed the same wa
 named in the report. With the signal states of two drives (SUMO's ``SaveTLSSwitchStates``) the green shares and
 cycles are compared as driven too: an actuated signal does not drive its plan.
 
+Everything that SUMO 1.27.1 reads of a network and that changes how a car drives is compared, down to a connection's
+``keepClear`` and the speed inside a junction. ``NOT_COMPARED`` says what is left out.
+
 A pass says that nothing on this list broke. It does not say that the edit is right.
 """
 
@@ -34,7 +37,7 @@ import xml.etree.ElementTree as ET
 
 from ..artifact_io import write_json_atomic
 from ..candidate_contracts import file_sha256
-from ..lane_joins import read_lane_net, undrivable_paths
+from ..lane_joins import _root_attributes, read_lane_net, undrivable_paths
 from ..osm_access import _permission_set
 from ..split_junctions import _elements
 
@@ -45,6 +48,9 @@ TURN_BACK_DEG = 150.0
 LENGTH_TOLERANCE_M = 0.1
 END_TOLERANCE_M = 1.0
 SPEED_TOLERANCE_MPS = 0.1
+# Inside a junction netconvert derives length and speed from the drawn bend, so they move a little with every rebuild.
+INSIDE_LENGTH_TOLERANCE_M = 1.0
+INSIDE_SPEED_TOLERANCE_MPS = 0.3
 # The connected middle of the network is compared from this many roads on; a corridor may have none.
 MIN_MIDDLE_ROADS = 20
 STOPS_TOLD = 20
@@ -54,7 +60,15 @@ FAULT_CHECKS = (
     "lane leads nowhere", "own lanes cross", "car lanes parted", "path no car can drive", "light without a program",
     "program does not fit", "never green", "two crossing streams green", "crossing streams no longer give way",
     "planned green lost", "planned cycle longer", "driven green lost", "driven cycle longer")
-_SCOPE_KINDS = ("road", "junction", "signal")
+_SCOPE_KINDS = ("road", "junction", "signal", "network")
+NOT_COMPARED = (
+    "Written by netconvert but not read by the simulation: connection pass, contPos, uncontrolled, speed, length, shape, "
+    "allow, disallow, changeLeft and changeRight (their effect is in the lanes and rows of the junction, which are "
+    "compared); lane endOffset, prefer and customShape; edge spreadType; junction radius, fringe, rightOfWay and customShape.",
+    "Read, but nothing a car drives by: names, kilometre distance, params, drawn shapes and outlines, heights, crossings and "
+    "walking areas.",
+    "Read and left out: the shape of a road between its ends when its length stays the same, WAUT program switches, TAZ, and "
+    "everything in additional files.")
 CLAIM_BOUNDARY = (
     "Compares two networks and, when given, the signal states of two drives. A pass means that none of the listed faults "
     "is new and that nothing changed outside the declared list. It does not show that the edit is right, that traffic "
@@ -63,6 +77,8 @@ CLAIM_BOUNDARY = (
 Fault = tuple[str, str, str]  # check, road, next road or signal
 Stream = tuple[str, str]  # road, next road
 Pair = tuple[Stream, Stream]
+# What the junction's table says of a pair: whether it crosses, and whether the first or the second stream gives way.
+CROSSES, FIRST_YIELDS, SECOND_YIELDS = 1, 2, 4
 Ways = dict[str, dict[str, float]]
 
 
@@ -73,6 +89,7 @@ class _Lane:
     length: float
     stop_offset: float
     shape: tuple[tuple[float, float], ...]
+    settings: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -81,6 +98,7 @@ class _Road:
     end: str
     name: str
     lanes: tuple[_Lane, ...]
+    settings: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass
@@ -93,6 +111,17 @@ class _Link:
     signal_index: int
     state: str
     index: int | None = None  # its row in the junction's table of crossing streams
+    settings: dict[str, str] = field(default_factory=dict)
+    inside_speed: float | None = None
+    inside_length: float = 0.0
+
+
+@dataclass(frozen=True)
+class _InnerLane:
+    car: bool
+    speed: float
+    length: float
+    lane_change: str
 
 
 @dataclass
@@ -112,14 +141,23 @@ class _Net:
     programs: dict[str, _Program] = field(default_factory=dict)
     rows: dict[str, dict[str, int]] = field(default_factory=dict)  # junction: internal lane: row
     foes: dict[str, list[str]] = field(default_factory=dict)
+    responses: dict[str, list[str]] = field(default_factory=dict)
+    junction_types: dict[str, str] = field(default_factory=dict)
+    settings: dict[tuple[str, str], str] = field(default_factory=dict)  # of the whole network
     fed_by: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
     at_signal: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
     car_roads: set[str] = field(default_factory=set)
 
-    def cross(self, junction: str, first: _Link, second: _Link) -> bool:
-        rows = self.foes.get(junction, [])
+    @staticmethod
+    def _marked(rows: list[str], first: _Link, second: _Link) -> bool:
         return (first.index is not None and second.index is not None and first.index < len(rows)
                 and rows[first.index][-1 - second.index] == "1")
+
+    def cross(self, junction: str, first: _Link, second: _Link) -> bool:
+        return self._marked(self.foes.get(junction, []), first, second)
+
+    def gives_way(self, junction: str, first: _Link, second: _Link) -> bool:
+        return self._marked(self.responses.get(junction, []), first, second)
 
     def planned_green(self, link: _Link) -> float:
         if not link.signal:
@@ -157,27 +195,79 @@ def _stop_offset(element: ET.Element) -> float:
                 if _allows_cars(offset.get("vClasses"), offset.get("exceptions"))), default=0.0)
 
 
+def _lane_change(attributes: Mapping[str, str]) -> str:
+    """Whether a car may leave the lane to the left and to the right."""
+    return " ".join(f"{side} {'yes' if _allows_cars(attributes.get(key), None) else 'no'}"
+                    for side, key in (("left", "changeLeft"), ("right", "changeRight")))
+
+
+def _flag(value: str | None, default: str) -> str:
+    return "yes" if (value or default).lower() in {"1", "true", "yes", "x", "on", "t"} else "no"
+
+
+def _lane_settings(element: ET.Element, permissions: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
+    others = _permission_set(permissions) - {"passenger"}
+    neighbour = element.find("neigh")
+    return (("lane change", _lane_change(element.attrib)), ("friction", f"{float(element.get('friction', '1')):g}"),
+            ("acceleration lane", _flag(element.get("acceleration"), "0")),
+            ("lane width", f"{float(element.get('width', '3.2')):.1f} m"), ("lane type", element.get("type", "")),
+            ("lane of the other direction", neighbour.get("lane", "") if neighbour is not None else ""),
+            ("access of other classes", " ".join(sorted(others))))
+
+
+def _link_settings(element: ET.Element) -> dict[str, str]:
+    sight = element.get("visibility", "100" if element.get("state") == "Z" else "4.5")
+    return {"keep clear": _flag(element.get("keepClear"), "1"), "sight distance": f"{float(sight):g} m",
+            "indirect turn": _flag(element.get("indirect"), "0"),
+            "own conflicts": "; ".join(" ".join(f"{key}={value}" for key, value in sorted(row.attrib.items()))
+                                       for row in element.findall("conflict"))}
+
+
 def _lane(element: ET.Element, road: ET.Element) -> _Lane:
     own = "allow" in element.attrib or "disallow" in element.attrib
     shape = tuple(tuple(map(float, point.split(",")[:2])) for point in element.get("shape", "").split())
     return _Lane(_car(element.attrib if own else road.attrib), float(element.get("speed", "0")),
-                 float(element.get("length", "0")), _stop_offset(element) or _stop_offset(road), shape)
+                 float(element.get("length", "0")), _stop_offset(element) or _stop_offset(road), shape,
+                 _lane_settings(element, element.attrib if own else road.attrib))
 
 
 def _read(net_file: Path) -> _Net:
     net = _Net()
     raw: dict[str, list[_Link]] = defaultdict(list)
     onward: dict[str, str | None] = {}
+    inner: dict[str, _InnerLane] = {}
+    cont: dict[str, list[str]] = {}
+    root = _root_attributes(net_file)
+    net.settings = {("network", key): root.get(key, "") for key in ("version", "lefthand", "junctionHigherSpeed")}
     for element in _elements(net_file):
         if element.tag == "edge" and not element.get("function"):
             lanes = sorted(element.findall("lane"), key=lambda lane: int(lane.get("index", "0")))
             net.roads[element.get("id", "")] = _Road(element.get("from", ""), element.get("to", ""),
-                                                     element.get("name", ""), tuple(_lane(lane, element) for lane in lanes))
+                                                     element.get("name", ""), tuple(_lane(lane, element) for lane in lanes),
+                                                     (("priority", element.get("priority", "-1")), ("road type", element.get("type", "")),
+                                                      ("routing type", element.get("routingType", "")), ("bidi", element.get("bidi", ""))))
+        elif element.tag == "edge" and element.get("function") == "internal":
+            for lane in element.findall("lane"):
+                own = "allow" in lane.attrib or "disallow" in lane.attrib
+                inner[lane.get("id", "")] = _InnerLane(_car(lane.attrib if own else element.attrib), float(lane.get("speed", "0")),
+                                                       float(lane.get("length", "0")), _lane_change(lane.attrib))
+        elif element.tag == "type":
+            rules = sorted(" ".join(f"{key}={value}" for key, value in sorted(row.attrib.items()))
+                           for row in element if row.tag in ("restriction", "preference"))
+            net.settings["speed rules of a road type", element.get("id", "")] = "; ".join(rules)
+        elif element.tag in ("preference", "stopOffset"):
+            net.settings[element.tag, " ".join(value for key, value in sorted(element.attrib.items()) if key != "priority")] = (
+                element.get("priority", "") or "set")
+        elif element.tag == "roundabout":
+            net.settings["roundabout", " ".join(sorted(element.get("edges", "").split()))] = "set"
         elif element.tag == "junction" and element.get("type") != "internal":
             junction = element.get("id", "")
             net.rows[junction] = {lane: row for row, lane in enumerate(element.get("intLanes", "").split())}
             requests = sorted(element.findall("request"), key=lambda request: int(request.get("index", "0")))
             net.foes[junction] = [request.get("foes", "") for request in requests]
+            net.responses[junction] = [request.get("response", "") for request in requests]
+            cont[junction] = [_flag(request.get("cont"), "0") for request in requests]
+            net.junction_types[junction] = element.get("type", "")
         elif element.tag == "connection":
             start, end = element.get("from", ""), element.get("to", "")
             if start.startswith(":"):
@@ -185,25 +275,44 @@ def _read(net_file: Path) -> _Net:
             elif not end.startswith(":") and _car(element.attrib):
                 raw[start].append(_Link(int(element.get("fromLane", "0")), end, int(element.get("toLane", "0")),
                                         element.get("via"), element.get("tl"), int(element.get("linkIndex", "-1")),
-                                        element.get("state", "")))
+                                        element.get("state", ""), settings=_link_settings(element)))
         elif element.tag == "tlLogic":
             phases = element.findall("phase")
-            net.programs.setdefault(element.get("id", ""), _Program(
-                (element.get("type"), element.get("offset"), tuple(tuple(sorted(phase.attrib.items())) for phase in phases),
-                 tuple(sorted((item.get("key"), item.get("value")) for item in element.findall("param")))),
-                [(float(phase.get("duration", "0")), phase.get("state", "")) for phase in phases]))
+            raw_program = (
+                (element.get("programID"), element.get("type"), element.get("offset"), tuple(tuple(sorted(phase.attrib.items())) for phase in phases),
+                 tuple(sorted((item.get("key"), item.get("value")) for item in element.findall("param")))),)
+            if element.get("id") in net.programs:  # a second program that a switch or an additional file can call
+                net.programs[element.get("id", "")].raw += raw_program
+            else:
+                net.programs[element.get("id", "")] = _Program(
+                    raw_program, [(float(phase.get("duration", "0")), phase.get("state", "")) for phase in phases])
     net.car_roads = {road_id for road_id, road in net.roads.items() if any(lane.car for lane in road.lanes)}
     for start, links in raw.items():
         if start not in net.car_roads:
             continue
         lanes, rows = net.roads[start].lanes, net.rows.get(net.roads[start].end, {})
-        kept = [link for link in links if link.to in net.car_roads and lanes[link.lane].car
-                and net.roads[link.to].lanes[link.to_lane].car]
+        table = cont.get(net.roads[start].end, [])
+        kept = []
+        for link in links:
+            if link.to not in net.car_roads or not lanes[link.lane].car or not net.roads[link.to].lanes[link.to_lane].car:
+                continue
+            via, inside = link.via, []
+            while via and via in inner and len(inside) < 10:
+                inside.append(inner[via])
+                via = onward.get(via)
+            if any(not lane.car for lane in inside):  # the way through the junction is closed to cars
+                continue
+            if inside:
+                link.inside_speed, link.inside_length = min(lane.speed for lane in inside), sum(lane.length for lane in inside)
+                link.settings["lane change in the junction"] = ", ".join(sorted({lane.lane_change for lane in inside}))
+            kept.append(link)
         for link in kept:
             via = link.via
             while via and via not in rows:  # a waiting place inside the junction: the table names the lane behind it
                 via = onward.get(via)
             link.index = rows.get(via) if via else None
+            if link.index is not None and link.index < len(table):
+                link.settings["waits in the junction"] = table[link.index]
             net.fed_by[link.to].add(start)
             if link.signal:
                 net.at_signal[link.signal].add(start)
@@ -295,6 +404,16 @@ def _pair(first: Stream, second: Stream) -> Pair:
     return (first, second) if first <= second else (second, first)
 
 
+def _turned(relation: int) -> int:
+    """The relation seen from the other stream."""
+    return relation & CROSSES | (SECOND_YIELDS if relation & FIRST_YIELDS else 0) | (FIRST_YIELDS if relation & SECOND_YIELDS else 0)
+
+
+def _who(pair: Pair, relation: int) -> str:
+    roads = [road for (road, _), bit in zip(pair, (FIRST_YIELDS, SECOND_YIELDS)) if relation & bit]
+    return " and ".join(roads) or "nobody"
+
+
 def _pair_words(pair: Pair) -> tuple[str, str]:
     (road, target), (other, other_target) = pair
     return road, f"{target} / {other} > {other_target}"
@@ -317,10 +436,10 @@ def _shared_roads(net: _Net, only_here: set[str], start: str, *, upstream: bool)
     return found
 
 
-def _shared_crossings(net: _Net, crossing: Mapping[Pair, bool], only_here: set[str]) -> tuple[dict[Pair, bool], set[Pair]]:
-    """The pairs of streams between roads of both networks with whether they cross, and the crossing pairs that no pair
+def _shared_crossings(net: _Net, crossing: Mapping[Pair, int], only_here: set[str]) -> tuple[dict[Pair, int], set[Pair]]:
+    """The pairs of streams between roads of both networks with what the table says of them, and the crossing pairs that no pair
     of streams of the other network can be compared with."""
-    shared: dict[Pair, bool] = {}
+    shared: dict[Pair, int] = {}
     lost: set[Pair] = set()
     sides: dict[tuple[str, bool], set[str]] = {}
 
@@ -329,37 +448,49 @@ def _shared_crossings(net: _Net, crossing: Mapping[Pair, bool], only_here: set[s
             sides[road, upstream] = _shared_roads(net, only_here, road, upstream=upstream)
         return sides[road, upstream]
 
-    for pair, crosses in crossing.items():
+    for pair, relation in crossing.items():
         first, second = ([(start, end) for start in side(road, True) for end in side(target, False)] for road, target in pair)
-        named = {_pair(one, two) for one in first for two in second if one[0] != two[0]}
-        if crosses and not named:
+        named = {(one, two) for one in first for two in second if one[0] != two[0]}
+        if relation & CROSSES and not named:
             lost.add(pair)
-        for key in named:
-            shared[key] = shared.get(key, False) or crosses
+        for one, two in named:
+            key = _pair(one, two)
+            shared[key] = shared.get(key, 0) | (relation if key == (one, two) else _turned(relation))
     return shared, lost
 
 
-def _compare_crossings(before: _Net, after: _Net, old_raw: Mapping[Pair, bool], new_raw: Mapping[Pair, bool],
-                       faults: dict[Fault, str]) -> tuple[list[Pair], list[dict[str, str]]]:
-    """Write crossings the junction forgot into ``faults``; return the new crossings and the pairs left uncompared."""
+def _compare_crossings(before: _Net, after: _Net, old_raw: Mapping[Pair, int], new_raw: Mapping[Pair, int],
+                       faults: dict[Fault, str]) -> tuple[list[tuple[Pair, str, str]], list[dict[str, str]]]:
+    """Write crossings the junction forgot into ``faults``; return the changed pairs and the pairs left uncompared."""
     old, old_lost = _shared_crossings(before, old_raw, before.roads.keys() - after.roads.keys())
     new, new_lost = _shared_crossings(after, new_raw, after.roads.keys() - before.roads.keys())
     left = [(pair, "before", "one of its roads leads to no road of the other network") for pair in old_lost]
     left += [(pair, "after", "one of its roads leads to no road of the other network") for pair in new_lost]
-    for pair, crosses in old.items():
-        if crosses and pair not in new:
+    changed: list[tuple[Pair, str, str]] = []
+    for pair, relation in old.items():
+        if not relation & CROSSES:
+            continue
+        if pair not in new:
             left.append((pair, "before", "the two streams meet at no junction after the edit"))
-        elif crosses and not new[pair]:
+        elif not new[pair] & CROSSES:
             faults["crossing streams no longer give way", *_pair_words(pair)] = (
                 "the junction's table had them as crossing before the edit")
-    left += [(pair, "after", "the two streams met at no junction before the edit")
-             for pair, crosses in new.items() if crosses and pair not in old]
+        elif new[pair] == CROSSES != relation:
+            faults["crossing streams no longer give way", *_pair_words(pair)] = (
+                f"they still cross; {_who(pair, relation)} gave way before the edit, nobody does now")
+        elif new[pair] != relation:
+            changed.append((pair, "who gives way", f"{_who(pair, relation)} > {_who(pair, new[pair])}"))
+    for pair, relation in new.items():
+        if relation & CROSSES and pair not in old:
+            left.append((pair, "after", "the two streams met at no junction before the edit"))
+        elif relation & CROSSES and not old[pair] & CROSSES:
+            changed.append((pair, "crossing new", ""))
     rows = [{"network": where, "road": road, "to": words, "detail": why}
             for (pair, where, why) in sorted(left) for road, words in [_pair_words(pair)]]
-    return sorted(pair for pair, crosses in new.items() if crosses and old.get(pair) is False), rows
+    return sorted(changed), rows
 
 
-def _own_faults(net: _Net, net_file: Path) -> tuple[dict[Fault, str], dict[Fault, float], dict[Pair, bool]]:
+def _own_faults(net: _Net, net_file: Path) -> tuple[dict[Fault, str], dict[Fault, float], dict[Pair, int]]:
     """The faults one network shows by itself, the seconds of double green, and which pairs of streams cross."""
     found: dict[Fault, str] = {}
     double_green: dict[Fault, float] = defaultdict(float)
@@ -389,11 +520,16 @@ def _own_faults(net: _Net, net_file: Path) -> tuple[dict[Fault, str], dict[Fault
                 found["program does not fit", road_id, ""] = f"signal {link.signal}"
             elif not any(state[link.signal_index] in "Gg" for _, state in program.phases):
                 found["never green", road_id, link.to] = f"lane {link.lane}, signal {link.signal}"
-    crossing: dict[Pair, bool] = {}
+    crossing: dict[Pair, int] = {}
     for junction, first, second in _link_pairs(net):
-        crosses, pair = net.cross(junction, first[1], second[1]), _pair((first[0], first[1].to), (second[0], second[1].to))
+        crosses, streams = net.cross(junction, first[1], second[1]), ((first[0], first[1].to), (second[0], second[1].to))
+        pair = _pair(*streams)
         if first[1].index is not None and second[1].index is not None:
-            crossing[pair] = crossing.get(pair, False) or crosses
+            relation = 0
+            if crosses:
+                relation = (CROSSES | (FIRST_YIELDS if net.gives_way(junction, first[1], second[1]) else 0)
+                            | (SECOND_YIELDS if net.gives_way(junction, second[1], first[1]) else 0))
+            crossing[pair] = crossing.get(pair, 0) | (relation if pair == streams else _turned(relation))
         one, two = first[1], second[1]
         if crosses and one.signal and one.signal == two.signal and one.signal in net.programs:
             seconds = sum(duration for duration, state in net.programs[one.signal].phases
@@ -455,7 +591,8 @@ class _Declared:
 def read_declared(path: Path) -> list[dict[str, str]]:
     """The declared list: a CSV with the columns ``kind``, ``id``, ``to`` and ``why``.
 
-    ``kind`` is ``road``, ``junction`` or ``signal`` for what may change, or the name of a fault that the edit is meant
+    ``kind`` is ``road``, ``junction`` or ``signal`` for what may change, ``network`` for a setting of the whole network
+    (``id`` = the kind of change as the report names it), or the name of a fault that the edit is meant
     to make (``FAULT_CHECKS``) with its road in ``id`` and the next road or the signal in ``to``. ``*`` stands for any
     text. Every line needs a reason.
     """
@@ -509,6 +646,24 @@ def _compare_cycles(before: _Net, after: _Net, old: Mapping[str, float | None], 
         faults[f"{word} cycle longer", min(roads), signal] = f"{max(earlier):.0f} > {cycle:.0f} s"
 
 
+def _link_changes(before: _Net, after: _Net, old: _Link, new: _Link) -> Iterable[tuple[str, str]]:
+    """What differs at one connection that both networks have, from its first lane to its last inside the junction."""
+    for name in sorted(old.settings.keys() & new.settings.keys()):
+        if old.settings[name] != new.settings[name]:
+            yield name, f"{old.settings[name] or 'none'} > {new.settings[name] or 'none'}"
+    if old.inside_speed is not None and new.inside_speed is not None:
+        if abs(old.inside_speed - new.inside_speed) > INSIDE_SPEED_TOLERANCE_MPS:
+            yield "speed in the junction", f"{3.6 * old.inside_speed:.0f} > {3.6 * new.inside_speed:.0f} km/h"
+        if abs(old.inside_length - new.inside_length) > INSIDE_LENGTH_TOLERANCE_M:
+            yield "length in the junction", f"{old.inside_length:.1f} > {new.inside_length:.1f} m"
+    programs = [net.programs.get(link.signal or "") for net, link in ((before, old), (after, new))]
+    if old.signal == new.signal and programs[0] and programs[1] and programs[0].raw == programs[1].raw:
+        letters = [[state[link.signal_index:link.signal_index + 1] for _, state in program.phases]
+                   for program, link in zip(programs, (old, new))]
+        if letters[0] != letters[1]:
+            yield "signal group", f"{old.signal_index} > {new.signal_index} of signal {old.signal}"
+
+
 def _road_changes(before: _Net, after: _Net, road_id: str, declared: _Declared) -> Iterable[tuple[str, str, bool]]:
     """(what, words, declared) for one road that both networks have."""
     old, new, inside = before.roads[road_id].lanes, after.roads[road_id].lanes, declared.road(road_id)
@@ -530,8 +685,18 @@ def _road_changes(before: _Net, after: _Net, road_id: str, declared: _Declared) 
     lengths = [max(lane.length for lane in lanes) for lanes in (old, new)]
     if abs(lengths[0] - lengths[1]) > LENGTH_TOLERANCE_M:
         yield "length", f"{lengths[0]:.1f} > {lengths[1]:.1f} m", inside
-    links = [{(link.lane, link.to, link.to_lane): "light" if link.signal else link.state for link in net.links.get(road_id, ())}
-             for net in (before, after)]
+    pairs = list(zip(before.roads[road_id].settings, after.roads[road_id].settings))
+    if len(old) == len(new):
+        for index, (a, b) in enumerate(zip(old, new)):
+            pairs += [((f"{name}, lane {index}", value), other) for (name, value), other in zip(a.settings, b.settings)]
+    for (name, value), (_, now) in pairs:
+        if value != now:
+            yield name, f"{value or 'none'} > {now or 'none'}", inside
+    both = [{(link.lane, link.to, link.to_lane): link for link in net.links.get(road_id, ())} for net in (before, after)]
+    for key in sorted(both[0].keys() & both[1].keys()):
+        for what, words in _link_changes(before, after, both[0][key], both[1][key]):
+            yield what, f"lane {key[0]} to {key[1]}: {words}", inside or declared.names_it("road", key[1])
+    links = [{key: "light" if link.signal else link.state for key, link in rows.items()} for rows in both]
     differ = links[0].keys() ^ links[1].keys()
     if differ:
         targets = {target for _, target, _ in differ}
@@ -560,6 +725,16 @@ def _changes(before: _Net, after: _Net, declared: _Declared) -> list[dict[str, A
         else:
             for what, words, inside in _road_changes(before, after, road_id, declared):
                 add(what, road_id, words, inside)
+    for junction in sorted(before.junction_types.keys() & after.junction_types.keys()):
+        types = before.junction_types[junction], after.junction_types[junction]
+        if types[0] != types[1]:
+            arms = {road for net in (before, after) for road in net.links if net.roads[road].end == junction}
+            add("junction type", junction, " > ".join(types), junction in declared.junctions_before | declared.junctions_after
+                or any(declared.names_it("road", road) for road in arms))
+    for what, item in sorted(before.settings.keys() | after.settings.keys()):
+        old, new = before.settings.get((what, item), ""), after.settings.get((what, item), "")
+        if old != new:
+            add(what, item, f"{old or 'none'} > {new or 'none'}", declared.names_it("network", what))
     for signal in sorted(before.programs.keys() | after.programs.keys()):
         if signal not in after.programs:
             add("signal gone", signal, "", declared.signal(signal))
@@ -641,8 +816,9 @@ def _unanswered(declared: _Declared, lines: Iterable[Mapping[str, str]], faults:
     touched = {row["id"] for row in changes} | {road for _, road, _ in faults}
     nets = (declared.before, declared.after)
     found = {"road": touched,
-             "junction": {end for net in nets for road in touched if road in net.roads
+             "junction": touched | {end for net in nets for road in touched if road in net.roads
                           for end in (net.roads[road].start, net.roads[road].end)},
+             "network": {row["what"] for row in changes},
              "signal": touched | {link.signal for net in nets for road in touched for link in net.links.get(road, ()) if link.signal}}
     return [dict(line) for line in lines
             if not (any(fnmatchcase(item, line["id"]) for item in found[line["kind"]]) if line["kind"] in found
@@ -672,7 +848,7 @@ def check_network_change(*, before_file: Path, after_file: Path, output_dir: Pat
     new_faults, new_double, new_crossing = _own_faults(after, after_file)
     faults = {fault: words for fault, words in new_faults.items()
               if fault not in old_faults or new_double.get(fault, 0.0) > old_double.get(fault, 0.0) + 1.0}
-    new_pairs, uncompared = _compare_crossings(before, after, old_crossing, new_crossing, faults)
+    changed_pairs, uncompared = _compare_crossings(before, after, old_crossing, new_crossing, faults)
     turns_back, new_ways = _compare_ways(before, after, before.ways(before.planned_green), after.ways(after.planned_green),
                                          "planned", faults)
     _compare_cycles(before, after, {signal: program.cycle for signal, program in before.programs.items()},
@@ -691,9 +867,9 @@ def check_network_change(*, before_file: Path, after_file: Path, output_dir: Pat
         if before_signal_states and after_signal_states else None
 
     changes = _changes(before, after, declared)
-    for pair in new_pairs:
+    for pair, what, detail in changed_pairs:
         road_id, words = _pair_words(pair)
-        changes.append({"what": "crossing new", "id": road_id, "detail": words,
+        changes.append({"what": what, "id": road_id, "detail": f"{words}: {detail}" if detail else words,
                         "declared": any(declared.road(road) for road, _ in pair)})
     open_faults, expected = [], []
     for fault, words in sorted(faults.items()):
@@ -716,7 +892,7 @@ def check_network_change(*, before_file: Path, after_file: Path, output_dir: Pat
         "changes_declared": dict(Counter(row["what"] for row in changes if row["declared"])),
         "crossings_not_compared": uncompared, "turns_back_lost": turns_back, "new_ways": new_ways,
         "faults_in_both": len(old_faults.keys() & new_faults.keys()),
-        "drives_compared": stops is not None, "claim_boundary": CLAIM_BOUNDARY}
+        "drives_compared": stops is not None, "not_compared": list(NOT_COMPARED), "claim_boundary": CLAIM_BOUNDARY}
     if stops is not None:
         report |= {"hours": list(hours), "ends_of_green_per_hour": stops,
                    "signal_states": [str(before_signal_states), str(after_signal_states)]}
