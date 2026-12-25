@@ -12,6 +12,7 @@ from astra_sumo.core import osm_workflow
 from astra_sumo.core.candidate_contracts import file_sha256
 from astra_sumo.core.command_runner import run_command
 from astra_sumo.core.one_stage_lights import keep_planned_cycles
+from astra_sumo.core.twin_supply import replanned_network
 from native_sumo import start_sumo
 
 pytestmark = pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
@@ -96,6 +97,21 @@ def test_a_light_that_rests_until_a_walker_comes_stays_only_where_people_walk(tm
         assert _stops_in_an_hour(Path(report["net_file"])) >= 38
     else:
         assert (report["status"], report["net_file"], report["left_resting_count"]) == ("no_effect", str(net), 1)
+
+
+def test_the_light_stays_fixed_when_a_twin_plans_the_programs_again(tmp_path: Path) -> None:
+    built = Path(keep_planned_cycles(_net(tmp_path), tmp_path / "out", network_for_cars=True)["net_file"])
+    # A red longer than a clearance, as a longer foot stage leaves it: a twin then plans every program again.
+    tree = ET.parse(built)
+    phases = tree.getroot().find("tlLogic").findall("phase")
+    phases[0].set("duration", "77")
+    phases[-1].set("duration", "10")
+    tree.write(built)
+    replanned = replanned_network(built, tmp_path / "replanned.net.xml")
+    assert replanned["status"] == "measured"
+    kind, phases = _program(Path(replanned["file"]))
+    assert kind == "static" and not any({"minDur", "maxDur", "next"} & phase.keys() for phase in phases)
+    assert 38 <= _stops_in_an_hour(Path(replanned["file"])) <= 41
 
 
 def test_a_light_with_a_side_road_is_not_touched(tmp_path: Path) -> None:

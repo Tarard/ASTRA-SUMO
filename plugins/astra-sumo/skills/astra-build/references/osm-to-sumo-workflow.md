@@ -58,7 +58,8 @@ light runs its planned seconds as a fixed program.
 - Only the programs in `net_file` change (`one_stage_lights/*_planned_cycles.net.xml`); layers and master stay.
   `one_stage_lights.status` is `measured` or `no_effect`; `one_stage_lights.lights` names each light.
 - `astra twin build` plans every program again when a network holds stages for links it does not have
-  (`supply.unserved_phases`, default `replan`). That undoes the option; set `keep` to run the programs as they are.
+  (`supply.unserved_phases`, default `replan`). These lights stay fixed programs, with the seconds netconvert plans for
+  the network of the run (as a rule 82 s green, 3 yellow, 5 red); set `keep` to run the seconds of `net_file`.
 
 ## Reading the build result
 

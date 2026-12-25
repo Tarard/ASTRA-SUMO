@@ -26,10 +26,14 @@ How the numbers here were measured:
   and always serves the red. An empty road has a cycle of 13 s. The form that rests in green (`next="0 1"`) needs a
   crossing in the network, and cutting out the car network drops it. In nine cities 645 lights have one car stage; 22
   of them rest.
-- `one_stage_lights_keep_cycle` (off by default) runs the planned seconds. It mends the stops, not the room: on a test
-  road with more cars than fit the light as built passes 4 % fewer cars, and four such lights before an ordinary one
-  let the same number through. In Hamburg 53 such lights with a fixed program (91 % green) let no more cars arrive
-  that we can see from 8 to 9 h (+1.6 points, three seeds, mark 2) and fewer from 7 to 8 h, cause unknown.
+- `one_stage_lights_keep_cycle` (off by default) runs the planned seconds. It mends the stops. It gives room only where
+  these lights are the narrowest place: four in a row with more cars than fit pass 6.4 to 8.1 % more cars than as
+  built, and about the same number when an ordinary light follows (test road, three seeds). In Hamburg 53 such lights
+  with a fixed program (91 % green) let no more cars arrive that we can see from 8 to 9 h (+1.6 points, three seeds,
+  mark 2) and fewer from 7 to 8 h, cause unknown.
+- A twin that plans every program again (`supply.unserved_phases` `replan`) keeps these lights fixed: 55 lights in
+  Hanover and 14 in Bad Hersfeld came back as static programs, most with 82, 3 and 5 s. The option does not cause
+  the planning: 56 and 7 programs call for it with and without the option.
 
 ### 2026-12-23 Main roads that cars could not leave, and an exam that did not show it
 
