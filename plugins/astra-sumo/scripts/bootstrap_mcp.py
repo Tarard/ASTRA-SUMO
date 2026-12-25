@@ -11,11 +11,11 @@ from pathlib import Path
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 RUNNER = PLUGIN_ROOT / "scripts" / "run_astra_sumo.py"
-RUNNER_LOCK = Path(f"{RUNNER}.lock")
+REQUIREMENTS = RUNNER.with_suffix(".requirements.txt")
 
 
 def _plugin_start_command() -> list[str] | None:
-    if not RUNNER.is_file() or not RUNNER_LOCK.is_file():
+    if not RUNNER.is_file() or not REQUIREMENTS.is_file():
         return None
     uv = shutil.which("uv")
     if not uv:
@@ -24,8 +24,12 @@ def _plugin_start_command() -> list[str] | None:
         uv,
         "run",
         "--isolated",
-        "--frozen",
-        "--script",
+        "--no-project",
+        "--python",
+        ">=3.11",
+        "--with-requirements",
+        str(REQUIREMENTS),
+        "python",
         str(RUNNER),
     ]
 
@@ -33,7 +37,7 @@ def _plugin_start_command() -> list[str] | None:
 def _check() -> int:
     command = _plugin_start_command()
     if command is None:
-        print("astra MCP bootstrap failed: uv, the plugin runner, and its lock file are required")
+        print("astra MCP bootstrap failed: uv, the plugin runner, and its requirements file are required")
         return 2
     print("astra MCP bootstrap: " + subprocess.list2cmdline(command))
     return 0

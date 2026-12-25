@@ -11,25 +11,30 @@ macOS is not a supported target.
 
 The skill is the reasoning layer. The MCP server is the execution layer.
 
-The bundled `.mcp.json` starts `scripts/run_astra_sumo.py` through
-`uv run --isolated --frozen --script`. The script declares its dependencies with
-PEP 723 metadata and uses the adjacent `run_astra_sumo.py.lock` file. It can run
+The bundled `.mcp.json` starts `scripts/run_astra_sumo.py` with
+`uv run --isolated --no-project --with-requirements`. The adjacent `run_astra_sumo.requirements.txt`
+holds the locked version and hash of every package. uv keeps one environment for that
+list, not one for each folder, so a plugin update that keeps the list adds none. It can run
 from an installed plugin cache without the repository root or a `python` command
 on `PATH`. The retained `scripts/bootstrap_mcp.py` entry point checks the same
-plugin-local runner and lock file. Plugin-launched MCP sessions default to the
+plugin-local runner and requirements file. Plugin-launched MCP sessions default to the
 `default` profile. Set `ASTRA_MCP_PROFILE=netedit` for only the NetEdit loop.
 
-uv keeps an environment of about 5,000 files for each folder the plugin was started from, so one stays behind
-after every plugin update. `uv cache prune` removes them. Close the sessions that use ASTRA first, because it waits
-for running uv processes. It also removes the environment in use now; the next start builds that again from uv's cache.
+Versions of the plugin up to 1.3.1 were started in another way, and uv kept an environment of about 5,000 files for
+each of their folders. `uv cache prune` removes them. Close the sessions that use ASTRA first, because it waits for
+running uv processes. It also removes the environment in use now; the next start builds that again from uv's cache.
+
+After a change of the dependencies in `run_astra_sumo.py`, renew both files in `plugins/astra-sumo/scripts`:
+`uv lock --script run_astra_sumo.py`, then
+`uv export --script run_astra_sumo.py --frozen --no-header --no-annotate -o run_astra_sumo.requirements.txt`.
 
 ## CLI from an installed plugin
 
 The plugin runner also provides the CLI. From the installed plugin root, use:
 
 ```powershell
-uv run --isolated --frozen --script ./scripts/run_astra_sumo.py --cli --help
-uv run --isolated --frozen --script ./scripts/run_astra_sumo.py --cli preflight --json
+uv run --isolated --no-project --python ">=3.11" --with-requirements ./scripts/run_astra_sumo.requirements.txt python ./scripts/run_astra_sumo.py --cli --help
+uv run --isolated --no-project --python ">=3.11" --with-requirements ./scripts/run_astra_sumo.requirements.txt python ./scripts/run_astra_sumo.py --cli preflight --json
 ```
 
 Use an absolute runner path when another directory is current. Commands written

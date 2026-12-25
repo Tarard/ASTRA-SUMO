@@ -21,6 +21,7 @@ PLUGIN = ROOT / "plugins" / "astra-sumo"
 BOOTSTRAP = PLUGIN / "scripts" / "bootstrap_mcp.py"
 RUNNER = PLUGIN / "scripts" / "run_astra_sumo.py"
 RUNNER_LOCK = Path(f"{RUNNER}.lock")
+REQUIREMENTS = RUNNER.with_suffix(".requirements.txt")
 
 
 def _load_bootstrap() -> ModuleType:
@@ -72,8 +73,8 @@ def test_bootstrap_resolves_plugin_local_runner_and_lock() -> None:
 
     assert bootstrap.PLUGIN_ROOT == PLUGIN
     assert bootstrap.RUNNER == RUNNER
-    assert bootstrap.RUNNER_LOCK == RUNNER_LOCK
-    assert bootstrap.RUNNER_LOCK.is_file()
+    assert bootstrap.REQUIREMENTS == REQUIREMENTS
+    assert bootstrap.REQUIREMENTS.is_file()
 
 
 def test_mcp_config_does_not_launch_with_bare_python() -> None:
@@ -84,24 +85,24 @@ def test_mcp_config_does_not_launch_with_bare_python() -> None:
 
 
 def test_mcp_config_installs_only_the_locked_versions() -> None:
-    assert "--frozen" in _mcp_server_config()["args"]
+    args = _mcp_server_config()["args"]
+    assert (PLUGIN / args[args.index("--with-requirements") + 1]).resolve() == REQUIREMENTS
 
-    locked = {package["name"] for package in tomllib.loads(RUNNER_LOCK.read_text(encoding="utf-8"))["package"]}
+    lock = tomllib.loads(RUNNER_LOCK.read_text(encoding="utf-8"))["package"]
+    listed = re.findall(r"^([A-Za-z0-9._-]+)==([^\s;]+)", REQUIREMENTS.read_text(encoding="utf-8"), flags=re.MULTILINE)
+    assert sorted(listed) == sorted((package["name"], package["version"]) for package in lock)
+    entries = re.split(r"\n(?=\S)", REQUIREMENTS.read_text(encoding="utf-8").strip())
+    assert len(entries) == len(listed) and all("--hash=sha256:" in entry for entry in entries)
     for requirement in _script_metadata(RUNNER)["dependencies"]:
         name = re.split(r"[\[<>=!~; ]", requirement, maxsplit=1)[0].casefold().replace("_", "-")
-        assert name in locked, requirement
+        assert name in {package for package, _ in listed}, requirement
 
 
-def test_bootstrap_uses_the_plugin_local_script_lock() -> None:
-    bootstrap = _load_bootstrap()
-    command = bootstrap._plugin_start_command()
+def test_bootstrap_starts_the_plugin_as_the_mcp_config_does() -> None:
+    command = _load_bootstrap()._plugin_start_command()
     assert command is not None
-    assert "--frozen" in command
-    assert "--script" in command
-    assert "--project" not in command
-
-    script_index = command.index("--script")
-    assert Path(command[script_index + 1]).resolve() == RUNNER
+    config = _mcp_server_config()["args"]
+    assert command[1:] == [str((PLUGIN / arg).resolve()) if arg.startswith("./") else arg for arg in config]
 
 
 def test_mcp_config_starts_default_profile_with_exactly_nine_tools() -> None:
@@ -128,15 +129,8 @@ def test_cached_plugin_copy_starts_without_repository_parents(tmp_path: Path) ->
     shutil.copytree(PLUGIN, cached_plugin, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     assert not (cached_plugin / ".." / "..").resolve().joinpath("pyproject.toml").exists()
 
-    runner = cached_plugin / "scripts" / RUNNER.name
-    assert _script_environment(runner) is None  # a new path, so what stands there afterwards is this test's own
-    try:
-        tool_names = anyio.run(_list_tools, cached_plugin)
-    finally:
-        environment = _script_environment(runner)
-        if environment is not None:
-            shutil.rmtree(environment)
+    tool_names = anyio.run(_list_tools, cached_plugin)
 
     assert len(tool_names) == 9
     assert len(set(tool_names)) == 9
-    assert environment is not None and not environment.exists()
+    assert _script_environment(cached_plugin / "scripts" / RUNNER.name) is None  # a new folder leaves none behind

@@ -77,8 +77,12 @@ def test_mcp_config_uses_locked_plugin_launcher() -> None:
                 "args": [
                     "run",
                     "--isolated",
-                    "--frozen",
-                    "--script",
+                    "--no-project",
+                    "--python",
+                    ">=3.11",
+                    "--with-requirements",
+                    "./scripts/run_astra_sumo.requirements.txt",
+                    "python",
                     "./scripts/run_astra_sumo.py",
                 ],
             }
@@ -89,6 +93,7 @@ def test_mcp_config_uses_locked_plugin_launcher() -> None:
 def test_plugin_contains_bundled_launcher() -> None:
     assert (PLUGIN / "scripts" / "run_astra_sumo.py").is_file()
     assert (PLUGIN / "scripts" / "run_astra_sumo.py.lock").is_file()
+    assert (PLUGIN / "scripts" / "run_astra_sumo.requirements.txt").is_file()
     assert (PLUGIN / "scripts" / "bootstrap_mcp.py").is_file()
 
 

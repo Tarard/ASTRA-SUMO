@@ -9,7 +9,7 @@ Work from completed outputs: check them with the commands below, then write the 
 
 ## Calling ASTRA
 
-- In a repository checkout: `.venv/Scripts/astra.exe <command> ... --json` (Linux: `.venv/bin/astra`; or `.venv/Scripts/python.exe -m astra_sumo.cli ...`). In an installed plugin: `uv run --isolated --frozen --script <plugin-dir>/scripts/run_astra_sumo.py --cli <command> ... --json`.
+- In a repository checkout: `.venv/Scripts/astra.exe <command> ... --json` (Linux: `.venv/bin/astra`; or `.venv/Scripts/python.exe -m astra_sumo.cli ...`). In an installed plugin: `uv run --isolated --no-project --python ">=3.11" --with-requirements <plugin-dir>/scripts/run_astra_sumo.requirements.txt python <plugin-dir>/scripts/run_astra_sumo.py --cli <command> ... --json`.
 - `run compare`, `config inspect` and `demand audit` print `status`, `claim_status`, `next_actions` and the tool's own fields under `payload`. Exit code 0 means `pass`; 1 means `warn` or `review_required`; 3 means `fail`, `blocked` or `error`.
 - The default MCP profile has the same tools with the same argument names: `astra.run.compare`, `astra.config.inspect`, `astra.demand.audit`.
 

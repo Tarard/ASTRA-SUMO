@@ -15,8 +15,12 @@ Example host configuration:
       "args": [
         "run",
         "--isolated",
-        "--frozen",
-        "--script",
+        "--no-project",
+        "--python",
+        ">=3.11",
+        "--with-requirements",
+        "C:\\path\\to\\astra-sumo\\scripts\\run_astra_sumo.requirements.txt",
+        "python",
         "C:\\path\\to\\astra-sumo\\scripts\\run_astra_sumo.py"
       ],
       "env": {

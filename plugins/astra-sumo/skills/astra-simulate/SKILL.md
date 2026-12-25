@@ -9,7 +9,7 @@ Run and diagnose SUMO experiments with the `astra` commands and the ASTRA MCP to
 
 ## Calling ASTRA
 
-- Repository checkout: `.venv/Scripts/astra.exe <command> ... --json` (Linux: `.venv/bin/astra`). Installed plugin: `uv run --isolated --frozen --script <plugin-dir>/scripts/run_astra_sumo.py --cli <command> ... --json`. Below, `astra` stands for either.
+- Repository checkout: `.venv/Scripts/astra.exe <command> ... --json` (Linux: `.venv/bin/astra`). Installed plugin: `uv run --isolated --no-project --python ">=3.11" --with-requirements <plugin-dir>/scripts/run_astra_sumo.requirements.txt python <plugin-dir>/scripts/run_astra_sumo.py --cli <command> ... --json`. Below, `astra` stands for either.
 - The commands that mirror the default MCP tools print `status`, `summary`, `claim_status`, `findings`, `artifacts`, `next_actions` and `payload`; warnings sit inside `payload`. Commands that take `<req.json>` print the stage's own result at the top level.
 - A request file is a JSON object whose keys are the stage's arguments. A request of `{}` returns an error that names the required arguments.
 - MCP: the default profile serves `astra.preflight`, `astra.config.inspect` and `astra.run.compare` with the same argument names.

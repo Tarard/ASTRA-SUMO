@@ -5,8 +5,12 @@
       "args": [
         "run",
         "--isolated",
-        "--frozen",
-        "--script",
+        "--no-project",
+        "--python",
+        ">=3.11",
+        "--with-requirements",
+        "./scripts/run_astra_sumo.requirements.txt",
+        "python",
         "./scripts/run_astra_sumo.py"
       ]
     }

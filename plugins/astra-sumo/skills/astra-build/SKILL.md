@@ -11,7 +11,7 @@ steps in order and read the named outputs. Open a reference only when a step nee
 ## Calling ASTRA
 
 - In a checkout: `.venv/Scripts/astra.exe <command> ... --json` (Linux: `.venv/bin/astra`). In an installed plugin:
-  `uv run --isolated --frozen --script <plugin-dir>/scripts/run_astra_sumo.py --cli <command> ... --json`.
+  `uv run --isolated --no-project --python ">=3.11" --with-requirements <plugin-dir>/scripts/run_astra_sumo.requirements.txt python <plugin-dir>/scripts/run_astra_sumo.py --cli <command> ... --json`.
 - Each command prints one JSON object. Exit code 0 means `pass`, `measured` or `no_effect`; 1 means review is
   needed (`review_required` and similar); 3 means `blocked`, `fail` or `error`. Read `status`, `warnings`,
   `findings` and the file paths in the result.
