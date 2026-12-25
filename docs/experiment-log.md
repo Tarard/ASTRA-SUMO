@@ -19,6 +19,25 @@ How the numbers here were measured:
 
 ## Open
 
+### 2026-12-25 Lights with one car stage stop the cars for nobody
+
+- Symptom: lights planned with 82 to 91 % green drove 40 to 67 % and stopped the cars 130 to 280 times an hour.
+- Cause: netconvert writes 82 s of green as an actuated stage of 5 to 50 s, and SUMO ends it at the first gap of 3 s
+  and always serves the red. An empty road has a cycle of 13 s. The form that rests in green (`next="0 1"`) needs a
+  crossing in the network, and cutting out the car network drops it. In nine cities 640 lights have one car stage; 22
+  of them rest.
+- `one_stage_lights_keep_cycle` (off by default) runs the planned seconds. It mends the stops. It gives room only where
+  these lights are the narrowest place: four in a row with more cars than fit pass 6.4 to 8.1 % more cars than as
+  built, and about the same number when an ordinary light follows (test road, three seeds). In Hamburg 53 such lights
+  with a fixed program (91 % green) let no more cars arrive that we can see from 8 to 9 h (+1.6 points, three seeds,
+  mark 2) and fewer from 7 to 8 h, cause unknown.
+- "One car stage" is not "much green". In 167 of the 640 lights the other stages belonged to streams cut out of the car
+  network, and the plan gives the cars 17 to 52 %, most 47 %. Fixed there, all 12 lights in Hanover that
+  could be tried alone passed 38 to 59 % fewer cars. The option leaves a light as built when its plan gives less green than the built light can.
+- A twin that plans every program again (`supply.unserved_phases` `replan`) keeps the changed lights fixed: 34 in
+  Hanover and 13 in Bad Hersfeld came back as static programs, 41 of them with 82, 3 and 5 s. The option does not cause
+  the planning: 56 and 7 programs call for it with and without the option.
+
 ### 2026-12-23 Main roads that cars could not leave, and an exam that did not show it
 
 - Symptom: all three seeds of Zurich's morning stood still. Seven of the ten approaches that stalled first queued behind one place
