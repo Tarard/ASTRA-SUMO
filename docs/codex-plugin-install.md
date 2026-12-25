@@ -19,6 +19,10 @@ on `PATH`. The retained `scripts/bootstrap_mcp.py` entry point checks the same
 plugin-local runner and lock file. Plugin-launched MCP sessions default to the
 `default` profile. Set `ASTRA_MCP_PROFILE=netedit` for only the NetEdit loop.
 
+uv keeps an environment of about 5,000 files for each folder the plugin was started from, so one stays behind
+after every plugin update. `uv cache prune` removes them. Close the sessions that use ASTRA first, because it waits
+for running uv processes. It also removes the environment in use now; the next start builds that again from uv's cache.
+
 ## CLI from an installed plugin
 
 The plugin runner also provides the CLI. From the installed plugin root, use:
