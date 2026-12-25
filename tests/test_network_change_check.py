@@ -155,6 +155,62 @@ def test_a_junction_that_forgets_that_a_left_turn_crosses_the_opposite_stream(ne
     assert any(row["road"] == "e_in" and row["to"] == "s_out / w_in > e_out" for row in report["faults"])
 
 
+def _forget(root: ET.Element, *streams: tuple[str, str]) -> None:
+    """Take the crossing of two streams out of the table of junction c."""
+    junction = next(item for item in root.iter("junction") if item.get("id") == "c")
+    lanes = junction.get("intLanes").split()
+    onward = {f"{link.get('from')}_{link.get('fromLane')}": link.get("via") for link in root.iter("connection")
+              if link.get("from").startswith(":")}
+    rows = []
+    for stream in streams:
+        found = []
+        for link in _links(root, *stream):
+            via = link.get("via")
+            while via not in lanes:
+                via = onward[via]
+            found.append(lanes.index(via))
+        rows.append(found)
+    requests = {int(request.get("index")): request for request in junction.findall("request")}
+    for one, others in ((rows[0], rows[1]), (rows[1], rows[0])):
+        for index in one:
+            for table in ("foes", "response"):
+                bits = list(requests[index].get(table))
+                for other in others:
+                    bits[-1 - other] = "0"
+                requests[index].set(table, "".join(bits))
+
+
+def test_a_forgotten_crossing_is_found_behind_a_road_cut_before_the_light(net, tmp_path):
+    cut = _build(tmp_path / "cut", cut=True)
+    after = _edited(cut, tmp_path / "after.net.xml", lambda root: _forget(root, ("e_in", "s_out"), ("w_in2", "e_out")))
+    report = _check(tmp_path, net, after, "road,w_in*,,cut in two\n")
+    assert [(row["check"], row["road"], row["to"]) for row in report["faults"]] == [
+        ("crossing streams no longer give way", "e_in", "s_out / w_in > e_out")]
+    assert not report["crossings_not_compared"]
+
+
+def test_a_crossing_that_is_new_is_a_change(net, tmp_path):
+    before = _edited(net, tmp_path / "before.net.xml", lambda root: _forget(root, ("e_in", "s_out"), ("w_in", "e_out")))
+    report = _check(tmp_path, before, net)
+    assert not report["faults"]
+    assert [(row["what"], row["id"], row["detail"]) for row in report["changes_outside_declared"]] == [
+        ("crossing new", "e_in", "s_out / w_in > e_out")]
+
+
+def test_a_crossing_that_cannot_be_compared_is_named(net, tmp_path):
+    def edit(root):
+        for road in root.iter("edge"):
+            if road.get("id") == "w_in":
+                road.set("id", "renamed")
+        for link in root.iter("connection"):
+            if link.get("from") == "w_in":
+                link.set("from", "renamed")
+
+    report = _check(tmp_path, net, _edited(net, tmp_path / "after.net.xml", edit))
+    assert {row["network"] for row in report["crossings_not_compared"]} == {"before", "after"}
+    assert all("w_in" in (row["road"] + row["to"]) for row in report["crossings_not_compared"] if row["network"] == "before")
+
+
 def test_a_change_nobody_ordered_is_named_and_the_ordered_one_is_only_counted(net, tmp_path):
     def edit(root):
         for road in root.iter("edge"):
