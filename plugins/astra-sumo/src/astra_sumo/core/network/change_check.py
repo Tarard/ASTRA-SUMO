@@ -104,7 +104,7 @@ LEFT_OUT = (
 )
 _LEFT_OUT_IN_WORDS = (
     "Links only for other classes than cars (buses, bicycles, trams): compared are that they exist and who gives way between them "
-    "and cars, not their settings, their light or which classes they admit. Of every lane the classes it admits are compared; the "
+    "and cars, not their settings, their light, their waiting places or which classes they admit. Of every lane the classes it admits are compared; the "
     "right of other classes to change lanes, their stop lines and their speeds other than those of a road type are not.",
     "Walkers' crossings and walking areas, and who gives way between them and cars.",
     "The course of a road between its two ends, when its length stays the same, and heights.",
@@ -238,6 +238,15 @@ class _Net:
 
     def gives_way(self, junction: str, first: _Link, second: _Link) -> bool:
         return self._marked(self.responses.get(junction, []), first, second)
+
+    def row_words(self, junction: str, index: int | None) -> str:
+        """Whether a link has a row and whether the row names anybody: SUMO keeps a junction clear only for links with foes."""
+        rows = self.foes.get(junction, [])
+        if index is None or index >= len(rows):
+            return "no row"
+        others = rows[index][:-1 - index] + rows[index][len(rows[index]) - index:]
+        return ("crosses others" if "1" in others else "crosses nobody") + (
+            ", names itself" if "1" in (rows[index][-1 - index], self.responses[junction][index][-1 - index]) else "")
 
     def planned_green(self, link: _Link) -> float:
         if not link.signal:
@@ -444,6 +453,7 @@ def _read(net_file: Path) -> _Net:
             link.index = rows.get(via) if via else None
             if link.index is not None and link.index < len(table):
                 link.settings["waits in the junction"] = table[link.index]
+            link.settings["row in the junction's table"] = net.row_words(net.roads[start].end, link.index)
             net.fed_by[link.to].add(start)
             if link.signal:
                 net.at_signal[link.signal].add(start)

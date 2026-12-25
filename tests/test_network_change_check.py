@@ -400,6 +400,23 @@ def test_right_of_way_between_two_lanes_of_one_road_and_a_crossing_named_by_one_
     assert "only one of them" in report["changes_outside_declared"][0]["detail"]
 
 
+def test_a_link_that_lost_its_row_and_one_that_is_named_as_its_own_foe(net, tmp_path):
+    def no_row(root):
+        lanes = _junction(root).get("intLanes").split()
+        _junction(root).set("intLanes", " ".join(lanes[:-1]))
+
+    report = _check(tmp_path, net, _edited(net, tmp_path / "row.net.xml", no_row))
+    assert "row in the junction's table" in {row["what"] for row in report["changes_outside_declared"]}
+
+    def itself(root):
+        row = _rows(root, "w_in", "e_out")[0]
+        _bit(root, "foes", row, row, "1")
+
+    (tmp_path / "itself").mkdir()
+    report = _check(tmp_path / "itself", net, _edited(net, tmp_path / "itself.net.xml", itself))
+    assert "names itself" in report["changes_outside_declared"][0]["detail"]
+
+
 def _waiting_place(root: ET.Element) -> tuple[ET.Element, ET.Element, ET.Element]:
     """A left turn's lane before its waiting place, the one behind it, and the table of that place."""
     lanes = {lane.get("id"): lane for lane in root.iter("lane")}
@@ -504,6 +521,8 @@ def _elements_by_kind(root: ET.Element) -> dict[str, list[ET.Element]]:
         kinds.setdefault(kind, []).extend(elements)
 
     for item in root:
+        if item.tag == "edge" and item.get("function") in ("crossing", "walkingarea"):
+            continue  # named as left out
         if item.tag == "edge":
             inside = item.get("function") == "internal"
             add("lane inside a junction" if inside else "lane", *item.findall("lane"))
