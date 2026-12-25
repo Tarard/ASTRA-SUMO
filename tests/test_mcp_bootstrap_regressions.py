@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import tomllib
 from types import ModuleType
 from typing import Any
@@ -110,12 +111,32 @@ def test_mcp_config_starts_default_profile_with_exactly_nine_tools() -> None:
     assert len(set(tool_names)) == 9
 
 
+def _script_environment(runner: Path) -> Path | None:
+    """The environment that uv keeps for this script. uv makes one for each path a script has and never removes it."""
+    found = subprocess.run(["uv", "python", "find", "--script", str(runner)], capture_output=True, text=True, check=False)
+    kept_in = Path(subprocess.run(["uv", "cache", "dir"], capture_output=True, text=True, check=True).stdout.strip()).resolve()
+    python = Path(found.stdout.strip())
+    environment = python.parent.parent
+    # Only an environment in uv's own cache that carries this script's name, never an interpreter of the machine.
+    if found.returncode == 0 and environment.name.startswith(f"{runner.stem.replace('_', '-')}-") and environment.parent.parent.resolve() == kept_in:
+        return environment
+    return None
+
+
 def test_cached_plugin_copy_starts_without_repository_parents(tmp_path: Path) -> None:
     cached_plugin = tmp_path / "cache" / "marketplace" / "astra-sumo" / "local"
     shutil.copytree(PLUGIN, cached_plugin, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     assert not (cached_plugin / ".." / "..").resolve().joinpath("pyproject.toml").exists()
 
-    tool_names = anyio.run(_list_tools, cached_plugin)
+    runner = cached_plugin / "scripts" / RUNNER.name
+    assert _script_environment(runner) is None  # a new path, so what stands there afterwards is this test's own
+    try:
+        tool_names = anyio.run(_list_tools, cached_plugin)
+    finally:
+        environment = _script_environment(runner)
+        if environment is not None:
+            shutil.rmtree(environment)
 
     assert len(tool_names) == 9
     assert len(set(tool_names)) == 9
+    assert environment is not None and not environment.exists()
