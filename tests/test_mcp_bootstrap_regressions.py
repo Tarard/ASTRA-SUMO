@@ -111,14 +111,19 @@ def test_mcp_config_starts_default_profile_with_exactly_nine_tools() -> None:
     assert len(set(tool_names)) == 9
 
 
+def _uv(*args: str) -> str:
+    """What uv prints, without the colours that FORCE_COLOR puts around a path."""
+    plain = {key: value for key, value in os.environ.items() if key not in ("FORCE_COLOR", "CLICOLOR_FORCE")}
+    result = subprocess.run(["uv", *args], capture_output=True, text=True, check=False, env={**plain, "NO_COLOR": "1"})
+    return result.stdout.strip()
+
+
 def _script_environment(runner: Path) -> Path | None:
     """The environment that uv keeps for this script. uv makes one for each path a script has and never removes it."""
-    found = subprocess.run(["uv", "python", "find", "--script", str(runner)], capture_output=True, text=True, check=False)
-    kept_in = Path(subprocess.run(["uv", "cache", "dir"], capture_output=True, text=True, check=True).stdout.strip()).resolve()
-    python = Path(found.stdout.strip())
-    environment = python.parent.parent
+    environment = Path(_uv("python", "find", "--script", str(runner))).parent.parent
     # Only an environment in uv's own cache that carries this script's name, never an interpreter of the machine.
-    if found.returncode == 0 and environment.name.startswith(f"{runner.stem.replace('_', '-')}-") and environment.parent.parent.resolve() == kept_in:
+    if (environment.name.startswith(f"{runner.stem.replace('_', '-')}-")
+            and environment.parent.parent.resolve() == Path(_uv("cache", "dir")).resolve()):
         return environment
     return None
 
@@ -129,7 +134,7 @@ def test_cached_plugin_copy_starts_without_repository_parents(tmp_path: Path) ->
     assert not (cached_plugin / ".." / "..").resolve().joinpath("pyproject.toml").exists()
 
     runner = cached_plugin / "scripts" / RUNNER.name
-    assert _script_environment(runner) is None  # a new path, so what stands there afterwards is this test's own
+    # Only this test uses that path. One left by an earlier run may stand there already: CI keeps uv's cache.
     try:
         tool_names = anyio.run(_list_tools, cached_plugin)
     finally:
