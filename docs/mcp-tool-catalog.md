@@ -25,22 +25,28 @@ Exit code 0 means `pass`, `measured` or `no_effect`; 1 means review is needed; 3
 | `astra source hamburg-signals <request.json>` | Fetch `signal-states.csv`, every switch of Hamburg's car signal groups (dl-de/by-2-0) for a bbox and a time window of about the last week; needs network access |
 | `astra network observed-signals <request.json>` | Write the recorded signal program of every junction whose car links all find their signal group in a movement table and a state table, for `supply.signal_program_file` of a twin run |
 | `astra network verify-edit <ledger.json> <new-dir>` | Build and check one typed road edit in explore or release mode |
+| `astra network check-change <before.net.xml> <after.net.xml> <new-dir>` | After any edit: list the ways, greens and crossings it broke and every change outside the declared list (`--declared <list.csv>`); `--signal-states <before> <after>` also compares the greens of two drives |
 | `astra network calibrate <net.xml> <facts.json> <out.json>` | Measure a network against dated road facts |
 
-The request of `astra build` has eight fields: `output_dir`, `bbox`, `profile`, `source_osm_path`, `traffic_layers`,
-`network_layers`, `timeout_seconds` and `traffic_side`. `standard` is the only profile. `traffic_side` is `auto` by
-default: bundled country boundaries give left- or right-hand traffic without a network request; `right` or `left`
-sets it. Next to a border between a left-hand and a right-hand country the build asks Overpass for the country, and
-a failed lookup builds right-hand and opens the `traffic_side` review gate. Every build makes one `multimodal`
-master, because the junction and signal rules work on it, and cuts the `vehicle` layer from it by removing edges
-only when a vehicle mode is requested. `bicycle` or `pedestrian` in `traffic_layers` chooses the modes of the
-master and writes it as a layer; without them the master holds both and only the `vehicle` layer is written, so
-`passenger` and `passenger,bicycle,pedestrian` give the same vehicle network. `network_layers` narrows the layers
-written. The result names the
-returned `net_file`, the `master_net_file`, the `network_layers`, every gate in `gate_status`, the open gates with
-their reasons in `review_required_gates`, the review page and the one-screen record (`workflow.manifest.json`,
-`network-handoff.json`). A map signal tagged `traffic_signals=emergency` gets no light unless other signals belong to its
-junction; `build.filter_stats.emergency_signals` names each one and why.
+The request of `astra build` has nine fields: `output_dir`, `bbox`, `profile`, `source_osm_path`, `traffic_layers`,
+`network_layers`, `timeout_seconds`, `traffic_side` and `one_stage_lights_keep_cycle`. `standard` is the only profile.
+`traffic_side` is `auto` by default: bundled country boundaries give left- or right-hand traffic without a network
+request; `right` or `left` sets it. Next to a border between a left-hand and a right-hand country the build asks
+Overpass for the country, and a failed lookup builds right-hand and opens the `traffic_side` review gate. Every build
+makes one `multimodal` master, because the junction and signal rules work on it, and cuts the `vehicle` layer from it
+by removing edges only when a vehicle mode is requested. `bicycle` or `pedestrian` in `traffic_layers` chooses the
+modes of the master and writes it as a layer; without them the master holds both and only the `vehicle` layer is
+written, so `passenger` and `passenger,bicycle,pedestrian` give the same vehicle network. `network_layers` narrows the
+layers written. The result names the returned `net_file`, the `master_net_file`, the `network_layers`, every gate in
+`gate_status`, the open gates with their reasons in `review_required_gates`, the review page and the one-screen record
+(`workflow.manifest.json`, `network-handoff.json`). A map signal tagged `traffic_signals=emergency` gets no light
+unless other signals belong to its junction; `build.filter_stats.emergency_signals` names each one and why.
+
+`one_stage_lights_keep_cycle` (`false` by default) lets the lights of the returned `net_file` that have one green
+stage for cars run the seconds of their own plan as a fixed program. As built, SUMO ends such a green at the first gap
+and serves a red that nobody asked for. A light whose plan gives the cars less green than the built light can stays as
+built. `one_stage_lights` in the result names each light, with the reason where it stays. It is not shown to let more
+cars arrive.
 
 `astra network compare-reference` compares after the build: road hierarchy, road scope, junction joins, topology
 and road connectivity. `--bbox=<west,south,east,north>` clips a copy of the reference to the built area first
