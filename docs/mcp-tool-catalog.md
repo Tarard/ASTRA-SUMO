@@ -39,7 +39,8 @@ modes of the master and writes it as a layer; without them the master holds both
 written, so `passenger` and `passenger,bicycle,pedestrian` give the same vehicle network. `network_layers` narrows the
 layers written. The result names the returned `net_file`, the `master_net_file`, the `network_layers`, every gate in
 `gate_status`, the open gates with their reasons in `review_required_gates`, the review page and the one-screen record
-(`workflow.manifest.json`, `network-handoff.json`).
+(`workflow.manifest.json`, `network-handoff.json`). A map signal tagged `traffic_signals=emergency` gets no light
+unless other signals belong to its junction; `build.filter_stats.emergency_signals` names each one and why.
 
 `one_stage_lights_keep_cycle` (`false` by default) lets the lights of the returned `net_file` that have one green
 stage for cars run the seconds of their own plan as a fixed program. As built, SUMO ends such a green at the first gap
