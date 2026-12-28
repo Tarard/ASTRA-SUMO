@@ -13,7 +13,8 @@ buildings, so the roads are the witness. A place is built up when within ``RADIU
 - residential and living streets, or
 - roads with a numeric speed limit, more than half of them limited to 50 km/h or less.
 
-A way with any speed tag (``maxspeed``, ``maxspeed:type``, ``zone:maxspeed``, ``source:maxspeed``, ...) is never changed,
+A way with any speed tag (``maxspeed``, ``maxspeed:type``, ``zone:maxspeed``, ``source:maxspeed``, ...), a speed limit in
+``traffic_sign`` or ``zone:traffic`` outside towns is never changed,
 and neither are motorways and trunk roads. A road outside a built-up area keeps the speed of its class. The value is the
 limit inside built-up areas in most of Europe; it is a default and no evidence of the limit on the street.
 """
@@ -35,7 +36,10 @@ _NO_WITNESS = frozenset({"motorway", "motorway_link", "service"})
 
 
 def has_speed_tag(tags: Mapping[str, str]) -> bool:
-    return any("maxspeed" in key for key in tags)
+    """Whether a tag states the limit, or where the way lies: any ``maxspeed`` key, a speed limit sign (274 in Germany and
+    its neighbours), or a ``zone:traffic`` outside towns."""
+    return (any("maxspeed" in key for key in tags) or re.search(r"\b274\b", tags.get("traffic_sign", "")) is not None
+            or tags.get("zone:traffic", "").endswith((":rural", ":motorway")))
 
 
 def _limit(tags: Mapping[str, str]) -> int | None:

@@ -43,7 +43,7 @@ layers written. The result names the returned `net_file`, the `master_net_file`,
 unless other signals belong to its junction; `build.filter_stats.emergency_signals` names each one and why.
 
 When only the `vehicle` layer is written, the lights of the returned `net_file` are planned again for the roads it has
-(`car_signals` in the result); the layer file itself and a build with `bicycle` or `pedestrian` keep the shared programs.
+(`car_signals` in the result); the layer file itself and a build that writes the `multimodal` layer keep the shared programs.
 Primary, secondary and tertiary roads without any speed tag get 50 km/h inside a built-up area instead of netconvert's 80
 or 100 (`build.filter_stats.urban_speeds`); a tagged road is never changed.
 

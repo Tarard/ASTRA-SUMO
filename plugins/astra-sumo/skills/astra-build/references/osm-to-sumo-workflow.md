@@ -35,8 +35,8 @@
   footways. Bike lanes come only from `cycleway:left`, `cycleway:right` or `cycleway:both`; a plain
   `cycleway=lane` or `cycleway=track` gets none. Crossings at signals change the programs netconvert generates;
   the vehicle layer keeps those programs. A build that writes only the `vehicle` layer plans the lights of its `net_file`
-  again for the roads it has (`car_signals`: `measured`, `no_effect` or `blocked`); with `bicycle` or `pedestrian` they
-  stay, and a twin run plans them again for the network it runs (`supply.unserved_phases`).
+  again for the roads it has (`car_signals`: `measured`, `no_effect` or `blocked`); when it writes the `multimodal` layer
+  too they stay, and a twin run plans them again for the network it runs (`supply.unserved_phases`).
 - A primary, secondary or tertiary road without any speed tag gets 50 km/h where at least half of it lies in a built-up
   area, instead of netconvert's 100 or 80. `build.filter_stats.urban_speeds` counts and names the ways. 50 is the limit in
   built-up areas in most of Europe: where the country or the city has another one (30 in Paris), check the named ways. A

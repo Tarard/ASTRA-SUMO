@@ -26,11 +26,14 @@ def test_only_an_untagged_main_road_in_a_built_up_area_changes() -> None:
         "one direction tagged": ({"highway": "secondary", "maxspeed:forward": "70"}, ["1", "2"]),
         "zone": ({"highway": "tertiary", "zone:maxspeed": "DE:30"}, ["1", "2"]),
         "rural by type": ({"highway": "primary", "maxspeed:type": "DE:rural"}, ["1", "2"]),
+        "rural by zone": ({"highway": "secondary", "zone:traffic": "DE:rural"}, ["1", "2"]),
+        "limited by sign": ({"highway": "secondary", "traffic_sign": "DE:274-70,276"}, ["1", "2"]),
+        "town by zone": ({"highway": "secondary", "zone:traffic": "DE:urban"}, ["1", "2"]),
         "trunk": ({"highway": "trunk"}, ["1", "2"]),
         "street": ({"highway": "unclassified"}, ["1", "2"]),
     }
     urban, kept = urban_speeds(ways, POSITIONS)
-    assert set(urban) == {"town", "link"} and set(kept) == {"country"}
+    assert set(urban) == {"town", "link", "town by zone"} and set(kept) == {"country"}
     assert urban["town"] == pytest.approx(143, abs=2)
 
 

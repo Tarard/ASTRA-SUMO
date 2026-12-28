@@ -992,10 +992,10 @@ held; the reading did not. Read this entry before quoting any number of the entr
 - Causes: (1) `astra build` handed over the programs of the multimodal master, 11 % of the signal time was green for no
   car. (2) 576 main roads without a speed tag kept netconvert's class default of 80 or 100 km/h. Above 70 km/h
   (`--tls.minor-left.max-speed`) a left turn may not give way in the green of its approach, and one with a lane of its own
-  gets only a short stage.
+  gets only a stage of its own, written with 6 s.
 - Fix: a build that writes only the `vehicle` layer plans the lights again (`car_signals`), and primary, secondary and
   tertiary roads without any speed tag get 50 km/h inside a built-up area (`core/osm_speeds.py`).
-- Decided by: three seeds, 98.2 % home and 32.9 km/h at 9:00 with both; planning the lights alone gave 93.6 and 92.3 %.
+- Decided by: three seeds, 98.2 % home and 32.9 km/h at 9:00 with both; planning the lights alone gave 93.6 and 92.3 % (two seeds).
   The trial rule worked road by road and capped untagged approaches at lights at 70 km/h; the build works way by way
   without that cap. Its network differs from the driven one in the speed of 67 of 16,301 roads and was not driven.
 - No gain, left out: joining short roads before a light and leading idle lanes on (98.4 %, 32.9 km/h; some turns lost
