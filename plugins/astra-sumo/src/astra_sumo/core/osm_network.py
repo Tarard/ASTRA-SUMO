@@ -403,15 +403,19 @@ def _write_kept_osm(source: Path, target: Path, kept: Mapping[str, set], *, name
 # Whether a one-way main road without a lane count takes the count of the roads it continues (osm_lanes) instead of
 # the default of its road class.
 _INFER_MISSING_LANE_COUNTS = True
+# Whether a main road without a speed tag gets the urban limit inside a built-up area (osm_speeds) instead of the
+# default of its road class, 80 or 100 km/h.
+_STATE_URBAN_SPEEDS = True
 # Lanes that OSM closes to cars (bus lanes) are closed. Every conversion of an extract gets it, so that the builds the
 # master is compared with see the same car lanes; the tags are fitted to the lane count first (osm_lanes).
 _LANE_ACCESS_OPTION = "--osm.lane-access"
 
 
-def _state_lane_tags(osm_file: Path) -> dict[str, Any]:
-    """Write the inferred lane counts and the fitted lane access tags into the filtered extract (ASTRA's own copy,
-    never the source file)."""
+def _state_way_tags(osm_file: Path) -> dict[str, Any]:
+    """Write the inferred lane counts, the fitted lane access tags and the urban speed of main roads without a speed tag
+    into the filtered extract (ASTRA's own copy, never the source file)."""
     from .osm_lanes import fit_lane_access, idle_exceptions, infer_lane_counts
+    from .osm_speeds import URBAN_SPEED_KMH, urban_speeds
 
     with _open_xml(osm_file, "rt") as handle:
         tree = ET.parse(handle)
@@ -419,11 +423,13 @@ def _state_lane_tags(osm_file: Path) -> dict[str, Any]:
     elements = {way.get("id", ""): way for way in root.findall("way")}
     ways = {way_id: ({tag.get("k", ""): tag.get("v", "") for tag in way.findall("tag")},
                      [node.get("ref", "") for node in way.findall("nd")]) for way_id, way in elements.items()}
-    inferred: dict[str, int] = {}
-    if _INFER_MISSING_LANE_COUNTS:
-        positions = {node.get("id", ""): (float(node.get("lon", "0")), float(node.get("lat", "0")))
-                     for node in root.findall("node")}
-        inferred = infer_lane_counts(ways, positions)
+    positions = {node.get("id", ""): (float(node.get("lon", "0")), float(node.get("lat", "0")))
+                 for node in root.findall("node")}
+    inferred = infer_lane_counts(ways, positions) if _INFER_MISSING_LANE_COUNTS else {}
+    urban, class_speed = urban_speeds(ways, positions) if _STATE_URBAN_SPEEDS else ({}, {})
+    for way_id in urban:
+        ET.SubElement(elements[way_id], "tag", k="maxspeed", v=str(URBAN_SPEED_KMH))
+        ET.SubElement(elements[way_id], "tag", k="astra:maxspeed", v="urban_default")
     for way_id, lanes in inferred.items():
         ways[way_id][0]["lanes"] = str(lanes)
         ET.SubElement(elements[way_id], "tag", k="lanes", v=str(lanes))
@@ -443,7 +449,7 @@ def _state_lane_tags(osm_file: Path) -> dict[str, Any]:
         for tag in elements[way_id].findall("tag"):
             if tag.get("k") in keys:
                 elements[way_id].remove(tag)
-    if inferred or fitted or two_way:
+    if inferred or fitted or two_way or urban:
         # The writer stages under a name nothing else has: the source file may lie in the same folder.
         with atomic_writer(osm_file) as raw:
             with (gzip.GzipFile(filename="", mode="wb", fileobj=raw) if osm_file.suffix == ".gz" else nullcontext(raw)) as handle:
@@ -455,6 +461,11 @@ def _state_lane_tags(osm_file: Path) -> dict[str, Any]:
         "lane_inference": {"status": "measured" if inferred else "no_effect", "ways_given_a_lane_count": len(inferred),
                            "ways": dict(sorted(inferred.items())[:_STOP_LINE_CENTRE_LIMIT])}
         if _INFER_MISSING_LANE_COUNTS else {"status": "not_run"},
+        "urban_speeds": {"status": "measured" if urban else "no_effect", "speed_kmh": URBAN_SPEED_KMH,
+                         "ways_given_the_urban_speed": len(urban), "km_given_the_urban_speed": round(sum(urban.values()) / 1000, 2),
+                         "ways": sorted(urban, key=lambda way_id: -urban[way_id])[:_STOP_LINE_CENTRE_LIMIT],
+                         "ways_left_at_the_speed_of_their_class": len(class_speed)}
+        if _STATE_URBAN_SPEEDS else {"status": "not_run"},
         "lane_access": {"status": "measured" if closed or left_out else "no_effect",
                         "ways_with_a_lane_closed_to_cars": len(closed), "lanes_closed_to_cars": sum(closed.values()),
                         "ways_without_a_car_lane": no_car_lane[:_STOP_LINE_CENTRE_LIMIT],
@@ -2746,7 +2757,7 @@ def build_osm_network(
             include_railway=include_railway,
             allowed_railways=allowed_railways,
         )
-        filter_stats.update(_state_lane_tags(filtered_osm))
+        filter_stats.update(_state_way_tags(filtered_osm))
         emergency_rows = emergency_signals.emergency_signal_nodes(filtered_osm)
         source_osm_sha256 = _file_sha256(source_osm)
         filtered_osm_sha256 = _file_sha256(filtered_osm)

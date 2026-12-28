@@ -158,3 +158,25 @@ def test_the_build_changes_the_lights_only_when_asked(tmp_path: Path, monkeypatc
         assert run.net_file == tmp_path / ("cycles.net.xml" if asked else "core.net.xml")
         assert (run.one_stage_lights_report is None) is not asked
     assert calls == [True, False, False]
+
+
+def test_the_build_plans_the_lights_again_only_when_vehicles_alone_are_asked_for(tmp_path: Path, monkeypatch) -> None:
+    calls = []
+
+    def planned(net_file, output, *, timeout_seconds):
+        calls.append((net_file, timeout_seconds))
+        return {"status": "measured", "file": str(output)}
+
+    monkeypatch.setattr(osm_workflow.cleanup, "replanned_network", planned)
+    ok, blocked = {"gate": "review_required"}, {"gate": "blocked"}
+    for profile, layers, again in (("multimodal", {"vehicle": ok}, True), ("multimodal", {"vehicle": blocked}, False),
+                                   ("multimodal", {"vehicle": ok, "multimodal": ok}, False), ("multimodal", {"multimodal": ok}, False),
+                                   ("vehicle_core", {"vehicle": ok}, False)):
+        core = tmp_path / "core.net.xml"
+        run = osm_workflow.cleanup._Run(net_file=core, output_dir=tmp_path, prefix="p", timeout_seconds=9,
+                                        build_kwargs={"netconvert_profile": profile},
+                                        network_layers_section={"network_layers": layers})
+        osm_workflow.cleanup._plan_signals_for_cars(run)
+        assert run.net_file == (tmp_path / "car_signals" / "p_car_signals.net.xml" if again else core)
+        assert (run.car_signals_report is not None) is again
+    assert calls == [(tmp_path / "core.net.xml", 9)]

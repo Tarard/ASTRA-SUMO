@@ -985,6 +985,27 @@ held; the reading did not. Read this entry before quoting any number of the entr
 
 ## Settled
 
+### 2026-12-28 Untagged main roads at 80 and 100 km/h in a town, and signal stages for nobody
+
+- Symptom: with the trips of the hand-made Ingolstadt network (2020 extract), ASTRA's network brought 88 % of the cars
+  home from 7 to 9 h and fell to 14 km/h; the hand-made network with netconvert's own actuated programs 98.5 % and 33.5.
+- Causes: (1) `astra build` handed over the programs of the multimodal master, 11 % of the signal time was green for no
+  car. (2) 576 main roads without a speed tag kept netconvert's class default of 80 or 100 km/h. Above 70 km/h
+  (`--tls.minor-left.max-speed`) a left turn may not give way in the green of its approach, and one with a lane of its own
+  gets only a short stage.
+- Fix: a build that writes only the `vehicle` layer plans the lights again (`car_signals`), and primary, secondary and
+  tertiary roads without any speed tag get 50 km/h inside a built-up area (`core/osm_speeds.py`).
+- Decided by: three seeds, 98.2 % home and 32.9 km/h at 9:00 with both; planning the lights alone gave 93.6 and 92.3 %.
+  The trial rule worked road by road and capped untagged approaches at lights at 70 km/h; the build works way by way
+  without that cap. Its network differs from the driven one in the speed of 67 of 16,301 roads and was not driven.
+- No gain, left out: joining short roads before a light and leading idle lanes on (98.4 %, 32.9 km/h; some turns lost
+  half of their written green), and the lane counts of the hand-made network at 99 % of the matched approaches (98.3 %).
+- **It does not explain the jam in the corrected Hamburg network**: that network has no car road above 50 km/h, and
+  0.5 % of its signal time serves no car. In the raw networks of Hamburg, Zurich and Paris the speed rule changes 4, 2
+  and 2 roads, so these cities do not test it. Ingolstadt was looked at while the rule was made.
+- Beware: stage lengths in the file of an actuated light are nominal. Overload counted from them (29 approaches) did not
+  foretell which change would help.
+
 ### 2026-12-25 A late edit of one junction made it forget which streams cross
 
 - Symptom: after a slip road was put into a finished network, a left turn no longer gave way to the opposite stream,
