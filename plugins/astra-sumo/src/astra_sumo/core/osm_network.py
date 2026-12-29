@@ -2541,6 +2541,7 @@ def _settle_master_signals(
                         "geometry_group_count": found.get("geometry_group_count", 0),
                         "geometry_groups_not_in_net": found.get("geometry_groups_not_in_net", 0),
                         "centre_signal_node_count": sum(len(row.get("centre_signal_nodes", ())) for row in found["groups"]),
+                        "centre_signals_left_out": found.get("centre_signals_left_out", []),
                         "skipped_groups": found["skipped"][:_STOP_LINE_CENTRE_LIMIT],
                         "skipped_group_count": len(found["skipped"])}
             joining["rounds"].append({**measured, "new_join_count": len(fresh),

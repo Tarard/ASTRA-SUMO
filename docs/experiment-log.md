@@ -985,6 +985,25 @@ held; the reading did not. Read this entry before quoting any number of the entr
 
 ## Settled
 
+### 2026-12-29 One intersection became one junction or not by the length of its cycle
+
+- Symptom: with 50 km/h on untagged town roads one Ingolstadt intersection was built from 6 pieces, before from one
+  (16,306 against 16,301 roads). No road near it had changed its shape.
+- Cause: a stop-line centre turns the signals of its approaches into plain nodes, and the join step follows only the
+  nodes of one controller. At 100 km/h the centre's program was over the 90 s limit, the centre was taken apart, its
+  signals kept their controller and all 24 nodes joined. At 50 km/h the centre stayed, and three of its signals and two
+  nodes behind them stayed outside. Netconvert's own clusters do not hold these nodes; they had no part in it.
+- Fix: a join that holds a whole centre takes in the signals this centre took from the controller that netconvert's
+  reference build has them in together with a node of the centre, up to 75 m across
+  (`split_junctions._take_in_centre_signals`). When a check drops the wider join, the junction is joined without them.
+  Signals that stay outside are listed with the reason (`centre_signals_left_out`).
+- Decided by: builds of four cities compared join by join. Ingolstadt has the joins and roads of the build before the
+  speed rule again; Hamburg 5 of 871 joins take in more nodes, Paris 1 of 1,060, Zurich none. No turn was lost in Hamburg
+  and Paris, every program stays at 90 s. On aerial photos each of the six is one intersection. One Hamburg join is 84 m
+  across, because the approach splits are looked for afterwards with their own limit of 110 m. Not driven.
+- Beware: a signal that the series check demotes is lost to the join step in the same way. The speed rule alone
+  changed one more Hamburg junction so (An der Alster at Holzdamm: 3 joins of 2 nodes, now one of 9). Not addressed.
+
 ### 2026-12-28 Untagged main roads at 80 and 100 km/h in a town, and signal stages for nobody
 
 - Symptom: with the trips of the hand-made Ingolstadt network (2020 extract), ASTRA's network brought 88 % of the cars

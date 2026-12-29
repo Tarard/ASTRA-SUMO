@@ -110,6 +110,8 @@ Domain packages never import `tools` or `server`. Commands that take a JSON requ
 - One real intersection is one junction: nodes linked by an edge too short to hold a car (under 7.5 m) are joined,
   and so are two signals that close to each other, up to 75 m across. A signal next to an unsignalised junction
   stays apart. The human reference networks have almost no such short edge between two signalised junctions.
+  Where one light in the middle takes over the signals at the stop lines around it, those that netconvert has under one
+  controller with it stay part of the junction and are joined with it.
 - A junction join stays when a turn restriction through its nodes cannot be stated on the joined junction or when
   its controller stands in series with a neighbouring signal; both are listed in the build report. Taken apart,
   the nodes stay unsignalised between the stop lines.

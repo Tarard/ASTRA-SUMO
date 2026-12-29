@@ -200,10 +200,15 @@ def test_a_join_of_a_whole_stop_line_centre_takes_in_the_signals_the_centre_took
     found = split_junction_groups(view, centre_signals={"SL_A": ["P"], "SL_gone": ["Q"]})
     assert [(row["nodes"], row["span_m"], row["centre_signal_nodes"]) for row in found["groups"]] == [
         (["A", "B", "P"], 20.0, ["P"])]
+    assert found["centre_signals_left_out"] == [{"tl": "SL_gone", "nodes": ["Q"], "reason": "centre_not_joined"}]
     # The junction stays as it was where the signals would make it too wide, or where the node must stay outside.
-    assert nodes(centre_signals={"SL_A": ["P", "Q"]}) == [["A", "B"]]
+    wide = split_junction_groups(view, centre_signals={"SL_A": ["P", "Q"]})
+    assert ([row["nodes"] for row in wide["groups"]], wide["centre_signals_left_out"]) == (
+        [["A", "B"]], [{"tl": "SL_A", "nodes": ["P", "Q"], "reason": "group_too_wide", "span_m": 100.0}])
     assert nodes(centre_signals={"SL_A": ["P"]}, exits=["P"]) == [["A", "B"]]
-    assert nodes(centre_signals={"SL_A": ["P"]}, excluded=["P"]) == [["A", "B"]]
+    blocked = split_junction_groups(view, centre_signals={"SL_A": ["P"]}, excluded=["P"])
+    assert ([row["nodes"] for row in blocked["groups"]], blocked["centre_signals_left_out"][0]["reason"]) == (
+        [["A", "B"]], "excluded_or_in_another_join")
     # Only a join that holds the whole centre: here a third node of its controller stays outside.
     apart = NetView(edges=view.edges, junctions={**view.junctions, "C": ("traffic_light", 200.0, 0.0)},
                     controller_nodes={"SL_A": {"A", "B", "C"}})
