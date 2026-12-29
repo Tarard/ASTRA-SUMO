@@ -1966,17 +1966,23 @@ _STOP_LINE_ARMS = {"2": ((-200, 0), "12", (-15, 0)), "3": ((200, 0), "13", (15, 
                    "4": ((0, 200), "14", (0, 15)), "5": ((0, -200), "15", (0, -15))}
 
 
-def _stop_line_reference_runner(calls: list[list[str]], *, check_programs: str = "", masters: list[str] | None = None):
+def _stop_line_reference_runner(calls: list[list[str]], *, check_programs: str = "", masters: list[str] | None = None,
+                                grouped: tuple[str, ...] = ()):
     """Fake netconvert: the reference build writes plain nodes, edges and signalised connections of the junction.
+
+    The nodes ``grouped`` are signals of one joined controller, as netconvert's --tls.join makes them.
 
     The check build (plain prefix vehicle_reference_check) adds ``check_programs`` to its tll file; master builds
     write the next of ``masters`` (an empty net when none is left).
     """
-    nodes = ['<node id="1" x="0" y="0" type="priority"/>']
+    controller = "joinedS_" + "_".join(grouped)
+    nodes = [f'<node id="1" x="0" y="0" type="traffic_light" tl="{controller}"/>' if "1" in grouped
+             else '<node id="1" x="0" y="0" type="priority"/>']
     edges, connections = [], []
     for end, (end_xy, signal, signal_xy) in _STOP_LINE_ARMS.items():
         nodes += [f'<node id="{end}" x="{end_xy[0]}" y="{end_xy[1]}" type="dead_end"/>',
-                  f'<node id="{signal}" x="{signal_xy[0]}" y="{signal_xy[1]}" type="traffic_light" tl="{signal}"/>']
+                  f'<node id="{signal}" x="{signal_xy[0]}" y="{signal_xy[1]}" type="traffic_light" '
+                  f'tl="{controller if signal in grouped else signal}"/>']
         for start, stop in ((end, signal), (signal, "1"), ("1", signal), (signal, end)):
             edges.append(f'<edge id="{start}_{stop}" from="{start}" to="{stop}" numLanes="1" '
                          'disallow="tram rail_urban rail rail_electric rail_fast ship"/>')
@@ -2070,6 +2076,20 @@ def test_multimodal_master_signals_a_junction_from_its_stop_line_signals(
     assert (grouping["master_check"]["status"], grouping["master_check"]["not_applied_count"],
             grouping["master_rebuild_count"]) == ("review_required", 4 + len(demoted), 0)
     assert any("did not take effect in the master" in warning for warning in report["warnings"])
+
+
+@pytest.mark.parametrize(("grouped", "expected"), [
+    # netconvert has the junction 1 and the stop line 12 in one controller; 13 and 14 have their own.
+    (("1", "12"), {"SL_1": ["12"]}),
+    # Two stop lines in one controller that has no node of the centre: nothing says that they are the junction.
+    (("12", "13"), {}),
+])
+def test_a_stop_line_centre_names_the_signals_it_took_from_its_own_controller(
+    tmp_path: Path, grouped: tuple[str, ...], expected: dict[str, list[str]],
+) -> None:
+    grouping = _build_stop_line_junction(tmp_path, [], grouped=grouped)["netconvert_signal_grouping"]
+    assert grouping["stop_line_centres"]["centres"][0]["demoted_signal_nodes"] == ["12", "13", "14"]
+    assert grouping["centre_group_signals"] == expected
 
 
 def test_stop_line_centre_with_a_long_program_is_dropped(tmp_path: Path) -> None:
@@ -2950,6 +2970,44 @@ def test_settle_master_signals_joins_the_split_part_of_a_dropped_geometry_cluste
     assert (result["status"], joins_seen) == ("pass", [[["A", "B", "C"]], [], [["A", "B"]]])
     assert (joining["join_count"], joining["dropped_joins"], [row["new_join_count"] for row in joining["rounds"]]) == (
         1, ["cluster_A_B_C"], [1, 1])
+
+
+def test_settle_master_signals_joins_a_centre_without_its_signals_when_the_wider_join_is_dropped(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    from astra_sumo.core import osm_network, split_junctions
+
+    net_file = tmp_path / "master.net.xml"
+    net_file.write_text("<net/>", encoding="utf-8")
+    node_file = tmp_path / "groups.nod.xml"
+    node_file.write_text("<nodes/>", encoding="utf-8")
+    monkeypatch.setattr(osm_network, "_signal_node_file_master_check", lambda *_: {
+        "status": "pass", "not_applied_count": 0, "series_traps": [], "long_centre_cycles": {}, "long_joined_cycles": {}})
+    # The centre A+B with its stop line P makes a junction SUMO does not load; A+B alone is fine.
+    arms = {f"{node}{arm}": (node, f"{node}{arm}x", [50.0], True, True) for node in "AB" for arm in "12"}
+    monkeypatch.setattr(split_junctions, "read_net", lambda *_: split_junctions.NetView(
+        edges={"ab": ("A", "B", [0.2], True, True), "pa": ("P", "A", [12.0], True, True), **arms},
+        junctions={"A": ("traffic_light", 0.0, 0.0), "B": ("traffic_light", 8.0, 0.0), "P": ("priority", -12.0, 0.0)},
+        controller_nodes={"SL_A": {"A", "B"}}, link_counts={"cluster_A_B_P": split_junctions.JUNCTION_LINK_LIMIT + 1}))
+    monkeypatch.setattr(split_junctions, "osm_turn_restrictions", lambda *_: [])
+    monkeypatch.setattr(split_junctions, "restriction_changes", lambda *_: [])
+    signals = {"status": "measured", "node_file": str(node_file), "node_file_sha256": "0" * 64,
+               "centre_group_signals": {"SL_A": ["P"]}}
+    joins_seen: list[list[list[str]]] = []
+
+    def regroup(**fallbacks: Any) -> dict[str, Any]:
+        joins_seen.append([list(nodes) for nodes in fallbacks["joins"]])
+        return dict(signals)
+
+    grouping, result = osm_network._settle_master_signals(
+        dict(signals), {"status": "pass"}, net_file=net_file, osm_file=tmp_path / "area.osm.xml", regroup=regroup,
+        rebuild=lambda: {"status": "pass"},
+        geometry_groups=lambda: {"status": "measured", "distance_m": 10.0, "group_count": 1, "groups": [["A", "B"]]})
+
+    joining = grouping["split_junction_joins"]
+    assert (result["status"], joins_seen) == ("pass", [[["A", "B", "P"]], [], [["A", "B"]]])
+    assert (joining["dropped_joins"], [row["centre_signal_node_count"] for row in joining["rounds"]]) == (
+        ["cluster_A_B_P"], [1, 0])
 
 
 def test_settle_master_signals_hands_the_geometry_join_groups_to_the_join_round(tmp_path: Path, monkeypatch) -> None:

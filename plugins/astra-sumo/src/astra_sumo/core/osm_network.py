@@ -1784,6 +1784,15 @@ def _vehicle_signal_groups(
                           1 for node_id, _, tl_id in rows if tl_id is None and node_id in crossings),
                       kept_crossing_signal_node_count=len(served_crossings - {node_id for node_id, _, tl_id in rows
                                                                              if tl_id is None}))
+    # The signals a centre took over that the reference build has in one controller with a node of the centre: they are
+    # part of the same junction, and the join step takes them in with it (split_junctions._take_in_centre_signals).
+    group_of = {node_id: tl_id for tl_id, signals in controllers.items() if len(signals) > 1 for node_id, _ in signals}
+    centre_signals = {}
+    for row in centres:
+        own_groups = {group_of[node_id] for node_id in row["nodes"] if node_id in group_of}
+        if same_group := [node_id for node_id in row["demoted_signal_nodes"] if group_of.get(node_id) in own_groups]:
+            centre_signals[row["tl"]] = same_group
+    report["centre_group_signals"] = centre_signals
     report.update(centre_controller_count=len(centres), centre_node_count=sum(len(row["nodes"]) for row in centres),
                   split_clusters=sorted(split_clusters, key=_node_order),
                   dropped_nodes=sorted(dropped_nodes, key=_node_order), joins=joins)
@@ -2351,9 +2360,10 @@ def _settle_master_signals(
     grow the junction polygons (with _WIDEN_BEFORE_JOINS off, the widening waits for the joins). Then the split
     junctions of the master (split_junctions.split_junction_groups) are joined, in up to _JOIN_ROUNDS rounds of
     groups that touch no earlier join; ``geometry_groups`` adds the clusters of netconvert's own junction join
-    (_geometry_join_groups) to the first round. A cluster often holds a split-junction group, so the nodes of a
-    join dropped in that round are not left out: one more round, once no new series trap turns up, joins the
-    split-junction groups among them. A join that only opens turns an OSM restriction forbids is kept, and those
+    (_geometry_join_groups) to the first round, and a join of that round that holds a whole stop-line centre takes in
+    the signals the centre took over from its own signal group. A cluster often holds a split-junction group, so the
+    nodes of a join dropped in that round are not left out: one more round, once no new series trap turns up, joins
+    the split-junction groups among them. A join that only opens turns an OSM restriction forbids is kept, and those
     turns are taken out when the master is finished. A join that loses a mandatory turn, gets a program over the
     cycle limit, makes a junction of more links than SUMO loads (JUNCTION_LINK_LIMIT) or leaves its controller in a
     series trap that no demotion resolves is dropped, and its nodes are left out of the next round. When the joins are settled, the lanes that lost their connections get them back
@@ -2499,8 +2509,11 @@ def _settle_master_signals(
                 geometry = geometry_groups()
                 geometry_found = geometry.pop("groups", [])
                 joining["geometry_joins"] = geometry
-            found = split_junction_groups(base_view, excluded=excluded, exits=exits,
-                                          geometry_groups=() if joining["rounds"] else geometry_found)
+            # The signals of a centre are taken in once, like the geometry clusters: when the guard drops the wider
+            # join, the next round finds the junction without them.
+            found = split_junction_groups(
+                base_view, excluded=excluded, exits=exits, geometry_groups=() if joining["rounds"] else geometry_found,
+                centre_signals={} if joining["rounds"] else signal_grouping.get("centre_group_signals", {}))
             # Groups that touch an earlier join would need that join's restrictions checked again; they wait. A
             # group that was dropped as it is does not come back.
             fresh = [row["nodes"] for row in found["groups"]
@@ -2527,6 +2540,7 @@ def _settle_master_signals(
                         "road_linker_edge_count": found.get("road_linker_edge_count", 0),
                         "geometry_group_count": found.get("geometry_group_count", 0),
                         "geometry_groups_not_in_net": found.get("geometry_groups_not_in_net", 0),
+                        "centre_signal_node_count": sum(len(row.get("centre_signal_nodes", ())) for row in found["groups"]),
                         "skipped_groups": found["skipped"][:_STOP_LINE_CENTRE_LIMIT],
                         "skipped_group_count": len(found["skipped"])}
             joining["rounds"].append({**measured, "new_join_count": len(fresh),

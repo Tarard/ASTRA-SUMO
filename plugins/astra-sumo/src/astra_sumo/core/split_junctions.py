@@ -308,6 +308,7 @@ def access_junction_pairs(node_file: Path, edge_file: Path, *, distance_m: float
 def split_junction_groups(
     view: NetView, *, edge_m: float | None = None, span_m: float | None = None, excluded: Iterable[str] = (),
     controller_edge_m: float | None = None, geometry_groups: Iterable[Iterable[str]] = (), exits: Iterable[str] = (),
+    centre_signals: Mapping[str, Iterable[str]] | None = None,
 ) -> dict[str, Any]:
     """Node groups linked by vehicle edges shorter than ``edge_m`` that start or end at a node with 3+ neighbours.
 
@@ -334,6 +335,9 @@ def split_junction_groups(
 
     ``exits`` are nodes where a road leaves the network. Nothing links them, and the rest of their group is joined
     without them: a junction near the border would else swallow the last piece of the road and nobody could leave there.
+
+    ``centre_signals`` names, per stop-line controller, the signals it took over from its own signal group
+    (_take_in_centre_signals).
     """
     edge_m = SPLIT_EDGE_M if edge_m is None else edge_m
     span_m = SPLIT_SPAN_M if span_m is None else span_m
@@ -537,6 +541,7 @@ def split_junction_groups(
     groups, seeded, merged = grouping(layers[0][0])
     for nodes in sorted(groups, key=lambda rows: sorted(rows)):
         settle(nodes, seeded, merged, 0)
+    _take_in_centre_signals(view, kept, centre_signals or {}, excluded | exits, span, span_m)
     if ABSORB_APPROACH_SPLITS:
         _absorb_approach_splits(view, kept, excluded | exits, span)
     return {"edge_m": edge_m, "controller_edge_m": controller_edge_m, "span_m": span_m,
@@ -545,6 +550,27 @@ def split_junction_groups(
             "median_linker_edge_count": len(by_median),
             "geometry_group_count": geometry_count, "geometry_groups_not_in_net": geometry_unknown,
             "groups": kept, "skipped": skipped}
+
+
+def _take_in_centre_signals(view: NetView, kept: list[dict[str, Any]], centre_signals: Mapping[str, Iterable[str]],
+                            blocked: set[str], span: Any, span_m: float) -> None:
+    """Take into a join that holds a whole stop-line centre the signals this centre took over from its own group.
+
+    A signal of a joined controller belongs to the junction, and a group takes in every node of its controller. A
+    stop-line centre demotes the signals of its approaches to plain nodes, so the join no longer saw them: whether
+    one intersection became one junction then hung on the centre's cycle, because a centre above the cycle limit is
+    taken apart and its signals stay in the group. A join never grows wider than ``span_m`` this way.
+    """
+    taken = {node_id for row in kept for node_id in row["nodes"]}
+    for tl_id, signals in sorted(centre_signals.items()):
+        centre = view.controller_nodes.get(tl_id, set())
+        row = next((row for row in kept if centre and centre <= set(row["nodes"])), None)
+        added = {node_id for node_id in signals if node_id in view.junctions} - taken - blocked
+        if row is None or not added or (width := span(set(row["nodes"]) | added)) > span_m:
+            continue
+        row.update(nodes=sorted({*row["nodes"], *added}), span_m=round(width, 2),
+                   centre_signal_nodes=sorted({*row.get("centre_signal_nodes", ()), *added}))
+        taken |= added
 
 
 def _absorb_approach_splits(view: NetView, kept: list[dict[str, Any]], excluded: set[str], span: Any) -> None:
