@@ -101,6 +101,37 @@ def test_directional_access_applies_to_the_matching_edge_direction(direction, bu
     assert row["mode"] == "bus" and row["applies_to_edge"] is bus_allowed and row["edge_direction"] == direction
 
 
+@pytest.mark.parametrize("tags,direction,after", [
+    # netconvert reads plain access alone. A ban on cars only leaves everyone else on the road (Bahnhofstrasse, Zurich).
+    ({"motorcar": "no"}, "forward", {"bus", "motorcycle", "bicycle"}),
+    ({"motorcar": "no", "access": "destination"}, None, {"bus", "motorcycle", "bicycle"}),
+    # A ban in one direction closes the edge of that direction (Gaensemarkt and Steintordamm, Hamburg).
+    ({"motor_vehicle:forward": "no", "bus:forward": "yes"}, "forward", {"bus", "bicycle"}),
+    ({"motor_vehicle:forward": "no", "bus:forward": "yes"}, "backward", {"passenger", "private", "bus", "motorcycle", "bicycle"}),
+    ({"access:backward": "no", "bus": "yes", "bicycle": "yes"}, "backward", {"bus", "bicycle"}),
+    ({"motorcar:backward": "no"}, "backward", {"bus", "motorcycle", "bicycle"}),
+    # Deliveries at some hours do not open a closed direction (Gaensemarkt, Hamburg, way 551319328).
+    ({"motor_vehicle:forward": "no", "motor_vehicle:forward:conditional": "delivery @ (21:00-11:00)"}, "forward", {"bicycle"}),
+    ({"motor_vehicle:forward": "no", "motor_vehicle:forward:conditional": "delivery @ (21:00-11:00)"}, "backward",
+     {"passenger", "private", "bus", "motorcycle", "bicycle"}),
+    # A list of lanes for the other direction does not open this one (Gaensemarkt, Hamburg, way 238754830).
+    ({"motor_vehicle:forward": "no", "access:lanes:backward": "yes|no|no", "vehicle:lanes:backward": "|no"}, "forward", {"bicycle"}),
+    # The more specific key for cars opens what a broader ban closes.
+    ({"motor_vehicle:forward": "no", "motorcar": "yes"}, "forward", {"passenger", "private", "bicycle"}),
+])
+def test_a_fixed_ban_on_cars_closes_the_road_under_every_key(tags, direction, after):
+    current = {"allow": "passenger private bus motorcycle bicycle"}
+    result = resolve_static_osm_access(tags, current, edge_direction=direction)
+    assert result["status"] == "pass" and set(result["attributes"]["allow"].split()) == after
+
+
+@pytest.mark.parametrize("tags", [{"motorcar": "yes"}, {"motorcar": "destination"}, {"access": "no"}, {"motorcycle": "no"}, {"hgv": "no"},
+                                  {"motorcar:conditional": "no @ (22:00-03:00)"}])
+def test_a_road_without_a_fixed_ban_that_netconvert_misses_is_left_alone(tags):
+    current = {"allow": "passenger bus"}
+    assert resolve_static_osm_access(tags, current) == {"status": "not_applicable", "attributes": current, "decisions": [], "review": []}
+
+
 @pytest.mark.parametrize("tags", [{"vehicle": "no", "vehicle:backward": "no"}, {"vehicle": "no", "bicycle": "no", "bicycle:forward": "no"},
                                   {"vehicle": "no", "foot": "designated", "foot:forward": "designated"}])
 def test_directional_value_equal_to_the_static_value_is_a_no_op(tags):

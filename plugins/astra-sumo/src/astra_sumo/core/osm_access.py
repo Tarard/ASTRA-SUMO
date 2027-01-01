@@ -1,8 +1,9 @@
 """Preserve explicit static OSM vehicle restrictions missed by netconvert.
 
-SUMO 1.27.1 imports bus/foot/bicycle exceptions but ignores road-level
-vehicle and motor_vehicle tags. Keep original OSM bytes and correct only
-source-identified lanes with an explicit broad ``no`` restriction.
+SUMO 1.27.1 imports ``access`` and bus/foot/bicycle exceptions but ignores the
+road-level tags vehicle, motor_vehicle and motorcar and every ban for one
+direction. Keep original OSM bytes and correct only source-identified lanes
+with a fixed ``no`` under one of these keys (``CAR_BAN_KEYS``).
 """
 
 from __future__ import annotations
@@ -37,6 +38,10 @@ _MODE_KEYS = {
     "bicycle": ("bicycle",), "scooter": ("small_electric_vehicle",),
     "pedestrian": ("foot",),
 }
+# A fixed ``no`` under one of these keys closes a road, or one direction of it, to cars. netconvert reads plain ``access`` alone.
+CAR_BAN_KEYS = ("vehicle", "motor_vehicle", "motorcar",
+                *(f"{key}:{direction}" for key in ("access", "vehicle", "motor_vehicle", "motorcar")
+                  for direction in ("forward", "backward")))
 _ALLOW = {"yes", "designated", "permissive", "official"}
 _ACCESS_KEYS = {"access", "vehicle", "motor_vehicle", *[key for keys in _MODE_KEYS.values() for key in keys]}
 # Values naming who may travel or why. SUMO classes cannot express a trip purpose, so the native permission stays.
@@ -93,6 +98,11 @@ def _kept_native_rule(value: str) -> tuple[str, str] | None:
     return None
 
 
+def _has_fixed_ban(tags: Mapping[str, str]) -> bool:
+    """Whether a way has a fixed ``no`` that netconvert does not read (``CAR_BAN_KEYS``)."""
+    return any(str(tags.get(key, "")).strip().lower() == "no" for key in CAR_BAN_KEYS)
+
+
 def _edge_direction(edge_id: str, way_id: str) -> str | None:
     """Travel direction of a netconvert edge along its OSM way; None when the edge id does not tell."""
     base = edge_id[1:] if edge_id.startswith("-") else edge_id
@@ -114,7 +124,7 @@ def resolve_static_osm_access(tags: Mapping[str, str], attributes: Mapping[str, 
     keep their state.
     """
     normalized = {str(key): str(value).strip().lower() for key, value in tags.items()}
-    if not any(normalized.get(key) == "no" for key in ("vehicle", "motor_vehicle")):
+    if not _has_fixed_ban(normalized):
         return {"status": "not_applicable", "attributes": dict(attributes), "decisions": [], "review": []}
     suffixed_keys = sorted(key for key in normalized if ":" in key and key.split(":", 1)[0] in _ACCESS_KEYS)
     allowed = set(attributes.get("allow", "").split())
@@ -173,12 +183,17 @@ def resolve_static_osm_access(tags: Mapping[str, str], attributes: Mapping[str, 
                                       "rule": "directional_suffix", "reason": "directional_access_applied"})
                     if applies and keys.index(family) >= chosen_rank:
                         chosen, chosen_rank = (complex_key, value), keys.index(family)
-            elif parts == ["conditional"]:
+            elif len(parts) > 1 and {"forward": "backward", "backward": "forward"}.get(edge_direction or "") in parts:
+                # A condition or a list of lanes for the other direction says nothing about this one.
+                decisions.append({**row, "edge_direction": edge_direction, "applies_to_edge": False,
+                                  "rule": "directional_suffix", "reason": "directional_access_applied"})
+            elif parts == ["conditional"] or (edge_direction is not None and parts == [edge_direction, "conditional"]):
                 clauses = _conditional_clauses(value)
                 timed = bool(clauses) and all(condition for _, condition in clauses)
                 untimed = bool(clauses) and not any(condition for _, condition in clauses)
                 restrictions = {restriction for restriction, _ in clauses or ()}
-                delivery_only = bool(static) and static[1] == "no" and restrictions <= {"no", "delivery"}
+                # A fixed value for this direction was read before its condition and counts like one for the whole road.
+                delivery_only = bool(chosen) and chosen[1] == "no" and restrictions <= {"no", "delivery"}
                 if delivery_only and (timed or untimed):
                     decisions.append({**row, **static_row,
                                       "rule": "delivery_only_conditional" if timed else "untimed_delivery_conditional",
@@ -616,13 +631,13 @@ def correct_osm_access_permissions(
     ways: dict[str, dict[str, str]] = {}
 
     def outside_gate() -> Iterator[dict[str, str]]:
-        """Tags of each way outside the vehicle/motor_vehicle=no gate; gated ways go to ``ways``."""
+        """Tags of each way without a fixed ban that netconvert does not read; the others go to ``ways``."""
         with gzip.open(osm_file, "rb") if osm_file.suffix == ".gz" else osm_file.open("rb") as handle:
             for way in DirectChildren(read_blocks(handle)):
                 if way.tag != "way":
                     continue
                 tags = {tag.attrib["k"]: tag.attrib["v"] for tag in way.findall("tag")}
-                if any(tags.get(key, "").strip().lower() == "no" for key in ("vehicle", "motor_vehicle")):
+                if _has_fixed_ban(tags):
                     ways[way.attrib["id"]] = tags
                 else:
                     yield tags
