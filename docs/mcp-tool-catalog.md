@@ -28,8 +28,8 @@ Exit code 0 means `pass`, `measured` or `no_effect`; 1 means review is needed; 3
 | `astra network check-change <before.net.xml> <after.net.xml> <new-dir>` | After any edit: list the ways, greens and crossings it broke and what else changed outside the declared list, with what is not compared (`--declared <list.csv>`); `--signal-states <before> <after>` also compares the greens of two drives |
 | `astra network calibrate <net.xml> <facts.json> <out.json>` | Measure a network against dated road facts |
 
-The request of `astra build` has nine fields: `output_dir`, `bbox`, `profile`, `source_osm_path`, `traffic_layers`,
-`network_layers`, `timeout_seconds`, `traffic_side` and `one_stage_lights_keep_cycle`. `standard` is the only profile.
+The request of `astra build` has ten fields: `output_dir`, `bbox`, `profile`, `source_osm_path`, `traffic_layers`,
+`network_layers`, `timeout_seconds`, `traffic_side`, `one_stage_lights_keep_cycle` and `scenario_window`. `standard` is the only profile.
 `traffic_side` is `auto` by default: bundled country boundaries give left- or right-hand traffic without a network
 request; `right` or `left` sets it. Next to a border between a left-hand and a right-hand country the build asks
 Overpass for the country, and a failed lookup builds right-hand and opens the `traffic_side` review gate. Every build
@@ -47,6 +47,13 @@ stage for cars run the seconds of their own plan as a fixed program. As built, S
 and serves a red that nobody asked for. A light whose plan gives the cars less green than the built light can stays as
 built. `one_stage_lights` in the result names each light, with the reason where it stays. It is not shown to let more
 cars arrive.
+
+`scenario_window` (none by default) is the modelled day and hours in local time, `2026-12-01T06:00/2026-12-01T10:00`. The
+build then reads the bans that OSM gives for some hours or dates (`motorcar:conditional` and the keys above it) and writes
+the roads they close to cars in `time_bans.file`, a SUMO additional file with times in seconds from the start of the window;
+the network keeps these roads. Conditions it cannot read, such as public holidays, are named and close nothing. Without a
+window the result says how many ways have such a condition, and a warning names the roads that are closed but for some hours:
+they stay open all day.
 
 `astra network compare-reference` compares after the build: road hierarchy, road scope, junction joins, topology
 and road connectivity. `--bbox=<west,south,east,north>` clips a copy of the reference to the built area first

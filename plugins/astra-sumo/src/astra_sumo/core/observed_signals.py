@@ -31,6 +31,7 @@ from typing import Any
 
 from .artifact_io import write_json_atomic
 from .candidate_contracts import file_sha256
+from .car_turns import car_connections
 from .lane_movements import bind_lanes, exit_edge, lanes_across, read_movements
 
 STATES = frozenset("ruGyoO")
@@ -97,8 +98,7 @@ def link_groups(net: Any, movements: list[dict[str, Any]]) -> tuple[dict[str, di
     reasons: dict[str, str] = {}
     for edge in net.getEdges():
         car_lanes = [lane.getIndex() for lane in edge.getLanes() if lane.allows("passenger")]
-        links = [(connection, other) for other, connections in edge.getOutgoing().items() if other.allows("passenger")
-                 for connection in connections if connection.getFromLane().allows("passenger") and connection.getTLSID()]
+        links = [(connection, connection.getTo()) for connection in car_connections(edge) if connection.getTLSID()]
         if not links:
             continue
         lanes = bound.get(edge.getID(), set())

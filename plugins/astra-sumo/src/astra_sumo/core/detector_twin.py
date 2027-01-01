@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from .artifact_io import write_json_atomic
+from .car_turns import car_may_follow
 from .command_runner import CAN_ASK_TO_STOP
 from .detector_demand import (
     CandidateRoute,
@@ -241,7 +242,7 @@ def _reach_of_name(net: Any, start: Any, toward: str, names: dict[str, str]) -> 
         if travelled > TOWARD_SEARCH_M:
             continue
         for following in edge.getOutgoing():
-            if following.getID() not in seen and following.allows("passenger"):
+            if following.getID() not in seen and car_may_follow(edge, following):
                 seen.add(following.getID())
                 heapq.heappush(queue, (travelled + following.getLength(), following.getID()))
     return math.inf
@@ -1669,6 +1670,11 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
             f"{capacity['above_capacity_at_most']} counted flows exceed what the next signal can pass even with its "
             f"longest green (worst: {worst['counted_peak_per_hour']} vehicles an hour at {worst['detector_id']} "
             f"against {worst['capacity_at_most_per_hour']} at {worst['controller']}); the run will queue there")
+    if capacity["places_to_audit"]:
+        report["warnings"].append(
+            f"{len(capacity['places_to_audit'])} counted flows are above {capacity['audit_trigger_ratio']:.0%} of what the next "
+            "signal passes as written: look at these places (counter, lanes, turns, green) before the run; "
+            "stages.capacity.places_to_audit names them")
     if not known:
         return finish("blocked", "no_count_of_an_active_detector_in_the_window")
     if not constraints:

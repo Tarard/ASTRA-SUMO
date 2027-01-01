@@ -15,6 +15,7 @@
 | `timeout_seconds` | default 240; per call, not for the whole run: each netconvert, sumo and duarouter call and, without `source_osm_path`, each Overpass request (up to 6 attempts per tile with pauses of about five minutes in all; when the public server stays away, try later or pass an extract as `source_osm_path`) |
 | `traffic_side` | `auto` (default): left- or right-hand traffic from bundled country boundaries, no network needed; `right` or `left` sets it. Check `traffic_side` in the result; next to a left/right border the country is looked up online, and a failed lookup builds right-hand and opens the `traffic_side` review gate |
 | `one_stage_lights_keep_cycle` | `false` (default). `true`: lights with one green stage for cars run their planned cycle; see "Lights with one car stage" |
+| `scenario_window` | optional: the modelled day and hours in local time, `2026-12-01T06:00/2026-12-01T10:00`. Roads that OSM closes to cars in these hours go into `time_bans.file`; load it beside the network. Ask the user for the day when `time_bans.ways_with_a_condition_for_cars` is not 0 |
 
 ```json
 {"output_dir": "outputs/area-v1", "bbox": "<west>,<south>,<east>,<north>", "profile": "standard", "traffic_layers": "passenger"}
@@ -144,9 +145,10 @@ With `one_stage_lights_keep_cycle` such a light runs its planned seconds as a fi
 - `build.osm_access_correction` describes the access correction. `decisions` lists each settled way finding with its
   `rule` and `reason`; `review` keeps only open items. `added_class_movements` measures each class a lane gained:
   rows with `status: no_effect` were reverted (`new_class_has_no_loaded_movement`), because the correction creates no
-  movement. `unevaluated_outside_gate` counts access tags on ways without `vehicle=no` or `motor_vehicle=no`, which
-  the correction does not read. `network_build: review_required` carries reason `osm_access_findings_open` (open
-  `review` items, such as time windows without a scenario date) or `newly_allowed_modes_require_connectivity_review`
+  movement. It reads ways with a fixed ban that netconvert misses (`vehicle`, `motor_vehicle` or `motorcar` is `no`, or
+  one of these or `access` for one direction). `unevaluated_outside_gate` counts access tags on all other ways.
+  `network_build: review_required` carries reason `osm_access_findings_open` (open
+  `review` items, such as time windows, which `time_bans` reads for the modelled hours) or `newly_allowed_modes_require_connectivity_review`
   (an addition could not be reverted).
 - When strict connectivity fails, the run extracts the largest passenger component and checks that instead:
   `connected_core_file`, with the dropped parts in `connected_core_discarded_components_review_file`. The core is a

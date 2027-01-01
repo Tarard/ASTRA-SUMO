@@ -10,6 +10,9 @@ written and the largest it can reach.
 A ratio above 1 at the largest share means the counted flow cannot pass that approach in the simulation, whatever
 the routes are. The signal times are netconvert's, not observed ones; a real junction that carries the flow has a
 different program or more lanes than the network.
+
+A ratio as written above ``AUDIT_TRIGGER_RATIO`` is no error by itself: near capacity a wrong counter, a lost lane or
+an assumed green decide whether the place holds. ``places_to_audit`` names these places for a look before the run.
 """
 from __future__ import annotations
 
@@ -18,8 +21,13 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from .car_turns import car_connections, car_may_turn
+
 # Vehicles one lane discharges per hour of green.
 SATURATION_FLOW_PER_LANE_H = 1800.0
+# Counted flow over the room of the next signal from which a place is looked at before the run. Usual practice calls an
+# approach near its capacity from here on.
+AUDIT_TRIGGER_RATIO = 0.85
 MAX_EDGES_DOWNSTREAM = 6
 # An edge at least this long lets a vehicle change lane; on a chain of shorter edges it keeps the lane it has.
 LANE_CHANGE_M = 50.0
@@ -62,13 +70,11 @@ def signal_capacity_check(net: Any, net_file: Path, peak_flow_per_hour: dict[str
     lanes_at: dict[str, dict[str, set[int]]] = {}
     controller_of: dict[str, str] = {}
     for edge in net.getEdges(withInternal=False):
-        for lane in edge.getLanes():
-            if not lane.allows("passenger"):
-                continue
-            for connection in lane.getOutgoing():
-                if connection.getTLSID():
-                    lanes_at.setdefault(edge.getID(), {}).setdefault(lane.getID(), set()).add(connection.getTLLinkIndex())
-                    controller_of[edge.getID()] = connection.getTLSID()
+        for connection in car_connections(edge):
+            if connection.getTLSID():
+                lane_id = connection.getFromLane().getID()
+                lanes_at.setdefault(edge.getID(), {}).setdefault(lane_id, set()).add(connection.getTLLinkIndex())
+                controller_of[edge.getID()] = connection.getTLSID()
     rows = []
     for detector_id, edge_id in sorted(edge_of_detector.items()):
         flow = peak_flow_per_hour.get(detector_id)
@@ -76,7 +82,7 @@ def signal_capacity_check(net: Any, net_file: Path, peak_flow_per_hour: dict[str
             continue
         edge, steps = net.getEdge(edge_id), 0
         while edge.getID() not in lanes_at and steps < MAX_EDGES_DOWNSTREAM:
-            following = [other for other in edge.getOutgoing() if other.allows("passenger")]
+            following = {connection.getTo() for connection in car_connections(edge)}
             if not following:
                 break
             # The continuation with the most lanes, then the fastest: the road the counted traffic mostly stays on.
@@ -103,6 +109,10 @@ def signal_capacity_check(net: Any, net_file: Path, peak_flow_per_hour: dict[str
             "detectors_checked": len(rows),
             "above_capacity_as_written": sum(ratio(row, "ratio_as_written") > 1.0 for row in rows),
             "above_capacity_at_most": sum(ratio(row, "ratio_at_most") > 1.0 for row in rows),
+            "audit_trigger_ratio": AUDIT_TRIGGER_RATIO,
+            "places_to_audit": [{key: row[key] for key in ("detector_id", "detector_edge", "signal_edge", "controller", "ratio_as_written")}
+                                for row in sorted(rows, key=lambda row: -ratio(row, "ratio_as_written"))
+                                if ratio(row, "ratio_as_written") > AUDIT_TRIGGER_RATIO],
             "approaches": rows}
 
 
@@ -113,7 +123,7 @@ def _car_lanes(edge: Any) -> list[int]:
 def _reached(edge: Any, lanes: set[int], following: Any) -> set[int]:
     """The car lanes of ``following`` that connections from ``lanes`` of ``edge`` lead into."""
     return {connection.getToLane().getIndex() for connection in edge.getOutgoing().get(following, ())
-            if connection.getFromLane().getIndex() in lanes and connection.getToLane().allows("passenger")}
+            if connection.getFromLane().getIndex() in lanes and car_may_turn(connection)}
 
 
 def lane_continuity(net: Any, driven: list[tuple[str, ...]], counted_edges: set[str], *,

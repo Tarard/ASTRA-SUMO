@@ -31,6 +31,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, NamedTuple, Sequence
 
+from .car_turns import car_may_follow
 from .twin_metrics import geh
 
 HOUR = 3600
@@ -70,7 +71,7 @@ def _ways(edge: Any, following: bool) -> list[Any]:
     found = []
     for other in (edge.getOutgoing() if following else edge.getIncoming()):
         turns_back = other.getToNode() is edge.getFromNode() and other.getFromNode() is edge.getToNode()
-        if other.allows("passenger") and not turns_back:
+        if not turns_back and (car_may_follow(edge, other) if following else car_may_follow(other, edge)):
             found.append(other)
     return found
 

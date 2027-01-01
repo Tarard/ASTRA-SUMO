@@ -20,6 +20,7 @@ EXPECTED_PARAMETERS = (
     "timeout_seconds",
     "traffic_side",
     "one_stage_lights_keep_cycle",
+    "scenario_window",
 )
 
 
@@ -35,6 +36,7 @@ def test_osm_cleanup_v2_has_one_small_public_contract() -> None:
         ({"profile": "standard"}, "traffic_layers"),
         ({"profile": "reference_matched", "traffic_layers": "passenger"}, "profile"),
         ({"profile": "standard", "traffic_layers": "passenger", "network_layers": "multimodal"}, "network_layers"),
+        ({"profile": "standard", "traffic_layers": "passenger", "scenario_window": "2026-12-01"}, "scenario_window"),
         ({"profile": "standard", "traffic_layers": "bicycle", "network_layers": "vehicle"}, "network_layers"),
         ({"profile": "standard", "traffic_layers": "passenger", "network_layers": "vehicle,bicycle"}, "network_layers"),
     ],
@@ -75,6 +77,7 @@ def test_osm_cleanup_cli_adapter_only_converts_paths(monkeypatch, tmp_path: Path
         "timeout_seconds": 90.0,
         "traffic_side": "auto",
         "one_stage_lights_keep_cycle": False,
+        "scenario_window": None,
     }
 
 

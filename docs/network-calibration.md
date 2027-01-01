@@ -306,9 +306,12 @@ matching edge direction and stays open when the direction is unknown. Purpose
 values such as `private` or `destination`, `dismount`, `use_sidepath` and
 category values keep the native permission, because a SUMO vehicle class cannot
 express a trip purpose. Time windows other than delivery-only rules stay in
-`review`, since no scenario date exists to evaluate them. The correction reads
-only ways with `vehicle=no` or `motor_vehicle=no`; `unevaluated_outside_gate`
-counts the access tags it leaves unread.
+`review`: a ban for some hours cannot go into a network. `astra build` reads
+them for the hours of `scenario_window` and writes a closing file beside the
+network (`time_bans`). The correction reads only ways with a fixed `no` that
+netconvert misses: under `vehicle`, `motor_vehicle` or `motorcar`, or under one
+of these or `access` with `:forward` or `:backward`. `unevaluated_outside_gate`
+counts the access tags of all other ways.
 
 For geometry changes, declare mutable junctions and roads before conversion.
 The native conversion produces a proposal. Restore the network outside that

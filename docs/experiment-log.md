@@ -19,6 +19,24 @@ How the numbers here were measured:
 
 ## Open
 
+### 2027-01-01 Lanes lost turns they are painted for, and roads closed to cars stayed open
+
+- Symptom: a lane painted for two turns kept one at 23 of 80 such lanes of the Hamburg build and 13 of 61 in Zurich. At
+  the south end of Zurich's Milchbuck tunnel two lanes turn left and the network had one: about 1,150 cars an hour in it.
+  Streets with `motorcar=no` (Bahnhofstrasse, Hardgutstrasse) and bans for one direction were open to cars.
+- Cause of the lanes: painted arrows counted only beside a lane that leads nowhere. At none of these lanes was there one.
+- Cause of the roads: netconvert reads `access` alone, and the correction started only at `vehicle=no` or
+  `motor_vehicle=no`. A condition (`delivery @ ...`) on a ban for one direction left it undecided, so the road stayed open.
+- Now: 3 of 80 and 1 of 61 lanes. Two of the four lead into a road that another one feeds at a junction without a light;
+  there a new connection would make both merge blindly, so the rule leaves them. Against Hamburg's own lane table, 18 of 226
+  approaches changed: 9 became right, none became wrong, 9 differ before and after, mostly by a turn back. On 24 photos 13
+  show the new turns and none speaks against them; on most of the others the arrows cannot be read.
+- A list of lanes or a condition for the other direction (`access:lanes:backward`) had kept four pieces of Gaensemarkt open
+  after the first repair; it now says nothing about this direction. Bans by hour go into a closing file for the modelled hours (`scenario_window`); most of
+  Zurich's hold at night, and closing them in the network would shut a whole quarter by day.
+- netconvert's `--osm.turn-lanes` alone mends less (17 to 10 lanes and 9 to 3 on a plain import).
+- Not touched: one controller built as several lights, and green times. That a city runs better with these lanes is not shown.
+
 ### 2026-12-25 Lights with one car stage stop the cars for nobody
 
 - Symptom: lights planned with 82 to 91 % green drove 40 to 67 % and stopped the cars 130 to 280 times an hour.

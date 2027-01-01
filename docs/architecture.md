@@ -24,7 +24,7 @@ The [command and MCP tool catalog](mcp-tool-catalog.md) lists every command.
 
 ## The build is a list of stages
 
-`astra build` runs `run_osm_cleanup_workflow` in `core/osm_workflow/cleanup.py`: ten stage functions over one
+`astra build` runs `run_osm_cleanup_workflow` in `core/osm_workflow/cleanup.py`: eleven stage functions over one
 run-state object, in this order. A stage that sets the result ends the run.
 
 1. Plan: check the request, resolve the area, derive the network plan from the requested traffic layers.
@@ -33,10 +33,11 @@ run-state object, in this order. A stage that sets the result ends the run.
 4. Layers: cut the requested layers from the master; the passenger gates then run on the vehicle layer.
 5. Connectivity: measure passenger connectivity; fall back to the largest connected core when it is not strict.
 6. Lights, only when `one_stage_lights_keep_cycle` is set: lights with one car stage run their planned cycle.
-7. Audits: topology, routeability, Connection Mode, boundary completeness and the standard NEMA scan.
-8. Gates: collect warnings, set every gate and decide the status.
-9. Report: assemble the report of the run.
-10. Review page and record: the review HTML, `workflow.manifest.json` and `network-handoff.json`.
+7. Bans by time: the roads OSM closes to cars in the modelled hours (`scenario_window`) go into a closing file beside the network.
+8. Audits: topology, routeability, Connection Mode, boundary completeness and the standard NEMA scan.
+9. Gates: collect warnings, set every gate and decide the status.
+10. Report: assemble the report of the run.
+11. Review page and record: the review HTML, `workflow.manifest.json` and `network-handoff.json`.
 
 A comparison with a reference network is a separate step after the build
 (`astra network compare-reference`). It never changes what the build produced.
@@ -52,8 +53,12 @@ A comparison with a reference network is a separate step after the build
   lane access tags fitted to the lanes, and the painted arrows of the car lanes.
 - `core/emergency_signals.py`: map signals that only an emergency vehicle switches on, which get no light.
 - `core/one_stage_lights.py`: lights with one green stage for cars run their planned cycle (option of the build, off).
+- `core/osm_access.py`: fixed bans that netconvert does not read, for cars alone and for one direction too.
+- `core/osm_time_bans.py`: bans by day and hour, as a closing file for the modelled hours.
+- `core/car_turns.py`: whether a car may make a turn: both lanes and the turn itself must allow it.
 - `core/osm_border.py`: the roads that go on beyond the box, and those an extract cuts off there.
-- `core/twin_capacity.py`: counted peak flow against the green capacity of the next signal, reported before the fit.
+- `core/twin_capacity.py`: counted peak flow against the green capacity of the next signal, reported before the fit, and
+  the places near capacity that are worth a look before the run.
 - `core/detector_twin.py`: the detector-count twin of any network, as one list of stages behind `astra twin build`;
   `core/twin_calibration.py` fits vehicles and departures to the counts at simulated travel times,
   `core/twin_calibrators.py` holds the counted flow on counted edges with SUMO calibrators (`fit_method: calibrators`),
@@ -129,8 +134,10 @@ Domain packages never import `tools` or `server`. Commands that take a JSON requ
 - Lanes keep going where the road does, and in their order: where two lanes of an approach lead into one road
   crossed, the same lanes are connected in the order they lie in. A car lane that leads nowhere takes over one of the
   ways of the nearest lane that has several, or gets the free lane next to its neighbour's target, unless its painted
-  arrow (`turn:lanes`) names another way; at a signal a lane that another road feeds counts as free. Where every lane of
-  such an approach has an arrow and the arrows name as many sides as roads go on, the lanes follow the paint. Where one
+  arrow (`turn:lanes`) names another way; at a signal a lane that another road feeds counts as free. Where the arrows of
+  an approach fit its ways on clearly, the lanes follow the paint, also when every lane leads somewhere already: a lane
+  painted for two turns keeps both. Lanes painted for two turns that still lead into fewer, and painted approaches whose
+  tag names another number of lanes, are counted and named (`painted_for_two_turns`, `arrows_not_read`). Where one
   carriageway goes on with fewer or more car lanes, the ending lane merges into its neighbour's lane by turns (a
   `zipper` node) and the new lane gets a feeder; a node where a carriageway splits or merges over 20 m or more becomes a
   band 2 m deep, so the two edges keep their length. No turn between two edges is opened that was not there, and a
