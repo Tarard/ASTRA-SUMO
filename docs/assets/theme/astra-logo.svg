@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" ><defs>
-<linearGradient id="lg1" x1="0" y1="0" x2="0.35" y2="1"><stop offset="0" stop-color="#d9f6e6"/><stop offset="0.55" stop-color="#9fe3c0"/><stop offset="1" stop-color="#5fca98"/></linearGradient>
-<linearGradient id="lg2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8fdcb6"/><stop offset="1" stop-color="#3fb682"/></linearGradient>
+<linearGradient id="lg1" x1="0" y1="0" x2="0.35" y2="1"><stop offset="0" stop-color="#d7f5f2"/><stop offset="0.55" stop-color="#8fe0d9"/><stop offset="1" stop-color="#39c5bb"/></linearGradient>
+<linearGradient id="lg2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#86dcd5"/><stop offset="1" stop-color="#39c5bb"/></linearGradient>
 <radialGradient id="lg3" cx="0.5" cy="0.12" r="0.5"><stop offset="0" stop-color="#ffffff" stop-opacity="0.85"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>
 <linearGradient id="lg4" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.90"/></linearGradient>
 <filter id="lf1" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="9"/></filter>

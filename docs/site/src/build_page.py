@@ -11,27 +11,27 @@ CASE_CSS = r'''
 .case>p{color:rgba(255,255,255,.8);font-size:clamp(16px,1.4vw,20px);max-width:46em;margin:0 0 12px}
 .ladder{display:grid;grid-template-columns:repeat(4,1fr);gap:clamp(8px,1.2vw,18px);margin:40px 0 18px}
 .ladder div{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);border-radius:22px;padding:20px 22px;position:relative;overflow:hidden}
-.ladder i{position:absolute;left:0;bottom:0;height:4px;background:#7fe3b4;border-radius:0 4px 0 0}
+.ladder i{position:absolute;left:0;bottom:0;height:4px;background:#39c5bb;border-radius:0 4px 0 0}
 .ladder b{display:block;font-size:clamp(34px,5vw,76px);letter-spacing:-.035em;font-weight:680;line-height:1;font-variant-numeric:tabular-nums}
 .ladder span{display:block;font-size:13.5px;color:rgba(255,255,255,.74);margin-top:10px}
-.ladder em{display:block;font-style:normal;font-size:12px;color:#7fe3b4;font-weight:650;letter-spacing:.14em;text-transform:uppercase;margin-bottom:10px}
+.ladder em{display:block;font-style:normal;font-size:12px;color:#39c5bb;font-weight:650;letter-spacing:.14em;text-transform:uppercase;margin-bottom:10px}
 .seen{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(16px,3vw,48px);align-items:center;margin:54px 0 10px}
 .seen img{width:100%;height:auto;border-radius:22px;display:block}
 .seen h3{font-size:clamp(22px,2.4vw,34px);letter-spacing:-.02em;margin:0 0 12px}.seen p{color:rgba(255,255,255,.8);font-size:clamp(15px,1.25vw,17.5px);margin:0 0 10px;max-width:38em}
 .rung{display:grid;grid-template-columns:minmax(0,8fr) minmax(0,5fr);gap:clamp(16px,2.4vw,40px);align-items:start;margin:64px 0 0}
-.rung .pics{display:grid;gap:14px}.rung .ne{display:grid;grid-template-columns:1fr 1fr;gap:12px}.rung .ne img{aspect-ratio:2020/1484;background:#fff;box-shadow:none}.rung figure{margin:0}.rung figcaption{font-size:12.5px;color:rgba(255,255,255,.62);padding:8px 4px 0}.rung figcaption code{color:#7fe3b4}
+.rung .pics{display:grid;gap:14px}.rung .ne{display:grid;grid-template-columns:1fr 1fr;gap:12px}.rung .ne img{aspect-ratio:2020/1484;background:#fff;box-shadow:none}.rung figure{margin:0}.rung figcaption{font-size:12.5px;color:rgba(255,255,255,.62);padding:8px 4px 0}.rung figcaption code{color:#39c5bb}
 .rung img{display:block;width:100%;height:auto;aspect-ratio:16/10;border-radius:clamp(10px,1.4vw,24px);background:#111;box-shadow:0 30px 80px rgba(0,0,0,.55)}
 .rung .big{font-size:clamp(56px,7.4vw,116px);line-height:.95;letter-spacing:-.04em;font-weight:680;font-variant-numeric:tabular-nums;margin:8px 0 6px}
-.rung .unit{font-size:15px;font-weight:600;color:#7fe3b4}
+.rung .unit{font-size:15px;font-weight:600;color:#39c5bb}
 .rung h3{font-size:clamp(20px,2vw,28px);letter-spacing:-.02em;margin:18px 0 8px}
 .rung p{color:rgba(255,255,255,.8);font-size:15.5px;margin:0 0 10px}
 .rung dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:13.5px;color:rgba(255,255,255,.7);margin:14px 0 0}.rung dt{color:rgba(255,255,255,.5)}.rung dd{margin:0}
-.curve{position:relative;margin-top:18px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);border-radius:16px;padding:12px 14px 8px;--obs:#8fb0ff;--sim:#5fd39e}
+.curve{position:relative;margin-top:18px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);border-radius:16px;padding:12px 14px 8px;--obs:#8fb0ff;--sim:#39c5bb}
 .curve svg{display:block;width:100%;height:120px;overflow:visible}.curve .ax{display:flex;justify-content:space-between;font-size:10.5px;color:rgba(255,255,255,.5)}
 .curve .lg{display:flex;gap:16px;font-size:11.5px;color:rgba(255,255,255,.7);margin-bottom:6px}.curve .lg i{display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle}
 .curve .tip{transform:translate(-50%,-115%);background:#fff;color:#111}
 .case small{display:block;color:rgba(255,255,255,.5);font-size:11.5px;margin-top:12px}
-.case details.more{margin-top:14px;color:rgba(255,255,255,.6);font-size:13px;max-width:60em}.case details.more summary{cursor:pointer;color:#7fe3b4;font-weight:600}.case details.more p{font-size:13px;color:rgba(255,255,255,.62);margin:10px 0 0;max-width:60em}
+.case details.more{margin-top:14px;color:rgba(255,255,255,.6);font-size:13px;max-width:60em}.case details.more summary{cursor:pointer;color:#39c5bb;font-weight:600}.case details.more p{font-size:13px;color:rgba(255,255,255,.62);margin:10px 0 0;max-width:60em}
 .case .note{color:rgba(255,255,255,.66)!important;max-width:60em;margin-top:40px}
 @media (max-width:900px){.ladder{grid-template-columns:1fr 1fr}.seen,.rung{grid-template-columns:1fr}}
 '''
@@ -40,13 +40,13 @@ css = '''
 .top img{width:92px;height:92px;filter:drop-shadow(0 14px 30px rgba(0,0,0,.5))}
 .top h1{font-size:clamp(40px,7vw,104px);line-height:1.02;letter-spacing:-.03em;font-weight:680;margin:28px auto 18px;max-width:13em}
 .top p{font-size:clamp(17px,2vw,23px);color:rgba(255,255,255,.8);max-width:32em;margin:0 auto 26px}
-.top .eyebrow,.shot .eyebrow{color:#7fe3b4}
+.top .eyebrow,.shot .eyebrow{color:#39c5bb}
 .shots{background:#0b0f0d;color:#fff;padding:20px 0 90px}
 .shot{max-width:1680px;margin:0 auto;padding:44px clamp(0px,2.2vw,36px) 0}
 .shot a{display:block}.shot img{display:block;width:100%;height:auto;aspect-ratio:16/10;border-radius:clamp(0px,1.6vw,26px);background:#111;box-shadow:0 30px 80px rgba(0,0,0,.55)}
 .shot figcaption{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:10px 40px;align-items:start;padding:26px clamp(18px,2vw,8px) 0}
 .shot .big{font-size:clamp(52px,8.4vw,128px);line-height:.95;letter-spacing:-.04em;font-weight:680;font-variant-numeric:tabular-nums;margin:8px 0 0}
-.shot .unit{font-size:clamp(15px,1.4vw,19px);font-weight:600;color:#7fe3b4;margin:8px 0 0}
+.shot .unit{font-size:clamp(15px,1.4vw,19px);font-weight:600;color:#39c5bb;margin:8px 0 0}
 .shot h2{font-size:clamp(23px,2.5vw,36px);line-height:1.12;letter-spacing:-.02em;margin:6px 0 10px;font-weight:650}
 .shot p{color:rgba(255,255,255,.8);font-size:clamp(15px,1.25vw,17.5px);margin:0;max-width:36em}
 .shot small{grid-column:1/-1;color:rgba(255,255,255,.5);font-size:11.5px}

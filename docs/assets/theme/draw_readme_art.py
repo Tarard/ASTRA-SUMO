@@ -5,10 +5,10 @@ OUT = pathlib.Path(sys.argv[1]); OUT.mkdir(parents=True, exist_ok=True)
 SANS = "Inter, -apple-system, 'SF Pro Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif"
 MONO = "'SF Mono', ui-monospace, 'DejaVu Sans Mono', Menlo, Consolas, monospace"
 THEMES = {
- 'light': dict(ink='#1d1d1f', sub='#6e6e73', faint='#a1a8a4', panel='#f4f9f6', card='#ffffff', line='#dfe9e3', tint='#e9f7ef',
-               tint2='#d6f0e1', accent='#2fa56f', deep='#17694a', chip='#f2f6f4', shadow='0.10', bg='#ffffff', net='#cfe9db'),
- 'dark':  dict(ink='#f5f5f7', sub='#a1a1a6', faint='#6e6e73', panel='#111614', card='#1a211e', line='#2a3530', tint='#17302a',
-               tint2='#1d3d33', accent='#6fdca6', deep='#a8efcb', chip='#222b27', shadow='0.45', bg='#0d1110', net='#1f3a30'),
+ 'light': dict(ink='#1d1d1f', sub='#6e6e73', faint='#a1a8a4', panel='#f3fafa', card='#ffffff', line='#d9e9e7', tint='#e6f7f5',
+               tint2='#c9eeea', accent='#39c5bb', deep='#0f6f69', chip='#f2f6f6', shadow='0.10', bg='#ffffff', net='#c6ebe7'),
+ 'dark':  dict(ink='#f5f5f7', sub='#a1a1a6', faint='#6e6e73', panel='#101616', card='#1a2121', line='#283736', tint='#14302f',
+               tint2='#1b3f3c', accent='#39c5bb', deep='#a5ece6', chip='#212b2b', shadow='0.45', bg='#0d1110', net='#1c3b39'),
 }
 def squircle(cx, cy, r, n=5.0, k=96):
     pts = []
@@ -26,8 +26,8 @@ def logo_body(uid='l'):
     dashes = ''.join(f'<rect x="{256-w/2:.1f}" y="{y0}" width="{w}" height="{y1-y0}" rx="{w/2:.1f}" fill="url(#{uid}g2)"/>'
                      for y0, y1, w in [(372, 418, 17), (312, 346, 13), (266, 290, 10), (231, 249, 7.5), (205, 218, 5.5)])
     return f'''<defs>
-<linearGradient id="{uid}g1" x1="0" y1="0" x2="0.35" y2="1"><stop offset="0" stop-color="#d9f6e6"/><stop offset="0.55" stop-color="#9fe3c0"/><stop offset="1" stop-color="#5fca98"/></linearGradient>
-<linearGradient id="{uid}g2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8fdcb6"/><stop offset="1" stop-color="#3fb682"/></linearGradient>
+<linearGradient id="{uid}g1" x1="0" y1="0" x2="0.35" y2="1"><stop offset="0" stop-color="#d7f5f2"/><stop offset="0.55" stop-color="#8fe0d9"/><stop offset="1" stop-color="#39c5bb"/></linearGradient>
+<linearGradient id="{uid}g2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#86dcd5"/><stop offset="1" stop-color="#39c5bb"/></linearGradient>
 <radialGradient id="{uid}g3" cx="0.5" cy="0.12" r="0.5"><stop offset="0" stop-color="#ffffff" stop-opacity="0.85"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>
 <linearGradient id="{uid}g4" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.90"/></linearGradient>
 <filter id="{uid}f1" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="9"/></filter>
@@ -46,7 +46,7 @@ def text(x, y, s, size, fill, weight=400, anchor='start', font=SANS, ls=0, op=1)
             f'text-anchor="{anchor}" letter-spacing="{ls}" opacity="{op}">{s}</text>')
 def shadow(T, uid='s', dy=10, blur=18):
     return (f'<filter id="{uid}" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="{dy}" stdDeviation="{blur}" '
-            f'flood-color="#0b3d2a" flood-opacity="{T["shadow"]}"/></filter>')
+            f'flood-color="#0b3d3a" flood-opacity="{T["shadow"]}"/></filter>')
 
 def logo():
     (OUT / 'astra-logo.svg').write_text(svg(512, 512, logo_body()), encoding='utf-8')
@@ -71,7 +71,7 @@ def banner(name):
 <g transform="translate(722,72) scale(0.3047)" filter="url(#bs)">{logo_body('b')}</g>
 {text(W/2+9, 352, 'ASTRA', 92, T['ink'], 650, 'middle', ls=18)}
 {text(W/2, 412, 'Automated Simulation of TRAnsportation networks for SUMO', 27, T['sub'], 400, 'middle', ls=0.2)}
-{text(W/2, 478, 'BUILD   ·   CALIBRATE   ·   SIMULATE', 17, T['accent'], 600, 'middle', ls=4)}'''
+{text(W/2, 478, 'BUILD   ·   CALIBRATE   ·   SIMULATE', 17, T['deep'], 600, 'middle', ls=4)}'''
     (OUT / f'astra-banner-{name}.svg').write_text(svg(W, H, body), encoding='utf-8')
 
 def framework(name):
@@ -86,7 +86,7 @@ def framework(name):
         f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{r}" fill="{fill or T["tint"]}"' + (f' stroke="{stroke}" stroke-width="1.5"' if stroke else '') + '/>')
     t = lambda *a, **k: o.append(text(*a, **k))
     arrow = lambda d, both=False: o.append(f'<path d="{d}" fill="none" stroke="{T["accent"]}" stroke-width="2.4" stroke-linecap="round" marker-end="url(#ah)"' + (' marker-start="url(#ah)"' if both else '') + '/>')
-    eyebrow = lambda x, y, s: t(x, y, s, 14, T['accent'], 650, ls=2.2)
+    eyebrow = lambda x, y, s: t(x, y, s, 14, T['deep'], 650, ls=2.2)
     def rows(x, y, w, items, step=66):
         for i, (a, b) in enumerate(items):
             yy = y + i * step
@@ -155,7 +155,7 @@ def icons():
      'simulate': f'<circle cx="60" cy="60" r="36" {st}/><path d="M51,44 L77,60 L51,76 Z" fill="{a}" stroke="{a}" stroke-width="5" stroke-linejoin="round"/>',
     }
     for k, b in bodies.items():
-        body = f'<path d="{squircle(60,60,56)}" fill="#e9f7ef"/>' + b
+        body = f'<path d="{squircle(60,60,56)}" fill="#e6f7f5"/>' + b
         (OUT / f'icon-{k}.svg').write_text(svg(120, 120, body), encoding='utf-8')
 
 logo(); icons()
