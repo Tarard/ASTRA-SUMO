@@ -36,11 +36,16 @@ Overpass for the country, and a failed lookup builds right-hand and opens the `t
 makes one `multimodal` master, because the junction and signal rules work on it, and cuts the `vehicle` layer from it
 by removing edges only when a vehicle mode is requested. `bicycle` or `pedestrian` in `traffic_layers` chooses the
 modes of the master and writes it as a layer; without them the master holds both and only the `vehicle` layer is
-written, so `passenger` and `passenger,bicycle,pedestrian` give the same vehicle network. `network_layers` narrows the
+written, so `passenger` and `passenger,bicycle,pedestrian` give the same roads, lanes and junctions for vehicles. `network_layers` narrows the
 layers written. The result names the returned `net_file`, the `master_net_file`, the `network_layers`, every gate in
 `gate_status`, the open gates with their reasons in `review_required_gates`, the review page and the one-screen record
 (`workflow.manifest.json`, `network-handoff.json`). A map signal tagged `traffic_signals=emergency` gets no light
 unless other signals belong to its junction; `build.filter_stats.emergency_signals` names each one and why.
+
+When only the `vehicle` layer is written, the lights of the returned `net_file` are planned again for the roads it has
+(`car_signals` in the result); the layer file itself and a build that writes the `multimodal` layer keep the shared programs.
+Primary, secondary and tertiary roads without any speed tag get 50 km/h inside a built-up area instead of netconvert's 80
+or 100 (`build.filter_stats.urban_speeds`); a tagged road is never changed.
 
 `one_stage_lights_keep_cycle` (`false` by default) lets the lights of the returned `net_file` that have one green
 stage for cars run the seconds of their own plan as a fixed program. As built, SUMO ends such a green at the first gap

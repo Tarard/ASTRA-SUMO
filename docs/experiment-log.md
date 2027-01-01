@@ -985,6 +985,46 @@ held; the reading did not. Read this entry before quoting any number of the entr
 
 ## Settled
 
+### 2026-12-29 One intersection became one junction or not by the length of its cycle
+
+- Symptom: with 50 km/h on untagged town roads one Ingolstadt intersection was built from 6 pieces, before from one
+  (16,306 against 16,301 roads). No road near it had changed its shape.
+- Cause: a stop-line centre turns the signals of its approaches into plain nodes, and the join step follows only the
+  nodes of one controller. At 100 km/h the centre's program was over the 90 s limit, the centre was taken apart, its
+  signals kept their controller and all 24 nodes joined. At 50 km/h the centre stayed, and three of its signals and two
+  nodes behind them stayed outside. Netconvert's own clusters do not hold these nodes; they had no part in it.
+- Fix: a join that holds a whole centre takes in the signals this centre took from the controller that netconvert's
+  reference build has them in together with a node of the centre, up to 75 m across
+  (`split_junctions._take_in_centre_signals`). When a check drops the wider join, the junction is joined without them.
+  Signals that stay outside are listed with the reason (`centre_signals_left_out`).
+- Decided by: builds of four cities compared join by join. Ingolstadt has the joins and roads of the build before the
+  speed rule again; Hamburg 5 of 871 joins take in more nodes, Paris 1 of 1,060, Zurich none. No turn was lost in Hamburg
+  and Paris, every program stays at 90 s. On aerial photos each of the six is one intersection. One Hamburg join is 84 m
+  across, because the approach splits are looked for afterwards with their own limit of 110 m. Not driven.
+- Beware: a signal that the series check demotes is lost to the join step in the same way. The speed rule alone
+  changed one more Hamburg junction so (An der Alster at Holzdamm: 3 joins of 2 nodes, now one of 9). Not addressed.
+
+### 2026-12-28 Untagged main roads at 80 and 100 km/h in a town, and signal stages for nobody
+
+- Symptom: with the trips of the hand-made Ingolstadt network (2020 extract), ASTRA's network brought 88 % of the cars
+  home from 7 to 9 h and fell to 14 km/h; the hand-made network with netconvert's own actuated programs 98.5 % and 33.5.
+- Causes: (1) `astra build` handed over the programs of the multimodal master, 11 % of the signal time was green for no
+  car. (2) 576 main roads without a speed tag kept netconvert's class default of 80 or 100 km/h. Above 70 km/h
+  (`--tls.minor-left.max-speed`) a left turn may not give way in the green of its approach, and one with a lane of its own
+  gets only a stage of its own, written with 6 s.
+- Fix: a build that writes only the `vehicle` layer plans the lights again (`car_signals`), and primary, secondary and
+  tertiary roads without any speed tag get 50 km/h inside a built-up area (`core/osm_speeds.py`).
+- Decided by: three seeds, 98.2 % home and 32.9 km/h at 9:00 with both; planning the lights alone gave 93.6 and 92.3 % (two seeds).
+  The trial rule worked road by road and capped untagged approaches at lights at 70 km/h; the build works way by way
+  without that cap. Its network differs from the driven one in the speed of 67 of 16,301 roads and was not driven.
+- No gain, left out: joining short roads before a light and leading idle lanes on (98.4 %, 32.9 km/h; some turns lost
+  half of their written green), and the lane counts of the hand-made network at 99 % of the matched approaches (98.3 %).
+- **It does not explain the jam in the corrected Hamburg network**: that network has no car road above 50 km/h, and
+  0.5 % of its signal time serves no car. In the raw networks of Hamburg, Zurich and Paris the speed rule changes 4, 2
+  and 2 roads, so these cities do not test it. Ingolstadt was looked at while the rule was made.
+- Beware: stage lengths in the file of an actuated light are nominal. Overload counted from them (29 approaches) did not
+  foretell which change would help.
+
 ### 2026-12-25 A late edit of one junction made it forget which streams cross
 
 - Symptom: after a slip road was put into a finished network, a left turn no longer gave way to the opposite stream,

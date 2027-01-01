@@ -25,6 +25,7 @@ from ..tls.tls_aggregation import (
     build_tls_aggregation_variant,
 )
 from ..topology_audit import audit_topology_fragmentation
+from ..twin_supply import replanned_network
 from ..workflow_review_html import build_workflow_review_html
 
 from .helpers import (
@@ -344,6 +345,25 @@ def _check_connectivity(r: _Run) -> None:
                 r.connectivity_quality["network_quality"] = "connected-core"
 
 
+def _plan_signals_for_cars(r: _Run) -> None:
+    """Plan the lights again for the vehicle layer when the request asks for vehicles only.
+
+    The layer is cut from a master with foot and cycle paths and keeps the programs of the whole junction, so that all
+    layers share one signal timeline. Nobody uses that timeline when no other layer was asked for: the stages that serve
+    only what the layer does not have then hold the cars for nothing.
+    """
+    r.car_signals_report = None
+    layers = (r.network_layers_section or {}).get("network_layers") or {}
+    if (r.build_kwargs["netconvert_profile"] != "multimodal" or set(layers) != {"vehicle"}
+            or layers["vehicle"]["gate"] == "blocked"):
+        return
+    output = r.output_dir / "car_signals" / f"{r.prefix}_car_signals.net.xml"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    r.car_signals_report = replanned_network(r.net_file, output, timeout_seconds=r.timeout_seconds)
+    if r.car_signals_report["file"]:
+        r.net_file = Path(r.car_signals_report["file"])
+
+
 def _keep_planned_cycles(r: _Run) -> None:
     """When asked to, let the lights with one car stage of the passenger network run their planned cycle."""
     r.one_stage_lights_report = None
@@ -485,6 +505,9 @@ def _decide_gates(r: _Run) -> None:
         r.sumo_gui_report,
     ):
         r.warnings.extend(str(item) for item in r.child.get("warnings", []))
+    if (r.car_signals_report or {}).get("status") == "blocked":
+        r.warnings.append("netconvert could not plan the signals again for the vehicle layer; it keeps the stages that serve only "
+                          "foot and cycle paths. Inspect car_signals.")
     if r.routeability_long_signal_cycles.get("vehicles_through_controllers_count"):
         r.warnings.append(
             f"{r.routeability_long_signal_cycles['vehicles_through_controllers_count']} of "
@@ -779,6 +802,7 @@ def _assemble_report(r: _Run) -> None:
         "netedit_status": r.netedit_report.get("netedit_status", "failed"),
         "sumo_gui_status": r.sumo_gui_report.get("sumo_gui_status", "failed"),
         "routeability_long_signal_cycles": r.routeability_long_signal_cycles,
+        **({} if r.car_signals_report is None else {"car_signals": r.car_signals_report}),
         **({} if r.one_stage_lights_report is None else {"one_stage_lights": r.one_stage_lights_report}),
         **({} if r.time_bans_report is None else {"time_bans": r.time_bans_report}),
     }
@@ -867,6 +891,7 @@ _STAGES = (
     _audit_and_join_signals,
     _cut_layers,
     _check_connectivity,
+    _plan_signals_for_cars,
     _keep_planned_cycles,
     _close_roads_by_time,
     _audit_network,

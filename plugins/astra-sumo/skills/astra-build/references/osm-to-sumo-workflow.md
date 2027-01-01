@@ -23,7 +23,7 @@
 
 - `passenger` or `bus` imports every drivable class, including residential, unclassified and service roads. For a
   one-line request use `passenger` and say so. Add `bicycle` or `pedestrian` only when the study needs those
-  networks; the vehicle network is the same with and without them.
+  networks; the vehicle network has the same roads, lanes and junctions with and without them.
 - Every build makes one `multimodal` master from the roads plus cycleways, footways, paths and steps, because the
   junction joins, the signal groups and the cycle check work on it: `--osm.bike-access` for bicycles;
   `--osm.sidewalks`, `--osm.crossings`, `--crossings.guess` and `--walkingareas` for pedestrians; no signal
@@ -34,8 +34,13 @@
   layer. Sidewalks appear only where OSM tags them on the road; `sidewalk=separate` roads rely on the mapped
   footways. Bike lanes come only from `cycleway:left`, `cycleway:right` or `cycleway:both`; a plain
   `cycleway=lane` or `cycleway=track` gets none. Crossings at signals change the programs netconvert generates;
-  the vehicle layer keeps those programs, and a twin run plans them again for the network it runs
-  (`supply.unserved_phases`).
+  the vehicle layer keeps those programs. A build that writes only the `vehicle` layer plans the lights of its `net_file`
+  again for the roads it has (`car_signals`: `measured`, `no_effect` or `blocked`); when it writes the `multimodal` layer
+  too they stay, and a twin run plans them again for the network it runs (`supply.unserved_phases`).
+- A primary, secondary or tertiary road without any speed tag gets 50 km/h where at least half of it lies in a built-up
+  area, instead of netconvert's 100 or 80. `build.filter_stats.urban_speeds` counts and names the ways. 50 is the limit in
+  built-up areas in most of Europe: where the country or the city has another one (30 in Paris), check the named ways. A
+  road with any speed tag, a motorway, a trunk road and a road outside a built-up area are not touched.
 - A city-wide bbox from `astra place resolve` is usually far larger than the study area. Narrow it first. When the
   study area really is the whole city, a multimodal master can reach about 1 GB and its SUMO load check can need
   about 7 GiB of memory: leave that much free and run nothing else heavy alongside. Keep `timeout_seconds` at a few
