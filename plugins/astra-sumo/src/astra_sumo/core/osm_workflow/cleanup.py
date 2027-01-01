@@ -16,6 +16,7 @@ from ..network.network_layers import (
 from ..network.network_permissions import apply_service_passenger_permissions
 from ..network.network_plan import derive_network_plan, resolve_network_layers
 from ..one_stage_lights import keep_planned_cycles
+from ..osm_time_bans import read_window, write_time_bans
 from ..osm_network import audit_tls, build_osm_network, regional_map_baseline_for_bbox
 from ..traffic_side import TRAFFIC_SIDES, resolve_traffic_side
 from ..routeability_audit import run_routeability_audit
@@ -103,6 +104,8 @@ def _plan(r: _Run) -> None:
         raise ValueError("traffic_side must be 'auto', 'right' or 'left'")
     if not r.traffic_layers:
         raise ValueError("traffic_layers is required")
+    if r.scenario_window is not None:
+        read_window(r.scenario_window)
     # Layers are cut from one master build; None takes the planned layers.
     r.requested_network_layers = resolve_network_layers(r.network_layers, r.traffic_layers)
 
@@ -353,6 +356,27 @@ def _keep_planned_cycles(r: _Run) -> None:
         r.net_file = Path(r.one_stage_lights_report["net_file"])
 
 
+def _close_roads_by_time(r: _Run) -> None:
+    """Write the roads that OSM closes to cars in the modelled hours into a closing file; the network keeps them."""
+    r.time_bans_report = None
+    if r.osm_file is not None and r.net_file.is_file():
+        r.time_bans_report = write_time_bans(r.osm_file, r.net_file, r.output_dir / "time_bans" / f"{r.prefix}_time_bans.add.xml",
+                                             r.scenario_window)
+
+
+def _time_ban_warnings(report: Mapping[str, Any] | None) -> list[str]:
+    """What a user has to do about bans by time: load the closing file, or name the hours."""
+    if not report:
+        return []
+    if report["file"]:
+        return [f"OSM closes {report['closed_edge_count']} edges to cars in {report['scenario_window']}: load time_bans.file beside the network."]
+    lifted = report["open_although_banned_at_other_hours"]
+    if report["scenario_window"] is None and lifted["edge_count"]:
+        return [f"{lifted['edge_count']} edges are closed to cars but for some hours and stay open all day, because no scenario_window was "
+                "given: " + ", ".join(lifted["edges"])]
+    return []
+
+
 def _audit_network(r: _Run) -> None:
     """Run the topology, routeability, connection-mode, boundary and NEMA audits on the passenger network."""
     r.topology_audit_report = None
@@ -484,6 +508,7 @@ def _decide_gates(r: _Run) -> None:
             f"{r.junction_aggregation_summary['junction_aggregation_candidate_count']} possible physical-intersection "
             "aggregation candidate(s); inspect the candidate CSV and map-review links before destructive joining"
         )
+    r.warnings.extend(_time_ban_warnings(r.time_bans_report))
     r.warnings = list(dict.fromkeys(r.warnings))
     r.gate_status = {
         "area_confirmation": "pass",
@@ -755,6 +780,7 @@ def _assemble_report(r: _Run) -> None:
         "sumo_gui_status": r.sumo_gui_report.get("sumo_gui_status", "failed"),
         "routeability_long_signal_cycles": r.routeability_long_signal_cycles,
         **({} if r.one_stage_lights_report is None else {"one_stage_lights": r.one_stage_lights_report}),
+        **({} if r.time_bans_report is None else {"time_bans": r.time_bans_report}),
     }
 
 
@@ -842,6 +868,7 @@ _STAGES = (
     _cut_layers,
     _check_connectivity,
     _keep_planned_cycles,
+    _close_roads_by_time,
     _audit_network,
     _decide_gates,
     _assemble_report,
@@ -860,10 +887,12 @@ def run_osm_cleanup_workflow(
     timeout_seconds: float = 240.0,
     traffic_side: Literal["auto", "right", "left"] = "auto",
     one_stage_lights_keep_cycle: bool = False,
+    scenario_window: str | None = None,
 ) -> dict[str, Any]:
     r = _Run(output_dir=output_dir, bbox=bbox, profile=profile, source_osm_path=source_osm_path,
              traffic_layers=traffic_layers, network_layers=network_layers, timeout_seconds=timeout_seconds,
-             traffic_side=traffic_side, one_stage_lights_keep_cycle=one_stage_lights_keep_cycle)
+             traffic_side=traffic_side, one_stage_lights_keep_cycle=one_stage_lights_keep_cycle,
+             scenario_window=scenario_window)
     for stage in _STAGES:
         stage(r)
         if r.result is not None:
