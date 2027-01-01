@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from .artifact_io import write_json_atomic
+from .car_turns import car_may_follow
 from .command_runner import CAN_ASK_TO_STOP
 from .detector_demand import (
     CandidateRoute,
@@ -241,7 +242,7 @@ def _reach_of_name(net: Any, start: Any, toward: str, names: dict[str, str]) -> 
         if travelled > TOWARD_SEARCH_M:
             continue
         for following in edge.getOutgoing():
-            if following.getID() not in seen and following.allows("passenger"):
+            if following.getID() not in seen and car_may_follow(edge, following):
                 seen.add(following.getID())
                 heapq.heappush(queue, (travelled + following.getLength(), following.getID()))
     return math.inf

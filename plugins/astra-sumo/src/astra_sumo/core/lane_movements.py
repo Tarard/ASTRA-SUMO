@@ -29,6 +29,7 @@ from typing import Any
 
 from .artifact_io import write_json_atomic
 from .candidate_contracts import file_sha256
+from .car_turns import car_connections
 
 STOP_LINE_M = 30.0
 HEADING_DEG = 30.0
@@ -68,9 +69,8 @@ def read_movements(path: Path) -> list[dict[str, Any]]:
 
 
 def _car_connections(edge: Any) -> list[Connection]:
-    return sorted({(connection.getFromLane().getIndex(), other.getID(), connection.getToLane().getIndex())
-                   for other, connections in edge.getOutgoing().items() if other.allows("passenger")
-                   for connection in connections if connection.getFromLane().allows("passenger")})
+    return sorted({(connection.getFromLane().getIndex(), connection.getTo().getID(), connection.getToLane().getIndex())
+                   for connection in car_connections(edge)})
 
 
 def lanes_across(edge: Any, lanes: set[tuple[str, str]], place: dict[tuple[str, str], tuple[float, float]]) -> list[tuple[str, str]]:
