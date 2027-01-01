@@ -54,6 +54,10 @@ file) and waits where it stands in nobody's way (`contPos`). Each step has its o
 `steps_blocked` names a step that could not be used as a whole. `old_edges_file` says where every edge of the layer went (`shift_m`: new
 position = `shift_m` + old position; `also`: further rows where the road was cut, as behind a widened exit; `inside`: it lies in a junction
 now, and `edge` and `at_m` name the road that stops there). Then its lights are planned again for the roads it has (`car_signals`). The layer file itself and a build that writes the `multimodal` layer stay as they are.
+The lights of one junction then become one light (`car_signals.one_light_per_junction`). Foot crossings and stop lines up to
+35 m from a junction light go into it and are open in every stage; junction lights that cars pass one after the other run on
+one clock. The report names the joint controllers, those wider than 75 m, and with its reason every light that was left alone
+(`left_open`).
 Primary, secondary and tertiary roads without any speed tag get 50 km/h inside a built-up area instead of netconvert's 80
 or 100 (`build.filter_stats.urban_speeds`); a tagged road keeps its limit, also one given by a word such as `CH:urban`.
 Cars stop at bollards and closed gates and stay out of roads that are `private`, for `delivery`, `agricultural`, `forestry` or

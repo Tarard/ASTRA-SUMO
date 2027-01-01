@@ -71,7 +71,9 @@ def signal_capacity_check(net: Any, net_file: Path, peak_flow_per_hour: dict[str
     controller_of: dict[str, str] = {}
     for edge in net.getEdges(withInternal=False):
         for connection in car_connections(edge):
-            if connection.getTLSID():
+            # A light that is open in every stage (the crossings of a junction in a network for cars) limits nobody: the
+            # next one on the way does.
+            if connection.getTLSID() and green_shares(programs.get(connection.getTLSID(), []), {connection.getTLLinkIndex()})[0] < 1.0:
                 lane_id = connection.getFromLane().getID()
                 lanes_at.setdefault(edge.getID(), {}).setdefault(lane_id, set()).add(connection.getTLLinkIndex())
                 controller_of[edge.getID()] = connection.getTLSID()

@@ -161,22 +161,44 @@ def test_the_build_changes_the_lights_only_when_asked(tmp_path: Path, monkeypatc
 
 
 def test_the_build_plans_the_lights_again_only_when_vehicles_alone_are_asked_for(tmp_path: Path, monkeypatch) -> None:
-    calls = []
+    calls, joined = [], []
 
     def planned(net_file, output, *, timeout_seconds):
         calls.append((net_file, timeout_seconds))
         return {"status": "measured", "file": str(output)}
 
+    def one_light(net_file, osm_file, output):
+        joined.append((net_file, osm_file))
+        return {"status": "no_effect", "file": None}
+
     monkeypatch.setattr(osm_workflow.cleanup, "replanned_network", planned)
+    monkeypatch.setattr(osm_workflow.cleanup, "one_light_per_junction", one_light)
     ok, blocked = {"gate": "review_required"}, {"gate": "blocked"}
     for profile, layers, again in (("multimodal", {"vehicle": ok}, True), ("multimodal", {"vehicle": blocked}, False),
                                    ("multimodal", {"vehicle": ok, "multimodal": ok}, False), ("multimodal", {"multimodal": ok}, False),
                                    ("vehicle_core", {"vehicle": ok}, False)):
         core = tmp_path / "core.net.xml"
-        run = osm_workflow.cleanup._Run(net_file=core, output_dir=tmp_path, prefix="p", timeout_seconds=9,
+        run = osm_workflow.cleanup._Run(net_file=core, output_dir=tmp_path, prefix="p", timeout_seconds=9, osm_file=tmp_path / "map.osm",
                                         build_kwargs={"netconvert_profile": profile},
                                         network_layers_section={"network_layers": layers})
         osm_workflow.cleanup._plan_signals_for_cars(run)
         assert run.net_file == (tmp_path / "car_signals" / "p_car_signals.net.xml" if again else core)
         assert (run.car_signals_report is not None) is again
     assert calls == [(tmp_path / "core.net.xml", 9)]
+    assert joined == [(tmp_path / "car_signals" / "p_car_signals.net.xml", tmp_path / "map.osm")]
+
+
+@pytest.mark.parametrize("status", ["measured", "no_effect", "blocked"])
+def test_the_lights_of_one_junction_go_together_once_they_are_planned_for_cars(tmp_path: Path, monkeypatch, status: str) -> None:
+    """With the stages of walkers still in the programs nothing is joined."""
+    core, planned, one = (tmp_path / f"{name}.net.xml" for name in ("core", "planned", "one"))
+    monkeypatch.setattr(osm_workflow.cleanup, "replanned_network", lambda *_args, **_options: {
+        "status": status, "file": str(planned) if status == "measured" else None})
+    monkeypatch.setattr(osm_workflow.cleanup, "one_light_per_junction", lambda net_file, _osm, _output: {
+        "status": "measured", "file": str(one), "from": net_file})
+    run = osm_workflow.cleanup._Run(net_file=core, output_dir=tmp_path, prefix="p", timeout_seconds=9, osm_file=None,
+                                    build_kwargs={"netconvert_profile": "multimodal"},
+                                    network_layers_section={"network_layers": {"vehicle": {"gate": "pass"}}})
+    osm_workflow.cleanup._plan_signals_for_cars(run)
+    assert run.net_file == (core if status == "blocked" else one)
+    assert run.car_signals_report.get("one_light_per_junction", {}).get("from") == {"measured": planned, "no_effect": core, "blocked": None}[status]

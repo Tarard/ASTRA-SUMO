@@ -37,8 +37,9 @@
   `cycleway=lane` or `cycleway=track` gets none. Crossings at signals change the programs netconvert generates;
   the vehicle layer keeps those programs. A build that writes only the `vehicle` layer merges the short pieces of its
   `net_file` into one edge per road and one junction per place, gives every light room for two waiting cars and lets the lanes lead
-  where restrictions and painted arrows say (`car_network`, one report per step; edge ids change, `old_edges_file` has the table)
-  and plans the lights again for the roads it has (`car_signals`: `measured`, `no_effect` or `blocked`); when it writes the `multimodal` layer
+  where restrictions and painted arrows say (`car_network`, one report per step; edge ids change, `old_edges_file` has the table),
+  plans the lights again for the roads it has (`car_signals`: `measured`, `no_effect` or `blocked`) and makes the lights of one
+  junction one light (see "One junction, one light"); when it writes the `multimodal` layer
   too they stay, and a twin run plans them again for the network it runs (`supply.unserved_phases`).
 - A primary, secondary or tertiary road without any speed tag gets 50 km/h where at least half of it lies in a built-up
   area, instead of netconvert's 100 or 80. `build.filter_stats.urban_speeds` counts and names the ways. 50 is the limit in
@@ -50,6 +51,22 @@
   times the longest expected call (minutes, not hours), because a call that hangs runs until the limit. Without
   `source_osm_path` it is also the Overpass query limit, so keep it above what the download needs. Redirect stdout
   to a file: the printed result runs to hundreds of MB.
+
+## One junction, one light
+
+OpenStreetMap has a signal at every stop line and every foot crossing. A signal with a foot crossing keeps a light of its own
+beside the junction, because people walk in the master. In a network for cars alone such lights stop the cars twice within a
+few metres, on two clocks. So a build that writes only the `vehicle` layer puts them together; roads, lanes and turns stay.
+
+- Read `car_signals.one_light_per_junction`: `lights_before`, `lights_after`, and `lights_open_in_every_stage`. Those last ones
+  stop nobody. Count them apart when you say how many signals of the map the network keeps.
+- Look at `left_open` (each light with its reason) and at `wider_than_m` (joint controllers over 75 m across) on the review
+  page. Which lights belong together is read from distances, street names and the map, not from the city's controllers. 35 m is
+  a fitted distance: in Hamburg 36 m would join two real ones. Where the city publishes its controllers, compare.
+- The greens stay those of netconvert's plan. `junction_lights_together` gives, for each road between two junction lights, the
+  share of the cars that arrive at red, on two clocks and on one.
+- A twin run and `astra network lane-movements` may plan all programs again; the lights stay together.
+- A build with the `multimodal` layer keeps its separate lights: people walk there.
 
 ## Lights with one car stage
 

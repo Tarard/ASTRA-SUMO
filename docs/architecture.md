@@ -32,7 +32,8 @@ run-state object, in this order. A stage that sets the result ends the run.
 3. Signals: audit the traffic lights of the master and join each physical cluster under one controller.
 4. Layers: cut the requested layers from the master; the passenger gates then run on the vehicle layer.
 5. Connectivity: measure passenger connectivity; fall back to the largest connected core when it is not strict.
-6. Lights for cars: when only the `vehicle` layer was asked for, netconvert plans its programs again for the roads it has.
+6. Lights for cars: when only the `vehicle` layer was asked for, netconvert plans its programs again for the roads it has,
+   and the lights of one junction become one light.
 7. Lights, only when `one_stage_lights_keep_cycle` is set: lights with one car stage run their planned cycle.
 8. Bans by time: the roads OSM closes to cars in the modelled hours (`scenario_window`) go into a closing file beside the network.
 9. Audits: topology, routeability, Connection Mode, boundary completeness and the standard NEMA scan.
@@ -56,6 +57,8 @@ A comparison with a reference network is a separate step after the build
   of a limit that the map gives by a word (`CH:urban`).
 - `core/emergency_signals.py`: map signals that only an emergency vehicle switches on, which get no light.
 - `core/one_stage_lights.py`: lights with one green stage for cars run their planned cycle (option of the build, off).
+- `core/junction_lights.py`: one junction, one light, in a network for cars alone; and planning all programs again without
+  losing that.
 - `core/osm_access.py`: fixed bans that netconvert does not read, for cars alone and for one direction too, and the words
   that close a road to the cars of the public (`private`, `delivery`, `agricultural`, `forestry`, `military`).
 - `core/osm_dead_ends.py`: bollards and closed gates in a street, and streets that only closed ones lead to.

@@ -98,6 +98,26 @@ def test_an_approach_with_the_observed_lane_count_gets_the_observed_connections(
 
 
 @needs_sumo
+def test_programs_that_lack_a_state_are_planned_again_with_the_lights_of_a_junction_together(net: Path, tmp_path: Path, monkeypatch) -> None:
+    """netconvert alone would make one program of many stages for a controller that holds the lights of several nodes."""
+    from astra_sumo.core import junction_lights, lane_movements
+
+    lacking, calls, plan = iter([["j"], []]), [], junction_lights.plan_lights_again
+
+    def planned(net_file: Path, output: Path, *, timeout_seconds: float):
+        calls.append((net_file.name, output.name))
+        return plan(net_file, output, timeout_seconds=timeout_seconds)
+
+    monkeypatch.setattr(lane_movements, "controllers_without_a_state_for_every_link", lambda _net_file: next(lacking))
+    monkeypatch.setattr(junction_lights, "plan_lights_again", planned)
+    report = sumo_network_lane_movements(net_file=str(net), movements_csv=str(_movements(tmp_path / "in/movements.csv")),
+                                         output_dir=str(tmp_path / "out"))
+    assert report["status"] == "measured" and calls == [("network.kept-programs.net.xml", "network.net.xml")]
+    assert report["signal_programs"] == {"planned_again": True, "controllers_whose_program_lacked_a_state": ["j"]}
+    assert sorted(path.name for path in (tmp_path / "out").glob("*.xml")) == ["lane-movements.con.xml", "network.net.xml"]
+
+
+@needs_sumo
 def test_a_table_that_binds_nowhere_or_an_output_beside_the_input_is_blocked(net: Path, tmp_path: Path) -> None:
     far = _table(tmp_path / "in/far.csv", [["1", "1", 9.99, 53.55, 90, 9.991, 53.55, 90]])
     report = sumo_network_lane_movements(net_file=str(net), movements_csv=str(far), output_dir=str(tmp_path / "out"))

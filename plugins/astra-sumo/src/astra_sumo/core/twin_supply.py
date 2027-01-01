@@ -173,14 +173,13 @@ def replanned_network(net_file: Path, output: Path, *, timeout_seconds: float = 
     Nothing is written when no program of the network has such a phase: its programs may be somebody's own and
     stay. The signal indices of the copy differ from the network's, so programs made for one do not fit the other.
     """
-    from .command_runner import run_command
+    from .junction_lights import plan_lights_again
 
     probe = served_programs(net_file, output.with_suffix(".probe.add.xml"))
     if probe["file"] is None:
         return {"status": "no_effect", "file": None, "programs_with_unserved_phases": 0}
     Path(probe["file"]).unlink()
-    result = run_command(["netconvert", "--sumo-net-file", str(net_file), "--tls.rebuild", "true",
-                          "--output-file", str(output)], cwd=output.parent, timeout_seconds=timeout_seconds)
+    result = plan_lights_again(net_file, output, timeout_seconds=timeout_seconds)
     if result.status != "pass" or not output.is_file():
         return {"status": "blocked", "reason": "netconvert_could_not_plan_the_programs_again", "file": None,
                 "programs_with_unserved_phases": probe["programs_without_unserved_phases"],

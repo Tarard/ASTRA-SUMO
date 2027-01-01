@@ -11,6 +11,7 @@ from .record import write_osm_workflow_record
 from ..car_network import one_road_for_cars
 from ..connection_mode_audit import build_network_connection_mode_audit
 from ..boundary_completeness import run_boundary_completeness_audit
+from ..junction_lights import one_light_per_junction
 from ..network.network_layers import (
     routes_through_controllers,
 )
@@ -377,7 +378,8 @@ def _plan_signals_for_cars(r: _Run) -> None:
 
     The layer is cut from a master with foot and cycle paths and keeps the programs of the whole junction, so that all
     layers share one signal timeline. Nobody uses that timeline when no other layer was asked for: the stages that serve
-    only what the layer does not have then hold the cars for nothing.
+    only what the layer does not have then hold the cars for nothing. For the same reason the lights of its crossings go
+    into the light of their junction (``junction_lights``): nobody is there to cross.
     """
     r.car_signals_report = None
     if not _cars_alone(r):
@@ -387,6 +389,12 @@ def _plan_signals_for_cars(r: _Run) -> None:
     r.car_signals_report = replanned_network(r.net_file, output, timeout_seconds=r.timeout_seconds)
     if r.car_signals_report["file"]:
         r.net_file = Path(r.car_signals_report["file"])
+    if r.car_signals_report["status"] == "blocked":
+        return
+    joined = one_light_per_junction(r.net_file, r.osm_file, output.with_name(f"{r.prefix}_one_light_per_junction.net.xml"))
+    r.car_signals_report["one_light_per_junction"] = joined
+    if joined["file"]:
+        r.net_file = Path(joined["file"])
 
 
 def _keep_planned_cycles(r: _Run) -> None:
