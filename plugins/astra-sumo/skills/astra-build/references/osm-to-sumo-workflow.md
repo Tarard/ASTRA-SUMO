@@ -60,9 +60,12 @@ few metres, on two clocks. So a build that writes only the `vehicle` layer puts 
 
 - Read `car_signals.one_light_per_junction`: `lights_before`, `lights_after`, and `lights_open_in_every_stage`. Those last ones
   stop nobody. Count them apart when you say how many signals of the map the network keeps.
+- Junction lights go together only as pieces of one junction: cars drive only one way between them and they stand at most 25 m
+  apart, or they stand at most 12 m apart. Crossings and stop lines go to the nearest junction light within 35 m.
 - Look at `left_open` (each light with its reason) and at `wider_than_m` (joint controllers over 75 m across) on the review
-  page. Which lights belong together is read from distances, street names and the map, not from the city's controllers. 35 m is
-  a fitted distance: in Hamburg 36 m would join two real ones. Where the city publishes its controllers, compare.
+  page. `maybe_two_junctions` are junction lights within 35 m that the map does not tell apart from two junctions: some are one.
+  Which lights belong together is read from distances, directions, street names and crossings, not from the city's controllers,
+  and the distances are fitted. Where the city publishes its controllers, compare.
 - The greens stay those of netconvert's plan. `junction_lights_together` gives, for each road between two junction lights, the
   share of the cars that arrive at red, on two clocks and on one.
 - A twin run and `astra network lane-movements` may plan all programs again; the lights stay together.

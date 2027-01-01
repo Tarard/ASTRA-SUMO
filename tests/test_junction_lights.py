@@ -36,8 +36,8 @@ def _net(tmp_path: Path, nodes: dict[str, tuple[int, int]], roads: list[str], li
 
 
 def _osm(tmp_path: Path, stop_lines: set[str] = frozenset(), *, rails: dict[str, str] | None = None,
-         streets: dict[str, dict[str, str]] | None = None) -> Path:
-    """A map with signals, railway nodes and, for the roads of the network, the tags of their ways."""
+         streets: dict[str, dict[str, str]] | None = None, crossings: list[list[str]] | None = None) -> Path:
+    """A map with signals, railway nodes, foot crossings and, for the roads of the network, the tags of their ways."""
     def tags(rows: dict[str, str]) -> str:
         return "".join(f'<tag k="{key}" v="{value}"/>' for key, value in rows.items())
 
@@ -45,7 +45,9 @@ def _osm(tmp_path: Path, stop_lines: set[str] = frozenset(), *, rails: dict[str,
     nodes = [*((node, {"highway": "traffic_signals"}) for node in sorted(stop_lines)),
              *((node, {"railway": kind}) for node, kind in (rails or {}).items())]
     path.write_text("<osm>" + "".join(f'<node id="{node}" lat="0" lon="0">{tags(rows)}</node>' for node, rows in nodes)
-        + "".join(f'<way id="{road}">{tags({"highway": "primary", **rows})}</way>' for road, rows in (streets or {}).items()) + "</osm>")
+        + "".join(f'<way id="{road}">{tags({"highway": "primary", **rows})}</way>' for road, rows in (streets or {}).items())
+        + "".join(f'<way id="foot{number}">{"".join(f"""<nd ref="{node}"/>""" for node in row)}{tags({"highway": "footway", "footway": "crossing"})}</way>'
+                  for number, row in enumerate(crossings or [])) + "</osm>")
     return path
 
 
@@ -148,10 +150,54 @@ def test_a_road_for_buses_across_makes_it_a_junction_light(tmp_path: Path) -> No
     assert not any(state[one] in "Gg" and state[other] in "Gg" for _seconds, state in _programs(joined)[tl])
 
 
-def _two_junctions(tmp_path: Path) -> Path:
-    """From west to east past a side road from the south at node 2 and one from the north at node 3, 25 m behind it."""
-    return _net(tmp_path, {WEST: (0, 0), "2": (400, 0), "3": (425, 0), EAST: (900, 0), SOUTH: (400, -300), NORTH: (425, 300)},
-                ["1-2", "2-3", "3-9", "5-2", "6-3"], {"2", "3"})
+def _two_junctions(tmp_path: Path, metres: int = 25, roads_back: list[str] | None = None) -> Path:
+    """From west to east past a side road from the south at node 2 and one from the north at node 3, some metres behind it."""
+    east = 400 + metres
+    return _net(tmp_path, {WEST: (0, 0), "2": (400, 0), "3": (east, 0), EAST: (900, 0), SOUTH: (400, -300), NORTH: (east, 300)},
+                ["1-2", "2-3", "3-9", "5-2", "6-3", *(roads_back or [])], {"2", "3"})
+
+
+BACK = ["9-3", "3-2", "2-1"]
+
+
+@pytest.mark.parametrize(("metres", "roads_back", "together"), [(25, [], True), (35, BACK, False), (18, BACK, True), (41, [], False)])
+def test_pieces_of_one_junction_have_one_way_roads_between_them(tmp_path: Path, metres: int, roads_back: list[str], together: bool) -> None:
+    """Where cars drive both ways between two junctions of a street, each keeps its light unless they touch; the report names them."""
+    net = _two_junctions(tmp_path, metres, roads_back)
+    report = one_light_per_junction(net, _osm(tmp_path), tmp_path / "joined.net.xml")
+    assert report["lights_after"] == (1 if together else 2)
+    named = [(row["light"], row["near"], row["reason"]) for row in report["left_open"]]
+    assert named == ([] if together else [("2", "3", "maybe_two_junctions")])
+
+
+def test_lights_under_one_controller_are_not_named_as_apart(tmp_path: Path) -> None:
+    """Node 4 is 50 m from node 2, which no rule would join, but node 3 stands between them and makes the three one place."""
+    net = _net(tmp_path, {WEST: (0, 0), "2": (400, 0), "3": (425, 0), "4": (450, 0), EAST: (900, 0), SOUTH: (400, -300), NORTH: (425, 300), "7": (450, -300)},
+               ["1-2", "2-3", "3-4", "4-9", "5-2", "6-3", "7-4"], {"2", "3", "4"})
+    report = one_light_per_junction(net, _osm(tmp_path), tmp_path / "joined.net.xml", near_m=60)
+    assert report["lights_after"] == 1 and report["left_open"] == []
+
+
+def test_two_junctions_far_apart_are_not_named(tmp_path: Path) -> None:
+    assert one_light_per_junction(_two_junctions(tmp_path, 80, BACK), _osm(tmp_path), tmp_path / "joined.net.xml")["left_open"] == []
+
+
+def test_no_green_of_a_light_gets_a_shorter_limit(tmp_path: Path) -> None:
+    """A loaded road could hold its green for up to 50 s before. In the joint program it still can, and no green starts shorter
+    than the shortest one before."""
+    net = _two_junctions(tmp_path)
+    joined = Path(one_light_per_junction(net, _osm(tmp_path), tmp_path / "joined.net.xml")["file"])
+
+    def limits(file: Path, turn: tuple[str, str]) -> tuple[float, float]:
+        tl, index = _links(file)[turn]
+        rows = [(float(phase.get("minDur", phase.get("duration"))), float(phase.get("maxDur", phase.get("duration"))))
+                for logic in ET.parse(file).getroot().findall("tlLogic") if logic.get("id") == tl
+                for phase in logic.findall("phase") if phase.get("state")[index] in "Gg"]
+        return sum(row[0] for row in rows), sum(row[1] for row in rows)
+
+    for turn in (("1-2", "2-3"), ("5-2", "2-3"), ("2-3", "3-9"), ("6-3", "3-9")):
+        (shortest, longest), (least, most) = limits(net, turn), limits(joined, turn)
+        assert least >= shortest and most >= longest
 
 
 def test_two_junctions_close_together_run_on_one_clock_and_still_follow_the_cars(tmp_path: Path) -> None:
@@ -181,6 +227,29 @@ def test_the_joint_program_still_follows_the_cars(tmp_path: Path) -> None:
         assert max(_green_runs(joined, [("1-2", "3-9", 3)], side, tmp_path)) < _share(joined, side) * 90 - 20
 
 
+def test_a_short_green_keeps_a_stage_to_grow_in(tmp_path: Path) -> None:
+    """The 6 s of node 2 could vanish behind the yellow and the red of node 3: then it would be 6 s long for any queue."""
+    net = _two_junctions(tmp_path)
+    follow = {"minDur": "5", "maxDur": "50"}
+    tree = ET.parse(net)
+    for logic in tree.getroot().findall("tlLogic"):
+        for phase in logic.findall("phase"):
+            logic.remove(phase)
+        rows = {"2": [(70, "G", "r", follow), (4, "y", "r", {}), (6, "r", "G", follow), (10, "r", "y", {})],
+                "3": [(70, "G", "r", follow), (4, "y", "r", {}), (6, "r", "r", {}), (10, "r", "G", {})]}[logic.get("id")]
+        first = _links(net)[("1-2", "2-3") if logic.get("id") == "2" else ("2-3", "3-9")][1]
+        for seconds, main, side, more in rows:
+            ET.SubElement(logic, "phase", duration=str(seconds), state=main + side if first == 0 else side + main, **more)
+    tree.write(net)
+    report = one_light_per_junction(net, _osm(tmp_path), tmp_path / "joined.net.xml")
+    [row] = report["junction_lights_together"]
+    assert row["greens_that_no_longer_follow_the_cars"] == []
+    tl, index = _links(Path(report["file"]))[("5-2", "2-3")]
+    longest = sum(float(phase.get("maxDur", phase.get("duration"))) for logic in ET.parse(report["file"]).getroot().findall("tlLogic")
+                  if logic.get("id") == tl for phase in logic.findall("phase") if phase.get("state")[index] in "Gg")
+    assert longest >= 50
+
+
 def test_junctions_whose_cars_gain_nothing_by_one_clock_stay_apart(tmp_path: Path) -> None:
     """Node 2 lets a car in every second, whatever the other light shows: no start of the other one is better than another."""
     net = _two_junctions(tmp_path)
@@ -207,12 +276,13 @@ def test_the_starts_of_a_ring_of_lights_are_the_best_of_all(step: int) -> None:
     import numpy as np
 
     numbers, cycle = np.random.default_rng(3), 12
-    between = {pair: junction_lights._Between(numbers.uniform(0, 10, cycle), 5.0, 20) for pair in ("ab", "bc", "cd", "da")}
+    between = {pair: junction_lights._Between(numbers.uniform(0, 10, cycle), 5.0, 20, numbers.integers(0, 2, cycle)) for pair in ("ab", "bc", "cd", "da")}
     between = {tuple(pair): row for pair, row in between.items()}
 
-    def cost(shift: dict[str, int]) -> tuple[float, float]:
-        red = [(row, float(row.by_shift[(shift[one] - shift[other]) % cycle])) for (one, other), row in between.items()]
-        return round(sum(max(0.0, row.missing(at_red)) for row, at_red in red), 5), round(sum(at_red for _row, at_red in red), 5)
+    def cost(shift: dict[str, int]) -> tuple[float, int, float]:
+        at = [(row, (shift[one] - shift[other]) % cycle) for (one, other), row in between.items()]
+        return (round(sum(max(0.0, row.missing(row.by_shift[seconds])) for row, seconds in at), 5), sum(int(row.stuck[seconds]) for row, seconds in at),
+                round(sum(float(row.by_shift[seconds]) for row, seconds in at), 4))
 
     found = junction_lights._best_shifts(list("abcd"), between, cycle, step)
     assert cost(found) == min(cost(dict(zip("abcd", (0, *rest)))) for rest in product(range(0, cycle, step), repeat=3))
@@ -221,7 +291,7 @@ def test_the_starts_of_a_ring_of_lights_are_the_best_of_all(step: int) -> None:
 def test_lights_that_hang_together_too_closely_are_searched_in_wider_steps(monkeypatch) -> None:
     import numpy as np
 
-    row = junction_lights._Between(np.arange(12.0), 5.0, 20)
+    row = junction_lights._Between(np.arange(12.0), 5.0, 20, np.zeros(12))
     monkeypatch.setattr(junction_lights, "_TABLE_LIMIT", 40)
     between = {("a", "b"): row, ("b", "c"): row, ("c", "a"): row}
     assert junction_lights._best_shifts(["a", "b", "c"], between, 12, 1) is None
@@ -376,14 +446,26 @@ def _road_beside(tmp_path: Path, roads: list[str]) -> Path:
                 ["1-4", "4-2", "2-9", "5-2", "7-8", *roads], {"2", "7"})
 
 
-def test_a_slip_lane_belongs_to_the_junction_although_it_does_not_lead_there(tmp_path: Path) -> None:
-    """The road of node 7 leaves the street before the junction: nobody drives from one light to the other."""
+def test_a_slip_lane_keeps_its_light(tmp_path: Path) -> None:
+    """The road of node 7 leaves the street before the junction: nobody drives from one light to the other. In Zurich the city has a
+    controller of its own at such a place."""
     report = one_light_per_junction(_road_beside(tmp_path, ["4-7"]), _osm(tmp_path), tmp_path / "joined.net.xml")
-    assert set(_programs(Path(report["file"]))) == {"2"} and report["left_open"] == []
+    assert report["status"] == "no_effect"
+    assert [(row["light"], row["near"], row["reason"]) for row in report["left_open"]] == [("7", "2", "not_connected")]
+
+
+@pytest.mark.parametrize(("crossings", "together"), [([["2", "7"]], True), ([["2", "88"], ["7", "89"]], False)])
+def test_one_foot_crossing_over_both_roads_makes_them_one_place(tmp_path: Path, crossings: list[list[str]], together: bool) -> None:
+    """The other side of a street that changes its name at the junction."""
+    streets = {"4-2": {"name": "Main Street"}, "3-7": {"name": "High Street"}, "7-8": {"name": "High Street"}}
+    report = one_light_per_junction(_road_beside(tmp_path, ["3-7"]), _osm(tmp_path, streets=streets, crossings=crossings),
+                                    tmp_path / "joined.net.xml")
+    assert report["lights_after"] == (1 if together else 2)
 
 
 def test_cars_at_the_open_light_do_not_hold_a_stage_of_the_junction(tmp_path: Path) -> None:
-    joined = Path(one_light_per_junction(_road_beside(tmp_path, ["4-7"]), _osm(tmp_path), tmp_path / "joined.net.xml")["file"])
+    joined = Path(one_light_per_junction(_road_beside(tmp_path, ["4-7"]), _osm(tmp_path, crossings=[["2", "7"]]),
+                                         tmp_path / "joined.net.xml")["file"])
     # Nobody comes from the side road: its stage ends after its shortest green, although cars pass the open light at 7 all the time.
     assert max(_green_runs(joined, [("1-4", "7-8", 2)], ("5-2", "2-9"), tmp_path)) <= 7
 
@@ -395,4 +477,4 @@ def test_a_road_without_a_way_to_the_junction_needs_its_name_and_its_level(tmp_p
     streets = {"4-2": {"name": "Main Street"}, "3-7": other, "7-8": other}
     report = one_light_per_junction(_road_beside(tmp_path, ["3-7"]), _osm(tmp_path, streets=streets), tmp_path / "joined.net.xml")
     assert report["lights_after"] == (1 if together else 2)
-    assert [(row["light"], row["near"], row["reason"]) for row in report["left_open"]] == ([] if together else [("7", "2", "no_road_between")])
+    assert [(row["light"], row["near"], row["reason"]) for row in report["left_open"]] == ([] if together else [("7", "2", "not_connected")])

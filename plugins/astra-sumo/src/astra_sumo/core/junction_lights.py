@@ -12,35 +12,40 @@ Two kinds of light:
 - A *plain* light has one stage that serves all its streams, and no car has to give way there: a stop line or a foot crossing.
 - All others are *junction* lights.
 
-Two lights are near each other when at most ``NEAR_M`` lie between the outlines of their nodes, or along the road from one to the
-stop line of the other. Then:
+What goes together:
 
-1. Junction lights near each other go under one controller when cars drive from one to the other, over at most ``ROAD_M`` and past
-   plain lights at most. Each keeps the stages netconvert planned for it, and they still follow the cars. They are shifted
-   against each other so that the roads between them are open while cars are fed into them: on every such road in the group fewer
-   cars must arrive at red than with two clocks. A light for which no shift does that keeps its own clock.
-2. A plain light goes to the nearest junction light and is open in every stage: the junction's own stop line stops the cars. The
-   light stays in the network, for a program that knows when people cross. It stops nobody until then.
-3. Plain lights near each other without a junction light near them go under one controller and change together, in the program that
-   gives cars the most green. One that never stops anyone stays open.
+1. Junction lights that are pieces of one junction: cars drive only one way between them, over at most ``ROAD_M`` and past plain
+   lights at most, and at most ``PIECES_M`` lie between the outlines of their nodes; or at most ``TOUCH_M`` lie between them. A
+   street with two carriageways cuts a junction into pieces that one-way roads connect. Between two junctions of a street cars
+   drive both ways: they keep a light each, also where they stand close. The pieces go under one controller. Each keeps the stages
+   netconvert planned for it, and they still follow the cars. They are shifted against each other so that the roads between them
+   are open while cars are fed into them: on every such road in the group fewer cars must arrive at red than with two clocks. A
+   light for which no shift does that keeps its own clock.
+2. A plain light goes to the nearest junction light at most ``NEAR_M`` away (outline to outline, or along the road to the stop line)
+   and is open in every stage: the junction's own stop line stops the cars. The light stays in the network, for a program that
+   knows when people cross. It stops nobody until then.
+3. Plain lights at most ``NEAR_M`` apart without a junction light near them go under one controller and change together, in the
+   program that gives cars the most green. One that never stops anyone stays open.
 
-A road that only passes close by is no part of the junction. In (2) and (3) roads of at most ``ROAD_M`` must lead from one light to
-the other, whichever way they may be driven (a slip lane and the other side of the street are one-way roads), or both stand on a
-street of the same name on the same level.
+A road that only passes close by is no part of the junction. In (2) and (3) cars must be able to drive from one light to the other
+over at most ``ROAD_M``, or both stand on a street of the same name on the same level, or one foot crossing of the map leads over
+both (the other side of a street that changes its name at the junction).
 
 Left as it is, and listed in ``left_open`` with the reason:
 
+- two junction lights at most ``NEAR_M`` apart that do not look like pieces of one junction. Some are: the map does not say which.
+  A city's list of controllers does;
 - a plain light whose cars come out of the junction, that has a stop line of its own on the map (``highway=traffic_signals``),
-  while a light that is not the junction's follows within ``REACH_M``: the map does not say to which of the two it belongs, and
-  two real controllers in one light are a fault as well;
+  while a light that is not the junction's follows within ``REACH_M``: the map does not say to which of the two it belongs;
 - a plain light where the road crosses tram or railway tracks (a crossing that the map marks): a tram is no walker;
-- a plain light near a junction to which no such road leads;
-- two junction lights with different cycles, or for which one clock does not help.
+- a plain light near a junction to which nothing of the above connects it (a slip lane, a road on another level);
+- two pieces of a junction with different cycles, or for which one clock does not help.
 
 ``plan_lights_again`` is for a network whose programs netconvert has to plan anew: it takes the lights apart for that run.
 
-``NEAR_M`` is the distance at which the build joins signals anyway (``tls_join_distance_m``). It was held against two registers of
-real controllers, Hamburg and Ingolstadt, and is a fitted value: in Hamburg 36 m would already join two real controllers.
+The distances are fitted to three registers of real controllers, those of Hamburg and Zurich and the numbers in a hand-made network of
+Ingolstadt. ``NEAR_M`` is the distance at which the build joins signals anyway (``tls_join_distance_m``). Over one-way roads two
+junctions were seen from 31 m on, over two-way roads from 17 m on.
 Nothing here says what the real programs are.
 """
 from __future__ import annotations
@@ -58,6 +63,8 @@ from .artifact_io import copy_file_atomic
 from .command_runner import CommandResult, run_command
 
 NEAR_M = 35.0
+PIECES_M = 25.0
+TOUCH_M = 12.0
 ROAD_M = 3 * NEAR_M
 REACH_M = 60.0
 # A group wider than this is named: the build joins no nodes over a wider place either (split_junctions.SPLIT_SPAN_M).
@@ -102,7 +109,6 @@ class _Net:
         self.ends: dict[str, tuple[str, str]] = {}
         self.length: dict[str, float] = {}
         self.onward: dict[str, set[str]] = defaultdict(set)
-        self.beside: dict[str, list[tuple[str, float]]] = defaultdict(list)
         self.links: dict[str, dict[int, list[_Link]]] = defaultdict(lambda: defaultdict(list))
         self.programs: dict[str, list[list[_Stage]]] = defaultdict(list)
         self.outline: dict[str, list[tuple[float, float]]] = {}
@@ -115,10 +121,7 @@ class _Net:
                 self.ends[edge_id] = (element.get("from", ""), element.get("to", ""))
                 lanes = element.findall("lane")
                 self.length[edge_id] = float(lanes[0].get("length", "0")) if lanes else 0.0
-                if open_lanes := [lane.get("id", "") for lane in lanes if cars(lane.attrib)]:
-                    car_lanes.update(open_lanes)
-                    for one, other in (self.ends[edge_id], self.ends[edge_id][::-1]):
-                        self.beside[one].append((other, self.length[edge_id]))
+                car_lanes.update(lane.get("id", "") for lane in lanes if cars(lane.attrib))
             elif element.tag == "location":
                 self.location = dict(element.attrib)
             elif element.tag == "tlLogic":
@@ -216,59 +219,59 @@ class _Net:
                     pairs[tl, other] = None
         return list(pairs)
 
-    def around(self, tl: str, limit: float, lights_at: Mapping[str, set[str]]) -> set[str]:
-        """The lights to which roads lead from this one, whichever way they may be driven, past plain lights at most."""
-        found: set[str] = set()
-        seen: set[str] = set()
-        queue = [(0.0, node) for node in sorted(self.nodes(tl))]
-        while queue:
-            metres, node = heapq.heappop(queue)
-            if node in seen:
-                continue
-            seen.add(node)
-            found |= (here := lights_at.get(node, set()) - {tl})
-            if here - set(self.open_state):
-                continue
-            for following, length in self.beside.get(node, ()):
-                if metres + length <= limit:
-                    heapq.heappush(queue, (metres + length, following))
-        return found
-
 
 class _Map:
-    """What the map says about a light: its stop line, a railway, and the names and levels of its roads."""
+    """What the map says about a light: its stop line, a railway, its foot crossings, and the names and levels of its roads."""
 
     def __init__(self, osm_file: Path | None, net: _Net) -> None:
+        from shapely import STRtree
+        from shapely.geometry import Point
+
         from .osm_network import _completed_elements, _open_xml
 
         self.known = osm_file is not None
-        self._stop_lines: set[str] = set()
-        self._rail: set[str] = set()
         self._street: dict[str, tuple[str, tuple[str, ...]]] = {}
+        self._crossings: dict[str, set[str]] = defaultdict(set)
+        stop_lines, rail = set(), set()
         places: dict[str, tuple[float, float]] = {}
         for element in _completed_elements(_open_xml(Path(osm_file), "rt")) if osm_file is not None else ():
             tags = {tag.get("k", ""): tag.get("v", "") for tag in element.findall("tag")}
-            if element.tag == "node" and (tags.get("highway") == "traffic_signals" or tags.get("railway") in _RAIL):
-                (self._rail if tags.get("railway") in _RAIL else self._stop_lines).add(element.get("id", ""))
-                places[element.get("id", "")] = (float(element.get("lon", "0")), float(element.get("lat", "0")))
+            if element.tag == "node" and (tags.get("highway") in {"traffic_signals", "crossing"} or tags.get("railway") in _RAIL):
+                node = element.get("id", "")
+                places[node] = (float(element.get("lon", "0")), float(element.get("lat", "0")))
+                if tags.get("railway") in _RAIL:
+                    rail.add(node)
+                elif tags["highway"] == "traffic_signals":
+                    stop_lines.add(node)
+            elif element.tag == "way" and "crossing" in (tags.get("footway"), tags.get("cycleway"), tags.get("path")):
+                for node in element.findall("nd"):
+                    self._crossings[node.get("ref", "")].add(element.get("id", ""))
             elif element.tag == "way" and "highway" in tags:
                 level = tuple(tags.get(key, "") for key in ("layer", "bridge", "tunnel"))
                 self._street[element.get("id", "")] = (tags.get("name", ""), level)
-        self._places = _on_net(places, net.location)
+        on_net = _on_net(places, net.location)
+        # The nodes of each kind, with those of them that have a place in the network, and a tree of these places.
+        self._kinds = {}
+        for kind, nodes in (("stop line", stop_lines), ("rail", rail), ("crossing", set(self._crossings))):
+            placed = sorted(nodes & set(on_net))
+            self._kinds[kind] = (nodes, placed, STRtree([Point(on_net[node]) for node in placed]))
 
-    def _holds(self, wanted: set[str], nodes: Iterable[str], area: Any, within_m: float = 1.0) -> bool:
-        """Whether one of some map nodes is in a node of the network, by its number or by its place."""
-        from shapely.geometry import Point
-
-        return any(wanted & set(re.findall(r"\d+", node)) for node in nodes) or any(
-            area.distance(Point(self._places[node])) <= within_m for node in wanted if node in self._places)
+    def _held(self, kind: str, nodes: Iterable[str], area: Any, within_m: float = 1.0) -> set[str]:
+        """The map nodes of a kind that are in some nodes of the network, by their number or by their place."""
+        wanted, placed, tree = self._kinds[kind]
+        return (wanted & {number for node in nodes for number in re.findall(r"\d+", node)}
+                | {placed[int(index)] for index in tree.query(area, predicate="dwithin", distance=within_m)})
 
     def stop_line(self, nodes: Iterable[str], area: Any) -> bool:
         """Whether the map draws a stop line there. Without a map every light counts as if it had one."""
-        return not self.known or self._holds(self._stop_lines, nodes, area)
+        return not self.known or bool(self._held("stop line", nodes, area))
 
     def rail(self, nodes: Iterable[str], area: Any) -> bool:
-        return self._holds(self._rail, nodes, area, _RAIL_M)
+        return bool(self._held("rail", nodes, area, _RAIL_M))
+
+    def crossings(self, nodes: Iterable[str], area: Any) -> set[str]:
+        """The foot crossings that lead over the nodes of a light."""
+        return {crossing for node in self._held("crossing", nodes, area) for crossing in self._crossings[node]}
 
     def streets(self, roads: Iterable[str]) -> set[tuple[str, tuple[str, ...]]]:
         """The named streets of some roads, each with its level."""
@@ -341,26 +344,32 @@ class _Near:
                 other = net.lights[int(number)]
                 if other != tl:
                     self.metres[tl][other] = float(self.areas[tl].distance(self.areas[other]))
-        # The lights met first after each, and those a road leads to past plain lights at most.
+        # The lights met first after each, and those that cars reach past plain lights at most.
         self._first = {tl: {other: far for other, (far, _edge) in net.after(tl, max(REACH_M, near_m), lambda _tl: False).items()
                             if other in self.metres} for tl in net.lights}
-        lights_at: dict[str, set[str]] = defaultdict(set)
-        for tl in net.lights:
-            for node in net.nodes(tl):
-                lights_at[node].add(tl)
-        self._around = {tl: net.around(tl, ROAD_M, lights_at) for tl in plain}
+        self._onward = {tl: set(net.after(tl, ROAD_M, plain.__contains__)) for tl in net.lights}
         self._before: dict[str, set[str]] = defaultdict(set)
         for tl, rows in self._first.items():
             for other, far in rows.items():
                 self._before[other].add(tl)
                 if far <= near_m:
                     self.metres[tl][other] = self.metres[other][tl] = min(far, self.metres[tl].get(other, far))
-        near = [(tl, other) for tl, other in net.linked(net.lights) if other in self.metres[tl]]
-        self.pairs = [pair for pair in near if net.cycle(pair[0]) == net.cycle(pair[1])]
-        self.other_cycle = [pair for pair in near if pair not in self.pairs]
+        self.pairs: list[tuple[str, str]] = []
+        self.other_cycle: list[tuple[str, str]] = []
+        self.two_junctions: list[tuple[str, str]] = []
+        for tl, other in net.linked(net.lights):
+            apart, both_ways = self.areas[tl].distance(self.areas[other]), tl in self._onward[other] and other in self._onward[tl]
+            if apart <= TOUCH_M or apart <= PIECES_M and not both_ways:
+                (self.pairs if net.cycle(tl) == net.cycle(other) else self.other_cycle).append((tl, other))
+            elif other in self.metres[tl]:
+                self.two_junctions.append((tl, other))
 
-    def _one_street(self, tl: str, other: str) -> bool:
-        return other in self._around[tl] or bool(self._map.streets(self.net.roads(tl)) & self._map.streets(self.net.roads(other)))
+    def _connected(self, tl: str, other: str) -> bool:
+        """Whether two lights, one of them plain, stand at one place and not only near each other."""
+        net, areas = self.net, self.areas
+        return (other in self._onward[tl] or tl in self._onward[other]
+                or bool(self._map.streets(net.roads(tl)) & self._map.streets(net.roads(other)))
+                or bool(self._map.crossings(net.nodes(tl), areas[tl]) & self._map.crossings(net.nodes(other), areas[other])))
 
     def groups(self, pairs: Iterable[tuple[str, str]]) -> tuple[list[list[str]], list[dict[str, Any]]]:
         """The lights that go together when these pairs of junction lights do, and the plain lights left as they are."""
@@ -372,13 +381,13 @@ class _Near:
         alone = []
         for tl in sorted(plain):
             beside = sorted((far, other) for other, far in self.metres[tl].items() if other in junction)
-            near = [(far, other) for far, other in beside if self._one_street(tl, other)]
+            near = [(far, other) for far, other in beside if self._connected(tl, other)]
             if self._map.rail(net.nodes(tl), self.areas[tl]):
                 left_open.append({"light": tl, "near": near[0][1] if near else None, "reason": "on_a_railway"})
                 continue
             if not near:
                 if beside:
-                    left_open.append({"light": tl, "near": beside[0][1], "metres": round(beside[0][0], 1), "reason": "no_road_between"})
+                    left_open.append({"light": tl, "near": beside[0][1], "metres": round(beside[0][0], 1), "reason": "not_connected"})
                 else:
                     alone.append(tl)
                 continue
@@ -394,7 +403,7 @@ class _Near:
                 groups.join(tl, other)
         for number, tl in enumerate(alone):
             for other in alone[number + 1:]:
-                if other in self.metres[tl] and self._one_street(tl, other):
+                if other in self.metres[tl] and self._connected(tl, other):
                     groups.join(tl, other)
         return groups.groups(), left_open
 
@@ -408,6 +417,8 @@ class _Between(NamedTuple):
     by_shift: Any
     two_clocks: float
     cars: int
+    # How many greens of the two find no second in which the other light follows the cars too: they could not get longer.
+    stuck: Any
 
     def missing(self, at_red: Any) -> Any:
         """By how many cars one clock fails to be better than two: at least one car fewer must arrive at red."""
@@ -446,11 +457,20 @@ def _between(net: _Net, pair: tuple[str, str]) -> _Between:
             by_shift += [float(let_in @ shut[(arrive + sign * seconds) % cycle]) for seconds in range(cycle)]
             two_clocks += float(let_in.sum() * shut.mean())
             cars += int(let_in.sum())
-    return _Between(by_shift, two_clocks, cars)
+    stuck = np.zeros(cycle)
+    for tl, other, sign in ((*pair, 1), (*pair[::-1], -1)):
+        running, following = np.array(_by_second(net.stages(tl))), np.array([
+            net.stages(other)[number].longest > net.stages(other)[number].shortest for number in _by_second(net.stages(other))])
+        for number, stage in enumerate(net.stages(tl)):
+            if stage.longest > stage.shortest:
+                at = np.flatnonzero(running == number)
+                stuck += [not following[(at + sign * seconds) % cycle].any() for seconds in range(cycle)]
+    return _Between(by_shift, two_clocks, cars, stuck)
 
 
 def _shifts(lights: list[str], between: Mapping[tuple[str, str], _Between], cycle: int) -> dict[str, int]:
-    """By how many seconds each light of a group starts later: each pair better than with two clocks, then the fewest cars at red.
+    """By how many seconds each light of a group starts later: each pair better than with two clocks, then as few greens as can be
+    that could not get longer, then the fewest cars at red.
 
     In steps of a second, or wider ones where so many lights hang together that the tables would get too large."""
     return next(shift for step in range(1, cycle + 1) if (shift := _best_shifts(lights, between, cycle, step)) is not None)
@@ -464,7 +484,7 @@ def _best_shifts(lights: list[str], between: Mapping[tuple[str, str], _Between],
     starts = np.arange(0, cycle, step)
     tables = []
     for pair, row in between.items():
-        cost = np.round(np.maximum(row.missing(row.by_shift), 0.0), 6) * 1e6 + row.by_shift
+        cost = np.round(np.maximum(row.missing(row.by_shift), 0.0), 6) * 1e7 + row.stuck * 1e4 + row.by_shift
         tables.append((pair, cost[(starts[:, None] - starts[None, :]) % cycle]))
     taken = []
     for _ in lights[1:]:
@@ -479,7 +499,7 @@ def _best_shifts(lights: list[str], between: Mapping[tuple[str, str], _Between],
         for own, table in tables:
             if tl in own:
                 total = total + table[tuple(at[name] for name in own)]
-        total = np.round(total, 6)
+        total = np.round(total, 4)
         taken.append((tl, names, total.argmin(axis=-1)))
         tables = [row for row in tables if tl not in row[0]] + [(tuple(names), total.min(axis=-1))]
     chosen = {lights[0]: 0}
@@ -488,27 +508,35 @@ def _best_shifts(lights: list[str], between: Mapping[tuple[str, str], _Between],
     return {tl: int(starts[chosen[tl]]) for tl in lights}
 
 
-def _side_by_side(stages: Mapping[str, list[_Stage]], shift: Mapping[str, int]) -> list[_Stage]:
-    """The stages of several lights that run at the same time, as the stages of one.
+def _side_by_side(stages: Mapping[str, list[_Stage]], shift: Mapping[str, int]) -> tuple[list[_Stage], list[tuple[str, float]]]:
+    """The stages of several lights that run at the same time, as the stages of one, and the greens that can no longer get longer.
 
-    A joint stage lasts while none of them changes. It follows the cars where all of them do: it takes of each light's shortest and
-    longest green the part that it is of that light's stage. SUMO does not lengthen it for a lane whose cars have the next light
-    of the group at red: they could only fill the road before it."""
+    A joint stage lasts while none of them changes, and it follows the cars where all of them do. Its shortest green is the part
+    that it is of each light's stage. What a light may add to a stage goes into the last joint stage of it that follows the cars,
+    so no light's longest green gets shorter as long as there is one. SUMO does not lengthen a stage for a lane whose cars have the next light of the
+    group at red: they could only fill the road before it."""
     seconds = {tl: _by_second(rows) for tl, rows in stages.items()}
     cycle = len(next(iter(seconds.values())))
     joint: list[tuple[int, tuple[int, ...]]] = []
     for at in range(cycle):
         now = tuple(seconds[tl][(at - shift[tl]) % cycle] for tl in stages)
         joint[-1:] = [(joint[-1][0] + 1, now)] if joint and joint[-1][1] == now else [*joint[-1:], (1, now)]
-    rows = []
-    for length, numbers in joint:
-        parts = [stages[tl][number] for tl, number in zip(stages, numbers)]
-        shortest = longest = length
-        if all(part.longest > part.shortest for part in parts):
-            shortest = min(length, max(1, math.ceil(max(part.shortest * length / part.seconds for part in parts))))
-            longest = max(length, math.floor(min(part.longest * length / part.seconds for part in parts)))
-        rows.append(_Stage(length, "".join(part.state for part in parts), shortest, longest))
-    return rows
+    parts = [[stages[tl][number] for tl, number in zip(stages, numbers)] for _length, numbers in joint]
+    follows = [all(part.longest > part.shortest for part in row) for row in parts]
+    more, stuck = [0.0] * len(joint), []
+    for place, (tl, rows) in enumerate(stages.items()):
+        for number, stage in enumerate(rows):
+            pieces = [index for index, (_length, numbers) in enumerate(joint) if numbers[place] == number]
+            # A stage that runs over the end of the cycle starts after the first gap.
+            start = next((at for at, index in enumerate(pieces) if at and index > pieces[at - 1] + 1), 0)
+            growing = [index for index in pieces[start:] + pieces[:start] if follows[index]]
+            if growing:
+                more[growing[-1]] = max(more[growing[-1]], stage.longest - stage.seconds)
+            elif stage.longest > stage.shortest:
+                stuck.append((tl, stage.seconds))
+    return [_Stage(length, "".join(part.state for part in row),
+                   min(length, max(1, math.ceil(max(part.shortest * length / part.seconds for part in row)))) if grows else length,
+                   length + extra) for (length, _numbers), row, grows, extra in zip(joint, parts, follows, more)], stuck
 
 
 class _Joint(NamedTuple):
@@ -520,6 +548,8 @@ class _Joint(NamedTuple):
     shift: dict[str, int]
     # For each pair of junction lights with a road between them, and the cars at red on it on one clock.
     roads: dict[tuple[str, str], tuple[_Between, float]]
+    # Light and seconds of the greens that no longer follow the cars.
+    stuck: list[tuple[str, float]]
 
 
 def _joint_program(net: _Net, lights: list[str]) -> _Joint:
@@ -534,13 +564,13 @@ def _joint_program(net: _Net, lights: list[str]) -> _Joint:
     for tl in order:
         base[tl] = width
         width += len(net.stages(tl)[0].state)
-    stages, shift, roads = net.stages(order[0]), {}, {}
+    stages, shift, roads, stuck = net.stages(order[0]), {}, {}, []
     if len(junctions) > 1:
         between = {pair: _between(net, pair) for pair in net.linked(junctions)}
         shift = _shifts(junctions, between, net.cycle(order[0]))
         roads = {(one, other): (row, float(row.by_shift[(shift[one] - shift[other]) % len(row.by_shift)]))
                  for (one, other), row in between.items()}
-        stages = _side_by_side({tl: net.stages(tl) for tl in junctions}, shift)
+        stages, stuck = _side_by_side({tl: net.stages(tl) for tl in junctions}, shift)
     rows = []
     for stage in stages:
         letters = [stage.state]
@@ -549,7 +579,7 @@ def _joint_program(net: _Net, lights: list[str]) -> _Joint:
             letters.append(net.open_state[tl] if lead <= _GREEN else ("y" if lead & set("yYu") else "r") * len(net.open_state[tl]))
         letters += [net.open_state[tl] for tl in always if tl != order[0]]
         rows.append(stage._replace(state="".join(letters)))
-    return _Joint(base, junctions, rows, shift, roads)
+    return _Joint(base, junctions, rows, shift, roads, stuck)
 
 
 def _width(areas: Iterable[Any]) -> float:
@@ -625,8 +655,12 @@ def one_light_per_junction(net_file: Path, osm_file: Path | None, output: Path, 
         alone = max(missing, key=lambda tl: (round(missing[tl], 6), tl))
         no_help += [pair for pair in pairs if alone in pair]
         pairs = [pair for pair in pairs if alone not in pair]
+    # Two lights can still stand under one controller through a third one between them.
+    joint = {tl: number for number, row in enumerate(programs) for tl in row.base}
+    apart = [(tl, other) for tl, other in near.two_junctions if joint.get(tl, tl) != joint.get(other, other)]
     left_open += [{"light": tl, "near": other, "metres": round(near.metres[tl][other], 1), "reason": reason}
-                  for rows, reason in ((near.other_cycle, "another_cycle"), (no_help, "one_clock_does_not_help")) for tl, other in rows]
+                  for rows, reason in ((apart, "maybe_two_junctions"), (near.other_cycle, "another_cycle"),
+                                       (no_help, "one_clock_does_not_help")) for tl, other in rows]
     wide = {next(iter(row.base)): round(width) for row in programs if (width := _width(near.areas[tl] for tl in row.base)) > WIDE_M}
     report = {
         "status": "measured" if programs else "no_effect", "file": None, "near_m": near_m, "lights_before": len(net.lights),
@@ -636,7 +670,8 @@ def one_light_per_junction(net_file: Path, osm_file: Path | None, output: Path, 
             {"controller": next(iter(row.base)), "starts_later_by_s": row.shift,
              "share_of_cars_let_in_that_arrive_at_red": {
                  " - ".join(pair): {"two_clocks": round(road.two_clocks / road.cars, 2), "one_clock": round(one_clock / road.cars, 2)}
-                 for pair, (road, one_clock) in row.roads.items()}}
+                 for pair, (road, one_clock) in row.roads.items()},
+             "greens_that_no_longer_follow_the_cars": [{"light": tl, "seconds": seconds} for tl, seconds in row.stuck]}
             for row in programs if row.shift][:_ROW_LIMIT],
         "wider_than_m": {"limit": WIDE_M, "controllers": wide}, "left_open_count": len(left_open), "left_open": left_open[:_ROW_LIMIT],
         "not_touched": net.untouched[:_ROW_LIMIT],
