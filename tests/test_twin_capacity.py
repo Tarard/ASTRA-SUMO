@@ -45,6 +45,11 @@ def test_a_counted_flow_above_the_green_capacity_of_the_next_signal_is_named(tmp
     assert rows["busy"]["capacity_as_written_per_hour"] < 1700 and rows["busy"]["ratio_as_written"] > 1
     assert rows["quiet"]["ratio_as_written"] < 1
     assert report["above_capacity_as_written"] == 1 and report["approaches"][0]["detector_id"] == "busy"
+    # Near capacity is a reason to look at the place, not a verdict.
+    assert [row["detector_id"] for row in report["places_to_audit"]] == ["busy"] and report["status"] == "measured"
+    near = 0.9 * rows["quiet"]["capacity_as_written_per_hour"]
+    again = signal_capacity_check(net, net_file, {"quiet": near}, {"quiet": "nc"})
+    assert again["above_capacity_as_written"] == 0 and [row["detector_id"] for row in again["places_to_audit"]] == ["quiet"]
 
 
 def test_a_link_without_a_signal_index_is_never_green() -> None:

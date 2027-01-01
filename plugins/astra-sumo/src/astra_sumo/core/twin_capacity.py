@@ -10,6 +10,9 @@ written and the largest it can reach.
 A ratio above 1 at the largest share means the counted flow cannot pass that approach in the simulation, whatever
 the routes are. The signal times are netconvert's, not observed ones; a real junction that carries the flow has a
 different program or more lanes than the network.
+
+A ratio as written above ``AUDIT_TRIGGER_RATIO`` is no error by itself: near capacity a wrong counter, a lost lane or
+an assumed green decide whether the place holds. ``places_to_audit`` names these places for a look before the run.
 """
 from __future__ import annotations
 
@@ -22,6 +25,9 @@ from .car_turns import car_connections, car_may_turn
 
 # Vehicles one lane discharges per hour of green.
 SATURATION_FLOW_PER_LANE_H = 1800.0
+# Counted flow over the room of the next signal from which a place is looked at before the run. Usual practice calls an
+# approach near its capacity from here on.
+AUDIT_TRIGGER_RATIO = 0.85
 MAX_EDGES_DOWNSTREAM = 6
 # An edge at least this long lets a vehicle change lane; on a chain of shorter edges it keeps the lane it has.
 LANE_CHANGE_M = 50.0
@@ -103,6 +109,10 @@ def signal_capacity_check(net: Any, net_file: Path, peak_flow_per_hour: dict[str
             "detectors_checked": len(rows),
             "above_capacity_as_written": sum(ratio(row, "ratio_as_written") > 1.0 for row in rows),
             "above_capacity_at_most": sum(ratio(row, "ratio_at_most") > 1.0 for row in rows),
+            "audit_trigger_ratio": AUDIT_TRIGGER_RATIO,
+            "places_to_audit": [{key: row[key] for key in ("detector_id", "detector_edge", "signal_edge", "controller", "ratio_as_written")}
+                                for row in sorted(rows, key=lambda row: -ratio(row, "ratio_as_written"))
+                                if ratio(row, "ratio_as_written") > AUDIT_TRIGGER_RATIO],
             "approaches": rows}
 
 

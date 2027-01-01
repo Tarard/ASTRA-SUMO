@@ -1670,6 +1670,11 @@ def run_detector_twin(*, net_file: Path, detectors_csv: Path | None, counts_csv:
             f"{capacity['above_capacity_at_most']} counted flows exceed what the next signal can pass even with its "
             f"longest green (worst: {worst['counted_peak_per_hour']} vehicles an hour at {worst['detector_id']} "
             f"against {worst['capacity_at_most_per_hour']} at {worst['controller']}); the run will queue there")
+    if capacity["places_to_audit"]:
+        report["warnings"].append(
+            f"{len(capacity['places_to_audit'])} counted flows are above {capacity['audit_trigger_ratio']:.0%} of what the next "
+            "signal passes as written: look at these places (counter, lanes, turns, green) before the run; "
+            "stages.capacity.places_to_audit names them")
     if not known:
         return finish("blocked", "no_count_of_an_active_detector_in_the_window")
     if not constraints:
