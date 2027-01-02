@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 import math
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
@@ -23,6 +24,7 @@ ONE_SURFACE_M = 30.0
 LINK_LIMIT = 256
 ROUNDS = 6
 _PIECES_IN_A_ROW = 8  # inner pieces one after the other on a way through a junction
+_BACK_DEG = 135.0  # a piece that bends this far from the road a car came on leads back
 
 
 def _lit_places(roads: Roads, around: dict[str, set[str]], group: dict[str, set[str]], limit: dict[str, float]) -> set[str]:
@@ -59,10 +61,15 @@ def _light_behind(roads: Roads, name: str, lights: set[str]) -> bool:
         heading_change(line_of(roads, name), line_of(roads, other)) < 45.0 for other in onward)
 
 
+def _road_ends(roads: Roads, around: dict[str, set[str]], node: str) -> bool:
+    """Whether a street ends at this node. A node between two pieces of one and the same junction is a hole in it, no end."""
+    return len(around[node]) < 2 and not any(roads.ways.get(name) for name in roads.incoming[node])
+
+
 def _reason_to_stay_apart(roads: Roads, around: dict[str, set[str]], lights: set[str], limit: dict[str, float],
                           spread: dict[str, list[tuple[float, float]]], first: str, second: str, together: set[str]) -> str:
     points = [point for node in together for point in spread.get(node, [roads.place[node]])]
-    if any(not roads.incoming.get(node) or not roads.outgoing.get(node) or len(around[node]) < 2 for node in (first, second)):
+    if any(not roads.incoming.get(node) or not roads.outgoing.get(node) or _road_ends(roads, around, node) for node in (first, second)):
         return "the network or the road ends there"
     if together & roads.tracks:
         return "a railway crossing"
@@ -122,41 +129,131 @@ def _places_that_are_one(roads: Roads, spread: dict[str, list[tuple[float, float
 def _ways_through(roads: Roads, members: set[str]) -> tuple[dict[Link, frozenset[str]], set[str]]:
     """The links a joined junction needs: from every lane that enters to every lane it reaches through the inner pieces.
 
-    A way never passes a place twice: a turn that is forbidden at one node is not made legal by driving on to the next node and
-    back. A lane reaches what the links between the pieces give it. A road that could only be reached by changing lanes on an inner
-    piece is reached from the lanes that had to change least.
+    - A lane reaches what the links between the pieces give it. A way never passes a place twice by driving back: a turn that is
+      forbidden at one node is not made legal by driving on to the next node and back.
+    - On an inner piece a car could also change lanes. Lanes side by side count together here, and lanes that a class cannot change
+      between (a bus lane lies between them) each for themselves: whatever such a group of lanes could reach, and whatever group of
+      lanes of a road that leaves, it reaches after the join too, by the links with the fewest lane changes. A lane that led on only
+      by a lane change does so still.
+    - Nothing is cut off. A lane, and a group of lanes of a road that leaves, that had a way only past a place that is passed twice
+      (a place can be an older join) keeps it.
     """
     inner = {name for node in members for name in roads.outgoing.get(node, ()) if roads.end(name) in members}
+    entries = sorted({name for node in members for name in roads.incoming.get(node, ())} - inner)
     links: dict[Link, set[str]] = defaultdict(set)
-    for entry in {name for node in members for name in roads.incoming.get(node, ())} - inner:
+    last_resort: list[tuple[tuple[int, int], str, int, str, int, str]] = []
+    for entry in entries:
         paths = list(_paths(roads, entry, inner))
-        reached: set[tuple[str, str]] = set()  # road, class
         for path in paths:
             for _changes, lane, to, name in _lanes_along(roads, path, change=False):
                 links[entry, lane, path[-1], to].add(name)
-                reached.add((path[-1], name))
-        others: dict[tuple[str, str], list[tuple[int, int, int]]] = defaultdict(list)
+        reached = {_groups_of_lanes(roads, entry, lane, road, to, name) for (start, lane, road, to), classes in links.items()
+                   if start == entry for name in classes}
+        led_on = {(lane, name) for (start, lane, _road, _to), classes in links.items() if start == entry for name in classes}
+        others: dict[tuple, list[tuple[int, int, str, int, str]]] = defaultdict(list)
         for path in paths:
             for changes, lane, to, name in _lanes_along(roads, path, change=True):
-                if (path[-1], name) not in reached:
-                    others[path[-1], name].append((changes, lane, to))
-        for (road, name), rows in others.items():
-            for changes, lane, to in rows:
+                groups = _groups_of_lanes(roads, entry, lane, path[-1], to, name)
+                if groups not in reached:
+                    others[groups].append((changes, lane, path[-1], to, name))
+                if (lane, name) not in led_on:
+                    others[lane, name].append((changes, lane, path[-1], to, name))
+        for rows in others.values():
+            for changes, lane, road, to, name in rows:
                 if changes == min(rows)[0]:
                     links[entry, lane, road, to].add(name)
-    return {link: frozenset(classes) for link, classes in links.items()}, inner
+        for path in _paths_round_about(roads, entry, inner):
+            last_resort += [((changes, len(path)), entry, lane, path[-1], to, name)
+                            for changes, lane, to, name in _lanes_along(roads, path, change=True)]
+    left = {(start, lane, name) for (start, lane, _road, _to), classes in links.items() for name in classes}
+    entered = {(road, to, name) for (_start, _lane, road, to), classes in links.items() for name in classes}
+    for cost, entry, lane, road, to, name in sorted(last_resort):
+        alive = (entry, lane, name) in left if cost[0] == 0 else any(
+            (entry, beside, name) in left for beside in _lanes_side_by_side(roads, entry, lane, name))
+        if not alive or not any((road, beside, name) in entered for beside in _lanes_side_by_side(roads, road, to, name)):
+            links[entry, lane, road, to].add(name)
+            left.add((entry, lane, name))
+            entered.add((road, to, name))
+    return _side_by_side_through(roads, {link: frozenset(classes) for link, classes in links.items()}), inner
+
+
+def _side_by_side_through(roads: Roads, links: dict[Link, frozenset[str]]) -> dict[Link, frozenset[str]]:
+    """Two lanes of one road that lead into one road never change sides inside the junction, where nobody yields to the lane beside.
+
+    Over the pieces they could: one lane went left round an island and the other right. The targets are exchanged when a car can
+    change between the two lanes before and between the two after; a bus lane that crosses a car lane stays as the map has it.
+    """
+    def may_change(name: str, lanes: tuple[int, int], kinds: frozenset[str]) -> bool:
+        return all(kind in roads.lanes[name][lanes[0]] and lanes[1] in _lanes_side_by_side(roads, name, lanes[0], kind) for kind in kinds)
+
+    def crossing(rows: list[Link]) -> tuple[Link, Link] | None:
+        return next(((a, b) for a, b in itertools.combinations(sorted(rows), 2)
+                     if a[1] < b[1] and a[3] > b[3] and may_change(a[0], (a[1], b[1]), links[a] | links[b])
+                     and may_change(a[2], (a[3], b[3]), links[a] | links[b])), None)
+
+    ways: dict[tuple[str, str], list[Link]] = defaultdict(list)
+    for link in links:
+        ways[link[0], link[2]].append(link)
+    for (entry, road), rows in ways.items():
+        while pair := crossing(rows):
+            (a, b), classes = pair, links[pair[0]] | links[pair[1]]
+            for link in pair:
+                rows.remove(link)
+                del links[link]
+            for link in ((entry, a[1], road, b[3]), (entry, b[1], road, a[3])):
+                links[link] = links.get(link, frozenset()) | classes
+                if link not in rows:
+                    rows.append(link)
+    return links
+
+
+def _groups_of_lanes(roads: Roads, entry: str, lane: int, road: str, to: int, kind: str) -> tuple[int, str, int, str]:
+    """A way by what matters to a car of this class: the lanes it can change between before it, and after it."""
+    return _lanes_side_by_side(roads, entry, lane, kind)[0], road, _lanes_side_by_side(roads, road, to, kind)[0], kind
+
+
+def _lanes_side_by_side(roads: Roads, name: str, lane: int, kind: str) -> range:
+    """The lanes around ``lane`` that a vehicle of this class can change between."""
+    low = high = lane
+    while low > 0 and kind in roads.lanes[name][low - 1]:
+        low -= 1
+    while high + 1 < len(roads.lanes[name]) and kind in roads.lanes[name][high + 1]:
+        high += 1
+    return range(low, high + 1)
 
 
 def _paths(roads: Roads, entry: str, inner: set[str]) -> Iterator[list[str]]:
-    """Every way from ``entry`` over inner pieces to a road that leaves; each place is passed once."""
+    """Every way from ``entry`` over inner pieces to a road that leaves. A place is passed again only by going on: two older
+    joins can lie in each other, and the way then leads from the first to the second and through the first again."""
     stack = [([entry], frozenset((roads.end(entry),)))]
     while stack:
         path, passed = stack.pop()
         for following in sorted(roads.ways.get(path[-1], {})):
             if following not in inner:
                 yield [*path, following]
-            elif roads.end(following) not in passed and len(path) <= _PIECES_IN_A_ROW:
+            elif following not in path and len(path) <= _PIECES_IN_A_ROW and (
+                    roads.end(following) not in passed
+                    or heading_change(line_of(roads, entry), line_of(roads, following)) < _BACK_DEG):
                 stack.append(([*path, following], passed | {roads.end(following)}))
+
+
+def _paths_round_about(roads: Roads, entry: str, inner: set[str]) -> list[list[str]]:
+    """The shortest way to every road that leaves when a place may be passed again, but no piece of road, or a car turns back.
+
+    Two older joins can lie in each other, and a road then goes from the first to the second and back: that is no turning round.
+    """
+    found: dict[str, list[str]] = {}
+    seen, queue = {entry}, [[entry]]
+    while queue:
+        path = queue.pop(0)
+        for following in sorted({**roads.ways.get(path[-1], {}), **roads.turn_arounds.get(path[-1], {})}):
+            if following not in inner:
+                found.setdefault(following, [*path, following])
+            elif following not in seen:
+                seen.add(following)
+                queue.append([*path, following])
+    return [path for path in found.values() if len({roads.end(name) for name in path[:-1]}) < len(path) - 1
+            or path[-1] in roads.turn_arounds.get(path[-2], {})]
 
 
 def _lanes_along(roads: Roads, path: list[str], *, change: bool) -> Iterator[tuple[int, int, int, str]]:
@@ -168,7 +265,7 @@ def _lanes_along(roads: Roads, path: list[str], *, change: bool) -> Iterator[tup
         here = {(lane, name): 0 for name in allowed}
         for start, end in zip(path, path[1:]):
             there: dict[tuple[int, str], int] = {}
-            for a, b in roads.ways[start][end]:
+            for a, b in roads.ways.get(start, {}).get(end) or roads.turn_arounds[start][end]:
                 for name in roads.links[start, a, end, b]:
                     if (a, name) in here:
                         there[b, name] = min(here[a, name], there.get((b, name), here[a, name]))
@@ -248,10 +345,11 @@ def _join_places(net: Net, groups: list[set[str]]) -> dict[str, Any]:
     sizes = {junction.get("id"): len(junction.findall("request")) for junction in tree.getroot().findall("junction")}
     report.update(links_lost=len(lost), links_new=len(new), links_with_other_classes=len(other),
                   largest_junction_links=max(sizes.values(), default=0))
-    at = {name: number for number, members in enumerate(groups) for node in members for name in roads.incoming.get(node, ())}
+    at = {name: number for number, members in enumerate(groups) for node in members
+          for name in (*roads.incoming.get(node, ()), *roads.outgoing.get(node, ()))}
     large = {name for name, size in sizes.items() if size > LINK_LIMIT}
-    wrong = {at[link[0]] for link in lost | new | other if link[0] in at} | {
-        at[name] for name in after.edges if name in at and after.end(name) in large}
+    wrong = {at[name] for link in lost | new | other for name in (link[0], link[2]) if name in at} | {
+        at[name] for name in after.edges if name in at and {after.end(name), after.start(name)} & large}
     if lost or new or other or large:
         return {"status": "blocked", "reason": "junction_too_large" if large else "a_link_between_two_roads_changed", **report,
                 "wrong_groups": [sorted(groups[number]) for number in sorted(wrong)],

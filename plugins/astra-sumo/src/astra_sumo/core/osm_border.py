@@ -85,14 +85,20 @@ def continuing_ways(kept: Iterable[WayEnds], others: Iterable[WayEnds], position
 
 
 def road_ends_outside(roads: Iterable[WayEnds], inside: Collection[str]) -> list[str]:
-    """The nodes outside the box where a single road ends and no other passes: there it leaves the network."""
-    used: dict[str, int] = {}
+    """The nodes outside the box where the network ends: a single road ends there and no other passes, or several one-way
+    roads begin there and none leads to them (or all end there and none leads on)."""
+    pieces: dict[str, list[tuple[int, int]]] = {}
     ends: set[str] = set()
     for way in roads:
-        for node in way.refs:
-            used[node] = used.get(node, 0) + 1
+        for node, _beside, arrive, leave in _at(way, set(way.refs)):
+            pieces.setdefault(node, []).append((arrive, leave))
         ends.update((way.refs[0], way.refs[-1]))
-    return sorted(node for node in ends if used[node] == 1 and node not in inside)
+
+    def no_way_through(node: str) -> bool:
+        arrive, leave = (any(piece[side] for piece in pieces[node]) for side in (0, 1))
+        return len(pieces[node]) == 1 or arrive != leave
+
+    return sorted(node for node in ends if node not in inside and no_way_through(node))
 
 
 def _straight(positions: Mapping[str, tuple[float, ...] | None], before: str, node: str, after: str) -> bool:

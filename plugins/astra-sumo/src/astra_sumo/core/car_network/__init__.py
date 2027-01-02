@@ -26,10 +26,14 @@ the network, a roundabout, a railway crossing, groups wider than ``SPAN_M``, and
 a place that has one: a join never gives a road a light that the map does not show.
 
 **The way of every lane stays.** For every lane that leads into a joined junction the lanes it reached through the short pieces
-are worked out, with the classes that may go there, and written as the links of the new junction. After every step all links
-between two roads are compared with the network before. If one is missing or new, the result is not used.
+are worked out, with the classes that may go there, and written as the links of the new junction. Where a car could change lanes on
+a short piece, the lanes beside each other count together: what such a group of lanes could reach, and which group of lanes of the
+next road, it reaches still. A bus lane between two car lanes parts them into two groups. Lanes of one road that lead into one road
+keep their order. After every step all links between two roads are compared with the network before. A place or a road where one is
+missing or new stays as it was, and the others are cleaned without it.
 
-The report names what was done; ``<output>.old-edges.json`` says where every old edge went, for whatever was bound to one.
+The report names what was done; ``<output>.old-edges.json`` says where every old edge went, for whatever was bound to one: a position
+on the old edge plus ``shift_m`` is the position on the new one.
 """
 from __future__ import annotations
 
@@ -56,7 +60,7 @@ def one_road_for_cars(net_file: Path, output: Path, *, join_places: bool = True,
     Status ``measured``: written. ``no_effect``: nothing to clean. ``blocked``: a step failed or changed a link; ``file`` is then
     None and the network before stays the one to use. ``roads``, ``junctions`` and ``surface`` have the report of each rule.
     """
-    net_file, output = Path(net_file), Path(output)
+    net_file, output = Path(net_file).resolve(), Path(output).resolve()
     net = Net(net_file, output, timeout_seconds)
     before = {limit: Roads(net.root).short_count(limit) for limit in (CAR_M, 10.0)}
     removed = cars_only(net.root)
@@ -76,8 +80,7 @@ def one_road_for_cars(net_file: Path, output: Path, *, join_places: bool = True,
     roads = Roads(net.root)
     net.tree.write(output, encoding="utf-8", xml_declaration=True)
     table = output.with_suffix(".old-edges.json")
-    rows = {old: {"inside": "junction"} if now is None else {"edge": now[0], "from_m": round(now[1], 2), "to_m": round(now[2], 2)}
-            for old, now in sorted(net.places.items()) if now is None or now[0] != old or roads.length(old) - now[2] > 1.0}
+    rows = net.old_edges(roads)
     table.write_text(json.dumps(rows, indent=1) + "\n", encoding="utf-8")
     return {"status": "measured", "file": str(output), "old_edges_file": str(table), "edges_before": edges_before,
             "edges_after": len(roads.edges), "shorter_than_a_car_before": before[CAR_M], "shorter_than_a_car_after": roads.short_count(),

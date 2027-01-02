@@ -15,6 +15,7 @@ _LEVEL_KEYS = ("layer", "bridge", "tunnel")
 _SPEED_MARK = 0.0001
 # Two centre lines that end less than this apart are left as they are; otherwise both end in the middle.
 _JOG_M = 0.5
+_TRIES = 8
 
 
 def _signature(edge: ET.Element) -> list[tuple[Any, ...]]:
@@ -170,11 +171,27 @@ def _tell_apart(roads: Roads, chains: list[list[str]]) -> None:
 
 
 def merge_roads(net: Net) -> dict[str, Any]:
+    """Make every road one edge. A road whose merge changed a link stays in its pieces, and the others are merged without it."""
+    for _try in range(_TRIES):
+        trial = net.copy()
+        report = _merge_once(trial)
+        if report["status"] == "measured":
+            net.take(trial.tree)
+            net.places = trial.places
+        elif report.get("wrong_roads"):
+            net.in_pieces |= set(report["wrong_roads"])
+            continue
+        break
+    report["roads_left_in_pieces"] = sorted(net.in_pieces)[:EXAMPLES]
+    return report
+
+
+def _merge_once(net: Net) -> dict[str, Any]:
     roads = Roads(net.root)
     evened = _even_out_short_pieces(roads)
     roads = Roads(net.root)
     joined, stays = _passed_nodes(roads)
-    chains = _chains(joined)
+    chains = [chain for chain in _chains(joined) if not net.in_pieces & set(chain)]
     report: dict[str, Any] = {"roads_merged": len(chains), "pieces_evened_out": evened, "nodes_kept": dict(stays)}
     if not chains:
         return {"status": "no_effect", **report}
@@ -203,20 +220,18 @@ def merge_roads(net: Net) -> dict[str, Any]:
         return found[0] if found else name
 
     before = {(now(a), i, now(b), j): classes for (a, i, b, j), classes in roads.links.items() if now(a) != now(b)}
-    # Two one-way roads that make a loop look like a turn-around once their pieces are one; netconvert may also add or leave
-    # out the turn-around at a node. Turn-arounds of one side are therefore only looked up, never asked for.
-    turning = {link for link in before if after.start(link[0]) == after.end(link[2])} if all(
-        link[0] in after.edges and link[2] in after.edges for link in before) else set()
-    lost = {link for link in before.keys() - after.links.keys() - turning}
-    new = {link for link in after.links.keys() - before.keys() if after.start(link[0]) != after.end(link[2])}
+    # netconvert adds a turning round at a node, or leaves it out. Those are only looked up, never asked for.
+    turning = {(now(a), i, now(b), j) for a, i, b, j in roads.links if roads.turns_back(a, b)}
+    lost = before.keys() - after.links.keys() - turning
+    new = {link for link in after.links.keys() - before.keys() if not after.turns_back(link[0], link[2])}
     other = {link for link in before.keys() & after.links.keys() if before[link] != after.links[link]}
     report.update(links_lost=len(lost), links_new=len(new), links_with_other_classes=len(other),
                   roads_with_several_names=len(several), several_names=several[:EXAMPLES])
     if lost or new or other:
-        return {"status": "blocked", "reason": "a_link_between_two_roads_changed", **report,
+        odd = {name for link in lost | new | other for name in (link[0], link[2])}
+        wrong = {name for chain in chains if odd & ({now(name) for name in chain} | set(chain)) for name in chain}
+        return {"status": "blocked", "reason": "a_link_between_two_roads_changed", **report, "wrong_roads": sorted(wrong),
                 "examples": {"lost": sorted(lost)[:EXAMPLES], "new": sorted(new)[:EXAMPLES], "other": sorted(other)[:EXAMPLES]}}
     net.moved(place)
     net.take(tree)
     return {"status": "measured", **report}
-
-

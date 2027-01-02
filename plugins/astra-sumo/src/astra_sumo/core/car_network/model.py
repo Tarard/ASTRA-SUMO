@@ -5,6 +5,8 @@ import math
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
 from pathlib import Path
+from typing import Any
+
 import shapely
 from shapely.ops import substring
 
@@ -17,6 +19,8 @@ CAR_M = 7.5
 LANE_WIDTH_M = 3.2  # of a lane without a width of its own, as netconvert
 MOTOR = frozenset(VEHICLE_LAYER_CLASSES) | {"private", "delivery", "moped", "emergency", "authority", "army", "vip"}
 SLOW = ("pedestrian", "bicycle", "wheelchair", "scooter")
+# A way back to the place a road came from that bends less than this is a loop round a block, not a turning round (lane_joins).
+TURN_BACK_DEG = 150.0
 EXAMPLES = 20
 
 Link = tuple[str, int, str, int]  # from edge, lane, to edge, lane
@@ -62,13 +66,21 @@ def cars_only(root: ET.Element) -> dict[str, int]:
             denied = (_permission_set({}) - _permission_set(lane.attrib)) | set(SLOW)
             lane.attrib.pop("allow", None)
             lane.set("disallow", " ".join(sorted(denied)))
+    kept_lanes = {edge.get("id", ""): [classes_of(lane) for lane in edge.findall("lane")]
+                  for edge in root.findall("edge") if edge.get("id") in lane_shift}
+
+    def shared_by(link: ET.Element, ends: list[int | None]) -> bool:
+        """Whether some motor vehicle may use both lanes: two lanes can have nothing in common but the bicycle."""
+        lanes = [kept_lanes.get(link.get(side, ""), []) for side in ("from", "to")]
+        return not all(lanes) or bool(lanes[0][ends[0] or 0] & lanes[1][ends[1] or 0])
+
     for link in list(root.findall("connection")):
         ends = []
         for side in ("from", "to"):
             edge_id, lane = link.get(side, ""), int(link.get(f"{side}Lane", "0"))
             ends.append(None if edge_id in gone else lane_shift[edge_id].get(lane) if edge_id in lane_shift else lane)
         own = {"allow", "disallow"} & link.attrib.keys()
-        if None in ends or (own and not classes_of(link)):
+        if None in ends or (own and not classes_of(link)) or not shared_by(link, ends):
             root.remove(link)
             removed["links_of_walkers_and_cycles"] += 1
             continue
@@ -89,6 +101,7 @@ class Roads:
         self.lanes = {name: [classes_of(lane) for lane in edge.findall("lane")] for name, edge in self.edges.items()}
         self.links: dict[Link, frozenset[str]] = {}  # with the classes that may take them
         self.ways: dict[str, dict[str, set[tuple[int, int]]]] = defaultdict(lambda: defaultdict(set))  # without turn-arounds
+        self.turn_arounds: dict[str, dict[str, set[tuple[int, int]]]] = defaultdict(lambda: defaultdict(set))
         self.feeders: dict[str, set[str]] = defaultdict(set)
         self.place: dict[str, tuple[float, float]] = {}
         self.lights: set[str] = set()
@@ -119,7 +132,9 @@ class Roads:
             if {"allow", "disallow"} & link.attrib.keys():
                 classes &= classes_of(link)
             self.links[start, a, end, b] = classes
-            if self.start(start) != self.end(end):
+            if self.turns_back(start, end):
+                self.turn_arounds[start][end].add((a, b))
+            else:
                 self.ways[start][end].add((a, b))
                 self.feeders[end].add(start)
 
@@ -131,6 +146,11 @@ class Roads:
 
     def length(self, name: str) -> float:
         return length_of(self.edges[name])
+
+    def turns_back(self, name: str, following: str) -> bool:
+        """Whether a car that goes on from ``name`` into ``following`` turns round, back to where it came from."""
+        return self.start(name) == self.end(following) and (
+            heading_change(line_of(self, name), line_of(self, following)) >= TURN_BACK_DEG)
 
     def neighbours(self, node: str) -> set[str]:
         return ({self.start(name) for name in self.incoming.get(node, ())}
@@ -218,6 +238,19 @@ def set_line(edge: ET.Element, line: list[Point]) -> None:
     edge.set("shape", " ".join(f"{x:.2f},{y:.2f}" for x, y in line))
 
 
+def _metre_of(line: shapely.LineString, point: Point, about: float, window_m: float = 80.0) -> float:
+    """The metre of ``line`` beside ``point``, looked for round ``about``: a road may pass a point twice. Before the line: negative."""
+    low, high = max(0.0, about - window_m), min(line.length, about + window_m)
+    part = substring(line, low, high) if high > low else line
+    metre = low + part.project(shapely.Point(point))
+    for end, side, beside in ((0.0, -1.0, min(1.0, line.length / 2)), (line.length, 1.0, max(line.length - 1.0, line.length / 2))):
+        if abs(metre - end) < 0.01:
+            (x, y), (u, v) = line.interpolate(end).coords[0], line.interpolate(beside).coords[0]
+            beyond = ((point[0] - x) * (x - u) + (point[1] - y) * (y - v)) / (math.dist((x, y), (u, v)) or 1.0)
+            return end + side * max(0.0, beyond)
+    return metre
+
+
 class Net:
     """The network on its way through the steps, with the place every old edge has in it."""
 
@@ -226,17 +259,43 @@ class Net:
         self.tree = ET.parse(net_file)
         self.root = self.tree.getroot()
         self.places: dict[str, tuple[str, float, float] | None] = {}  # old edge: edge, from, to; None: inside a junction
+        self.old_lanes: dict[str, list[Point]] = {}  # old edge: its right lane as it was drawn
         self.made_of: dict[str, set[str]] = {}  # joined junction: the nodes it was joined from
+        self.in_pieces: set[str] = set()  # edges of roads that are left in their pieces, because a merge changed a link
         self.error = ""
 
     def copy(self) -> Net:
         other = copy.copy(self)
         other.take(copy.deepcopy(self.tree))
-        other.places, other.made_of = dict(self.places), dict(self.made_of)
+        other.places, other.made_of, other.in_pieces = dict(self.places), dict(self.made_of), set(self.in_pieces)
         return other
 
     def start_places(self, roads: Roads) -> None:
         self.places = {name: (name, 0.0, roads.length(name)) for name in roads.edges}
+        self.old_lanes = {name: points_of(edge.findall("lane")[0].get("shape", "")) for name, edge in roads.edges.items()}
+
+    def old_edges(self, roads: Roads) -> dict[str, dict[str, Any]]:
+        """Where every old edge lies now, for those that changed: ``inside`` a junction, or from which metre to which of an
+        ``edge``. ``shift_m`` carries a position over: new position = ``shift_m`` + old position. It is below zero where the old edge
+        began in what is now the junction."""
+        rows: dict[str, dict[str, Any]] = {}
+        pieces: dict[str, list[tuple[float, float, str]]] = defaultdict(list)
+        for old, now in self.places.items():
+            if now is None:
+                rows[old] = {"inside": "junction"}
+            else:
+                pieces[now[0]].append((now[1], now[2], old))
+        for name, parts in pieces.items():
+            line = shapely.LineString(points_of(roads.edges[name].findall("lane")[0].get("shape", "")))
+            length, reckoned = roads.length(name), max(end for _start, end, _old in parts)
+            for start, end, old in sorted(parts):
+                # Metres reckoned from the lengths of the pieces are off by the junctions between them; the lines on the map are not.
+                begin, stop = (_metre_of(line, point, metre / reckoned * line.length) * length / line.length
+                               for point, metre in ((self.old_lanes[old][0], start), (self.old_lanes[old][-1], end)))
+                if name != old or abs(begin) > 1.0 or abs(stop - length) > 1.0:
+                    rows[old] = {"edge": name, "from_m": round(min(max(begin, 0.0), length), 2),
+                                 "to_m": round(min(max(stop, 0.0), length), 2), "shift_m": round(begin, 2)}
+        return dict(sorted(rows.items()))
 
     def moved(self, place: dict[str, tuple[str, float] | None]) -> None:
         """``place``: for edges that are no longer themselves, the edge they are part of and where they start on it."""
