@@ -5,7 +5,8 @@ lane of the exit (``turns``: every lane leads on), and in SUMO the cars of both 
 through half of what it does on the street. On the street nobody merges there. Hamburg's own lane table has 212 approaches with two or
 more lanes into one exit, and at 209 they enter as many lanes of it. Where the map itself shows the narrowing behind a light (27 places in
 Hamburg, Zurich and Ingolstadt, January 2027), it lies 36 m behind the junction at one place in four, 56 m in the middle and 110 m at three
-in four. This step comes after ``turns``, when every lane leads where the map says.
+in four. This step comes after ``turns``, when every lane leads where the map says, and before ``drivable``, which follows every way lane by
+lane, and the steps that draw.
 
 **Which lanes count** (``_lanes_for``). Those on which an arrow is painted that can mean the exit, also when it names another road as well: in
 Hamburg's table such a lane has a lane of its own behind the junction at 73 of 74 approaches. A lane that is painted for something else, and
@@ -28,6 +29,9 @@ on. Less than 100 m behind a light that is before its stop line: they start in o
 told to go on side by side and to let each other in where the lanes end. Cars through one green of 20 s (SUMO 1.27.1, two full lanes): 8.0
 into one lane, 8.6 with 50 m of two lanes and the sight of SUMO, 16.0 when they see each other from 20 m on, 19.9 with two lanes all along.
 This holds for the zippers that the map has behind a light as well (17 in the three cities), and they get the same.
+
+**What it brings.** Eight exits of Hamburg and Zurich in the networks with their lights, the roads into them full: 8 % more cars an hour, and 21 %
+more when only the crowded approach is full. The cars that merged inside the junctions ran into each other 150 times in this test, now once.
 
 Every exit is accepted by itself: the same ways between the roads for every class of vehicles, the same lights, no other road at the
 junction shorter, and no other road on the ground of the new lanes that cannot be moved aside (``surface``). One that fails stays as it was
@@ -53,9 +57,8 @@ from .turns import _can_mean, _is_fork
 
 WIDE_M = 50.0  # the middle of the 27 places is 56 m; 20 m bring 11 cars through a green of 20 s, 35 m 13, 50 m 16 and 110 m 20
 LEAST_M = EXIT_M  # of the wide part, and of what follows: two cars
-# Of road before the place where cars stand. Behind a light with two lanes and in front of one with 20 s of green for one lane, 8.3 cars get through
-# instead of 9.9 when the lanes end 30 m before it, 9.3 when 55 m. At three exits of Hamburg with 19 m the same number of cars or up to 9 in 100
-# fewer got through with the lanes, at the six others 4 to 35 in 100 more (networks with their lights, all roads into the exit full or only one).
+# Of road before the place where cars stand. 9.9 cars get through a light with one lane and 20 s of green, behind one with two lanes and 30 s; 8.3
+# when the two lanes end 30 m before it, 9.3 when 55 m, 9.9 when 80 m. At three exits of Hamburg with 19 m, 4 to 9 % fewer got through with the lanes.
 QUEUE_M = 50.0
 _GROUND_M = 8.0  # of road where lanes begin or end: as much as netconvert takes for it
 _KERB_DEG = 30.0  # an approach that turns by more comes from the side of the kerb, or from the other side (turns)
@@ -256,23 +259,23 @@ def _open(net: Net, roads: Roads, links: _Links, exit: _Exit) -> None:
         else:
             link.set("toLane", str(entered[start, lane, to]))
             link.attrib.pop("shape", None)
-    ends = [to for _lane, to in onward]
     for lane, to in sorted(onward):
-        links.add(_link(edge.get("id", ""), lane, following, to, **({"visibility": f"{SEEN_M}"} if ends.count(to) > 1 else {})))
+        links.add(_link(edge.get("id", ""), lane, following, to))
     if roads.edges[name].get("spreadType", "right") == "center":  # the line runs in the middle of the lanes: those that go on stay where they are
         aside = exit.more * float(edge.findall("lane")[first].get("width") or LANE_WIDTH_M) / 2
         set_line(edge, moved_right(points_of(edge.get("shape", "")), -aside if roads.left_hand else aside))
     _add_lanes(edge, first, exit.more)
-    if len(set(ends)) < len(ends):  # nobody else comes to this node
+    if len({to for _lane, to in onward}) < len(onward):  # nobody else comes to this node
         next(junction for junction in roads.junctions if junction.get("id") == node).set("type", "zipper")
 
 
-def _link(start: str, lane: int, end: str, to: int, **more: str) -> ET.Element:
-    return ET.Element("connection", {"from": start, "to": end, "fromLane": str(lane), "toLane": str(to), **more})
+def _link(start: str, lane: int, end: str, to: int) -> ET.Element:
+    return ET.Element("connection", {"from": start, "to": end, "fromLane": str(lane), "toLane": str(to)})
 
 
 def _see_each_other_late(net: Net) -> list[str]:
-    """Let the cars on two lanes that meet in a zipper behind a light see each other late. Returns the roads that end in such a zipper."""
+    """Let the cars on two lanes that meet in a zipper behind a light see each other late, at the new ones and at those of the map. Returns the
+    roads that end in such a zipper."""
     roads, found = Roads(net.root), []
     zippers = {junction.get("id") for junction in roads.junctions if junction.get("type") == "zipper"}
     links: dict[str, list[ET.Element]] = defaultdict(list)
@@ -353,8 +356,7 @@ def _widened(net: Net, exits: list[_Exit]) -> Net | None:
     for exit in exits:
         _open(trial, roads, links, exit)
     take_out(trial.root, links.out)
-    # netconvert 1.27.1 writes a light named ``dummy`` where a light has no program, and reads it back only beside another file of links
-    tree = trial.convert(patch=ET.Element("connections"), patch_option="--connection-files")
+    tree = trial.convert()
     if tree is None:
         net.error = trial.error
         return None

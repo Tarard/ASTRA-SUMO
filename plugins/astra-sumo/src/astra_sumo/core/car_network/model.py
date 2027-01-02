@@ -457,18 +457,17 @@ class Net:
                 # Metres reckoned from the lengths of the pieces are off by the junctions between them; the lines on the map are not.
                 begin, stop = (_metre_of(line, point, metre / reckoned * line.length)
                                for point, metre in ((self.old_lanes[old][0], start), (self.old_lanes[old][-1], end)))
-                put(old, *((part, (begin - low) * share, (stop - low) * share) for part, low, share in at))
+                put(old, *((part, *((metre - low) * roads.length(part) / (high - low) for metre in (begin, stop))) for part, low, high in at))
         return dict(sorted(rows.items()))
 
     def _whole(self, roads: Roads, name: str) -> tuple[shapely.LineString, list[tuple[str, float, float]]]:
-        """The right lane of a road, over all its parts where it was cut; and of each part, in the direction of driving, where it begins on this
-        line and how many metres of its length go to one metre of the line."""
+        """The right lane of a road, over all its parts where it was cut; and where on this line each part begins and ends."""
         parts, points, at = [name], [], []
         while parts[0] in self.begins:
             parts.insert(0, self.begins[parts[0]])
         for part in parts:
             lane = points_of(roads.edges[part].findall("lane")[0].get("shape", ""))
-            at.append((part, shapely.LineString([*points, lane[0]]).length if points else 0.0, roads.length(part) / shapely.LineString(lane).length))
+            at.append((part, shapely.LineString([*points, lane[0]]).length if points else 0.0, shapely.LineString([*points, *lane]).length))
             points += lane
         return shapely.LineString(points), at
 

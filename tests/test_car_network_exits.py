@@ -68,9 +68,9 @@ def _links_of(net: Net, start: str, kind: str = "passenger") -> set[tuple[int, s
     return {link[1:] for link, kinds in Roads(net.root).links.items() if link[0] == start and kind in kinds}
 
 
-def _seen_from(net: Net, start: str) -> set[str | None]:
-    """From how far the cars on the lanes of a road see those they meet at its end."""
-    return {link.get("visibility") for link in net.root.findall("connection") if link.get("from") == start}
+def _seen_from(net: Net, start: str) -> set[float]:
+    """From how far the cars on the lanes of a road see those they meet at its end; 0.0: from where SUMO lets them."""
+    return {float(link.get("visibility", "0")) for link in net.root.findall("connection") if link.get("from") == start}
 
 
 def _lane(net: Net, name: str) -> shapely.LineString:
@@ -95,7 +95,7 @@ def test_two_lanes_into_one_go_on_side_by_side_and_meet_50_m_behind_the_light(tm
     assert _links_of(net, "in") == {(0, "out#begin", 0), (1, "out#begin", 1)}
     assert _links_of(net, "out#begin") == {(0, "out", 0), (1, "out", 0)}
     assert _links_of(net, "out") == {(0, "on", 0), (0, "side", 0)}
-    assert _kind(net, "out#begin") == "zipper" and _seen_from(net, "out#begin") == {f"{SEEN_M:.2f}"}
+    assert _kind(net, "out#begin") == "zipper" and _seen_from(net, "out#begin") == {SEEN_M}
     assert {(start, lane) for start, lane, _end, _to in roads.lit} == {(start, lane) for start, lane, _end, _to in before.lit}
     # the lane that goes on lies in one line, the new one beside it on the side of the kerb
     (_x, on), (_x, goes_on), (_x, new) = (_lane(net, name).coords[end] for name, end in (("out_0", 0), ("out#begin_1", -1), ("out#begin_0", -1)))
@@ -141,7 +141,7 @@ def test_a_short_exit_gets_its_lanes_up_to_a_road_with_fewer_and_they_meet_there
     net = _net(tmp_path, _street(40.0, side=False))
     assert widen_exits(net)["examples"] == [["in", "out", 1, 2, "on"]]
     assert _links_of(net, "out") == {(0, "on", 0), (1, "on", 0)}
-    assert _kind(net, "m") == "zipper" and _seen_from(net, "out") == {f"{SEEN_M:.2f}"}
+    assert _kind(net, "m") == "zipper" and _seen_from(net, "out") == {SEEN_M}
 
 
 def _two_lights(metres: float) -> Roadmap:
@@ -187,15 +187,21 @@ def _stands(what: str) -> Roadmap:
     if what == "fewer lanes":  # where the two carriageways of a road meet
         nodes, roads, links = _street(75.0, "ccc", "cc", side=False)
         return {**nodes, "b": (-20.0, 30.0, "priority")}, {**roads, "-on": ("e", "m", "c"), "back": ("m", "b", "c")}, [*links, ("-on", 0, "back", 0)]
-    return _street(30.0)
+    if what == "the other direction ends early":
+        nodes, roads, links = _street()
+        return nodes, {**roads, "-out": ("m", "j", "c")}, [*links, ("-out", 0, "off", 0)]
+    return _street(30.0 if what == "too short" else 150.0)
 
 
 @pytest.mark.parametrize("what, reason", [("a second light", "cars stand at the end of it"), ("fewer lanes", "cars stand at the end of it"),
-                                          ("too short", "only "), ("a roundabout", "a roundabout")])
+                                          ("too short", "only "), ("a roundabout", "a roundabout"),
+                                          ("the other direction ends early", "the other direction would get a part that is too short")])
 def test_an_exit_where_more_lanes_are_no_help_stays_and_is_named(tmp_path: Path, what: str, reason: str) -> None:
-    net = _net(tmp_path, _street() if what == "a roundabout" else _stands(what))
+    net = _net(tmp_path, _stands(what))
     if what == "a roundabout":
         ET.SubElement(net.root, "roundabout", {"nodes": "j m", "edges": "out"})
+    if what == "the other direction ends early":  # its stop line lies 60 m before the junction
+        next(lane for lane in net.root.iter("lane") if lane.get("id") == "-out_0").set("shape", "150.00,1.60 60.00,1.60")
     before = ET.tostring(net.root)
     report = widen_exits(net)
     assert report["status"] == "no_effect" and ET.tostring(net.root) == before
@@ -216,7 +222,7 @@ def test_the_paint_tells_which_lanes_are_for_the_exit(tmp_path: Path, paint: str
 
 
 def test_a_lane_drop_of_the_map_soon_behind_a_light_is_seen_late_and_one_further_on_is_not(tmp_path: Path) -> None:
-    for metres, seen in ((60.0, {f"{SEEN_M:.2f}"}), (150.0, {None})):
+    for metres, seen in ((60.0, {SEEN_M}), (150.0, {0.0})):
         nodes, roads, links = _street(metres, out="cc", side=False)
         net = _net(tmp_path, ({**nodes, "m": (metres, 0, "zipper")}, roads, links))
         report = widen_exits(net)
