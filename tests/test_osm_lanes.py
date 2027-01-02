@@ -30,6 +30,21 @@ def test_an_untagged_way_takes_the_count_of_the_ways_it_continues() -> None:
     assert infer_lane_counts(ways, POSITIONS) == {"2": 2, "4": 2, "5": 2, "north": 4}
 
 
+def test_the_lanes_of_a_road_that_parts_are_shared_out() -> None:
+    # Three lanes reach b. Way 2 carries them on, the slip road beside it and the way behind that have no count: one lane each.
+    positions = {**POSITIONS, "r": (9.992, 53.5496), "q": (9.9929, 53.5491)}
+    three = {**ONE_WAY, "lanes": "3"}
+    slip = {"slip": (ONE_WAY, ["b", "r"]), "on": (ONE_WAY, ["r", "q"])}
+    assert infer_lane_counts({"1": (three, ["a", "b"]), "2": (three, ["b", "c"]), **slip}, positions) == {"slip": 1, "on": 1}
+    # With two of the three lanes on way 2 one is left; of four lanes two are left.
+    two = {**ONE_WAY, "lanes": "2"}
+    assert infer_lane_counts({"1": (three, ["a", "b"]), "2": (two, ["b", "c"]), **slip}, positions) == {"slip": 1, "on": 1}
+    assert infer_lane_counts({"1": ({**ONE_WAY, "lanes": "4"}, ["a", "b"]), "2": (two, ["b", "c"]), **slip}, positions) == {"slip": 2, "on": 2}
+    # The arm of a merge: two lanes go on, the straight arm brings both.
+    merge = {"1": (two, ["a", "b"]), "2": (two, ["b", "c"]), "arm": (ONE_WAY, ["m", "b"])}
+    assert infer_lane_counts(merge, {**positions, "m": (9.990, 53.5496)}) == {"arm": 1}
+
+
 def test_two_way_roads_minor_roads_and_ways_without_a_tagged_neighbour_are_left_alone() -> None:
     ways = {
         "1": ({**ONE_WAY, "lanes": "2"}, ["a", "b"]),
