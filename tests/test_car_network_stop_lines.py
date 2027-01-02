@@ -79,6 +79,17 @@ def test_the_stop_line_stands_at_the_signal_node_of_the_map(tmp_path: Path, metr
     assert net.root.get("junctionsEndpointShape") in {"true", "1"}  # every later netconvert keeps the ends
 
 
+def test_the_stop_line_is_found_on_the_way_over_which_a_road_was_drawn_on(tmp_path: Path) -> None:
+    """A join has swallowed the last piece of the road, and the road was drawn on over it: its own way ends 43 m before the road does."""
+    net, osm = _crossroads(tmp_path, {"9": (40, STOP)}, more_nodes={"m": (-70, 0)})
+    whole = '<way id="1"><nd ref="w"/><nd ref="9"/><nd ref="0"/>'
+    text = osm.read_text()
+    assert whole in text
+    osm.write_text(text.replace(whole, '<way id="11"><nd ref="m"/><nd ref="9"/><nd ref="0"/><tag k="highway" v="primary"/></way><way id="1"><nd ref="w"/><nd ref="m"/>'))
+    assert rule.draw_stop_lines(net, osm)["stop_lines_on_the_map"] == 1
+    assert _before_the_middle(net, "1") == pytest.approx(40, abs=0.5)
+
+
 def test_a_signal_for_the_other_direction_is_no_stop_line(tmp_path: Path) -> None:
     net, osm = _crossroads(tmp_path, {"9": (40, {**STOP, "traffic_signals:direction": "backward"})})
     before = _before_the_middle(net, "1")

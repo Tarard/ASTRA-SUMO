@@ -26,6 +26,7 @@ import itertools
 import math
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -97,6 +98,8 @@ class _Map:
         names, lon, lat, signals = [], [], [], {}
         self.ways: dict[str, list[str]] = {}
         self.both_ways: set[str] = set()
+        self._lines: shapely.STRtree | None = None
+        self._names: list[str] = []
         self.onward: dict[bool, dict[str, dict[str, str]]] = {True: defaultdict(dict), False: defaultdict(dict)}  # with the traffic, against it
         self.signals: dict[str, list[_Signal]] = defaultdict(list)
         with (gzip.open(osm_file) if Path(osm_file).suffix == ".gz" else Path(osm_file).open("rb")) as stream:
@@ -142,8 +145,9 @@ class _Map:
                 if not one and direction != "forward":
                     self.signals[node].append(_Signal(_heading(after, before), direction in ("backward", "both"), crossing))
 
-    def way_on(self, ways: list[str], point: Point, heading: float, with_traffic: bool) -> list[_Step]:
-        """The nodes of the map from the place beside ``point`` on in the direction ``heading``, straight on at every junction."""
+    def _piece_beside(self, ways: Iterable[str], point: Point, heading: float, with_traffic: bool) -> tuple[float, list[str], int, str] | None:
+        """The piece of these ways that lies nearest to ``point`` and runs in the direction ``heading``: metres to it, the nodes of its way in
+        this direction, its number among them, and the way."""
         best: tuple[float, list[str], int, str] | None = None
         for way in ways:
             nodes = self.ways.get(way, [])
@@ -154,8 +158,19 @@ class _Map:
                     away = shapely.LineString([self.at[a], self.at[b]]).distance(shapely.Point(point))
                     if away < _BESIDE_M and (best is None or away < best[0] - 0.01):
                         best = away, row, number, way
-            if best:
-                break
+        return best
+
+    def _ways_near(self, point: Point) -> list[str]:
+        if self._lines is None:
+            self._names = [way for way, nodes in self.ways.items() if len(nodes) > 1]
+            self._lines = shapely.STRtree([shapely.LineString([self.at[node] for node in self.ways[way]]) for way in self._names])
+        return [self._names[number] for number in sorted(self._lines.query(shapely.Point(point), predicate="dwithin", distance=_BESIDE_M))]
+
+    def way_on(self, ways: list[str], point: Point, heading: float, with_traffic: bool) -> list[_Step]:
+        """The nodes of the map from the place beside ``point`` on in the direction ``heading``, straight on at every junction. The place lies
+        on the first of ``ways`` that is near; a road that a join has drawn on over the pieces behind its end lies on the ways of these."""
+        found = (self._piece_beside(row, point, heading, with_traffic) for row in itertools.chain(([way] for way in ways), [self._ways_near(point)]))
+        best = next((piece for piece in found if piece), None)
         if best is None:
             return []
         _away, row, number, way = best
