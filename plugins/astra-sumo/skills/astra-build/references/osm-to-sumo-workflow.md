@@ -34,8 +34,9 @@
   layer. Sidewalks appear only where OSM tags them on the road; `sidewalk=separate` roads rely on the mapped
   footways. Bike lanes come only from `cycleway:left`, `cycleway:right` or `cycleway:both`; a plain
   `cycleway=lane` or `cycleway=track` gets none. Crossings at signals change the programs netconvert generates;
-  the vehicle layer keeps those programs. A build that writes only the `vehicle` layer plans the lights of its `net_file`
-  again for the roads it has (`car_signals`: `measured`, `no_effect` or `blocked`); when it writes the `multimodal` layer
+  the vehicle layer keeps those programs. A build that writes only the `vehicle` layer merges the short pieces of its
+  `net_file` into one edge per road and one junction per place (`car_network`; edge ids change, `old_edges_file` has the table)
+  and plans the lights again for the roads it has (`car_signals`: `measured`, `no_effect` or `blocked`); when it writes the `multimodal` layer
   too they stay, and a twin run plans them again for the network it runs (`supply.unserved_phases`).
 - A primary, secondary or tertiary road without any speed tag gets 50 km/h where at least half of it lies in a built-up
   area, instead of netconvert's 100 or 80. `build.filter_stats.urban_speeds` counts and names the ways. 50 is the limit in

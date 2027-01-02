@@ -1,0 +1,222 @@
+from __future__ import annotations
+
+import math
+import xml.etree.ElementTree as ET
+from collections import Counter, defaultdict
+from typing import Any
+
+from .model import CAR_M, EXAMPLES, LANE_WIDTH_M, Net, Roads, centre_line, line_of, set_line
+
+_LANE_KEYS = ("speed", "allow", "disallow", "changeLeft", "changeRight")
+_EDGE_KEYS = ("name", "type", "priority", "spreadType", "routingType")
+# Tags that say on which level a road runs. They stay true on every edge: a road is not merged across the end of a bridge.
+_LEVEL_KEYS = ("layer", "bridge", "tunnel")
+# Far below the two decimals of a speed in a net file; some 40 roads may meet at one node.
+_SPEED_MARK = 0.0001
+# Two centre lines that end less than this apart are left as they are; otherwise both end in the middle.
+_JOG_M = 0.5
+
+
+def _signature(edge: ET.Element) -> list[tuple[Any, ...]]:
+    return [tuple(lane.get(key) for key in _LANE_KEYS) for lane in edge.findall("lane")]
+
+
+def level_of(edge: ET.Element) -> tuple[str, ...]:
+    """Layer, bridge and tunnel of a road as the map has them; ("0", "no", "no") on the ground."""
+    tags = {param.get("key"): param.get("value", "") for param in edge.findall("param")}
+    return tuple(tags.get(key) or plain for key, plain in zip(_LEVEL_KEYS, ("0", "no", "no")))
+
+
+def _even_out_short_pieces(roads: Roads) -> int:
+    """Give every piece shorter than a car the speed, lines and classes of the road it leads into, else of the one before."""
+    changed = 0
+    onward = {name: other for name in roads.edges if (other := roads.next_road(name))}
+    backward = {other: name for name, other in onward.items()}
+    for name, edge in roads.edges.items():
+        if roads.length(name) >= CAR_M:
+            continue
+        for step in (onward, backward):
+            seen, other = {name}, step.get(name)
+            while other and other not in seen and roads.length(other) < CAR_M:
+                seen.add(other)
+                other = step.get(other)
+            if other and other not in seen:
+                break
+        else:
+            continue
+        model = roads.edges[other]
+        if level_of(edge) != level_of(model):
+            for param in [param for param in edge.findall("param") if param.get("key") in _LEVEL_KEYS]:
+                edge.remove(param)
+            for param in [param for param in model.findall("param") if param.get("key") in _LEVEL_KEYS]:
+                ET.SubElement(edge, "param", dict(param.attrib))
+        if _signature(edge) == _signature(model):
+            continue
+        for lane, onward_lane in zip(edge.findall("lane"), model.findall("lane")):
+            for key in _LANE_KEYS:
+                lane.attrib.pop(key, None)
+                if onward_lane.get(key) is not None:
+                    lane.set(key, onward_lane.get(key, ""))
+        changed += 1
+    return changed
+
+
+def _passed_nodes(roads: Roads) -> tuple[dict[str, str], Counter[str]]:
+    """Nodes that do nothing for a car, as old edge to next edge, and why the other nodes on a plain road stay."""
+    joined: dict[str, str] = {}
+    stays: Counter[str] = Counter()
+    for node in roads.incoming.keys() & roads.outgoing.keys():
+        incoming, outgoing = roads.incoming[node], roads.outgoing[node]
+        if len(roads.neighbours(node)) != 2 or len(incoming) > 2 or len(outgoing) > 2:
+            continue
+        following = {name: roads.next_road(name) for name in incoming}
+        if node in roads.lights or node in roads.tracks:
+            stays["a light or a track"] += 1
+        elif len(incoming) != len(outgoing) or None in following.values():
+            stays["lanes begin, end or do not lead on one by one"] += 1
+        elif any(_signature(roads.edges[name]) != _signature(roads.edges[other]) for name, other in following.items() if other):
+            stays["speed, classes or lane-change lines change"] += 1
+        elif any(level_of(roads.edges[name]) != level_of(roads.edges[other]) for name, other in following.items() if other):
+            stays["a bridge or a tunnel begins"] += 1
+        else:
+            joined.update({name: other for name, other in following.items() if other})
+    return joined, stays
+
+
+def _chains(joined: dict[str, str]) -> list[list[str]]:
+    chains = []
+    for first in sorted(joined.keys() - set(joined.values())):
+        chain = [first]
+        while chain[-1] in joined:
+            chain.append(joined[chain[-1]])
+        chains.append(chain)
+    return chains
+
+
+def _draw_by_centre_lines(roads: Roads, chain: list[str]) -> None:
+    """Describe the pieces of a road by the centre line of their lanes; the lanes stay where they are.
+
+    Where two one-way carriageways become one two-way road the map goes from a line for each direction to one line for both. The
+    pieces can only be one edge when they are described in one way, and a two-way road described as if it had a line of its
+    own for each direction would have both directions on top of each other.
+    """
+    moved = [roads.edges[name].get("spreadType", "right") != "center" for name in chain]
+    lines = [centre_line(roads, name) if away else line_of(roads, name) for name, away in zip(chain, moved)]
+    for number in range(len(chain) - 1):
+        before, after = lines[number], lines[number + 1]
+        if math.dist(before[-1], after[0]) <= _JOG_M:
+            continue
+        # The two carriageways of the map run together into the one line of the two-way road; its lanes lie beside that line.
+        if moved[number] != moved[number + 1]:
+            before[-1] = after[0] = after[0] if moved[number + 1] else before[-1]
+        else:
+            before[-1] = after[0] = ((before[-1][0] + after[0][0]) / 2, (before[-1][1] + after[0][1]) / 2)
+    for name, line in zip(chain, lines):
+        set_line(roads.edges[name], line)
+        roads.edges[name].set("spreadType", "center")
+
+
+def _one_look(roads: Roads, chain: list[str]) -> list[str]:
+    """Give the pieces of one road the description of the longest; returns their street names.
+
+    Both directions of a road must take it from the same piece: how an edge lies beside its line on the map (``spreadType``) is
+    part of it, and two directions that disagree lie on top of each other.
+    """
+    def rank(name: str) -> tuple[float, str]:
+        back = [other for other in roads.outgoing.get(roads.end(name), ()) if roads.end(other) == roads.start(name)]
+        return max(roads.length(piece) for piece in (name, *back)), min((name, *back), key=lambda piece: (piece.lstrip("-"), piece))
+
+    model = roads.edges[max(chain, key=rank)]
+    names = sorted({roads.edges[name].get("name", "") for name in chain} - {""})
+    params = [dict(param.attrib) for param in model.findall("param")]
+    if len({roads.edges[name].get("spreadType", "right") for name in chain}) > 1:
+        _draw_by_centre_lines(roads, chain)
+    values = {key: model.get(key) for key in _EDGE_KEYS}
+    # The narrowest piece: a lane that is drawn too wide lies on the lane beside it, one that is drawn too narrow holds the same cars.
+    widths = [min(float(lane.get("width") or LANE_WIDTH_M) for lane in lanes)
+              for lanes in zip(*(roads.edges[name].findall("lane") for name in chain))]
+    for name in chain:
+        edge = roads.edges[name]
+        for key, value in values.items():
+            edge.attrib.pop(key, None)
+            if value is not None:
+                edge.set(key, value)
+        for lane, width in zip(edge.findall("lane"), widths):
+            lane.set("width", f"{width:.2f}")
+        for param in edge.findall("param"):
+            edge.remove(param)
+        for param in params:
+            ET.SubElement(edge, "param", param)
+    return names
+
+
+def _tell_apart(roads: Roads, chains: list[list[str]]) -> None:
+    """Give neighbouring roads speeds that differ by less than netconvert writes, so that it merges inside a road only."""
+    road = {name: number for number, chain in enumerate(chains) for name in chain}
+    for name in roads.edges:
+        road.setdefault(name, len(road) + len(chains))
+    members: dict[int, list[str]] = defaultdict(list)
+    for name, number in road.items():
+        members[number].append(name)
+    mark: dict[int, int] = {}
+    for number, names in members.items():
+        around = {road[other] for name in names for node in (roads.start(name), roads.end(name))
+                  for other in (*roads.incoming[node], *roads.outgoing[node])}
+        taken = {mark[other] for other in around if other in mark}
+        mark[number] = next(value for value in range(len(taken) + 1) if value not in taken)
+        for name in names:
+            for lane in roads.edges[name].findall("lane"):
+                lane.set("speed", f"{float(lane.get('speed', '0')) + mark[number] * _SPEED_MARK:.6f}")
+
+
+def merge_roads(net: Net) -> dict[str, Any]:
+    roads = Roads(net.root)
+    evened = _even_out_short_pieces(roads)
+    roads = Roads(net.root)
+    joined, stays = _passed_nodes(roads)
+    chains = _chains(joined)
+    report: dict[str, Any] = {"roads_merged": len(chains), "pieces_evened_out": evened, "nodes_kept": dict(stays)}
+    if not chains:
+        return {"status": "no_effect", **report}
+    several = [{"edges": chain, "names": names} for chain in chains if len(names := _one_look(roads, chain)) > 1]
+    _tell_apart(roads, chains)
+    tree = net.convert("--geometry.remove", "true")
+    if tree is None:
+        return {"status": "blocked", "reason": "netconvert_could_not_merge_the_roads", "error": net.error, **report}
+    after = Roads(tree.getroot())
+    place: dict[str, tuple[str, float] | None] = {}
+    for chain in chains:
+        part: list[str] = []
+        for name in chain:
+            part.append(name)
+            if name != chain[-1] and roads.end(name) not in after.place:
+                continue
+            new = next((other for other in part if other in after.edges), "")
+            at = 0.0
+            for other in part:
+                place[other] = new, at
+                at += roads.length(other)
+            part = []
+
+    def now(name: str) -> str:
+        found = place.get(name)
+        return found[0] if found else name
+
+    before = {(now(a), i, now(b), j): classes for (a, i, b, j), classes in roads.links.items() if now(a) != now(b)}
+    # Two one-way roads that make a loop look like a turn-around once their pieces are one; netconvert may also add or leave
+    # out the turn-around at a node. Turn-arounds of one side are therefore only looked up, never asked for.
+    turning = {link for link in before if after.start(link[0]) == after.end(link[2])} if all(
+        link[0] in after.edges and link[2] in after.edges for link in before) else set()
+    lost = {link for link in before.keys() - after.links.keys() - turning}
+    new = {link for link in after.links.keys() - before.keys() if after.start(link[0]) != after.end(link[2])}
+    other = {link for link in before.keys() & after.links.keys() if before[link] != after.links[link]}
+    report.update(links_lost=len(lost), links_new=len(new), links_with_other_classes=len(other),
+                  roads_with_several_names=len(several), several_names=several[:EXAMPLES])
+    if lost or new or other:
+        return {"status": "blocked", "reason": "a_link_between_two_roads_changed", **report,
+                "examples": {"lost": sorted(lost)[:EXAMPLES], "new": sorted(new)[:EXAMPLES], "other": sorted(other)[:EXAMPLES]}}
+    net.moved(place)
+    net.take(tree)
+    return {"status": "measured", **report}
+
+

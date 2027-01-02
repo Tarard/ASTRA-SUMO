@@ -126,7 +126,8 @@ SKIP_ROUNDABOUT_RING_JOINS = True
 # (netconvert's clusters with the safety joins only): a 0.2 m edge to the turn-around node 28007025 left 11 of 300
 # vehicles running and 3 collisions, the same in two builds. A pocket node that netconvert's own cluster holds with
 # the group is taken into the join (netconvert and the human net join it); otherwise the join is dropped.
-# None leaves pockets alone.
+# None leaves pockets alone. Until January 2027 the stub of a footway or of a service road closed to cars counted as a
+# pocket: in Hamburg, Zurich and Ingolstadt 88 joins of whole junctions were given up, 46 of them for a foot or cycle path.
 POCKET_EDGE_M: float | None = 1.0
 # SUMO does not load a net with a junction of more links than this ("Junction logic ... is larger than allowed").
 JUNCTION_LINK_LIMIT = 256
@@ -249,13 +250,20 @@ def merge_with_earlier_joins(
 
 
 def pocket_nodes(view: NetView, junction: str, edge_m: float) -> set[str]:
-    """The nodes of ``view`` whose every edge runs to or from ``junction``, with an edge each way and one of them
-    shorter than ``edge_m`` on every lane (see POCKET_EDGE_M)."""
-    neighbours = {view.edges[edge_id][1] for edge_id in view.outgoing.get(junction, ())}         | {view.edges[edge_id][0] for edge_id in view.incoming.get(junction, ())}
+    """The nodes of ``view`` whose every car edge runs to or from ``junction``, with a car edge each way and one of them
+    shorter than ``edge_m`` on every lane (see POCKET_EDGE_M). Only edges open to passenger cars count: nobody drives
+    into the stub of a footway or of a service road that is closed to cars, so it cannot hold a car in the junction."""
+    def cars(edge_ids: Iterable[str]) -> list[str]:
+        return [edge_id for edge_id in edge_ids if view.edges[edge_id][3]]
+
+    neighbours = ({view.edges[edge_id][1] for edge_id in cars(view.outgoing.get(junction, ()))}
+                  | {view.edges[edge_id][0] for edge_id in cars(view.incoming.get(junction, ()))})
     found = set()
     for node_id in neighbours - {junction}:
-        incoming, outgoing = view.incoming.get(node_id, []), view.outgoing.get(node_id, [])
-        if incoming and outgoing and all(view.edges[edge_id][0] == junction for edge_id in incoming)                 and all(view.edges[edge_id][1] == junction for edge_id in outgoing)                 and any(max(view.edges[edge_id][2], default=0.0) < edge_m for edge_id in incoming + outgoing):
+        incoming, outgoing = cars(view.incoming.get(node_id, ())), cars(view.outgoing.get(node_id, ()))
+        if (incoming and outgoing and all(view.edges[edge_id][0] == junction for edge_id in incoming)
+                and all(view.edges[edge_id][1] == junction for edge_id in outgoing)
+                and any(max(view.edges[edge_id][2], default=0.0) < edge_m for edge_id in incoming + outgoing)):
             found.add(node_id)
     return found
 

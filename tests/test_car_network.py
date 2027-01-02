@@ -1,0 +1,153 @@
+"""One edge for a road and one junction for a place, on small networks built by netconvert."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import shutil
+import xml.etree.ElementTree as ET
+
+import pytest
+
+from astra_sumo.core.car_network import one_road_for_cars
+from astra_sumo.core.car_network.model import Roads
+from astra_sumo.core.car_network.surface import shared_ground
+from astra_sumo.core.command_runner import run_command
+
+pytestmark = pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
+
+CAR = 'disallow="pedestrian"'
+
+
+def _net(tmp_path: Path, nodes: dict[str, tuple[float, float, str]], edges: dict[str, tuple[str, str, int, str]],
+         links: str = "", tags: dict[str, dict[str, str]] | None = None) -> Path:
+    """``nodes``: x, y, type. ``edges``: from, to, lanes, further attributes."""
+    texts = {
+        "nod": "<nodes>" + "".join(f'<node id="{n}" x="{x}" y="{y}" type="{kind}"/>' for n, (x, y, kind) in nodes.items()) + "</nodes>",
+        "edg": "<edges>" + "".join(
+            f'<edge id="{n}" from="{a}" to="{b}" numLanes="{lanes}" {more if "allow" in more else CAR + " " + more}'
+            f'{"" if "speed" in more else " speed=" + chr(34) + "13.89" + chr(34)}>'
+            + "".join(f'<param key="{key}" value="{value}"/>' for key, value in (tags or {}).get(n, {}).items()) + "</edge>"
+            for n, (a, b, lanes, more) in edges.items()) + "</edges>",
+        "con": f"<connections>{links}</connections>"}
+    for kind, text in texts.items():
+        (tmp_path / f"in.{kind}.xml").write_text(text)
+    net = tmp_path / "in.net.xml"
+    done = run_command(["netconvert", "-n", str(tmp_path / "in.nod.xml"), "-e", str(tmp_path / "in.edg.xml"), "-x",
+                        str(tmp_path / "in.con.xml"), "--no-turnarounds", "true", "-o", str(net)])
+    assert done.returncode == 0, done.stderr
+    return net
+
+
+def _clean(net: Path, **options: bool) -> tuple[dict, Roads]:
+    report = one_road_for_cars(net, net.with_name("out.net.xml"), **options)
+    assert report["status"] == "measured", report
+    return report, Roads(ET.parse(report["file"]).getroot())
+
+
+def _ways(roads: Roads) -> dict[str, set[str]]:
+    return {name: set(following) for name, following in roads.ways.items()}
+
+
+def test_a_road_cut_by_a_foot_path_and_by_tags_is_one_edge(tmp_path: Path) -> None:
+    net = _net(tmp_path, {"a": (0, 0, "priority"), "p": (200, 0, "priority"), "t": (204, 0, "priority"), "b": (400, 0, "priority"),
+                          "f": (200, 50, "priority")},
+               {"r1": ("a", "p", 1, 'name="Long Street"'), "r2": ("p", "t", 1, 'allow="passenger bicycle"'),
+                "r3": ("t", "b", 1, 'name="Long Street"'), "path": ("f", "p", 1, 'allow="pedestrian"')},
+               tags={"r1": {"lit": "yes"}, "r2": {"lit": "no"}})
+    report, roads = _clean(net)
+    (name,) = roads.edges
+    assert (roads.start(name), roads.end(name)) == ("a", "b") and roads.length(name) > 380
+    assert roads.edges[name].get("name") == "Long Street"
+    assert report["edges_before"] == 3 and report["removed"]["edges_without_motor_vehicles"] == 1
+    old = json.loads(Path(report["old_edges_file"]).read_text())
+    assert {row["edge"] for row in old.values()} == {name}
+    assert old["r3"]["from_m"] == pytest.approx(204, abs=8)
+
+
+@pytest.mark.parametrize("change", ["lanes", "speed", "bridge", "light"])
+def test_a_node_where_something_happens_for_a_car_stays(tmp_path: Path, change: str) -> None:
+    net = _net(tmp_path, {"a": (0, 0, "priority"), "m": (200, 0, "traffic_light" if change == "light" else "priority"),
+                          "b": (400, 0, "priority"), "c": (600, 0, "priority")},
+               {"r1": ("a", "m", 1, ""), "r2": ("m", "b", 2 if change == "lanes" else 1, 'speed="8.33"' if change == "speed" else ""),
+                "r3": ("b", "c", 2 if change == "lanes" else 1, 'speed="8.33"' if change == "speed" else "")},
+               tags={name: {"bridge": "yes", "layer": "1"} for name in ("r2", "r3")} if change == "bridge" else None)
+    _report, roads = _clean(net)
+    assert "m" in roads.incoming and "b" not in roads.incoming  # the plain node goes, the one with a change stays
+
+
+def _crossroads(tmp_path: Path, *, side_street: bool = False) -> Path:
+    """A junction j with its light, a stop line s and a crossing x a few metres in front of it on the road from the west."""
+    nodes = {"w": (-300, 0, "priority"), "s": (-18, 0, "traffic_light"), "x": (-12, 0, "priority"), "j": (0, 0, "traffic_light"),
+             "e": (300, 0, "priority"), "n": (0, 300, "priority"), "z": (0, -300, "priority")}
+    edges = {"w_s": ("w", "s", 1, ""), "s_x": ("s", "x", 1, ""), "x_j": ("x", "j", 1, ""), "j_e": ("j", "e", 1, ""),
+             "n_j": ("n", "j", 1, ""), "j_z": ("j", "z", 1, "")}
+    if side_street:  # enters behind the junction, without a light
+        nodes |= {"t": (14, 0, "priority"), "q": (14, 200, "priority")}
+        edges |= {"j_e": ("j", "t", 1, ""), "t_e": ("t", "e", 1, ""), "q_t": ("q", "t", 1, "")}
+    return _net(tmp_path, nodes, edges)
+
+
+def test_stop_line_crossing_and_junction_are_one_junction_with_one_light(tmp_path: Path) -> None:
+    report, roads = _clean(_crossroads(tmp_path))
+    assert report["junctions"]["junctions_joined"] == 1
+    assert _ways(roads) == {"w_s": {"j_e", "j_z"}, "n_j": {"j_e", "j_z"}}
+    assert len(roads.lights) == 1 and roads.end("w_s") in roads.lights
+    old = json.loads(Path(report["old_edges_file"]).read_text())
+    assert old["x_j"] == {"inside": "junction"}
+
+
+def test_a_side_street_without_a_light_does_not_get_one(tmp_path: Path) -> None:
+    _report, roads = _clean(_crossroads(tmp_path, side_street=True))
+    assert roads.end("q_t") == "t" and "t" not in roads.lights
+    assert _ways(roads)["q_t"] == {"t_e"}
+
+
+def test_a_join_does_not_reopen_a_turn_that_is_forbidden(tmp_path: Path) -> None:
+    """Two halves of a junction 6 m apart: from the south the right turn at the near half is forbidden; the way over to the far half
+    and back is no way around the ban."""
+    net = _net(tmp_path, {"s": (0, -300, "priority"), "a": (0, 0, "priority"), "b": (0, 13, "priority"), "e": (300, 0, "priority"),
+                          "n": (0, 300, "priority"), "w": (-300, 13, "priority")},
+               {"s_a": ("s", "a", 1, ""), "a_b": ("a", "b", 1, ""), "b_a": ("b", "a", 1, ""), "a_e": ("a", "e", 1, ""),
+                "b_n": ("b", "n", 1, ""), "w_b": ("w", "b", 1, "")},
+               links='<connection from="s_a" to="a_b" fromLane="0" toLane="0"/><connection from="a_b" to="b_n" fromLane="0" toLane="0"/>'
+                     '<connection from="a_b" to="b_a" fromLane="0" toLane="0"/><connection from="b_a" to="a_e" fromLane="0" toLane="0"/>'
+                     '<connection from="w_b" to="b_a" fromLane="0" toLane="0"/><connection from="w_b" to="b_n" fromLane="0" toLane="0"/>')
+    before = Roads(ET.parse(net).getroot())
+    assert min(before.length("a_b"), before.length("b_a")) < 7.5
+    _report, roads = _clean(net)
+    assert _ways(roads) == {"s_a": {"b_n"}, "w_b": {"a_e", "b_n"}}
+
+
+def test_lanes_keep_their_way_through_a_joined_junction(tmp_path: Path) -> None:
+    """Two lanes become three just before the junction: the left lane leads into the pocket and into the middle lane."""
+    net = _net(tmp_path, {"w": (-300, 0, "priority"), "k": (-14, 0, "priority"), "j": (0, 0, "traffic_light"), "e": (300, 0, "priority"),
+                          "n": (0, 300, "priority"), "z": (0, -300, "priority")},
+               {"w_k": ("w", "k", 2, ""), "k_j": ("k", "j", 3, ""), "j_e": ("j", "e", 2, ""), "j_n": ("j", "n", 1, ""),
+                "z_j": ("z", "j", 1, "")},
+               links='<connection from="w_k" to="k_j" fromLane="0" toLane="0"/><connection from="w_k" to="k_j" fromLane="1" toLane="1"/>'
+                     '<connection from="w_k" to="k_j" fromLane="1" toLane="2"/><connection from="k_j" to="j_e" fromLane="0" toLane="0"/>'
+                     '<connection from="k_j" to="j_e" fromLane="1" toLane="1"/><connection from="k_j" to="j_n" fromLane="2" toLane="0"/>')
+    assert Roads(ET.parse(net).getroot()).length("k_j") < 7.5
+    _report, roads = _clean(net)
+    assert {link for link in roads.links if link[0] == "w_k"} == {("w_k", 0, "j_e", 0), ("w_k", 1, "j_e", 1), ("w_k", 1, "j_n", 0)}
+
+
+def test_roads_that_lie_on_each_other_are_drawn_side_by_side(tmp_path: Path) -> None:
+    """A road of four lanes parts into two roads of two lanes whose lines on the map run almost together for 60 m."""
+    net = _net(tmp_path, {"a": (0, 0, "priority"), "f": (200, 0, "priority"), "b": (260, 3, "priority"), "c": (260, -3, "priority"),
+                          "d": (500, 60, "priority"), "e": (500, -60, "priority")},
+               {"in": ("a", "f", 4, ""), "up": ("f", "b", 2, 'spreadType="center"'), "down": ("f", "c", 2, 'spreadType="center"'),
+                "up2": ("b", "d", 2, 'speed="8"'), "down2": ("c", "e", 2, 'speed="8"')})
+    before = sum(row.m2 for row in shared_ground(Roads(ET.parse(net).getroot())))
+    report, roads = _clean(net, keep_apart=True)
+    assert before > 20
+    assert report["surface"]["m2_after"] < 0.1 * report["surface"]["m2_before"]
+    assert sum(row.m2 for row in shared_ground(roads)) < 0.1 * before
+
+
+def test_a_network_without_short_pieces_is_left_alone(tmp_path: Path) -> None:
+    net = _net(tmp_path, {"a": (0, 0, "priority"), "j": (200, 0, "priority"), "b": (400, 0, "priority"), "c": (200, 200, "priority")},
+               {"r1": ("a", "j", 1, ""), "r2": ("j", "b", 1, ""), "r3": ("c", "j", 1, "")})
+    report = one_road_for_cars(net, tmp_path / "out.net.xml")
+    assert report["status"] == "no_effect" and report["file"] is None and not (tmp_path / "out.net.xml").exists()

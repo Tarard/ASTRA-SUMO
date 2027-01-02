@@ -8,6 +8,7 @@ from typing import Any, Literal, Mapping
 from ..osm_area import osm_map_url_bbox
 from ..connectivity import extract_largest_passenger_component_core, summarize_passenger_connectivity
 from .record import write_osm_workflow_record
+from ..car_network import one_road_for_cars
 from ..connection_mode_audit import build_network_connection_mode_audit
 from ..boundary_completeness import run_boundary_completeness_audit
 from ..network.network_layers import (
@@ -345,6 +346,29 @@ def _check_connectivity(r: _Run) -> None:
                 r.connectivity_quality["network_quality"] = "connected-core"
 
 
+def _cars_alone(r: _Run) -> bool:
+    """Whether the network of the run is the vehicle layer, cut from a master, and nobody asked for another layer."""
+    layers = (r.network_layers_section or {}).get("network_layers") or {}
+    return (r.build_kwargs["netconvert_profile"] == "multimodal" and set(layers) == {"vehicle"}
+            and layers["vehicle"]["gate"] != "blocked")
+
+
+def _clean_car_network(r: _Run) -> None:
+    """One edge for a road and one junction for a place, when the request asks for vehicles only.
+
+    The layer is cut from a master in which every foot crossing, cycle lane and track divides the road it meets. Without them
+    the road is still in pieces of a few metres, and junctions are in parts (car_network).
+    """
+    r.car_network_report = None
+    if not _cars_alone(r):
+        return
+    output = r.output_dir / "car_network" / f"{r.prefix}_car_network.net.xml"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    r.car_network_report = one_road_for_cars(r.net_file, output, timeout_seconds=r.timeout_seconds)
+    if r.car_network_report["file"]:
+        r.net_file = Path(r.car_network_report["file"])
+
+
 def _plan_signals_for_cars(r: _Run) -> None:
     """Plan the lights again for the vehicle layer when the request asks for vehicles only.
 
@@ -353,9 +377,7 @@ def _plan_signals_for_cars(r: _Run) -> None:
     only what the layer does not have then hold the cars for nothing.
     """
     r.car_signals_report = None
-    layers = (r.network_layers_section or {}).get("network_layers") or {}
-    if (r.build_kwargs["netconvert_profile"] != "multimodal" or set(layers) != {"vehicle"}
-            or layers["vehicle"]["gate"] == "blocked"):
+    if not _cars_alone(r):
         return
     output = r.output_dir / "car_signals" / f"{r.prefix}_car_signals.net.xml"
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -505,6 +527,9 @@ def _decide_gates(r: _Run) -> None:
         r.sumo_gui_report,
     ):
         r.warnings.extend(str(item) for item in r.child.get("warnings", []))
+    if (r.car_network_report or {}).get("status") == "blocked":
+        r.warnings.append("The short pieces that foot crossings and cycle paths left in the car network could not be merged; the "
+                          "network keeps them. Inspect car_network.")
     if (r.car_signals_report or {}).get("status") == "blocked":
         r.warnings.append("netconvert could not plan the signals again for the vehicle layer; it keeps the stages that serve only "
                           "foot and cycle paths. Inspect car_signals.")
@@ -802,6 +827,7 @@ def _assemble_report(r: _Run) -> None:
         "netedit_status": r.netedit_report.get("netedit_status", "failed"),
         "sumo_gui_status": r.sumo_gui_report.get("sumo_gui_status", "failed"),
         "routeability_long_signal_cycles": r.routeability_long_signal_cycles,
+        **({} if r.car_network_report is None else {"car_network": r.car_network_report}),
         **({} if r.car_signals_report is None else {"car_signals": r.car_signals_report}),
         **({} if r.one_stage_lights_report is None else {"one_stage_lights": r.one_stage_lights_report}),
         **({} if r.time_bans_report is None else {"time_bans": r.time_bans_report}),
@@ -891,6 +917,7 @@ _STAGES = (
     _audit_and_join_signals,
     _cut_layers,
     _check_connectivity,
+    _clean_car_network,
     _plan_signals_for_cars,
     _keep_planned_cycles,
     _close_roads_by_time,
