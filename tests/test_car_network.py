@@ -12,6 +12,7 @@ import pytest
 from astra_sumo.core.car_network import one_road_for_cars, roads as road_rules
 from astra_sumo.core.car_network.model import Roads, cars_only
 from astra_sumo.core.car_network.places import _has_light, _take_over
+from astra_sumo.core.car_network.roads import level_of, on_one_level
 from astra_sumo.core.car_network.surface import shared_ground
 from astra_sumo.core.command_runner import run_command
 
@@ -80,6 +81,23 @@ def test_a_node_where_something_happens_for_a_car_stays(tmp_path: Path, change: 
                tags={name: {"bridge": "yes", "layer": "1"} for name in ("r2", "r3")} if change == "bridge" else None)
     _report, roads = _clean(net)
     assert "m" in roads.incoming and "b" not in roads.incoming  # the plain node goes, the one with a change stays
+
+
+@pytest.mark.parametrize(("metres", "pieces"), [(25, 1), (150, 2)])
+def test_a_bridge_that_ends_just_before_the_lanes_part_does_not_cut_the_road(tmp_path: Path, metres: int, pieces: int) -> None:
+    """Behind the bridge the right lane goes to the exit and the left one goes on. In SUMO a car finds its lane on the whole road, but at the
+    end of a short last piece two cars that have to pass each other stand for good."""
+    far = 400 + metres
+    net = _net(tmp_path, {"a": (0, 0, "priority"), "b": (400, 0, "priority"), "f": (far, 0, "priority"), "e": (far + 300, 0, "priority"),
+                          "x": (far + 200, -150, "priority")},
+               {"bridge": ("a", "b", 2, ""), "last": ("b", "f", 2, ""), "on": ("f", "e", 1, ""), "exit": ("f", "x", 1, "")},
+               links='<connection from="last" to="exit" fromLane="0" toLane="0"/><connection from="last" to="on" fromLane="1" toLane="0"/>',
+               tags={"bridge": {"bridge": "yes", "layer": "1"}})
+    _report, roads = _clean(net)
+    assert len(roads.edges) - 2 == pieces and ("b" in roads.incoming) is (pieces == 2)
+    (road,) = (name for name in roads.edges if roads.start(name) == "a")
+    assert level_of(roads.edges[road]) == ("1", "yes", "no")  # what runs under the bridge is not on its ground
+    assert on_one_level(roads, road, "exit") is (pieces == 1)
 
 
 @pytest.mark.parametrize("piece", ["13.89", "5.56"])

@@ -47,7 +47,7 @@ from shapely.ops import substring
 from .model import (
     CAR_M, EXAMPLES, LANE_WIDTH_M, Net, Point, Roads, ends_at, heading_change, line_of, points_of, set_line, side_of, tell_ends,
 )
-from .roads import level_of
+from .roads import on_one_level
 
 _TOUCH_M = 0.1  # kept free between two roads
 _SHARED_M2 = 1.0  # less is the rounding of a corner
@@ -114,7 +114,7 @@ def never_apart(roads: Roads, limit_m: float) -> set[str]:
                     continue
                 end = _ground(roads.edges[name], **far)
                 beside = {other for other in names if other != name and roads.length(other) >= roads.length(name)
-                          and level_of(roads.edges[name]) == level_of(roads.edges[other])
+                          and on_one_level(roads, name, other)
                           and shapely.intersection(end, _ground(roads.edges[other])).area > _SHARED_M2}
                 if beside:
                     found |= {name} | {other for other in beside if roads.length(other) < limit_m}
@@ -177,7 +177,7 @@ def _shared(roads: Roads, grounds: dict[str, Any], least_m2: float, of: Iterable
     seen = set()
     for index, other in tree.query([grounds[name] for name in asked], predicate="intersects").T:
         first, second = sorted((asked[index], names[other]))
-        if first == second or (first, second) in seen or level_of(roads.edges[first]) != level_of(roads.edges[second]):
+        if first == second or (first, second) in seen or not on_one_level(roads, first, second):
             continue
         seen.add((first, second))
         both = shapely.intersection(grounds[first], grounds[second])

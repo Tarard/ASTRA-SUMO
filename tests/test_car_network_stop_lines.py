@@ -136,7 +136,7 @@ def test_a_road_that_parts_before_its_stop_line_stays(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("reason", ["the junction is no simple polygon", "netconvert ends a road elsewhere", "a corner in a lane",
-                                    "two paths of one road cross", "a car waits on the path of others", "two roads on the same ground", "a link changed"])
+                                    "two paths of one road cross", "two roads on the same ground", "a link changed"])
 def test_a_junction_that_fails_keeps_its_old_drawing_and_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: str) -> None:
     net, osm = _crossroads(tmp_path, {"9": (14, STOP)})
     was = {name: Roads(net.root).length(name) for name in ("1", "-1", "2", "3")}
@@ -152,10 +152,10 @@ def test_what_is_wrong_with_a_drawing_is_seen(tmp_path: Path) -> None:
     streets = rule._Map(osm, net.root, {"1", "2", "3", "4"})
     junction = rule._plan(roads, CENTRE, streets)
     assert junction.moved() and any(reason == "netconvert ends a road elsewhere" for reason, _names in rule._faults(junction, roads, roads, (set(), set())))
-    a, b = ("1", 0, "4", 0), ("1", 1, "2", 0)
-    crossing = ("two paths of one road cross", a, b)
-    assert (crossing[0], {"1", "4", "2"}) in rule._faults(junction, roads, roads, (set(), {crossing}))
-    assert crossing[0] not in {reason for reason, _names in rule._faults(junction, roads, roads, ({crossing}, {crossing}))}  # it was there before
+    crossing = ("1", 0, "4", 0), ("1", 1, "2", 0)
+    fault = "two paths of one road cross"
+    assert (fault, {"1", "4", "2"}) in rule._faults(junction, roads, roads, (set(), {crossing}))
+    assert fault not in {reason for reason, _names in rule._faults(junction, roads, roads, ({crossing}, {crossing}))}  # it was there before
     bow = ET.Element("junction", shape="0,0 10,10 10,0 0,10")
     assert rule._loops(bow) == pytest.approx(25.0) and rule._loops(ET.Element("junction", shape="0,0 0,10 10,10 10,0")) == 0.0
     assert not rule._on_each_other(junction, roads)

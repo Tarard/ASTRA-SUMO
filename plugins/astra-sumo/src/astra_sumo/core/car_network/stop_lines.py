@@ -15,8 +15,9 @@ junction that is ten metres wide. Here every road at a junction with a light get
 No road is made shorter but by a signal node of the map. A node is not the stop line of a road when another road enters before it (it
 belongs to the junction behind), or when a road that the cars may take begins before it.
 
-Every junction is accepted by itself: same links, no road shorter than asked, no corner in a lane, a shape that is one polygon, no
-paths of one road that cross and no new waiting place on the path of others. One that fails keeps its old drawing and is named.
+Every junction is accepted by itself: same links, no road shorter than asked, no corner in a lane, a shape that is one polygon and no
+paths of one road that cross. One that fails keeps its old drawing and is named. Where cars wait inside the junction is settled later, for
+the stop lines as they are then (``waiting``).
 """
 from __future__ import annotations
 
@@ -35,6 +36,7 @@ from shapely.ops import substring
 
 from ..osm_lanes import is_one_way, is_reversed
 from ..split_junctions import _elements
+from .drawing import _ways_inside
 from .model import CAR_M, EXAMPLES, LANE_WIDTH_M, Link, Net, Point, Roads, ends_at, moved_right, points_of, set_line, tell_ends, width_of
 from .room import ROOM_M, room_behind
 
@@ -61,7 +63,6 @@ _BACK_DEG = 135.0
 _ROUND_DEG = 150.0  # a car that turns round needs no room ahead
 _BEND_DEG = 30.0  # the sharpest corner of a road that runs on
 _SHARED_M2 = 1.0
-_WAITING_M, _CAR_WIDTH_M = 5.0, 1.8  # of a car that waits inside a junction
 
 
 class _Step(NamedTuple):
@@ -519,49 +520,17 @@ def _draw(net: Net, junctions: list[_Junction]) -> ET.ElementTree | None:
     return trial.convert()
 
 
-def _forms(root: ET.Element, nodes: set[str]) -> dict[str, set[tuple[Any, ...]]]:
-    """Paths inside junctions on which cars drive into each other: two paths of one road that cross (nobody yields), and a car that waits
-    inside the junction with its tail on the path of those it waits for."""
-    roads = Roads(root)
-    inside = {lane.get("id", ""): points_of(lane.get("shape", "")) for edge in root.findall("edge") if edge.get("function") == "internal"
-              for lane in edge.findall("lane")}
-    rows, onward = defaultdict(list), {}
-    for link in root.findall("connection"):
-        name = f"{link.get('from')}_{link.get('fromLane')}"
-        if name in inside:
-            onward[name] = link.get("via", "")
-        else:
-            rows[name].append(link)
-    found: dict[str, set[tuple[Any, ...]]] = {}
-    for junction in roads.junctions:
-        node = junction.get("id", "")
-        if node not in nodes:
-            continue
-        links: list[tuple[Link, shapely.LineString | None, shapely.LineString | None]] = []
-        for link in (link for lane in (junction.get("incLanes") or "").split() for link in rows[lane]):
-            via, parts = link.get("via", ""), []
-            while via in inside:
-                parts.append(inside[via])
-                via = onward.get(via, "")
-            points = [point for part in parts for point in part]
-            start = points_of(roads.edges[link.get("from", "")].findall("lane")[int(link.get("fromLane", "0"))].get("shape", ""))
-            links.append(((link.get("from", ""), int(link.get("fromLane", "0")), link.get("to", ""), int(link.get("toLane", "0"))),
-                          shapely.LineString(points) if len(points) > 1 else None,
-                          shapely.LineString([*start, *parts[0]]) if parts else None))
-        bad: set[tuple[Any, ...]] = set()
-        for (a, path, _way), (b, other, _way_b) in itertools.combinations(links, 2):
-            if a[0] == b[0] and a[1] != b[1] and a[2:] != b[2:] and path and other and path.crosses(other):
-                bad.add(("two paths of one road cross", a, b))
-        for request in junction.findall("request"):
-            number, answer = int(request.get("index", "0")), request.get("response", "")[::-1]
-            if request.get("cont") != "1" or number >= len(links) or links[number][2] is None:
-                continue
-            (a, _path, way) = links[number]
-            car = substring(way, max(way.length - _WAITING_M, 0.0), way.length).buffer(_CAR_WIDTH_M / 2, cap_style="flat")
-            if any(mark == "1" and other[0][0] != a[0] and other[1] and other[1].buffer(_CAR_WIDTH_M / 2, cap_style="flat").intersection(car).area > 0.5
-                   for mark, other in zip(answer, links)):
-                bad.add(("a car waits on the path of others", a))
-        found[node] = bad
+def _crossings(root: ET.Element, nodes: set[str]) -> dict[str, set[tuple[Link, Link]]]:
+    """Paths of one road inside a junction that cross: cars drive into each other there, because nobody yields."""
+    roads, ways, found = Roads(root), _ways_inside(root), defaultdict(set)
+    by_road: dict[str, list[Link]] = defaultdict(list)
+    for link in ways:
+        if link[0] in roads.edges and roads.end(link[0]) in nodes:
+            by_road[link[0]].append(link)
+    for name, links in by_road.items():
+        lines = {link: shapely.LineString(ways[link]) for link in links}
+        found[roads.end(name)] |= {(a, b) for a, b in itertools.combinations(sorted(links), 2)
+                                   if a[1] != b[1] and a[2:] != b[2:] and lines[a].crosses(lines[b])}
     return found
 
 
@@ -590,8 +559,8 @@ def _on_each_other(junction: _Junction, roads: Roads) -> dict[tuple[str, str], f
     return {(a, b): area for a, b in itertools.combinations(sorted(grounds), 2) if (area := grounds[a].intersection(grounds[b]).area) > 0.0}
 
 
-def _faults(junction: _Junction, before: Roads, after: Roads, forms: tuple[set[tuple[Any, ...]], set[tuple[Any, ...]]]) -> list[tuple[str, set[str]]]:
-    """What is wrong with a junction as it is drawn now, and the roads it is wrong at."""
+def _faults(junction: _Junction, before: Roads, after: Roads, crossings: tuple[set[tuple[Link, Link]], set[tuple[Link, Link]]]) -> list[tuple[str, set[str]]]:
+    """What is wrong with a junction as it is drawn now, and the roads it is wrong at. ``crossings``: of paths of one road, before and now."""
     faults: list[tuple[str, set[str]]] = []
     changed = {link for link, _classes in before.links.items() ^ after.links.items()} | (before.lit ^ after.lit)
     if changed := {link for link in changed if (link[0], True) in junction.arms}:
@@ -612,10 +581,8 @@ def _faults(junction: _Junction, before: Roads, after: Roads, forms: tuple[set[t
     for pair, area in shared.items():
         if area > was.get(pair, 0.0) + _SHARED_M2:
             faults.append(("two roads on the same ground", set(pair)))
-    before_kinds, now_kinds = (Counter(form[0] for form in found) for found in forms)
-    for form in sorted(forms[1] - forms[0]):
-        if now_kinds[form[0]] > before_kinds[form[0]]:
-            faults.append((form[0], {name for link in form[1:] for name in (link[0], link[2])}))
+    if len(crossings[1]) > len(crossings[0]):
+        faults += [("two paths of one road cross", {name for link in pair for name in (link[0], link[2])}) for pair in sorted(crossings[1] - crossings[0])]
     return faults
 
 
@@ -633,7 +600,7 @@ def draw_stop_lines(net: Net, osm_file: Path | None = None) -> dict[str, Any]:
     refused = [row for junction in junctions for row in junction.refused]
     wanted = [junction for junction in junctions if junction.moved()]
     report: dict[str, Any] = {"junctions": len(junctions), "map": "used" if streets else "none"}
-    before = _forms(net.root, {junction.node for junction in wanted})
+    before = _crossings(net.root, {junction.node for junction in wanted})
     tries: Counter[str] = Counter()
     for _round in range(ROUNDS):
         if not wanted:
@@ -641,7 +608,7 @@ def draw_stop_lines(net: Net, osm_file: Path | None = None) -> dict[str, Any]:
         tree = _draw(net, wanted)
         if tree is None:
             return {"status": "blocked", "reason": "netconvert_could_not_draw_the_stop_lines", "error": net.error, **report}
-        after, now = Roads(tree.getroot()), _forms(tree.getroot(), {junction.node for junction in wanted})
+        after, now = Roads(tree.getroot()), _crossings(tree.getroot(), {junction.node for junction in wanted})
         failed = False
         for junction in wanted:
             faults = _faults(junction, roads, after, (before[junction.node], now[junction.node]))

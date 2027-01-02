@@ -10,8 +10,11 @@ from .model import CAR_M, EXAMPLES, LANE_WIDTH_M, Net, Roads, centre_line, line_
 _LANE_KEYS = ("speed", "allow", "disallow", "changeLeft", "changeRight")
 _EDGE_KEYS = ("name", "type", "priority", "spreadType", "routingType")
 _CLASS_KEYS = ("type", "priority")
-# Tags that say on which level a road runs. They stay true on every edge: a road is not merged across the end of a bridge.
+# Tags that say on which level a road runs. They stay true on every edge: a road is not merged across the end of a bridge, unless its
+# lanes part behind it before a car had room to change them (``_lanes_part_soon``). It then keeps the level of the bridge, and the other
+# ones are written down beside it.
 _LEVEL_KEYS = ("layer", "bridge", "tunnel")
+_MORE_LEVELS = "other_levels"
 # Far below the two decimals of a speed in a net file; some 40 roads may meet at one node.
 _SPEED_MARK = 0.0001
 # Two centre lines that end less than this apart are left as they are; otherwise both end in the middle.
@@ -27,6 +30,22 @@ def level_of(edge: ET.Element) -> tuple[str, ...]:
     """Layer, bridge and tunnel of a road as the map has them; ("0", "no", "no") on the ground."""
     tags = {param.get("key"): param.get("value", "") for param in edge.findall("param")}
     return tuple(tags.get(key) or plain for key, plain in zip(_LEVEL_KEYS, ("0", "no", "no")))
+
+
+def _levels_of(edge: ET.Element) -> set[tuple[str, ...]]:
+    """All levels of a road: of a bridge, and of what was made one with it."""
+    more = next((param.get("value", "") for param in edge.findall("param") if param.get("key") == _MORE_LEVELS), "")
+    return {level_of(edge), *(tuple(level.split("/")) for level in more.split())}
+
+
+def on_one_level(roads: Roads, first: str, second: str) -> bool:
+    """Whether two roads can share ground. A road that is one with the end of its bridge meets the others at its nodes on the ground, and
+    passes over all the rest."""
+    one, other = roads.edges[first], roads.edges[second]
+    if level_of(one) == level_of(other):
+        return True
+    nodes = {roads.start(first), roads.end(first)} & {roads.start(second), roads.end(second)}
+    return bool(nodes) and bool(_levels_of(one) & _levels_of(other))
 
 
 def _even_out_short_pieces(roads: Roads) -> int:
@@ -83,6 +102,16 @@ def _even_out_short_pieces(roads: Roads) -> int:
     return changed
 
 
+def _lanes_part_soon(roads: Roads, name: str) -> bool:
+    """Whether the lanes of a road lead to different roads and it is too short to change lanes on: two cars behind each other on both
+    lanes for every lane to cross. In SUMO a car plans over such a cut, but at the end of the last piece the cars that have to pass
+    each other stand in each other's way for good. Measured in January 2027 on a motorway in Ingolstadt with an entry and an exit 158 m
+    apart, cut by the end of a bridge 19 m before the exit: in 7 of 9 runs; as one road in none."""
+    lanes = {number for number, classes in enumerate(roads.lanes[name]) if "passenger" in classes}
+    leads = [{a for a, _b in pairs} & lanes for pairs in roads.ways.get(name, {}).values()]
+    return any(mine and mine != lanes for mine in leads) and roads.length(name) < 4 * CAR_M * (len(lanes) - 1)
+
+
 def _passed_nodes(roads: Roads) -> tuple[dict[str, str], Counter[str]]:
     """Nodes that do nothing for a car, as old edge to next edge, and why the other nodes on a plain road stay."""
     joined: dict[str, str] = {}
@@ -98,7 +127,8 @@ def _passed_nodes(roads: Roads) -> tuple[dict[str, str], Counter[str]]:
             stays["lanes begin, end or do not lead on one by one"] += 1
         elif any(_signature(roads.edges[name]) != _signature(roads.edges[other]) for name, other in following.items() if other):
             stays["speed, classes or lane-change lines change"] += 1
-        elif any(level_of(roads.edges[name]) != level_of(roads.edges[other]) for name, other in following.items() if other):
+        elif any(level_of(roads.edges[name]) != level_of(roads.edges[other]) for name, other in following.items() if other) \
+                and not any(_lanes_part_soon(roads, other) for other in following.values() if other):
             stays["a bridge or a tunnel begins"] += 1
         elif any(roads.edges[name].get("priority") != roads.edges[other].get("priority") for name, other in following.items() if other):
             stays["the class of the road changes, and with it who has to yield at the next junction"] += 1
@@ -158,6 +188,11 @@ def _one_look(roads: Roads, chain: list[str]) -> list[str]:
     model = roads.edges[max(chain, key=rank)]
     names = sorted({_name_of(roads.edges[name]) for name in chain} - {""})
     params = [dict(param.attrib) for param in model.findall("param")]
+    levels = set().union(*(_levels_of(roads.edges[name]) for name in chain))
+    if len(levels) > 1:  # the bridge first: what runs under it does not touch this road
+        own, *others = sorted(levels, key=lambda level: (level[1:] == ("no", "no"), level))
+        params = [param for param in params if param.get("key") not in {*_LEVEL_KEYS, _MORE_LEVELS}]
+        params += [{"key": key, "value": value} for key, value in (*zip(_LEVEL_KEYS, own), (_MORE_LEVELS, " ".join(map("/".join, others))))]
     if len({roads.edges[name].get("spreadType", "right") for name in chain}) > 1:
         _draw_by_centre_lines(roads, chain)
     values = {key: model.get(key) for key in _EDGE_KEYS}
