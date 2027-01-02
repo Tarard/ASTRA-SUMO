@@ -16,8 +16,9 @@ from typing import Any
 import shapely
 from shapely.ops import substring
 
-from .model import CAR_M, EXAMPLES, Net, Point, Roads, heading_change, line_of, set_line, tell_ends, width_of
+from .model import CAR_M, EXAMPLES, LANE_WIDTH_M, Net, Point, Roads, heading_change, line_of, points_of, set_line, tell_ends
 from .places import GAP_M
+from .surface import SHARED_M2, ground_of, on_one_level
 
 ROOM_M = GAP_M + 0.1  # netconvert rounds
 MOST_M = 10.0  # no place on a road is moved further
@@ -82,6 +83,28 @@ def _move_back(roads: Roads, piece: str, before: str | None, metres: float) -> N
     _shift(roads, place, by)
 
 
+class _Free:
+    """Whether an end of the network can be moved out without coming to lie on another road."""
+
+    def __init__(self, roads: Roads) -> None:
+        self.roads, self.names = roads, list(roads.edges)
+        self.grounds = [ground_of(edge) for edge in roads.edges.values()]
+        self.tree = shapely.STRtree(self.grounds)
+
+    def __call__(self, place: str, metres: float) -> bool:
+        into = self.roads.incoming.get(place, ())
+        own = {*into, *self.roads.outgoing.get(place, ())}
+        for name in own:
+            for lane in self.roads.edges[name].findall("lane"):
+                line = points_of(lane.get("shape", ""))[::-1 if name in into else 1]
+                strip = shapely.LineString([line[0], _ahead(line, metres)]).buffer(float(lane.get("width") or LANE_WIDTH_M) / 2, cap_style="flat")
+                for number in self.tree.query(strip, predicate="intersects"):
+                    other, both = self.names[number], strip.intersection(self.grounds[number])
+                    if other not in own and both.area > SHARED_M2 and on_one_level(self.roads, name, other, both):
+                        return False
+        return True
+
+
 def _ends_to_move(roads: Roads) -> dict[str, float]:
     """Ends of the map and of streets where the road is too short for two cars, with the metres that are missing. Cars come in, go out or
     turn round there, and there is no other road on the ground in front of it."""
@@ -92,16 +115,8 @@ def _ends_to_move(roads: Roads) -> dict[str, float]:
         if missing > 0.1 and len(roads.neighbours(place)) == 1 and place not in roads.lights | roads.tracks and not any(
                 roads.ways.get(name) for name in roads.incoming.get(place, ())):
             found[place] = missing
-    ground = shapely.STRtree([shapely.LineString(line_of(roads, name)) for name in roads.edges]) if found else None
-    edges = list(roads.edges)
-    for place, missing in list(found.items()):
-        names = {*roads.incoming.get(place, ()), *roads.outgoing.get(place, ())}
-        for name in names:
-            line = line_of(roads, name)[::-1] if name in roads.incoming.get(place, ()) else line_of(roads, name)
-            strip = shapely.LineString([line[0], _ahead(line, missing)]).buffer(width_of(roads.edges[name]))
-            if any(edges[index] not in names for index in ground.query(strip, predicate="intersects")):
-                found.pop(place, None)
-    return found
+    free = _Free(roads) if found else None
+    return {place: metres for place, metres in found.items() if free and free(place, metres)}
 
 
 def _move_out(roads: Roads, place: str, metres: float) -> None:
@@ -127,6 +142,7 @@ def _plan(roads: Roads) -> tuple[dict[str, tuple[float, str, str | None]], list[
     """Which places have to move: metres, the piece that begins there, the road before it. And the roads that stay short, with the reason."""
     moves: dict[str, tuple[float, str, str | None]] = {}
     left: list[list[Any]] = []
+    free: _Free | None = None
     for name in sorted(roads.edges):
         if roads.end(name) not in roads.lights or not any("passenger" in lane for lane in roads.lanes[name]):
             continue
@@ -140,6 +156,10 @@ def _plan(roads: Roads) -> tuple[dict[str, tuple[float, str, str | None]], list[
             into = [other for other in roads.incoming.get(place, ()) if other != _reverse(roads, piece)]
             before = min(into, key=lambda other: heading_change(line_of(roads, other), line_of(roads, piece)), default=None)
             if before is None:  # an end of the network
+                free = free or _Free(roads)
+                if not free(place, missing):
+                    reason = "another road lies in front of the end of the network"
+                    continue
                 found[place] = missing, piece, None
                 break
             if place in roads.lights:

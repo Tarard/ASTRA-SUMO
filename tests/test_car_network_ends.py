@@ -261,6 +261,17 @@ def test_an_end_of_the_network_just_before_a_light_is_moved_outward(tmp_path: Pa
     assert math.dist(_stop_line(roads, "w_j"), _stop_line(was, "w_j")) < 0.3
 
 
+def test_an_end_of_the_network_is_not_moved_onto_another_road(tmp_path: Path) -> None:
+    """The build was cut off 14 m before the light, and the main road beside it runs 20 m before it."""
+    nodes: Nodes = {"w": (-14, 0, PLAIN), "j": (0, 0, LIGHT), "e": (300, 0, PLAIN), "n": (0, 300, PLAIN), "z": (0, -300, PLAIN),
+                    "a": (-20, 300, PLAIN), "b": (-20, -300, PLAIN)}
+    net = _open(_net(tmp_path, nodes, {"w_j": ("w", "j", 1), "j_e": ("j", "e", 1), "n_j": ("n", "j", 1), "j_z": ("j", "z", 1), "a_b": ("a", "b", 1),
+                                       "b_a": ("b", "a", 1)}))
+    was = ET.tostring(net.root)
+    report = give_room(net)
+    assert [row[::2] for row in report["left"]] == [["w_j", "another road lies in front of the end of the network"]] and ET.tostring(net.root) == was
+
+
 @pytest.mark.parametrize("case, reason", [
     ("two lights", "another light"), ("corner", "no road runs straight on to it"), ("far", "too much is missing"),
     ("short road", "the road before is too short"), ("other direction", "the other direction of the road before would be short")])

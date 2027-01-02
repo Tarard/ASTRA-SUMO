@@ -50,7 +50,7 @@ from .model import (
 from .roads import levels_of
 
 _TOUCH_M = 0.1  # kept free between two roads
-_SHARED_M2 = 1.0  # less is the rounding of a corner
+SHARED_M2 = 1.0  # less is the rounding of a corner
 _ROUNDING_M2 = 0.3  # and a plan may not add more than this
 _PARALLEL = 0.7  # cosine: roads that meet at a larger angle do not run beside each other
 _STEP_M, _MOST_POINTS = 2.0, 500  # from one point of a road to the next; longer on a road of more than a kilometre
@@ -85,7 +85,7 @@ _MOST_TOGETHER = 1200
 _MOST_PUSHES = 2  # as often is a push passed on to a road that lay free before
 
 
-def _ground(edge: ET.Element, last_m: float | None = None, first_m: float | None = None) -> Any:
+def ground_of(edge: ET.Element, last_m: float | None = None, first_m: float | None = None) -> Any:
     """The surface of the lanes of an edge, or of the last or the first metres of it."""
     lanes = []
     for lane in edge.findall("lane"):
@@ -126,9 +126,9 @@ def never_apart(roads: Roads, limit_m: float) -> set[str]:
             for name in names:
                 if roads.length(name) >= limit_m:
                     continue
-                end = _ground(roads.edges[name], **far)
+                end = ground_of(roads.edges[name], **far)
                 beside = {other for other in names if other != name and roads.length(other) >= roads.length(name)
-                          and (both := shapely.intersection(end, _ground(roads.edges[other]))).area > _SHARED_M2
+                          and (both := shapely.intersection(end, ground_of(roads.edges[other]))).area > SHARED_M2
                           and on_one_level(roads, name, other, both)}
                 if beside:
                     found |= {name} | {other for other in beside if roads.length(other) < limit_m}
@@ -174,7 +174,7 @@ def _in_a_row(roads: Roads, tips: dict[str, Any], first: str, second: str, along
 
 def shared_ground(roads: Roads, beside_only: bool = True) -> list[Shared]:
     """The ground that two roads on one level share, the largest first; of roads that run beside each other, or also of roads in a row."""
-    rows = _shared(roads, {name: _ground(edge) for name, edge in roads.edges.items()}, _SHARED_M2)
+    rows = _shared(roads, {name: ground_of(edge) for name, edge in roads.edges.items()}, SHARED_M2)
     return [row for row in rows if row.beside or (row.kind == "in a row" and not beside_only)]
 
 
@@ -479,7 +479,7 @@ class _Plan:
         self.told = Roads(copy.deepcopy(root))  # the same roads, with ends of their own wherever one may move
         self.told_at: set[str] = set()
         self.beyond: dict[tuple[str, int], float] = {}  # metres by which a road was drawn beyond the end of its line
-        self.grounds = {name: _ground(edge) for name, edge in self.roads.edges.items()}
+        self.grounds = {name: ground_of(edge) for name, edge in self.roads.edges.items()}
         self.shared = _shared(self.roads, self.grounds, 0.05)
         self.drawn_m2 = {row.pair: row.m2 for row in self.shared}
         self.road: dict[str, _Road] = {}
@@ -693,7 +693,7 @@ class _Plan:
             return
         self.settled.add(row.pair)
         self._stale |= set(row.pair)
-        drawn = self.drawn_m2.get(row.pair, 0.0) > _SHARED_M2
+        drawn = self.drawn_m2.get(row.pair, 0.0) > SHARED_M2
         step = 0 if drawn else 1 + min((self.pushed[name] for name in row.pair if name in self.pushed), default=0)
         for name in row.pair:
             self.pushed[name] = min(step, self.pushed.get(name, step))
@@ -810,7 +810,7 @@ class _Plan:
     def run(self) -> dict[str, str]:
         """Settle what shares ground, then what would share ground with the roads where they are planned, until nothing does. Returns the
         roads that this would spoil, with the reason."""
-        fresh = [row for row in self.shared if row.m2 > _SHARED_M2 and row.pair not in self.refused and row.pair not in self.settled]
+        fresh = [row for row in self.shared if row.m2 > SHARED_M2 and row.pair not in self.refused and row.pair not in self.settled]
         for _round in range(ROUNDS):
             for row in fresh:
                 self.settle(row)
@@ -845,7 +845,7 @@ class _Plan:
         """Whether a pair shares ground because one of the two moved. An end that is only told is cut square, and may touch a neighbour
         with a corner: that brings no pair in, else one place would lead to the next through the whole city."""
         corner = 0.0 if row.pair in self.settled else shapely.intersection(self.grounds[row.first], self.grounds[row.second]).area
-        known = max(m2 if m2 <= _SHARED_M2 else 0.0 for m2 in (self.drawn_m2.get(row.pair, 0.0), corner))
+        known = max(m2 if m2 <= SHARED_M2 else 0.0 for m2 in (self.drawn_m2.get(row.pair, 0.0), corner))
         return row.pair not in self.refused and row.m2 > known + _ROUNDING_M2
 
     def may_join(self, row: Shared) -> bool:
@@ -948,7 +948,7 @@ def _misdrawn(plan: _Plan, name: str, after: Roads) -> dict[str, str]:
 def keep_roads_apart(net: Net) -> dict[str, Any]:
     """Give roads that lie on each other places of their own. Lanes, links and lights stay as they are."""
     plan = _Plan(net.root)
-    roads, shared = plan.roads, {row.pair: row for row in plan.shared if row.m2 > _SHARED_M2}
+    roads, shared = plan.roads, {row.pair: row for row in plan.shared if row.m2 > SHARED_M2}
     report: dict[str, Any] = {"pairs_before": len(shared), "m2_before": round(sum(row.m2 for row in shared.values()), 1)}
     if not shared:
         return {"status": "no_effect", **report}
@@ -970,7 +970,7 @@ def keep_roads_apart(net: Net) -> dict[str, Any]:
         after = Roads(tree.getroot())
         if after.links != roads.links or after.lit != roads.lit:
             return {"status": "blocked", "reason": "a_link_between_two_roads_changed", **report}
-        left = _shared(after, {name: _ground(edge) for name, edge in after.edges.items()}, _SHARED_M2)
+        left = _shared(after, {name: ground_of(edge) for name, edge in after.edges.items()}, SHARED_M2)
         new = {name for row in left if row.pair not in shared or row.m2 > shared[row.pair].m2 + _ROUNDING_M2 for name in row.pair}
         moved = plan.moved()
         misdrawn = {name: found for name in {name for other in moved for node in plan.nodes(other) for name in plan.at(node)}
@@ -982,7 +982,7 @@ def keep_roads_apart(net: Net) -> dict[str, Any]:
         for junction in after.junctions:
             node = junction.get("id", "")
             if node in touched - plan.outlined - alone and len(plan.at(node)) > 1:
-                grounds = [_ground(after.edges[name]) for name in plan.at(node)]
+                grounds = [ground_of(after.edges[name]) for name in plan.at(node)]
                 covered = _covered_m2(points_of(junction.get("shape", "")), grounds)
                 if covered > _PATCH_M2 and _covered_m2(_outline(plan, node), grounds) < covered / 2:
                     alone.add(node)
