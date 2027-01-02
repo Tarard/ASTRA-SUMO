@@ -763,16 +763,17 @@ def leave_forks_out(view: NetView, groups: list[list[str]], joins: Iterable[Iter
     ``view`` is the net before any join and ``joins`` are the joins that stand already. Nodes in ``stay`` are not looked at.
     Returns a row for every such node, with the reason when it stays in its group.
     """
-    parting = {node: road for nodes in groups for node in nodes if node not in stay and (road := _road_that_parts(view, node))}
+    parting = {node: roads for nodes in groups for node in nodes if node not in stay and (roads := _roads_that_part(view, node))}
     lights = map_lights(osm_file) if parting else {}
     joined = {node for nodes in joins for node in nodes}
     rows = []
     for nodes in groups:
         found = []
         for node in sorted(parting.keys() & set(nodes)):
-            fork = _fork(view, parting[node], set(nodes), lights) if node in nodes else None
-            if fork is None:
+            forks = [fork for road in parting[node] if (fork := _fork(view, road, set(nodes), lights))] if node in nodes else []
+            if not forks:
                 continue
+            fork = min(forks, key=lambda fork: bool(fork["reason"]))
             found.append(fork)
             if not fork["reason"]:
                 nodes[:] = [name for name in nodes if name not in fork["nodes"]]
@@ -808,13 +809,13 @@ def _others_come_in(view: NetView, edge_id: str) -> bool:
                for onward in _leads_to(view, other))
 
 
-def _road_that_parts(view: NetView, node: str) -> str | None:
-    """The road that parts at a node, or gets more car lanes there, where nothing else happens to its cars."""
+def _roads_that_part(view: NetView, node: str) -> list[str]:
+    """The roads that part at a node, or get more car lanes there, where nothing else happens to their cars. It can be both directions of one."""
     def parts(road: str) -> bool:
         onward = _leads_to(view, road)
         return len(onward) > 1 or any(len(view.car_lanes[other]) > len(view.car_lanes[road]) for other in onward)
 
-    return next((road for road in view.incoming.get(node, ()) if parts(road) and not _others_come_in(view, road)), None)
+    return sorted(road for road in view.incoming.get(node, ()) if parts(road) and not _others_come_in(view, road))
 
 
 def _fork(view: NetView, road: str, group: set[str], lights: Mapping[str, str]) -> dict[str, Any] | None:
@@ -867,7 +868,7 @@ def _first_lights(view: NetView, branch: str, lights: Mapping[str, str]) -> Iter
         elif not onward or node in passed or _others_come_in(view, road) or metres > SPLIT_SPAN_M:
             yield "", metres, [*passed, node]
         else:
-            todo += [(other, metres if len(onward) == 1 else 0.0, [*passed, node]) for other in onward]
+            todo += [(other, metres if len(onward) == 1 else 0.0, [*passed, node]) for other in sorted(onward)]
 
 
 def _car_neighbours(view: NetView, node: str) -> set[str]:

@@ -135,6 +135,14 @@ def test_a_road_gets_its_lanes_before_the_junction(tmp_path: Path, metres: int, 
     assert groups == [left.split()]
 
 
+@pytest.mark.parametrize("roads", ["w>f f>w f>s j>f s>j j>k k>j j>n k>e", "j>f f>w w>f f>s s>j j>k k>j j>n k>e"])
+def test_it_does_not_matter_which_direction_of_a_street_the_map_names_first(tmp_path: Path, roads: str) -> None:
+    """The street gets a lane at f in both directions. Only on the way to the junction a light lies behind it."""
+    groups = [[*"fjks"]]
+    (fork,) = leave_forks_out(_net(roads, None, "f>s f>w"), groups, [], _map(tmp_path, "s"))
+    assert groups == [[*"jks"]] and not fork["reason"]
+
+
 @pytest.mark.parametrize("crosses", [False, True])
 def test_a_road_that_comes_in_where_another_parts_keeps_the_place_in_the_junction(tmp_path: Path, crosses: bool) -> None:
     """Whether its cars drive into the same roads or only across them."""

@@ -218,6 +218,14 @@ def _on_paper(ways: dict[int, tuple[list[int], dict[str, str]]]) -> dict[str, tu
     return {str(way): (tags, [str(node) for node in nodes]) for way, (nodes, tags) in {**AROUND, **ways}.items()}
 
 
+def test_a_way_may_have_a_node_twice_in_a_row() -> None:
+    """Then a bollard on it does not stand on a crossing, and the street behind it has a length."""
+    places, bollards = {str(node): _place(node) for node in METRES}, {"7": {"barrier": "bollard"}, "8": {"barrier": "bollard"}}
+    once, twice = (dead_ends(_on_paper({20: (nodes, STREET)}), places, bollards) for nodes in ([5, 7, 8, 6], [5, 7, 7, 8, 8, 6]))
+    assert once.barriers == ["7", "8"] and any(piece.why == "cut_off" for piece in once.ways["20"])
+    assert twice == once
+
+
 def test_a_two_way_street_that_runs_out_of_the_extract_leads_on() -> None:
     """Nobody knows what lies beyond the edge. Behind the bollard at node 7 the street goes on to the east, out of the box."""
     places = {str(node): _place(node) for node in METRES}

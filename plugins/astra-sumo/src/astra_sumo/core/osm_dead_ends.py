@@ -27,6 +27,7 @@ is a bus lane, the cars beside it have none (Limmatquai, Zurich). The last compi
 """
 from __future__ import annotations
 
+import itertools
 import math
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
@@ -93,7 +94,8 @@ def dead_ends(ways: Ways, places: Places, barriers: Mapping[str, Mapping[str, st
     ``ways`` maps a way id to its tags and node ids, ``places`` a node id to (lon, lat), ``barriers`` a node with a barrier to its tags.
     ``box``: west, south, east and north of the area of the build, where it is known.
     """
-    roads = {way_id: way for way_id, way in ways.items() if way[0].get("highway") in _CAR_ROADS}
+    roads = {way_id: (tags, [node for node, _same in itertools.groupby(nodes)])  # a way may have a node twice in a row
+             for way_id, (tags, nodes) in ways.items() if tags.get("highway") in _CAR_ROADS}
     edge = _edge_of(roads, places, box)
     roads = {way_id: (tags, [node for node in nodes if node in places]) for way_id, (tags, nodes) in roads.items()}
     places = dict(places)
