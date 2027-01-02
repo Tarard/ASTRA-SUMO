@@ -32,14 +32,14 @@ How the numbers here were measured:
 
   | | before | plain import | now |
   |---|---|---|---|
-  | car lanes at lights with room for fewer than two cars, main roads | 191 / 91 / 100 | 98 / 36 / 53 | 0 / 0 / 0 |
-  | car roads under 10 m (about 110 of Ingolstadt's lie in roundabouts) | 1,542 / 1,809 / 1,530 | 403 / 420 / 547 | 31 / 43 / 213 |
+  | car lanes at lights with less than 15 m of room, main roads (two cars with their gaps; now 13 m at all three) | 191 / 91 / 100 | 98 / 36 / 53 | 2 / 0 / 1 |
+  | car roads under 10 m (about 110 of Ingolstadt's lie in roundabouts) | 1,542 / 1,809 / 1,530 | 403 / 420 / 547 | 31 / 40 / 209 |
   | ground shared by two roads beside each other, m2 | 2,164 / 1,136 / 2,692 | 5,154 / 2,466 / 1,357 | 0 / 0 / 1 |
   | places where two crossing streams have green together and neither yields | 5 / 2 / 4 | 3 / 0 / 1 | 0 / 0 / 0 |
-  | car lanes that lead nowhere | 29 / 20 / 27 | 76 / 77 / 63 | 2 / 1 / 1 |
-  | stop lines within 3 m of the city's own, Hamburg, % | 40 | 10 | 78 |
-  | approaches that lead where the city's lane table says, Hamburg, % | 46.3 | 48.9 | 59.5 |
-  | same cars on both networks, seconds per trip | 328 / 301 / 579 | | 312 / 295 / 572 |
+  | car lanes that lead nowhere | 29 / 20 / 27 | 76 / 77 / 63 | 1 / 1 / 1 |
+  | stop lines within 3 m of the city's own, Hamburg, % | 40 | 10 | 82 |
+  | approaches that lead where the city's lane table says, Hamburg, % | 46.3 | 48.9 | 61.2 |
+  | same cars on both networks, seconds per trip | 328 / 301 / 579 | | 310 / 296 / 573 |
 
 - What settled the rules: 96 junctions of Hamburg looked at one by one against the photo and the city's lane table, the network of
   Ingolstadt that people made by hand, 18 further areas counted blind by another session, and one board of about 50 figures that
@@ -50,8 +50,9 @@ How the numbers here were measured:
   that it takes for clear of each other. No count of the board saw it; a reader of the code and a check of drawn ways against the
   right-of-way table did. `<prohibition>` in the net file is the cure, and netconvert keeps it.
 - A car that turns left waits inside the junction, and in a wide joined one often on the way of the cars it lets go first: they drive into
-  it. Moving these places back (`contPos` of a link) took the collisions of the same cars from 23 to 11 in 24 runs over three cities; on the
-  network before all these rules there were 9.
+  it. Moving these places back (`contPos` of a link), clear also of cars that leave by a road beside them, took the collisions of the same cars from
+  23 to 4 in 24 runs over three cities; on the network before all these rules there were 9. When the lights are planned anew netconvert adds such
+  places: the step has to run once more then.
 - `junctionsEndpointShape="true"` in the net file is the tool for stop lines: netconvert then ends a road where its line ends, in this and
   every later run. At one node all roads need an end of their own or none, and a node that one road only passes needs a shape.
 - A road made one over the end of a bridge needs every level at its place (param `levels`). With the level of the bridge over its whole
