@@ -237,8 +237,9 @@ def moved_right(line: list[Point], metres: float) -> list[Point]:
 
 
 def line_of(roads: Roads, name: str) -> list[Point]:
-    """The line of an edge on the map, from node to node."""
-    return points_of(roads.edges[name].get("shape") or "") or [roads.place[roads.start(name)], roads.place[roads.end(name)]]
+    """The line of an edge on the map, from node to node. Of a road of a few centimetres netconvert may write one point alone."""
+    line = points_of(roads.edges[name].get("shape") or "")
+    return line if len(line) > 1 else [roads.place[roads.start(name)], roads.place[roads.end(name)]]
 
 
 def width_of(edge: ET.Element) -> float:

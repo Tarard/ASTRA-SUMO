@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from astra_sumo.core.car_network import one_road_for_cars, roads as road_rules
-from astra_sumo.core.car_network.model import Net, Roads, cars_only
+from astra_sumo.core.car_network.model import Net, Roads, cars_only, ends_at, line_of
 from astra_sumo.core.car_network.places import _has_light, _take_over, _up_to_its_stop_line
 from astra_sumo.core.car_network.roads import levels_of
 from astra_sumo.core.car_network.surface import shared_ground
@@ -449,3 +449,12 @@ def test_a_network_without_short_pieces_is_left_alone(tmp_path: Path) -> None:
                {name: (start, end, 1, 'spreadType="center"') for name, start, end in (("r1", "a", "j"), ("r2", "j", "b"), ("r3", "c", "j"))})
     report = one_road_for_cars(net, tmp_path / "out.net.xml")
     assert report["status"] == "no_effect" and report["file"] is None and not (tmp_path / "out.net.xml").exists()
+
+
+def test_a_road_whose_line_has_one_point_runs_from_node_to_node() -> None:
+    """netconvert writes one point for a road of 30 cm between two joined junctions; the steps that look at ends of roads need two."""
+    root = ET.fromstring('<net><edge id="a" from="1" to="2" shape="5.00,5.00"><lane id="a_0" index="0" length="0.30" shape="5.00,5.00 5.20,5.00"/></edge>'
+                         '<junction id="1" type="priority" x="5" y="5"/><junction id="2" type="priority" x="5.3" y="5"/></net>')
+    roads = Roads(root)
+    assert line_of(roads, "a") == [(5.0, 5.0), (5.3, 5.0)]
+    assert [end.road for end in ends_at(roads, "2")] == ["a"]
