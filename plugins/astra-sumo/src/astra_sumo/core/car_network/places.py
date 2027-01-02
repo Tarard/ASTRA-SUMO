@@ -5,26 +5,34 @@ import math
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator
+from pathlib import Path
 from typing import Any
 
-from .model import CAR_M, EXAMPLES, Link, Net, Roads, heading_change, line_of, set_line
+from .map_lights import MapLights
+from .model import CAR_M, EXAMPLES, Link, Net, Point, Roads, centre_line, heading_change, line_of, set_line, tell_ends
+from .pockets import has_lanes_of_its_own
 from .roads import merge_roads
 from .surface import never_apart
 
 # Two lights with less road than this between them stand at one junction. Held against the stop lines of Hamburg's real controllers
 # (January 2027): of 23 such gaps the 13 whose two ends are known belong to one controller, and 3 have a stop line of their own.
 GAP_M = 15.0
+# Two lights with more road between them are one when the map has no stop line on that road: of the pairs of Hamburg that the city's table
+# knows all 8 under this distance, and all 11 under 45 m, belong to one controller (January 2027).
+SECOND_M = 30.0
 # The widest joined junction, as split_junctions.SPLIT_SPAN_M.
 SPAN_M = 75.0
 # A longer road between two nodes of one group is a road of its own (a loop, a service road): the two are not joined.
 INNER_M = 25.0
+# A road that parts less than a car before its light is one road up to there; the other branch to the same light may be drawn this long.
+BRANCH_M = 35.0
 # Two roads from one node that still lie on each other at the end of the shorter one are one surface if it is shorter than this.
 ONE_SURFACE_M = 30.0
 # SUMO does not load a junction with more links (split_junctions.JUNCTION_LINK_LIMIT).
 LINK_LIMIT = 256
 ROUNDS = 6
 _PIECES_IN_A_ROW = 8  # inner pieces one after the other on a way through a junction
-_BACK_DEG = 135.0  # a piece that bends this far from the road a car came on leads back
+_BACK_DEG = 120.0  # a way that turns this far from the road a car came on leads back
 
 
 def _lit_places(roads: Roads, around: dict[str, set[str]], group: dict[str, set[str]], limit: dict[str, float]) -> set[str]:
@@ -53,35 +61,59 @@ def _lit_places(roads: Roads, around: dict[str, set[str]], group: dict[str, set[
     return lit
 
 
+def _runs_on(roads: Roads, name: str, other: str) -> bool:
+    return heading_change(line_of(roads, name), line_of(roads, other)) < 45.0
+
+
 def _light_behind(roads: Roads, name: str, lights: set[str]) -> bool:
     """Whether a road goes straight on to a light, and nowhere else: it has this light already, only further on. A side street
     that turns into the road in front of a light has none."""
     onward = list(roads.ways.get(name, {}))
-    return bool(onward) and all(roads.end(other) in lights for other in onward) and any(
-        heading_change(line_of(roads, name), line_of(roads, other)) < 45.0 for other in onward)
+    return bool(onward) and all(roads.end(other) in lights for other in onward) and any(_runs_on(roads, name, other) for other in onward)
+
+
+def _has_light(roads: Roads, path: list[str]) -> bool:
+    """Whether a way through a place has a light on the map: at the end of its road or, when the road runs straight on, further on.
+    A light just before the place counts, too. A side street that turns into the road in front of a light has none."""
+    if roads.start(path[0]) in roads.lights and roads.length(path[0]) < GAP_M:
+        return True
+    lit = [any((name, a, other, b) in roads.lit for a, b in roads.ways[name][other]) for name, other in zip(path, path[1:])]
+    return lit[0] or (any(lit) and _runs_on(roads, path[0], path[1]))
 
 
 def _road_ends(roads: Roads, around: dict[str, set[str]], node: str) -> bool:
-    """Whether a street ends at this node. A node between two pieces of one and the same junction is a hole in it, no end."""
-    return len(around[node]) < 2 and not any(roads.ways.get(name) for name in roads.incoming[node])
+    """Whether nothing comes in, nothing goes out, or cars only turn around there. A node with one neighbour that cars pass without
+    turning around is a piece of that neighbour."""
+    return not roads.incoming.get(node) or not roads.outgoing.get(node) or (
+        len(around[node]) < 2 and not any(roads.ways.get(name) for name in roads.incoming[node]))
+
+
+def _inside(roads: Roads, around: dict[str, set[str]], node: str) -> set[str]:
+    """The pieces at a node that hangs on one junction only, when cars run on through it: they lie inside that junction. On a road that
+    makes a loop cars come back."""
+    if len(around[node]) != 1:
+        return set()
+    ways = [(name, other) for name in roads.incoming.get(node, ()) for other in roads.ways.get(name, ())]
+    return {name for way in ways if abs(_turned(line_of(roads, way[0]), line_of(roads, way[1])) + _turned(
+        line_of(roads, way[0])[:2], line_of(roads, way[0]))) < _BACK_DEG for name in way}
 
 
 def _reason_to_stay_apart(roads: Roads, around: dict[str, set[str]], lights: set[str], limit: dict[str, float],
-                          spread: dict[str, list[tuple[float, float]]], first: str, second: str, together: set[str]) -> str:
+                          spread: dict[str, list[Point]], behind: dict[str, float], first: str, second: str, together: set[str]) -> str:
     points = [point for node in together for point in spread.get(node, [roads.place[node]])]
-    if any(not roads.incoming.get(node) or not roads.outgoing.get(node) or _road_ends(roads, around, node) for node in (first, second)):
+    if _road_ends(roads, around, first) or _road_ends(roads, around, second):
         return "the network or the road ends there"
     if together & roads.tracks:
         return "a railway crossing"
     if any(len(ring & together) > 1 for ring in roads.rings):
         return "a roundabout"
     if together & lights:
-        for name in (name for node in together - lights if len(around[node]) > 2 for name in roads.incoming[node]):
+        for name in (name for node in together - lights - behind.keys() if len(around[node]) > 2 for name in roads.incoming[node]):
             start = roads.start(name)
             light_before = start in lights and roads.length(name) < limit.get(name, GAP_M)
             if start not in together and not light_before and not _light_behind(roads, name, together & lights):
                 return "a road without a light would get one"
-    if max(math.dist(a, b) for a in points for b in points) > SPAN_M:
+    if max((math.dist(a, b) for a in points for b in points), default=0.0) > SPAN_M:
         return "too wide"
     if any(roads.length(name) >= limit.get(name, INNER_M) for node in together for name in roads.outgoing[node]
            if roads.end(name) in together):
@@ -89,45 +121,73 @@ def _reason_to_stay_apart(roads: Roads, around: dict[str, set[str]], lights: set
     return ""
 
 
-def _places_that_are_one(roads: Roads, spread: dict[str, list[tuple[float, float]]]) -> tuple[list[set[str]], Counter[str]]:
-    """Groups of nodes that only pieces shorter than a car, or short gaps between lights, keep apart, and why others stay.
+def _second_lights(roads: Roads, between: dict[frozenset[str], list[str]], map_lights: MapLights | None) -> set[str]:
+    """Short roads between two lights on which the map shows no stop line: the second light is the same light."""
+    return {name for pair, names in between.items() if map_lights and len(pair) == 2 and pair <= roads.lights
+            and max(roads.length(name) for name in names) < SECOND_M
+            and all(map_lights.own_stop_line(roads, name) is None for name in names) for name in names}
+
+
+def _places_that_are_one(roads: Roads, spread: dict[str, list[Point]], map_lights: MapLights | None) -> tuple[list[set[str]], Counter[str]]:
+    """Groups of nodes that only pieces shorter than a car, or too short to queue on, keep apart, and why others stay.
 
     ``spread``: where the nodes were that a junction of this network was joined from.
     """
     stays: Counter[str] = Counter()
     nodes = set(roads.incoming) | set(roads.outgoing)
     around = {node: roads.neighbours(node) for node in nodes}
-    limit = dict.fromkeys(never_apart(roads, ONE_SURFACE_M), ONE_SURFACE_M)  # of a piece that belongs to a junction; else CAR_M or GAP_M
+    # Of a piece that belongs to a junction; else CAR_M or GAP_M. Turning lanes before a light are room to queue, whatever they lie on.
+    limit = {name: ONE_SURFACE_M for name in never_apart(roads, ONE_SURFACE_M) if roads.end(name) not in roads.lights}
+    limit |= dict.fromkeys(set().union(*(_inside(roads, around, node) for node in nodes)), SPAN_M)
     between: dict[frozenset[str], list[str]] = defaultdict(list)
     for name in roads.edges:
         between[frozenset((roads.start(name), roads.end(name)))].append(name)
+    limit |= dict.fromkeys(_second_lights(roads, between, map_lights) - limit.keys(), SECOND_M)
     group = {node: {node} for node in nodes}
     short = sorted((min(roads.length(name) for name in names), sorted(pair), any(name in limit for name in names))
                    for pair, names in between.items() if len(pair) == 2)
     short = [row for row in short if row[0] < GAP_M or row[2]]
+    at_a_light = {link[0] for link in roads.lit}
+    behind: dict[str, float] = {}  # a place without a light just before a stop line, and the metres between the two
     grown = True
     while grown:  # a side street may turn out to be part of the place once its stop line is
         grown = False
         stays.clear()
         lights = _lit_places(roads, around, group, limit)
         for length, (first, second), one_surface in short:
-            together = group[first] | group[second]
-            one_place = length < CAR_M or one_surface or (group[first] & lights and group[second] & lights)
-            if group[first] is group[second] or not one_place:
+            if group[first] is group[second]:
                 continue
-            reason = _reason_to_stay_apart(roads, around, lights, limit, spread, first, second, together)
+            together = group[first] | group[second]
+            lit = [node for node in (first, second) if group[node] & lights]
+            # no room for a car between a stop line and the place before it: the two are one, and its roads stay without a light
+            queue = [name for name in between[frozenset((first, second))] if name in at_a_light and roads.length(name) < CAR_M]
+            no_room = {roads.start(name): roads.length(name) for name in queue if not group[roads.start(name)] & lights}
+            if len(lit) == 2 and length + behind.get(first, 0.0) + behind.get(second, 0.0) >= GAP_M and not one_surface:
+                if queue:
+                    stays["two lights with a place between them"] += 1
+                continue
+            if not (length < CAR_M or one_surface or len(lit) == 2):
+                continue
+            if any(roads.start(name) not in roads.lights and has_lanes_of_its_own(roads, name) for name in between[frozenset((first, second))]):
+                stays["a stop line would lose a lane"] += 1
+                continue
+            before = {node: metres for start, metres in no_room.items() for node in group[start]}
+            branches = {name: BRANCH_M for start in no_room for name in roads.outgoing[start] if name in at_a_light and roads.end(name) in together}
+            reason = _reason_to_stay_apart(roads, around, lights, branches | limit, spread, behind | before, first, second, together)
             if reason:
                 stays[reason] += 1
                 continue
             grown = True
+            behind |= before
             for node in together:
                 group[node] = together
     groups = {id(members): members for members in group.values() if len(members) > 1}
     return sorted(groups.values(), key=sorted), stays
 
 
-def _ways_through(roads: Roads, members: set[str]) -> tuple[dict[Link, frozenset[str]], set[str]]:
-    """The links a joined junction needs: from every lane that enters to every lane it reaches through the inner pieces.
+def _ways_through(roads: Roads, members: set[str]) -> tuple[dict[Link, frozenset[str]], set[str], set[Link]]:
+    """The links a joined junction needs: from every lane that enters to every lane it reaches through the inner pieces. Then the inner
+    pieces, and those of the links whose way has a light on the map.
 
     - A lane reaches what the links between the pieces give it. A way never passes a place twice by driving back: a turn that is
       forbidden at one node is not made legal by driving on to the next node and back.
@@ -141,49 +201,58 @@ def _ways_through(roads: Roads, members: set[str]) -> tuple[dict[Link, frozenset
     inner = {name for node in members for name in roads.outgoing.get(node, ()) if roads.end(name) in members}
     entries = sorted({name for node in members for name in roads.incoming.get(node, ())} - inner)
     links: dict[Link, set[str]] = defaultdict(set)
-    last_resort: list[tuple[tuple[int, int], str, int, str, int, str]] = []
+    lit: set[Link] = set()
+    last_resort: list[tuple[tuple[int, int], Link, str, bool]] = []
     for entry in entries:
-        paths = list(_paths(roads, entry, inner))
-        for path in paths:
+        paths = [(path, _has_light(roads, path)) for path in _paths(roads, entry, inner)]
+        for path, light in paths:
             for _changes, lane, to, name in _lanes_along(roads, path, change=False):
                 links[entry, lane, path[-1], to].add(name)
+                if light:
+                    lit.add((entry, lane, path[-1], to))
         reached = {_groups_of_lanes(roads, entry, lane, road, to, name) for (start, lane, road, to), classes in links.items()
                    if start == entry for name in classes}
         led_on = {(lane, name) for (start, lane, _road, _to), classes in links.items() if start == entry for name in classes}
-        others: dict[tuple, list[tuple[int, int, str, int, str]]] = defaultdict(list)
-        for path in paths:
+        others: dict[tuple, list[tuple[int, int, str, int, str, bool]]] = defaultdict(list)
+        for path, light in paths:
             for changes, lane, to, name in _lanes_along(roads, path, change=True):
                 groups = _groups_of_lanes(roads, entry, lane, path[-1], to, name)
                 if groups not in reached:
-                    others[groups].append((changes, lane, path[-1], to, name))
+                    others[groups].append((changes, lane, path[-1], to, name, light))
                 if (lane, name) not in led_on:
-                    others[lane, name].append((changes, lane, path[-1], to, name))
+                    others[lane, name].append((changes, lane, path[-1], to, name, light))
         for rows in others.values():
-            for changes, lane, road, to, name in rows:
+            for changes, lane, road, to, name, light in rows:
                 if changes == min(rows)[0]:
                     links[entry, lane, road, to].add(name)
+                    if light:
+                        lit.add((entry, lane, road, to))
         for path in _paths_round_about(roads, entry, inner):
-            last_resort += [((changes, len(path)), entry, lane, path[-1], to, name)
+            last_resort += [((changes, len(path)), (entry, lane, path[-1], to), name, _has_light(roads, path))
                             for changes, lane, to, name in _lanes_along(roads, path, change=True)]
     left = {(start, lane, name) for (start, lane, _road, _to), classes in links.items() for name in classes}
     entered = {(road, to, name) for (_start, _lane, road, to), classes in links.items() for name in classes}
-    for cost, entry, lane, road, to, name in sorted(last_resort):
+    for cost, link, name, light in sorted(last_resort):
+        entry, lane, road, to = link
         alive = (entry, lane, name) in left if cost[0] == 0 else any(
             (entry, beside, name) in left for beside in _lanes_side_by_side(roads, entry, lane, name))
         if not alive or not any((road, beside, name) in entered for beside in _lanes_side_by_side(roads, road, to, name)):
-            links[entry, lane, road, to].add(name)
+            links[link].add(name)
             left.add((entry, lane, name))
             entered.add((road, to, name))
-    return _side_by_side_through(roads, {link: frozenset(classes) for link, classes in links.items()}), inner
+            if light:
+                lit.add(link)
+    _side_by_side_through(roads, links, lit)
+    return {link: frozenset(classes) for link, classes in links.items()}, inner, lit
 
 
-def _side_by_side_through(roads: Roads, links: dict[Link, frozenset[str]]) -> dict[Link, frozenset[str]]:
+def _side_by_side_through(roads: Roads, links: dict[Link, set[str]], lit: set[Link]) -> None:
     """Two lanes of one road that lead into one road never change sides inside the junction, where nobody yields to the lane beside.
 
     Over the pieces they could: one lane went left round an island and the other right. The targets are exchanged when a car can
     change between the two lanes before and between the two after; a bus lane that crosses a car lane stays as the map has it.
     """
-    def may_change(name: str, lanes: tuple[int, int], kinds: frozenset[str]) -> bool:
+    def may_change(name: str, lanes: tuple[int, int], kinds: set[str]) -> bool:
         return all(kind in roads.lanes[name][lanes[0]] and lanes[1] in _lanes_side_by_side(roads, name, lanes[0], kind) for kind in kinds)
 
     def crossing(rows: list[Link]) -> tuple[Link, Link] | None:
@@ -196,15 +265,17 @@ def _side_by_side_through(roads: Roads, links: dict[Link, frozenset[str]]) -> di
         ways[link[0], link[2]].append(link)
     for (entry, road), rows in ways.items():
         while pair := crossing(rows):
-            (a, b), classes = pair, links[pair[0]] | links[pair[1]]
+            (a, b), classes, light = pair, links[pair[0]] | links[pair[1]], bool(lit & set(pair))
             for link in pair:
                 rows.remove(link)
+                lit.discard(link)
                 del links[link]
             for link in ((entry, a[1], road, b[3]), (entry, b[1], road, a[3])):
-                links[link] = links.get(link, frozenset()) | classes
+                links[link] |= classes
+                if light:
+                    lit.add(link)
                 if link not in rows:
                     rows.append(link)
-    return links
 
 
 def _groups_of_lanes(roads: Roads, entry: str, lane: int, road: str, to: int, kind: str) -> tuple[int, str, int, str]:
@@ -222,19 +293,32 @@ def _lanes_side_by_side(roads: Roads, name: str, lane: int, kind: str) -> range:
     return range(low, high + 1)
 
 
+def _turned(before: list[Point], after: list[Point]) -> float:
+    """Degrees to the left from the end of one line to the start of the next, and along the next."""
+    steps = [*zip(before[-2:], before[-1:]), *zip(after, after[1:])]
+    ways = [math.atan2(y - b, x - a) for (a, b), (x, y) in steps if (a, b) != (x, y)]
+    return sum((math.degrees(way - last) + 180.0) % 360.0 - 180.0 for last, way in zip(ways, ways[1:]))
+
+
 def _paths(roads: Roads, entry: str, inner: set[str]) -> Iterator[list[str]]:
-    """Every way from ``entry`` over inner pieces to a road that leaves. A place is passed again only by going on: two older
-    joins can lie in each other, and the way then leads from the first to the second and through the first again."""
-    stack = [([entry], frozenset((roads.end(entry),)))]
+    """Every way from ``entry`` over inner pieces to a road that leaves.
+
+    A way passes a place twice only when it goes on there: two older joins can lie in each other, and a road then leads from the first
+    to the second and through the first again. One that goes round and comes back would make a turn legal that is forbidden at the place.
+    """
+    stack = [([entry], frozenset((roads.end(entry),)), 0.0, 0.0, False)]
     while stack:
-        path, passed = stack.pop()
+        path, passed, turned, most, twice = stack.pop()
         for following in sorted(roads.ways.get(path[-1], {})):
-            if following not in inner:
+            leaves = following not in inner
+            turn = turned + _turned(line_of(roads, path[-1]), line_of(roads, following)[:2] if leaves else line_of(roads, following))
+            widest, again = max(most, abs(turn)), twice or (not leaves and roads.end(following) in passed)
+            if (again and widest > _BACK_DEG) or following in path:
+                continue
+            if leaves:
                 yield [*path, following]
-            elif following not in path and len(path) <= _PIECES_IN_A_ROW and (
-                    roads.end(following) not in passed
-                    or heading_change(line_of(roads, entry), line_of(roads, following)) < _BACK_DEG):
-                stack.append(([*path, following], passed | {roads.end(following)}))
+            elif len(path) <= _PIECES_IN_A_ROW:
+                stack.append(([*path, following], passed | {roads.end(following)}, turn, widest, again))
 
 
 def _paths_round_about(roads: Roads, entry: str, inner: set[str]) -> list[list[str]]:
@@ -279,13 +363,57 @@ def _lanes_along(roads: Roads, path: list[str], *, change: bool) -> Iterator[tup
             yield changes, lane, to, name
 
 
-def _fork_lights(roads: Roads, members: set[str]) -> tuple[float, float] | None:
-    """Where the road parts when a group is a fork and the lights of its branches: at the lights, not at the fork of the map."""
+def _fork_lights(roads: Roads, members: set[str]) -> Point | None:
+    """Where the road parts when a group is a fork and the lights of its branches: at the lights, not at the fork of the map. Not when the
+    road would have to bend for it."""
     lit = members & roads.lights
     forks = members - lit
     if len(forks) != 1 or len(lit) < 2 or {roads.end(name) for name in roads.outgoing[next(iter(forks))]} != lit:
         return None
-    return sum(roads.place[node][0] for node in lit) / len(lit), sum(roads.place[node][1] for node in lit) / len(lit)
+    where = sum(roads.place[node][0] for node in lit) / len(lit), sum(roads.place[node][1] for node in lit) / len(lit)
+    lines = [line_of(roads, name) for name in roads.incoming[next(iter(forks))]]
+    return where if all(heading_change(line, [line[-1], where]) < 30.0 for line in lines) else None
+
+
+def _only_way(roads: Roads, name: str, other: str) -> bool:
+    """Whether every car of one road goes on into the other, and no car comes into it from elsewhere."""
+    return set(roads.ways.get(name, ())) == {other} and roads.feeders.get(other, set()) == {name}
+
+
+def _take_over(roads: Roads, inner: set[str], entries: set[str], taken: set[str]) -> dict[str, tuple[str, float] | None]:
+    """Draw a road on over the inner pieces that are only its own: up to its light in front of a junction, and back to the junction behind
+    it. Such a piece is road (a lane begins there, or a crossing for others was there); a junction is only where roads meet.
+    ``taken``: pieces another road already lies on, as the branches of a fork whose road goes on to the lights. Returns where the pieces
+    lie now, for ``Net.moved``.
+    """
+    at_a_light = {link[0] for link in roads.lit}
+    now: dict[str, tuple[str, float] | None] = {}
+    exits = {other for name in inner | entries for other in roads.ways.get(name, ())} - inner
+    for name, last in [*((name, True) for name in sorted(entries)), *((name, False) for name in sorted(exits))]:
+        pieces = [name]
+        while not (last and pieces[-1] in at_a_light):  # not beyond the first light
+            onward = set(roads.ways.get(pieces[-1], ()) if last else roads.feeders.get(pieces[-1], ()))
+            piece = next(iter(onward)) if len(onward) == 1 else ""
+            if piece not in inner or piece in taken or not _only_way(roads, *((pieces[-1], piece) if last else (piece, pieces[-1]))):
+                break
+            pieces.append(piece)
+            taken.add(piece)
+        if len(pieces) < 2:
+            continue
+        even = len({roads.edges[piece].get("spreadType", "right") for piece in pieces}) == 1
+        line: list[Point] = []
+        for piece in pieces if last else pieces[::-1]:
+            for point in line_of(roads, piece) if even else centre_line(roads, piece):
+                if not line or math.dist(line[-1], point) > 0.05:
+                    line.append(point)
+        set_line(roads.edges[name], line)
+        if not even:
+            roads.edges[name].set("spreadType", "center")
+        at = 0.0
+        for piece in pieces if last else pieces[::-1]:
+            now[piece] = name, at
+            at += roads.length(piece)
+    return now
 
 
 def _link_element(kind: str, link: Link, **more: str) -> ET.Element:
@@ -297,14 +425,23 @@ def _join_places(net: Net, groups: list[set[str]]) -> dict[str, Any]:
     roads = Roads(net.root)
     report: dict[str, Any] = {"junctions_joined": len(groups), "nodes_joined": sum(map(len, groups))}
     wanted: dict[Link, frozenset[str]] = {}
+    lit: set[Link] = set()
     gone: set[str] = set()
     entries: set[str] = set()
     for members in groups:
-        links, inner = _ways_through(roads, members)
+        links, inner, with_light = _ways_through(roads, members)
         wanted.update(links)
+        lit |= with_light if members & roads.lights else set()
         gone |= inner
         entries |= {name for node in members for name in roads.incoming.get(node, ())} - inner
-    wanted.update({link: classes for link, classes in roads.links.items() if link[0] not in entries and link[0] not in gone})
+    others = {link: classes for link, classes in roads.links.items() if link[0] not in entries and link[0] not in gone}
+    wanted.update(others)
+    lit |= roads.lit & others.keys()
+    tell_ends(roads, sorted(set().union(*groups)))  # a join moves no stop line
+    forks = [members for members in groups if _fork_lights(roads, members)]
+    on_a_road = _take_over(roads, gone, entries, {name for members in forks for node in members for name in roads.outgoing[node]
+                                                  if roads.end(name) in members})
+    net.keep_ends()
     joins = ET.Element("nodes")
     for members in groups:
         row = ET.SubElement(joins, "join", nodes=" ".join(sorted(members)))
@@ -313,15 +450,16 @@ def _join_places(net: Net, groups: list[set[str]]) -> dict[str, Any]:
             row.set("x", f"{where[0]:.2f}")
             row.set("y", f"{where[1]:.2f}")
             for name in roads.incoming[next(iter(members - roads.lights))]:  # the road in front of the fork goes on to the lights
-                set_line(roads.edges[name], [*line_of(roads, name), where])
+                line = line_of(roads, name)
+                set_line(roads.edges[name], [*line, (line[-1][0] + 0.99 * (where[0] - line[-1][0]), line[-1][1] + 0.99 * (where[1] - line[-1][1]))])
     tree = net.convert(patch=joins, patch_option="--node-files")
     if tree is None:
         return {"status": "blocked", "reason": "netconvert_could_not_join_the_junctions", "error": net.error, **report}
 
     def compare(roads_now: Roads) -> tuple[set[Link], set[Link], set[Link]]:
         have = roads_now.links
-        return wanted.keys() - have.keys(), have.keys() - wanted.keys(), {link for link in wanted.keys() & have.keys()
-                                                                          if wanted[link] != have[link]}
+        return wanted.keys() - have.keys(), have.keys() - wanted.keys(), {
+            link for link in wanted.keys() & have.keys() if wanted[link] != have[link] or (link in lit) != (link in roads_now.lit)}
 
     after = Roads(tree.getroot())
     lost, new, other = compare(after)
@@ -333,7 +471,8 @@ def _join_places(net: Net, groups: list[set[str]]) -> dict[str, Any]:
         for link in sorted(lost | other):
             whole = after.lanes[link[0]][link[1]] & after.lanes[link[2]][link[3]] if link[0] in after.edges and link[2] in after.edges \
                 else wanted[link]
-            patch.append(_link_element("connection", link, **({} if whole == wanted[link] else {"allow": " ".join(sorted(wanted[link]))})))
+            patch.append(_link_element("connection", link, uncontrolled=str(link not in lit).lower(),
+                                       **({} if whole == wanted[link] else {"allow": " ".join(sorted(wanted[link]))})))
         before, net.tree = net.tree, tree
         mended = net.convert(patch=patch, patch_option="--connection-files")
         net.tree = before
@@ -357,7 +496,7 @@ def _join_places(net: Net, groups: list[set[str]]) -> dict[str, Any]:
     for members in groups:
         entry = next(name for node in sorted(members) for name in roads.incoming.get(node, ()) if name not in gone)
         net.made_of[after.end(entry)] = set(members)
-    net.moved({name: None for name in gone})
+    net.moved(dict.fromkeys(gone) | on_a_road)
     net.take(tree)
     return {"status": "measured", **report}
 
@@ -371,14 +510,16 @@ def _united(groups: list[set[str]], found: Iterable[set[str]]) -> list[set[str]]
     return sorted(united, key=sorted)
 
 
-def join_all_places(net: Net) -> tuple[Net, dict[str, Any]]:
+def join_all_places(net: Net, osm_file: Path | None = None) -> tuple[Net, dict[str, Any]]:
     """Join what is one place, look again, and start over with the larger groups until nothing is left to join.
 
     Every round starts from the network as it was before any join. A junction that was joined in an earlier round would count as
     one point, and a way straight across it could no longer be told from a way that turns back.
     """
+    map_lights = MapLights(osm_file, net.root) if osm_file else None
     base = Roads(net.root)
-    spread = {node: [point] for node, point in base.place.items()}
+    # A stop line or a crossing on the way to a junction does not make it wider.
+    spread = {node: [point] if len(base.neighbours(node)) > 2 else [] for node, point in base.place.items()}
     groups: list[set[str]] = []
     left: list[list[str]] = []
     rounds: list[dict[str, Any]] = []
@@ -398,8 +539,9 @@ def join_all_places(net: Net) -> tuple[Net, dict[str, Any]]:
             if merged["status"] == "blocked":
                 return net, merged
         now = trial
-        where = {node: [point for old in members for point in spread[old]] for node, members in trial.made_of.items()}
-        found, stays = _places_that_are_one(Roads(trial.root), where)
+        where = {node: [point for old in members for point in spread[old]] for node, members in (
+            {node: {node} for node in base.place} | trial.made_of).items()}
+        found, stays = _places_that_are_one(Roads(trial.root), where, map_lights)
         rounds.append({"junctions_joined": len(groups), "nodes_joined": sum(map(len, groups)), "pieces_kept": dict(stays)})
         larger = _united(groups, ({old for node in members for old in trial.made_of.get(node, {node})} for members in found))
         larger = [members for members in larger if not any(members & set(other) for other in left)]
@@ -409,5 +551,3 @@ def join_all_places(net: Net) -> tuple[Net, dict[str, Any]]:
     return now, {**last, "rounds": rounds, "junctions_left_apart": left,
                  "widest_m": round(max((max(math.dist(base.place[a], base.place[b]) for a in members for b in members)
                                         for members in groups), default=0.0), 1)}
-
-

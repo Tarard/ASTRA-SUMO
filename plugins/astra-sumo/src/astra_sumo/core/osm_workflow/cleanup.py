@@ -364,7 +364,8 @@ def _clean_car_network(r: _Run) -> None:
         return
     output = r.output_dir / "car_network" / f"{r.prefix}_car_network.net.xml"
     output.parent.mkdir(parents=True, exist_ok=True)
-    r.car_network_report = one_road_for_cars(r.net_file, output, timeout_seconds=r.timeout_seconds)
+    r.net_before_cars = r.net_file  # its edges carry the ids of the map's ways
+    r.car_network_report = one_road_for_cars(r.net_file, output, osm_file=r.osm_file, timeout_seconds=r.timeout_seconds)
     if r.car_network_report["file"]:
         r.net_file = Path(r.car_network_report["file"])
 
@@ -402,8 +403,9 @@ def _close_roads_by_time(r: _Run) -> None:
     """Write the roads that OSM closes to cars in the modelled hours into a closing file; the network keeps them."""
     r.time_bans_report = None
     if r.osm_file is not None and r.net_file.is_file():
+        cleaned = (r.car_network_report or {}).get("file")
         r.time_bans_report = write_time_bans(r.osm_file, r.net_file, r.output_dir / "time_bans" / f"{r.prefix}_time_bans.add.xml",
-                                             r.scenario_window)
+                                             r.scenario_window, before=(r.net_before_cars, Path(r.car_network_report["old_edges_file"])) if cleaned else None)
 
 
 def _time_ban_warnings(report: Mapping[str, Any] | None) -> list[str]:
@@ -527,9 +529,16 @@ def _decide_gates(r: _Run) -> None:
         r.sumo_gui_report,
     ):
         r.warnings.extend(str(item) for item in r.child.get("warnings", []))
-    if (r.car_network_report or {}).get("status") == "blocked":
-        r.warnings.append("The short pieces that foot crossings and cycle paths left in the car network could not be merged; the "
-                          "network keeps them. Inspect car_network.")
+    car_network = r.car_network_report or {}
+    if car_network.get("status") == "blocked":
+        r.warnings.append("The network for cars could not be cleaned of the pieces that foot crossings and cycle paths left in it; it keeps "
+                          "them. Inspect car_network.")
+    elif car_network.get("steps_blocked"):
+        r.warnings.append(f"The car network was cleaned without these steps, which failed or would have changed a way of the cars: "
+                          f"{', '.join(car_network['steps_blocked'])}. Inspect car_network.")
+    if left := (car_network.get("drivable") or {}).get("not_offered_count"):
+        r.warnings.append(f"{left} ways over several roads can be driven by no car, or not without a lane change that has no room, "
+                          "although every turn is there. Inspect car_network.drivable.not_offered.")
     if (r.car_signals_report or {}).get("status") == "blocked":
         r.warnings.append("netconvert could not plan the signals again for the vehicle layer; it keeps the stages that serve only "
                           "foot and cycle paths. Inspect car_signals.")

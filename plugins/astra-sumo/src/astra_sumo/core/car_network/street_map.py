@@ -1,0 +1,480 @@
+"""The map of a build, read in the coordinates of its network: where every road of the network lies on it, where the map lets it
+lead at its end, and how its lanes are painted there.
+
+Each rule that asks the map asks it here. A road of the network is found on the ways it was made of (``origId``), by the pieces that
+run beside it in its direction. From the end of a road ``exits`` follows the map through the junction, over the nodes and ways that a
+join has swallowed: one-way roads, closed roads and turn restrictions hold, every class of vehicles has its own answer, and the way
+stays on the ground between the ends of the roads. Who may use a road of the network is taken from the network itself; only for the
+pieces that are in no road any more the tags tell it.
+"""
+from __future__ import annotations
+
+import gzip
+import heapq
+import itertools
+import math
+import re
+import xml.etree.ElementTree as ET
+from collections import defaultdict
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from pathlib import Path
+from typing import NamedTuple
+
+import numpy as np
+import shapely
+from pyproj import Transformer
+
+from ..lane_joins import MAIN_ROADS
+from ..osm_access import _MODE_KEYS
+from ..osm_lanes import _lanes_towards, car_lane_arrows, is_one_way, is_reversed, lane_arrows
+from ..split_junctions import _elements
+from .model import CAR_M, MOTOR, TURN_BACK_DEG, Point, Roads, points_of
+
+CAR = "passenger"
+_ROADS = MAIN_ROADS | {"unclassified", "residential", "living_street", "road", "service"}
+_SHUT = frozenset({"no", "bus", "psv"})
+# An edge lies on a piece of a way that runs within so many metres and degrees of it and does not end before it.
+_BESIDE_M, _ALONG_DEG, _PAST_M = 14.0, 40.0, 1.0
+_STEP_M = 6.0
+# The map may draw a road before a junction as several roads side by side; they part at most so far before its end.
+_PARTS_M = 60.0
+# What a joined junction may have swallowed of a road before the stop line.
+STOP_LINE_M = 20.0
+# A road that leaves a junction and is shorter than this lies inside it (``places.GAP_M``).
+_INSIDE_M = 15.0
+# A way through a junction keeps this close to the ground between the ends of its roads. With less, ways straight on are lost; with more,
+# only turnings back over the yards beside the junction are added. And a restriction makes the way to a road longer by 25 m at most where a
+# slip road leads there, by 34 m or more where one would have to drive on and come back (Hamburg, Zurich, Ingolstadt, January 2027).
+_AROUND_M = 30.0
+# The order of the roads round a junction is taken so far out on each of them. Between 5 m and 40 m it is the same for all but 10 of 11,000
+# approaches (Hamburg, Zurich, Ingolstadt, January 2027).
+_OUT_M = 20.0
+# The arrows from left to right, and the turn each stands for, in degrees to the right.
+ARROWS = {"sharp_left": -135.0, "left": -90.0, "slight_left": -40.0, "through": 0.0, "slight_right": 40.0, "right": 90.0, "sharp_right": 135.0}
+_ALSO = {"next_left": "left", "next_right": "right"}
+# Which restrictions count: none, those that forbid a turn, or also those that allow only one.
+NONE, NO, ALL = range(3)
+
+Arrival = tuple[str, bool, int]  # a way, whether driven against its direction, and the number of the node on it that is reached
+Kinds = frozenset[str]  # classes of vehicles
+
+
+def _heading(start: Point, end: Point) -> float:
+    return math.degrees(math.atan2(end[0] - start[0], end[1] - start[1]))
+
+
+def _bend(before: float, after: float) -> float:
+    """Degrees from one heading to another: to the right positive, to the left negative."""
+    return (after - before + 180.0) % 360.0 - 180.0
+
+
+def _end_heading(line: Sequence[Point]) -> float:
+    """The heading at the end of a line, over the length of a car: its last piece may be a few centimetres in any direction."""
+    left = CAR_M
+    for start, stop in zip(line[-2::-1], line[:0:-1]):
+        length = math.dist(start, stop)
+        if length >= left:
+            share = left / length
+            return _heading((stop[0] + (start[0] - stop[0]) * share, stop[1] + (start[1] - stop[1]) * share), line[-1])
+        left -= length
+    return _heading(line[0], line[-1])
+
+
+class Ban(NamedTuple):
+    """A turn restriction: who comes over ``ways``, the last of them left at ``node`` if one is named, may not go on to ``to``, or may
+    go on to nothing else."""
+    ways: tuple[str, ...]
+    node: str
+    to: str
+    only: bool
+    kinds: Kinds
+
+    def counts(self, level: int) -> bool:
+        return level > (NO if self.only else NONE)
+
+
+def _names_of(kind: str) -> tuple[str, ...]:
+    """The names a class of vehicles goes by in OSM, from general to specific."""
+    return ("access", "vehicle", "motor_vehicle", *_MODE_KEYS.get(kind, ("motorcar",)))
+
+
+def _banned(tags: Mapping[str, str]) -> dict[str, set[str]]:
+    """What a restriction says, with the classes it says it to.
+
+    One for a class of its own (``restriction:bus``) comes before the general one, and ``except`` takes classes out of that. One for some
+    hours (``restriction:conditional``) is not read: the network has no clock."""
+    found: dict[str, set[str]] = defaultdict(set)
+    spared = set((tags.get("except") or "").replace(" ", "").split(";"))
+    for kind in MOTOR:
+        names = (*_names_of(kind), kind)
+        own = next((f"restriction:{name}" for name in reversed(names) if f"restriction:{name}" in tags), "")
+        value = tags.get(own) if own else None if spared & set(names) else tags.get("restriction")
+        if value:
+            found[value].add(kind)
+    return found
+
+
+def _open_by_tags(tags: Mapping[str, str], backward: bool) -> Kinds:
+    """The classes that may drive a way in one direction by its tags. Where cars may, all may: the network takes over no ban for
+    lorries or mopeds alone. Where they may not, those may that a tag of their own lets in."""
+    against = backward if is_one_way(tags) else is_reversed(tags) and not backward
+    side = ":backward" if backward else ":forward"
+
+    def may(kind: str) -> bool:
+        return next((tags[key] for name in reversed(_names_of(kind)) for key in (name + side, name) if key in tags), "") not in _SHUT
+
+    return frozenset() if against else MOTOR if may(CAR) else frozenset(filter(may, MOTOR))
+
+
+def _ways_of(edge: ET.Element) -> list[str]:
+    """The ways of the map an edge was made of, in driving order."""
+    texts = [param.get("value", "") for lane in edge.findall("lane") for param in lane.findall("param") if param.get("key") == "origId"]
+    return list(dict.fromkeys(" ".join(texts).split() or [re.sub(r"^-|#.*$", "", edge.get("id", ""))]))
+
+
+def _along(line: Sequence[Point]) -> tuple[np.ndarray, np.ndarray]:
+    """Points along a line, one in the middle of every step, and the headings there."""
+    drawn = shapely.LineString(line)
+    count = max(3, int(drawn.length // _STEP_M) + 1)
+    where = (np.arange(count) + 0.5) * drawn.length / count
+    points, before, after = (shapely.get_coordinates(shapely.line_interpolate_point(drawn, np.clip(where + aside, 0.0, drawn.length))) for aside in (0.0, -0.5, 0.5))
+    return points, np.degrees(np.arctan2(*(after - before).T))
+
+
+def _read_arrows(lane: Iterable[str]) -> list[str]:
+    """The arrows of a lane that name a turn; a lane that is to merge with the next one has none."""
+    return [arrow for arrow in (_ALSO.get(name, name) for name in lane) if arrow in ARROWS or arrow == "reverse"]
+
+
+class StreetMap:
+    """The roads of an OSM file in the coordinates of a network, and where the edges of the network lie on them."""
+
+    def __init__(self, osm_file: Path, root: ET.Element, roads: Roads) -> None:
+        self.roads = roads
+        self.left_hand = root.get("lefthand", "false").lower() in {"true", "1", "yes"}
+        self.by_the_hour: dict[str, str] = {}  # restrictions for some hours only
+        self.ways_of = {name: _ways_of(edge) for name, edge in roads.edges.items()}
+        self._read(Path(osm_file), root, {way for ways in self.ways_of.values() for way in ways})
+        self.ways_of = {name: [way for way in ways if way in self.nodes] for name, ways in self.ways_of.items()}
+        self._on_node: dict[str, list[tuple[str, int]]] = defaultdict(list)
+        for way, nodes in self.nodes.items():
+            for number, node in enumerate(nodes):
+                self._on_node[node].append((way, number))
+        lanes = {name: edge.findall("lane") for name, edge in roads.edges.items()}
+        self._line = {name: points_of(row[len(row) // 2].get("shape", "")) for name, row in lanes.items()}  # of the middle lane
+        self.ends = {name: _end_heading(line) for name, line in self._line.items()}
+        self.starts = {name: _end_heading(line[::-1]) + 180.0 for name, line in self._line.items()}
+        self._edges_on: dict[tuple[str, int, bool], set[str]] = defaultdict(set)  # way, number of its piece, against its direction
+        self._starts_on: dict[tuple[str, int, bool], set[str]] = defaultdict(set)
+        self._begins: dict[str, Point] = {}
+        self._fronts: dict[str, Arrival | None] = {}
+        for name, line in self._line.items():
+            points, headings = _along(line)
+            beside = [(number, (way, *piece)) for way in self.ways_of[name]
+                      for number, piece in enumerate(self._pieces(way, points, headings, _BESIDE_M, _PAST_M)) if piece is not None]
+            for _number, piece in beside:
+                self._edges_on[piece].add(name)
+            # A join may leave only a stub of a road, or draw it on beyond its ways, even round a corner. It begins and ends at the piece
+            # nearest to its ends, else at the first and the last one that it lies on.
+            start = self._nearest(name, line[0], self.starts[name]) or min(beside, default=(0, None))[1]
+            end = self._nearest(name, line[-1], self.ends[name]) or max(beside, default=(0, None))[1]
+            if start is not None:
+                self._starts_on[start].add(name)
+                self._begins[name] = self.place[self.nodes[start[0]][start[1] + start[2]]]
+            self._fronts[name] = None if end is None else (end[0], end[2], end[1] + (not end[2]))
+        self._open: dict[tuple[str, bool], Kinds] = {}
+        self._exits: dict[tuple[str, int], dict[str, Kinds]] = {}
+        self._allowed: dict[str, dict[str, Kinds]] = {}
+        self._middle: dict[str, Point] = {}
+
+    # Reading
+
+    def _read(self, osm_file: Path, root: ET.Element, in_use: set[str]) -> None:
+        self.tags: dict[str, dict[str, str]] = {}
+        self.nodes: dict[str, list[str]] = {}
+        self.lights: set[str] = set()
+        names, lon, lat, relations = [], [], [], []
+        with (gzip.open(osm_file) if osm_file.suffix == ".gz" else osm_file.open("rb")) as stream:
+            for element in _elements(stream):
+                name, tags = element.get("id", ""), {tag.get("k", ""): tag.get("v", "") for tag in element.findall("tag")}
+                if element.tag == "node":
+                    names.append(name)
+                    lon.append(float(element.get("lon", "0")))
+                    lat.append(float(element.get("lat", "0")))
+                    if "traffic_signals" in {tags.get("highway"), tags.get("crossing")} or tags.get("crossing:signals") == "yes":
+                        self.lights.add(name)
+                elif element.tag == "way" and (name in in_use or tags.get("highway") in _ROADS):
+                    self.tags[name], self.nodes[name] = tags, [node.get("ref", "") for node in element.findall("nd")]
+                elif element.tag == "relation" and tags.get("type") == "restriction":
+                    relations.append((name, tags, [(part.get("role"), part.get("type"), part.get("ref", "")) for part in element.findall("member")]))
+        location = root.find("location")
+        east, north = map(float, location.get("netOffset", "0,0").split(","))
+        x, y = Transformer.from_crs("EPSG:4326", location.get("projParameter"), always_xy=True).transform(lon, lat)
+        self.place: dict[str, Point] = {name: (a + east, b + north) for name, a, b in zip(names, x, y)}
+        self.nodes = {way: kept for way, nodes in self.nodes.items() if len(kept := [node for node in nodes if node in self.place]) > 1}
+        self._lines = {way: np.array([self.place[node] for node in nodes]) for way, nodes in self.nodes.items()}
+        self.bans: dict[str, list[Ban]] = defaultdict(list)  # by the way they start on
+        for name, tags, members in relations:
+            self.by_the_hour.update((name, text) for key, text in tags.items() if key.endswith(":conditional"))
+            starts, between, ends = ([ref for role, kind, ref in members if (role, kind) == (wanted, "way")] for wanted in ("from", "via", "to"))
+            at = [ref for role, kind, ref in members if (role, kind) == ("via", "node")]
+            for value, kinds in _banned(tags).items():
+                if not value.startswith(("no_", "only_")) or (len(at) != 1 and not between):
+                    continue
+                for start, end in itertools.product(starts, ends):
+                    ways = self._in_a_row(start, between)
+                    if ways:
+                        self.bans[start].append(Ban(ways, "" if between else at[0], end, value.startswith("only_"), frozenset(kinds)))
+
+    def _in_a_row(self, start: str, between: Iterable[str]) -> tuple[str, ...]:
+        """The ways of a restriction in the order they are driven, which the relation need not keep; () if they do not hang together."""
+        row, left = [start], list(between)
+        while left:
+            following = next((way for way in left if set(self.nodes.get(way, ())) & set(self.nodes.get(row[-1], ()))), None)
+            if following is None:
+                return ()
+            row.append(following)
+            left.remove(following)
+        return tuple(row)
+
+    # Where the edges lie
+
+    def _pieces(self, way: str, points: np.ndarray, headings: np.ndarray, within_m: float, past_m: float = math.inf) -> list[tuple[int, bool] | None]:
+        """For each point of an edge the nearest piece of a way that runs in its direction, and whether against the way. ``past_m``: how
+        far a point may lie past the ends of a piece."""
+        start, step = self._lines[way][:-1], np.diff(self._lines[way], axis=0)
+        length = np.maximum(np.hypot(step[:, 0], step[:, 1]), 1e-6)
+        offset = points[:, None, :] - start[None, :, :]
+        where = (offset * step).sum(axis=2) / length  # metres from the start of the piece
+        along = np.clip(where, 0.0, length)
+        away = np.hypot(*np.moveaxis(offset - (along / length)[:, :, None] * step, 2, 0))
+        bend = np.abs((np.degrees(np.arctan2(step[:, 0], step[:, 1])) - headings[:, None] + 180.0) % 360.0 - 180.0)
+        away[(np.abs(where - along) > past_m) | (np.minimum(bend, 180.0 - bend) > _ALONG_DEG)] = np.inf
+        return [(int(piece), bool(bend[row, piece] > 90.0)) if away[row, piece] <= within_m else None for row, piece in enumerate(away.argmin(axis=1))]
+
+    def bend(self, name: str, other: str) -> float:
+        """Degrees from the end of one edge to the start of another."""
+        return _bend(self.ends[name], self.starts[other])
+
+    def clockwise(self, name: str, other: str) -> float:
+        """Degrees round the junction from where one edge comes in, clockwise, to where another goes out: the order of the roads from the
+        left. The bends do not tell it: at a fork two roads begin side by side in one direction."""
+        node = self.roads.end(name)
+        if node not in self._middle:
+            ends = [self._line[road][-1] for road in self.roads.incoming[node]] + [self._line[road][0] for road in self.roads.outgoing[node]]
+            self._middle[node] = tuple(np.mean(ends, axis=0))
+        comes, goes = (shapely.get_coordinates(shapely.line_interpolate_point(shapely.LineString(self._line[road]), out))[0]
+                       for road, out in ((name, -_OUT_M), (other, _OUT_M)))
+        return (_heading(self._middle[node], goes) - _heading(self._middle[node], comes)) % 360.0
+
+    def node(self, arrival: Arrival) -> str:
+        return self.nodes[arrival[0]][arrival[2]]
+
+    def before(self, arrival: Arrival) -> Arrival:
+        """The node that is passed before, on the same way; its number may be one too few or too many where the way begins."""
+        way, backward, number = arrival
+        return way, backward, number + (1 if backward else -1)
+
+    def _from(self, node: str) -> Iterator[Arrival]:
+        """The next node on every way from a node, in both directions."""
+        for way, number in self._on_node[node]:
+            for backward, there in ((False, number + 1), (True, number - 1)):
+                if 0 <= there < len(self.nodes[way]):
+                    yield way, backward, there
+
+    def _back(self, arrival: Arrival) -> Arrival:
+        """The same piece of a way driven in the other direction."""
+        way, backward, number = self.before(arrival)
+        return way, not backward, number
+
+    def _edges_to(self, arrival: Arrival, which: Mapping[tuple[str, int, bool], set[str]] | None = None) -> set[str]:
+        """The edges on the piece of a way that leads to ``arrival``, or those that begin there."""
+        way, backward, number = arrival
+        return (self._edges_on if which is None else which).get((way, number if backward else number - 1, backward), set())
+
+    def open_to(self, arrival: Arrival) -> Kinds:
+        """Who may drive the piece of a way that leads to ``arrival``: where the network has a road there, who may use that."""
+        on = self._edges_to(arrival)
+        if on:
+            return frozenset().union(*(kinds for name in on for kinds in self.roads.lanes[name]))
+        way, backward, _number = arrival
+        if (way, backward) not in self._open:
+            self._open[way, backward] = _open_by_tags(self.tags[way], backward)
+        return self._open[way, backward]
+
+    def _nearest(self, name: str, point: Point, heading: float) -> tuple[str, int, bool] | None:
+        """The nearest piece of the ways of an edge that runs in a direction: the way, the number of the piece, whether against it."""
+        best = math.inf, None
+        for way in self.ways_of[name]:
+            (piece,) = self._pieces(way, np.array([point]), np.array([heading]), _PARTS_M)
+            if piece is not None:
+                away = shapely.LineString(self._lines[way][piece[0]:piece[0] + 2]).distance(shapely.Point(point))
+                best = min(best, (away, (way, *piece)), key=lambda row: row[0])
+        return best[1]
+
+    def front(self, name: str) -> Arrival | None:
+        """The way a road lies on at its end, and the node it drives to there. Where a joined junction has drawn the road on beyond its
+        last way, it is the end of that way."""
+        return self._fronts[name]
+
+    def arrivals(self, name: str) -> list[tuple[Arrival, float]]:
+        """Where a car may still choose at the end of a road, with the metres from there: the node in front of it, and the nodes in its
+        last metres, where the map lets a road part that is one road in the network."""
+        first = self.front(name)
+        if first is None:
+            return []
+        end = self._line[name][-1]
+        found = [(first, math.dist(end, self.place[self.node(first)]))]
+        todo = [(self.before(first), math.dist(end, self.place[self.node(self.before(first))]))]
+        seen = set()
+        while todo:
+            at, metres = todo.pop()
+            if at in seen or metres > min(_PARTS_M, self.roads.length(name) - 1.0):
+                continue
+            seen.add(at)
+            way, backward, number = at
+            before = [at]
+            if number == (len(self.nodes[way]) - 1 if backward else 0):  # the way begins here: the one before it on this road
+                before = [other for other in map(self._back, self._from(self.node(at)))
+                          if other[0] in self.ways_of[name] and other[0] != way and self.open_to(other)]
+            for other in before:
+                found.append((other, metres))
+                behind = self.before(other)
+                todo.append((behind, metres + math.dist(self.place[self.node(at)], self.place[self.node(behind)])))
+        return found
+
+    def _heading_to(self, arrival: Arrival) -> float:
+        return _heading(self.place[self.node(self.before(arrival))], self.place[self.node(arrival)])
+
+    # What the map allows
+
+    def onward(self, at: Arrival, kinds: Kinds, under: frozenset[tuple[Ban, int]] = frozenset(), level: int = ALL, most_deg: float = TURN_BACK_DEG,
+               ) -> Iterator[tuple[Arrival, float, Kinds, frozenset[tuple[Ban, int]]]]:
+        """The next node on every way that goes on from a node, the bend, who may go there, and the restrictions they are then under.
+
+        Nobody turns round on the spot. ``under``: restrictions over several ways, with the number of ways already driven. ``most_deg``:
+        the sharpest bend from one way into another."""
+        node, before, rows = self.node(at), self.node(self.before(at)), []
+        for there in self._from(node):
+            bend = _bend(self._heading_to(at), self._heading_to(there))
+            if self.node(there) != before and abs(bend) <= most_deg and (may := kinds & self.open_to(there)):
+                rows.append([there, bend, may])
+        named = {(ban, driven): ban.to if driven == len(ban.ways) else ban.ways[driven] for ban, driven in itertools.chain(
+            under, ((ban, 1) for ban in self.bans.get(at[0], ()) if ban.counts(level) and ban.node in {"", node}))}
+        there_is = {row[0][0] for row in rows}
+        bound = {way for (ban, _driven), way in named.items() if ban.only and way in there_is}
+        for (ban, driven), way in named.items():
+            for row in rows:
+                if (way in there_is and row[0][0] not in bound) if ban.only else (driven == len(ban.ways) and row[0][0] == way != at[0]):
+                    row[2] = row[2] - ban.kinds
+        for there, bend, may in rows:
+            if may:
+                yield there, bend, may, under if there[0] == at[0] else frozenset(
+                    (ban, driven + 1) for (ban, driven), way in named.items() if driven < len(ban.ways) and way == there[0])
+
+    def exits(self, name: str, level: int = ALL) -> dict[str, Kinds]:
+        """The roads that leave the junction at the end of a road and that the map has a way to from there, with the classes that may
+        take it. ``level``: which restrictions count. To drive on and come back is no way round a restriction: the way may not get
+        longer by more than a slip road beside the junction would be."""
+        if (name, level) not in self._exits:
+            metres, restricted = self._search(name, level)
+            free = self._search(name, NONE)[0] if restricted else metres
+            self._exits[name, level] = {other: kinds for other, row in metres.items() if (
+                kinds := frozenset(kind for kind, length in row.items() if length <= free[other][kind] + _AROUND_M))}
+        return self._exits[name, level]
+
+    def forbidden(self, name: str) -> dict[str, Kinds]:
+        """The roads that only a restriction keeps somebody from, with the classes it holds for."""
+        return {other: shut for other, kinds in self.exits(name, NONE).items() if (shut := kinds - self.exits(name).get(other, frozenset()))}
+
+    def allowed(self, name: str) -> dict[str, Kinds]:
+        """The roads that the map may be meant to have a way to: nothing forbids it, and some way is there over the ground of the junction,
+        however sharp its bends and whatever roads it runs on. The map may draw one turn over two nodes, forth and back."""
+        if name not in self._allowed:
+            forbidden = self.forbidden(name)
+            self._allowed[name] = {other: may for other, row in self._search(name, NONE, any_way=True)[0].items()
+                                   if (may := frozenset(row) - forbidden.get(other, frozenset()))}
+        return self._allowed[name]
+
+    def _search(self, name: str, level: int, any_way: bool = False) -> tuple[dict[str, dict[str, float]], bool]:
+        """The roads reached from the end of a road over the ground between the ends of the roads of the junction, with the metres to them
+        for every class; and whether a restriction was met."""
+        node, arrivals = self.roads.end(name), self.arrivals(name)
+        leaving = set(self.roads.outgoing.get(node, ()))
+        corners = [*(self._line[other][-1] for other in self.roads.incoming[node]), *(self._line[other][0] for other in leaving),
+                   *(self._begins[other] for other in leaving & self._begins.keys()), *(self.place[self.node(at)] for at, _metres in arrivals)]
+        inside = shapely.buffer(shapely.convex_hull(shapely.multipoints(np.array(corners))), _AROUND_M)
+        shapely.prepare(inside)
+        found: dict[str, dict[str, float]] = defaultdict(dict)
+        number = itertools.count()
+        todo = [(metres, next(number), at, MOTOR, frozenset()) for at, metres in arrivals]
+        heapq.heapify(todo)
+        done: dict[tuple[Arrival, frozenset[tuple[Ban, int]]], Kinds] = defaultdict(frozenset)
+        restricted = False
+        while todo:
+            metres, _, at, kinds, under = heapq.heappop(todo)
+            kinds = kinds - done[at, under]
+            if not kinds:
+                continue
+            done[at, under] |= kinds
+            restricted |= bool(under) or any(ban.counts(level) for ban in self.bans.get(at[0], ()))
+            for there, _bend_, may, then in self.onward(at, kinds, under, level, 180.0 if any_way else TURN_BACK_DEG):
+                on = self._edges_to(there) | (self._edges_to(there, self._starts_on) & leaving)
+                for other in on & leaving:
+                    for kind in may:
+                        found[other].setdefault(kind, metres)
+                # On another road the way has left the junction, but not on a short piece inside it.
+                if name not in on and (any_way or (on <= leaving and not (on and all(self.roads.length(other) >= _INSIDE_M for other in on)))) and (
+                        shapely.contains_xy(inside, *self.place[self.node(there)])):
+                    heapq.heappush(todo, (metres + math.dist(self.place[self.node(at)], self.place[self.node(there)]), next(number), there, may, then))
+        return found, restricted
+
+    # What is painted
+
+    def stop_line(self, name: str) -> list[tuple[str, bool]]:
+        """The way a road lies on at its end, and those a joined junction has swallowed between there and the stop line: on from the
+        end as long as there is one way on, no light is passed and no other road of the network begins."""
+        arrivals = self.arrivals(name)
+        if not arrivals:
+            return []
+        at, metres = arrivals[0]
+        found, seen = [at[:2]], {self.node(at)}
+        if any(self.node(passed) in self.lights and behind <= STOP_LINE_M for passed, behind in arrivals[1:]):
+            return found
+        while metres <= STOP_LINE_M and self.node(at) not in self.lights:
+            onward = [(there, bend) for there, bend, _may, _under in self.onward(at, frozenset({CAR}))]
+            if len(onward) != 1 or abs(onward[0][1]) > _ALONG_DEG or self.node(onward[0][0]) in seen or self._edges_to(onward[0][0]) - {name}:
+                break
+            there = onward[0][0]
+            if there[:2] != found[-1]:
+                found.append(there[:2])
+            metres += math.dist(self.place[self.node(at)], self.place[self.node(there)])
+            seen.add(self.node(there))
+            at = there
+        return found
+
+    def arrows(self, name: str, lanes: int) -> tuple[list[list[str]], bool]:
+        """The arrows of the car lanes of an approach, from the left, and whether they state all ways on: every lane has one, and none was
+        left out. ([], False) without any, or when they do not fit the lanes.
+
+        One arrow more than ``lanes`` counts is that of the cycle lane at the kerb where the map names one (``car_lane_arrows``)."""
+        found: tuple[list[list[str]], bool] = [], False
+        for way, backward in self.stop_line(name):
+            tags = self.tags[way]
+            row = lane_arrows(tags, backward)
+            whole = row is not None and len(row) == lanes
+            if not whole and _lanes_towards(tags, backward) == lanes:
+                row = car_lane_arrows(tags, backward, lanes, self.left_hand)
+            if row is not None and len(row) == lanes:
+                read = [_read_arrows(lane) for lane in row]
+                found = read, whole and all(read)
+        return found
+
+    def closed_roads(self, name: str) -> list[float]:
+        """The roads closed to cars that go off at the end of a road, as degrees from it. A one-way road towards us is no closed road."""
+        return [_bend(self._heading_to(at), self._heading_to(there)) for at, metres in self.arrivals(name) if metres <= STOP_LINE_M
+                for there in self._from(self.node(at)) if CAR not in self.open_to(there) | self.open_to(self._back(there))]
+
+    def has_arrows(self, name: str) -> bool:
+        """Whether any arrow is painted at the end of a road, however many lanes the map gives them."""
+        return any(lane for way, backward in self.stop_line(name) for lane in lane_arrows(self.tags[way], backward) or ())

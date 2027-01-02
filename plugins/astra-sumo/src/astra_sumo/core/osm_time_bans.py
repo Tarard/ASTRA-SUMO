@@ -19,6 +19,7 @@ closes nothing.
 from __future__ import annotations
 
 import gzip
+import json
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Mapping
@@ -203,23 +204,38 @@ def _car_edges(net_file: Path, ways: Iterable[str]) -> list[tuple[str, str]]:
     return found
 
 
-def write_time_bans(osm_file: Path, net_file: Path, output_file: Path, scenario_window: str | None) -> dict[str, Any]:
+def _carried_over(edges: list[tuple[str, str]], net_file: Path, old_edges_file: Path) -> list[tuple[str, str, str]]:
+    """The same roads in a network whose edges were put together from these (``car_network``): edge now, way, edge before. A road that
+    is closed on one of its pieces is closed: nobody gets through. Pieces inside a junction now are no road any more."""
+    with Path(net_file).open("rb") as stream:
+        there = {element.get("id", "") for element in _elements(stream) if element.tag == "edge"}
+    table = json.loads(Path(old_edges_file).read_text(encoding="utf-8"))
+    now = {edge_id: table[edge_id].get("edge", "") if edge_id in table else edge_id for edge_id, _ in edges}
+    return [(now[edge_id], way, edge_id) for edge_id, way in edges if now[edge_id] in there]
+
+
+def write_time_bans(osm_file: Path, net_file: Path, output_file: Path, scenario_window: str | None,
+                    *, before: tuple[Path, Path] | None = None) -> dict[str, Any]:
     """Write the closing file for the window and say which roads it closes, which conditions were not read, or, without a
-    window, how many ways have a ban by time."""
+    window, how many ways have a ban by time.
+
+    The id of an edge names its way and direction on the map. Where edges of ``net_file`` were put together from others, ``before`` is
+    the network before that and the table that says where its edges went."""
     ways = _conditional_ways(Path(osm_file))
-    edges = _car_edges(Path(net_file), ways)
+    edges = (_carried_over(_car_edges(before[0], ways), Path(net_file), before[1]) if before
+             else [(edge_id, way, edge_id) for edge_id, way in _car_edges(Path(net_file), ways)])
     report: dict[str, Any] = {"scenario_window": scenario_window, "file": None,
-                              "ways_with_a_condition_for_cars": len({way for _, way in edges})}
+                              "ways_with_a_condition_for_cars": len({way for _, way, _ in edges})}
     # A fixed ban that a condition lifts for some hours: the network keeps the road open, so without the hours it is open too long.
-    lifted = [edge_id for edge_id, way in edges if _fixed_value(ways[way], _edge_direction(edge_id, way)) == "no"]
+    lifted = list(dict.fromkeys(edge_id for edge_id, way, named in edges if _fixed_value(ways[way], _edge_direction(named, way)) == "no"))
     report["open_although_banned_at_other_hours"] = {"edge_count": len(lifted), "edges": lifted[:REPORT_ROW_LIMIT]}
     if scenario_window is None:
         return {**report, "status": "no_effect", "reason": "no_scenario_window" if edges else "no_way_with_a_condition"}
     begin, end = read_window(scenario_window)
     closures: dict[Interval, list[str]] = {}
     rows, unread = [], {}
-    for edge_id, way in edges:
-        closed, left = car_bans(ways[way], _edge_direction(edge_id, way), begin, end)
+    for edge_id, way, named in edges:
+        closed, left = car_bans(ways[way], _edge_direction(named, way), begin, end)
         if left:
             unread[way] = {"way_id": way, "name": ways[way].get("name", ""), "not_read": sorted(set(left))}
         for span in closed:
@@ -237,7 +253,7 @@ def write_time_bans(osm_file: Path, net_file: Path, output_file: Path, scenario_
         # A rerouter needs an edge to stand on; with probability 0 it sends nobody round and only closes the roads.
         rerouter = ET.SubElement(root, "rerouter", id=f"time_ban_{number}", edges=min(closed_edges), probability="0")
         interval = ET.SubElement(rerouter, "interval", **{key: f"{(at - begin).total_seconds():g}" for key, at in zip(("begin", "end"), span)})
-        for edge_id in sorted(closed_edges):
+        for edge_id in sorted(set(closed_edges)):
             ET.SubElement(interval, "closingReroute", id=edge_id, disallow=_CAR_CLASSES)
     ET.indent(root)
     output_file.parent.mkdir(parents=True, exist_ok=True)

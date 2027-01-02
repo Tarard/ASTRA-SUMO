@@ -42,9 +42,13 @@ layers written. The result names the returned `net_file`, the `master_net_file`,
 (`workflow.manifest.json`, `network-handoff.json`). A map signal tagged `traffic_signals=emergency` gets no light
 unless other signals belong to its junction; `build.filter_stats.emergency_signals` names each one and why.
 
-When only the `vehicle` layer is written, the returned `net_file` is cleaned for cars first (`car_network` in the result): the
-pieces that foot crossings, cycle lanes and map tags leave of a road become one edge, and the parts of one junction become one
-junction. No lane loses or gains a way; `old_edges_file` says where every edge of the layer went. Then its lights are planned
+When only the `vehicle` layer is written, the returned `net_file` is cleaned for cars first (`car_network` in the result), in steps
+that each mend one kind of fault, place by place: lanes that begin too late before a light are lengthened, the pieces that foot
+crossings, cycle lanes and map tags leave of a road become one edge, roads end where their line on the map ends, the parts of one
+junction become one junction, two roads never lie on the same ground, two cars have room in front of every light, lanes lead where
+turn restrictions and painted arrows say, and every way can be driven without a lane change on a road too short for it. Each step has
+its own report there, with the places it left as they were; `steps_blocked` names a step that could not be used as a whole.
+`old_edges_file` says where every edge of the layer went (`shift_m`: new position = `shift_m` + old position). Then its lights are planned
 again for the roads it has (`car_signals`). The layer file itself and a build that writes the `multimodal` layer stay as they are.
 Primary, secondary and tertiary roads without any speed tag get 50 km/h inside a built-up area instead of netconvert's 80
 or 100 (`build.filter_stats.urban_speeds`); a tagged road is never changed.

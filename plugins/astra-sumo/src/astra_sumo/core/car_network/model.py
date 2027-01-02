@@ -4,11 +4,12 @@ import copy
 import math
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import shapely
-from shapely.ops import substring
+from shapely.ops import nearest_points, substring
 
 from ..command_runner import run_command
 from ..network.network_layers import VEHICLE_LAYER_CLASSES
@@ -21,7 +22,10 @@ MOTOR = frozenset(VEHICLE_LAYER_CLASSES) | {"private", "delivery", "moped", "eme
 SLOW = ("pedestrian", "bicycle", "wheelchair", "scooter")
 # A way back to the place a road came from that bends less than this is a loop round a block, not a turning round (lane_joins).
 TURN_BACK_DEG = 150.0
+_OWN_ENDS = "junctionsEndpointShape"  # of a net file: a road ends where its line ends, not where netconvert would cut it
 EXAMPLES = 20
+ONE_POINT_M = 1.0  # roads that end this close together end at one point
+_TOLD_M = 0.05  # an end this far from its node is the road's own; netconvert cuts the others itself
 
 Link = tuple[str, int, str, int]  # from edge, lane, to edge, lane
 Point = tuple[float, float]
@@ -97,16 +101,19 @@ class Roads:
     """The edges of a net and how their lanes lead on."""
 
     def __init__(self, root: ET.Element) -> None:
+        self.left_hand = root.get("lefthand", "false") in {"true", "1"}  # cars drive on the left, and lane 0 is the left one
         self.edges = {edge.get("id", ""): edge for edge in root.findall("edge") if not edge.get("function")}
+        self.junctions = root.findall("junction")
         self.lanes = {name: [classes_of(lane) for lane in edge.findall("lane")] for name, edge in self.edges.items()}
         self.links: dict[Link, frozenset[str]] = {}  # with the classes that may take them
+        self.lit: set[Link] = set()  # those with a light
         self.ways: dict[str, dict[str, set[tuple[int, int]]]] = defaultdict(lambda: defaultdict(set))  # without turn-arounds
         self.turn_arounds: dict[str, dict[str, set[tuple[int, int]]]] = defaultdict(lambda: defaultdict(set))
         self.feeders: dict[str, set[str]] = defaultdict(set)
         self.place: dict[str, tuple[float, float]] = {}
         self.lights: set[str] = set()
         self.tracks: set[str] = set()
-        for junction in root.findall("junction"):
+        for junction in self.junctions:
             kind, name = junction.get("type") or "", junction.get("id", "")
             if kind == "internal":
                 continue
@@ -125,9 +132,10 @@ class Roads:
             start, end = link.get("from", ""), link.get("to", "")
             if start not in self.edges or end not in self.edges:
                 continue
+            a, b = int(link.get("fromLane", "0")), int(link.get("toLane", "0"))
             if link.get("tl"):
                 self.lights.add(self.end(start))
-            a, b = int(link.get("fromLane", "0")), int(link.get("toLane", "0"))
+                self.lit.add((start, a, end, b))
             classes = self.lanes[start][a] & self.lanes[end][b]
             if {"allow", "disallow"} & link.attrib.keys():
                 classes &= classes_of(link)
@@ -162,8 +170,11 @@ class Roads:
         if len(following) != 1:
             return None
         other, pairs = next(iter(following.items()))
-        # A further link to a neighbouring lane is a lane change at the node, which one road allows anywhere.
+        # A further link to a neighbouring lane is a lane change at the node, which one road allows anywhere. A link that not everybody
+        # on both lanes may take is a turn restriction.
         same = (self.feeders[other] == {name} and pairs >= {(number, number) for number in range(len(self.lanes[name]))}
+                and all(self.links[name, number, other, number] == mine & self.lanes[other][number]
+                        for number, mine in enumerate(self.lanes[name]) if number < len(self.lanes[other]))
                 and ["passenger" in lane for lane in self.lanes[name]] == ["passenger" in lane for lane in self.lanes[other]])
         return other if same else None
 
@@ -210,9 +221,9 @@ def width_of(edge: ET.Element) -> float:
 def centre_line(roads: Roads, name: str) -> list[Point]:
     """The middle of the lanes of an edge: as they are drawn, and on to the nodes along the line of the map."""
     edge = roads.edges[name]
-    right = edge.findall("lane")[0]
-    shape = points_of(right.get("shape", ""))
-    lanes = shapely.LineString(moved_right(shape, (float(right.get("width") or LANE_WIDTH_M) - width_of(edge)) / 2))
+    outer = edge.findall("lane")[0]
+    inwards = (float(outer.get("width") or LANE_WIDTH_M) - width_of(edge)) / 2
+    lanes = shapely.LineString(moved_right(points_of(outer.get("shape", "")), -inwards if roads.left_hand else inwards))
     line = line_of(roads, name)
     middle = lanes.interpolate(0.5, normalized=True)
     line = shapely.LineString(moved_right(line, side_of(line, (middle.x, middle.y))))
@@ -238,6 +249,55 @@ def set_line(edge: ET.Element, line: list[Point]) -> None:
     edge.set("shape", " ".join(f"{x:.2f},{y:.2f}" for x, y in line))
 
 
+class End(NamedTuple):
+    """One end of a road at a node."""
+
+    road: str
+    last: bool  # the end of the road, not its beginning
+    cut_m: float  # between the end of the line and the lanes; negative: the lanes go beyond the line
+    told: bool  # the line does not end at the node: the road has an end of its own
+
+
+def ends_at(roads: Roads, node: str) -> list[End]:
+    ends = []
+    for last, names in ((True, roads.incoming.get(node, ())), (False, roads.outgoing.get(node, ()))):
+        for name in names:
+            line = line_of(roads, name)
+            lanes = [points_of(lane.get("shape", ""))[-1 if last else 0] for lane in roads.edges[name].findall("lane")]
+            middle = sum(x for x, _ in lanes) / len(lanes), sum(y for _, y in lanes) / len(lanes)
+            at, before = (line[-1], line[-2]) if last else (line[0], line[1])
+            drawn = shapely.LineString(line[::-1] if last else line)
+            cut = drawn.project(shapely.Point(middle))
+            if cut < 1e-6:
+                cut = ((middle[0] - at[0]) * (before[0] - at[0]) + (middle[1] - at[1]) * (before[1] - at[1])) / (math.dist(at, before) or 1.0)
+            ends.append(End(name, last, cut, math.dist(at, roads.place[node]) > 0.01))
+    return ends
+
+
+def tell_ends(roads: Roads, nodes: Iterable[str], cuts: dict[tuple[str, bool], float] | None = None) -> None:
+    """Write the ends of all roads at ``nodes`` into their lines: where ``cuts`` says, else where they are drawn.
+
+    All roads of a node have to be told: netconvert stretches a road without an end of its own that meets one with.
+    """
+    short: dict[str, list[float]] = defaultdict(lambda: [0.0, 0.0])
+    for node in nodes:
+        for end in ends_at(roads, node):
+            cut = (cuts or {}).get((end.road, end.last), end.cut_m)
+            short[end.road][end.last] = cut if end.told or abs(cut) > _TOLD_M else _TOLD_M
+    for name, (begin, end) in short.items():
+        line = line_of(roads, name)
+        for last, cut in ((False, begin), (True, end)):
+            if cut < 0:  # the lanes go on beyond the line, straight on
+                (x, y), (u, v) = line[-2:] if last else line[1::-1]
+                more = -cut / (math.dist((x, y), (u, v)) or 1.0)
+                line[-1 if last else 0] = u + more * (u - x), v + more * (v - y)
+        whole = shapely.LineString(line)
+        begin, end = max(begin, 0.0), max(end, 0.0)
+        most = max(whole.length - 0.3, 0.0) / (begin + end or 1.0)
+        begin, end = (begin, end) if most >= 1.0 else (begin * most, end * most)
+        set_line(roads.edges[name], [(x, y) for x, y in substring(whole, begin, whole.length - end).coords])
+
+
 def _metre_of(line: shapely.LineString, point: Point, about: float, window_m: float = 80.0) -> float:
     """The metre of ``line`` beside ``point``, looked for round ``about``: a road may pass a point twice. Before the line: negative."""
     low, high = max(0.0, about - window_m), min(line.length, about + window_m)
@@ -249,6 +309,29 @@ def _metre_of(line: shapely.LineString, point: Point, about: float, window_m: fl
             beyond = ((point[0] - x) * (x - u) + (point[1] - y) * (y - v)) / (math.dist((x, y), (u, v)) or 1.0)
             return end + side * max(0.0, beyond)
     return metre
+
+
+def _corners(roads: Roads, end: End) -> list[Point]:
+    """The two corners of a road where its line ends: the lanes lie to the right of the line, or to both sides."""
+    edge, line = roads.edges[end.road], line_of(roads, end.road)
+    (x, y), (u, v) = line[-2:] if end.last else line[:2]
+    length = math.dist((x, y), (u, v)) or 1.0
+    right = (v - y) / length, (x - u) / length
+    width, (px, py) = width_of(edge), line[-1 if end.last else 0]
+    sides = (-width / 2, width / 2) if edge.get("spreadType", "right") == "center" else (0.0, -width if roads.left_hand else width)
+    return [(px + side * right[0], py + side * right[1]) for side in sides]
+
+
+def _strips(roads: Roads, node: str, ends: list[End]) -> shapely.Polygon | None:
+    """The ground between the roads at a node where every road only goes on into one other, each direction for itself."""
+    onward = [(name, *roads.ways.get(name, {})) for name in roads.incoming.get(node, ())]
+    if len(onward) != len(roads.outgoing.get(node, ())) or any(len(way) != 2 for way in onward) or len({way[-1] for way in onward}) < len(onward):
+        return None
+    corners = {(end.road, end.last): _corners(roads, end) for end in ends}
+    strips = [shapely.MultiPoint(corners[name, True] + corners[other, False]).convex_hull.buffer(0.05, join_style="mitre") for name, other in onward]
+    bridge = [shapely.LineString(nearest_points(strips[0], other)).buffer(0.05) for other in strips[1:] if not strips[0].intersects(other)]
+    shape = shapely.union_all([*strips, *bridge])
+    return shape if shape.geom_type == "Polygon" else None
 
 
 class Net:
@@ -307,6 +390,8 @@ class Net:
     def convert(self, *options: str, patch: ET.Element | None = None, patch_option: str = "") -> ET.ElementTree | None:
         """The network through netconvert, or None with the reason in ``error``. The own network is not changed."""
         source, target = self.work.with_suffix(".in.xml"), self.work.with_suffix(".out.xml")
+        if self.root.get(_OWN_ENDS):
+            self._settle_ends()
         self.tree.write(source, encoding="utf-8", xml_declaration=True)
         command = ["netconvert", "--sumo-net-file", str(source), *options, "--output.original-names", "true",
                    "--output-file", str(target)]
@@ -326,7 +411,40 @@ class Net:
             file.unlink(missing_ok=True)
         return tree
 
+    def keep_ends(self) -> None:
+        """Let netconvert, now and in every later run, end a road where its line ends."""
+        self.root.set(_OWN_ENDS, "true")
+
+    def _settle_ends(self) -> None:
+        """Three places where netconvert does not keep the ends of the roads by itself:
+
+        - it stretches a road without an end of its own that meets one with: where one is told, all are;
+        - where all roads of a node end at one point, the node lies there, and their ends are no longer told;
+        - where a road simply goes on through a node (a foot crossing with a light), it does not look at the ends but cuts both
+          directions where the edges of their lanes happen to meet, up to 86 m away: such a node gets its shape from us.
+        """
+        roads = Roads(self.root)
+        ends = {node: ends_at(roads, node) for node in sorted(roads.incoming.keys() | roads.outgoing.keys())}
+        told = {node: at for node, at in ends.items() if any(end.told for end in at)}
+        # an end that is told already stays where it was put, wherever the lanes lie until netconvert draws them again
+        tell_ends(roads, [node for node, at in told.items() if not all(end.told for end in at)],
+                  {(end.road, end.last): 0.0 for at in told.values() for end in at if end.told})
+        at_node = {junction.get("id"): junction for junction in self.root.findall("junction")}
+        for node, at in told.items():
+            points = [line_of(roads, end.road)[-1 if end.last else 0] for end in at]
+            junction = at_node[node]
+            if max(math.dist(point, points[0]) for point in points) <= ONE_POINT_M:
+                x, y = (sum(values) / len(points) for values in zip(*points))
+                junction.set("x", f"{x:.2f}")
+                junction.set("y", f"{y:.2f}")
+                junction.attrib.pop("customShape", None)
+                for end in at:
+                    line = line_of(roads, end.road)
+                    line[-1 if end.last else 0] = round(x, 2), round(y, 2)
+                    set_line(roads.edges[end.road], line)
+            elif (shape := _strips(roads, node, at)) is not None:
+                junction.set("shape", " ".join(f"{x:.2f},{y:.2f}" for x, y in shape.exterior.coords[:-1]))
+                junction.set("customShape", "true")
+
     def take(self, tree: ET.ElementTree) -> None:
         self.tree, self.root = tree, tree.getroot()
-
-

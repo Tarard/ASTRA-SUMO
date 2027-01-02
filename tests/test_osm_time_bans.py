@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import json
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
@@ -111,6 +112,20 @@ def test_a_road_closed_but_for_some_hours_is_named_while_no_hours_are_given(tmp_
     assert "scenario_window" in warning and "7#0" in warning
     assert _time_ban_warnings(write_time_bans(osm, net, tmp_path / "bans.add.xml", "2026-12-01T06:00/2026-12-01T10:00"))[0].startswith("OSM closes 2 edges")
     assert _time_ban_warnings(None) == []
+
+
+def test_a_ban_goes_with_its_road_when_the_network_was_put_together_anew(tmp_path: Path) -> None:
+    """Edge 7#0 is a part of edge 5 now, its other direction kept its name, and the ban of way 7 holds for both. 5 is no id of way 7."""
+    osm, old = _inputs(tmp_path)
+    new = tmp_path / "new.net.xml"
+    new.write_text("<net>" + "".join(
+        f'<edge id="{edge}" from="a" to="b"><lane id="{edge}_0" index="0" allow="passenger" length="10" speed="9" shape="0,0 10,0"/></edge>'
+        for edge in ("5", "-7#0")) + "</net>", encoding="utf-8")
+    table = tmp_path / "new.old-edges.json"
+    table.write_text(json.dumps({"7#0": {"edge": "5", "from_m": 3.0, "to_m": 9.0, "shift_m": 3.0}, "8": {"inside": "junction"}}), encoding="utf-8")
+    report = write_time_bans(osm, new, tmp_path / "bans.add.xml", "2026-12-01T06:00/2026-12-01T10:00", before=(old, table))
+    [interval] = ET.parse(report["file"]).getroot().iter("interval")
+    assert {row.get("id") for row in interval} == {"5", "-7#0"} and report["ways_with_a_condition_for_cars"] == 1
 
 
 def test_without_hours_nothing_is_closed_and_the_ways_are_counted(tmp_path: Path) -> None:

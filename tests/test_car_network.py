@@ -53,7 +53,7 @@ def _ways(roads: Roads) -> dict[str, set[str]]:
 def test_a_road_cut_by_a_foot_path_and_by_tags_is_one_edge(tmp_path: Path) -> None:
     net = _net(tmp_path, {"a": (0, 0, "priority"), "p": (200, 0, "priority"), "t": (204, 0, "priority"), "b": (400, 0, "priority"),
                           "f": (200, 50, "priority")},
-               {"r1": ("a", "p", 1, 'name="Long Street"'), "r2": ("p", "t", 1, 'allow="passenger bicycle"'),
+               {"r1": ("a", "p", 1, 'name="Long Street"'), "r2": ("p", "t", 1, 'disallow="pedestrian bicycle"'),
                 "r3": ("t", "b", 1, 'name="Long Street"'), "path": ("f", "p", 1, 'allow="pedestrian"')},
                tags={"r1": {"lit": "yes"}, "r2": {"lit": "no"}})
     report, roads = _clean(net)
@@ -67,15 +67,30 @@ def test_a_road_cut_by_a_foot_path_and_by_tags_is_one_edge(tmp_path: Path) -> No
     assert old["r3"]["from_m"] + 50 == pytest.approx(old["r3"]["shift_m"] + 50)  # 50 m along the old edge
 
 
-@pytest.mark.parametrize("change", ["lanes", "speed", "bridge", "light"])
+@pytest.mark.parametrize("change", ["lanes", "speed", "bridge", "light", "class", "ban"])
 def test_a_node_where_something_happens_for_a_car_stays(tmp_path: Path, change: str) -> None:
+    """``class``: the road that comes to the next junction has another priority there. ``ban``: only emergency vehicles go straight on."""
+    more = {"speed": 'speed="8.33"', "class": 'priority="7"'}.get(change, "")
     net = _net(tmp_path, {"a": (0, 0, "priority"), "m": (200, 0, "traffic_light" if change == "light" else "priority"),
                           "b": (400, 0, "priority"), "c": (600, 0, "priority")},
-               {"r1": ("a", "m", 1, ""), "r2": ("m", "b", 2 if change == "lanes" else 1, 'speed="8.33"' if change == "speed" else ""),
-                "r3": ("b", "c", 2 if change == "lanes" else 1, 'speed="8.33"' if change == "speed" else "")},
+               {"r1": ("a", "m", 1, 'priority="3"' if change == "class" else ""), "r2": ("m", "b", 2 if change == "lanes" else 1, more),
+                "r3": ("b", "c", 2 if change == "lanes" else 1, more)},
+               links='<connection from="r1" to="r2" fromLane="0" toLane="0" allow="emergency"/>' if change == "ban" else "",
                tags={name: {"bridge": "yes", "layer": "1"} for name in ("r2", "r3")} if change == "bridge" else None)
     _report, roads = _clean(net)
     assert "m" in roads.incoming and "b" not in roads.incoming  # the plain node goes, the one with a change stays
+
+
+def test_a_short_piece_takes_speed_and_level_from_one_side_in_both_directions(tmp_path: Path) -> None:
+    """A street with 50 km/h up to p and 30 km/h behind it, cut by a foot crossing 5 m before p. The piece goes with one of the two."""
+    ends = {"west": ("a", "x"), "piece": ("x", "p"), "east": ("p", "b")}
+    edges = {}
+    for name, (start, end) in ends.items():
+        speed = 'speed="8.33"' if name == "east" else 'speed="13.89"'
+        edges |= {name: (start, end, 1, speed), f"-{name}": (end, start, 1, speed)}
+    net = _net(tmp_path, {"a": (0, 0, "priority"), "x": (200, 0, "priority"), "p": (205, 0, "priority"), "b": (400, 0, "priority")}, edges)
+    _report, roads = _clean(net)
+    assert len(roads.edges) == 4 and {roads.start(name) for name in roads.edges} == {"a", "p", "b"}
 
 
 def _crossroads(tmp_path: Path, *, side_street: bool = False) -> Path:
@@ -121,9 +136,30 @@ def test_a_join_does_not_reopen_a_turn_that_is_forbidden(tmp_path: Path) -> None
     assert _ways(roads) == {"s_a": {"b_n"}, "w_b": {"a_e", "b_n"}}
 
 
+@pytest.mark.parametrize("own_stop_line", [True, False])
+def test_a_second_light_without_a_stop_line_on_the_map_is_the_same_light(tmp_path: Path, own_stop_line: bool) -> None:
+    """Two lights 34 m apart on one road. Whether they are two or one says the map: it has a stop line between them, or none."""
+    net = _net(tmp_path, {"w": (-300, 0, "priority"), "a": (0, 0, "traffic_light"), "b": (34, 0, "traffic_light"), "e": (300, 0, "priority"),
+                          "n": (0, 300, "priority"), "m": (34, 300, "priority")},
+               {"w_a": ("w", "a", 1, ""), "a_b": ("a", "b", 1, ""), "b_e": ("b", "e", 1, ""), "n_a": ("n", "a", 1, ""), "m_b": ("m", "b", 1, "")})
+    nodes = {"1": (-300, 0), "2": (-9, 0), "3": (0, 0), "4": (26, 0), "5": (34, 0), "6": (300, 0)}
+    lights = {"2", "4"} if own_stop_line else {"2"}
+    osm = tmp_path / "map.osm.xml"
+    osm.write_text("<osm>" + "".join(
+        f'<node id="{node}" lon="{x}" lat="{y}">' + ('<tag k="highway" v="traffic_signals"/>' if node in lights else "") + "</node>"
+        for node, (x, y) in nodes.items()) + '<way id="9">' + "".join(f'<nd ref="{node}"/>' for node in nodes)
+        + '<tag k="highway" v="primary"/><tag k="oneway" v="yes"/></way></osm>')
+    root = ET.parse(net).getroot()
+    assert root.find("location").get("projParameter") == "!"  # the map of this test is in metres
+    report = one_road_for_cars(net, tmp_path / "out.net.xml", osm_file=osm)
+    roads = Roads(ET.parse(report["file"] or net).getroot())
+    assert len(roads.lights) == (2 if own_stop_line else 1)
+    assert ("a_b" in roads.edges) is own_stop_line
+
+
 def test_lanes_keep_their_way_through_a_joined_junction(tmp_path: Path) -> None:
     """Two lanes become three just before the junction: the left lane leads into the pocket and into the middle lane."""
-    net = _net(tmp_path, {"w": (-300, 0, "priority"), "k": (-14, 0, "priority"), "j": (0, 0, "traffic_light"), "e": (300, 0, "priority"),
+    net = _net(tmp_path, {"w": (-300, 0, "priority"), "k": (-14, 0, "priority"), "j": (0, 0, "priority"), "e": (300, 0, "priority"),
                           "n": (0, 300, "priority"), "z": (0, -300, "priority")},
                {"w_k": ("w", "k", 2, ""), "k_j": ("k", "j", 3, ""), "j_e": ("j", "e", 2, ""), "j_n": ("j", "n", 1, ""),
                 "z_j": ("z", "j", 1, "")},
@@ -223,8 +259,24 @@ def test_roads_that_lie_on_each_other_are_drawn_side_by_side(tmp_path: Path) -> 
     assert sum(row.m2 for row in shared_ground(roads)) < 0.1 * before
 
 
+def test_pavements_are_taken_out_also_where_there_is_nothing_to_join(tmp_path: Path) -> None:
+    net = _net(tmp_path, {"a": (0, 0, "priority"), "b": (200, 0, "priority")}, {"r": ("a", "b", 2, 'spreadType="center"')},
+               lanes={"r": ["pedestrian", "passenger"]})
+    report, roads = _clean(net)
+    assert report["removed"]["pavements_and_cycle_lanes"] == 1 and len(roads.lanes["r"]) == 1
+
+
+def test_a_step_that_fails_is_left_out_and_named(tmp_path: Path) -> None:
+    """The map cannot be read: the steps that ask it are blocked, the others do their work."""
+    (tmp_path / "broken.osm.xml.gz").write_text("no gzip file")
+    net = _crossroads(tmp_path)
+    report = one_road_for_cars(net, tmp_path / "out.net.xml", osm_file=tmp_path / "broken.osm.xml.gz")
+    assert report["status"] == "measured" and "named_lights" in report["steps_blocked"]
+    assert report["named_lights"]["reason"] == "the_step_failed" and report["roads"]["status"] != "blocked"
+
+
 def test_a_network_without_short_pieces_is_left_alone(tmp_path: Path) -> None:
     net = _net(tmp_path, {"a": (0, 0, "priority"), "j": (200, 0, "priority"), "b": (400, 0, "priority"), "c": (200, 200, "priority")},
-               {"r1": ("a", "j", 1, ""), "r2": ("j", "b", 1, ""), "r3": ("c", "j", 1, "")})
+               {name: (start, end, 1, 'spreadType="center"') for name, start, end in (("r1", "a", "j"), ("r2", "j", "b"), ("r3", "c", "j"))})
     report = one_road_for_cars(net, tmp_path / "out.net.xml")
     assert report["status"] == "no_effect" and report["file"] is None and not (tmp_path / "out.net.xml").exists()

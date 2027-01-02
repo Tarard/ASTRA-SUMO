@@ -9,6 +9,7 @@ from .model import CAR_M, EXAMPLES, LANE_WIDTH_M, Net, Roads, centre_line, line_
 
 _LANE_KEYS = ("speed", "allow", "disallow", "changeLeft", "changeRight")
 _EDGE_KEYS = ("name", "type", "priority", "spreadType", "routingType")
+_CLASS_KEYS = ("type", "priority")
 # Tags that say on which level a road runs. They stay true on every edge: a road is not merged across the end of a bridge.
 _LEVEL_KEYS = ("layer", "bridge", "tunnel")
 # Far below the two decimals of a speed in a net file; some 40 roads may meet at one node.
@@ -29,35 +30,54 @@ def level_of(edge: ET.Element) -> tuple[str, ...]:
 
 
 def _even_out_short_pieces(roads: Roads) -> int:
-    """Give every piece shorter than a car the speed, lines and classes of the road it leads into, else of the one before."""
-    changed = 0
+    """Give every piece shorter than a car the speed, lines, classes and road class of the road it leads into, else of the one before.
+
+    Both directions of a road take them from the same side, otherwise they could be merged with neither. A piece that is closed to
+    somebody who may use the road beside it (a low bridge) stays as it is.
+    """
     onward = {name: other for name in roads.edges if (other := roads.next_road(name))}
     backward = {other: name for name, other in onward.items()}
-    for name, edge in roads.edges.items():
+
+    def beyond(name: str, step: dict[str, str]) -> str:
+        seen, other = {name}, step.get(name, "")
+        while other and other not in seen and roads.length(other) < CAR_M:
+            seen.add(other)
+            other = step.get(other, "")
+        return other if other not in seen else ""
+
+    def unlike(name: str, model: str) -> int:
+        one, other = roads.edges[name], roads.edges[model]
+        return (_signature(one) != _signature(other)) + (level_of(one) != level_of(other)) + any(one.get(key) != other.get(key) for key in _CLASS_KEYS)
+
+    plan: dict[str, str] = {}
+    for name in roads.edges:
         if roads.length(name) >= CAR_M:
             continue
-        for step in (onward, backward):
-            seen, other = {name}, step.get(name)
-            while other and other not in seen and roads.length(other) < CAR_M:
-                seen.add(other)
-                other = step.get(other)
-            if other and other not in seen:
-                break
-        else:
+        back = next((other for other in roads.outgoing.get(roads.end(name), ()) if roads.end(other) == roads.start(name)), "")
+        sides = []
+        for node, mine, its in ((roads.end(name), beyond(name, onward), beyond(back, backward) if back else ""),
+                                (roads.start(name), beyond(name, backward), beyond(back, onward) if back else "")):
+            if mine:
+                both = its if back and roads.length(back) < CAR_M else ""
+                sides.append((unlike(name, mine) + (unlike(back, both) if both else 0), -roads.length(mine), node, mine))
+        if sides:
+            plan[name] = min(sides)[-1]
+    changed = 0
+    for name, other in plan.items():
+        edge, model = roads.edges[name], roads.edges[other]
+        if not unlike(name, other) or any(theirs - mine for mine, theirs in zip(roads.lanes[name], roads.lanes[other])):
             continue
-        model = roads.edges[other]
         if level_of(edge) != level_of(model):
             for param in [param for param in edge.findall("param") if param.get("key") in _LEVEL_KEYS]:
                 edge.remove(param)
             for param in [param for param in model.findall("param") if param.get("key") in _LEVEL_KEYS]:
                 ET.SubElement(edge, "param", dict(param.attrib))
-        if _signature(edge) == _signature(model):
-            continue
-        for lane, onward_lane in zip(edge.findall("lane"), model.findall("lane")):
-            for key in _LANE_KEYS:
-                lane.attrib.pop(key, None)
-                if onward_lane.get(key) is not None:
-                    lane.set(key, onward_lane.get(key, ""))
+        for target, source, keys in ((edge, model, _CLASS_KEYS), *((lane, its, _LANE_KEYS) for lane, its in zip(
+                edge.findall("lane"), model.findall("lane")))):
+            for key in keys:
+                target.attrib.pop(key, None)
+                if source.get(key) is not None:
+                    target.set(key, source.get(key, ""))
         changed += 1
     return changed
 
@@ -79,6 +99,8 @@ def _passed_nodes(roads: Roads) -> tuple[dict[str, str], Counter[str]]:
             stays["speed, classes or lane-change lines change"] += 1
         elif any(level_of(roads.edges[name]) != level_of(roads.edges[other]) for name, other in following.items() if other):
             stays["a bridge or a tunnel begins"] += 1
+        elif any(roads.edges[name].get("priority") != roads.edges[other].get("priority") for name, other in following.items() if other):
+            stays["the class of the road changes, and with it who has to yield at the next junction"] += 1
         else:
             joined.update({name: other for name, other in following.items() if other})
     return joined, stays
