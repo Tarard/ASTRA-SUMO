@@ -1108,9 +1108,10 @@ def lane_joins(net_file: Path, *, banned_turns: Collection[tuple[str, str]] = ()
     a lane that only a forbidden turn leaves would count as one that goes on.
 
     ``ways_back`` are the links (from edge, lane, to edge, lane) of ways that a join of junctions took from cars
-    (split_junctions.lost_ways). A way that no car lane of the road has any more comes back before the rules. One that the road
-    still has on the other side of a bus or cycle lane is no loss where cars choose their side on a road before: a right-turn lane
-    beyond a cycle lane leads to the right only. Where they cannot choose and no other rule helps, it comes back at the end."""
+    (split_junctions.lost_ways). A way that no car lane of the road has any more comes back after the two rules that give a road
+    a way on at all, and before the others. One that the road still has on the other side of a bus or cycle lane is no loss where
+    cars choose their side on a road before: a right-turn lane beyond a cycle lane leads to the right only. Where they cannot choose
+    and no other rule helps, it comes back at the end."""
     net = read_lane_net(Path(net_file))
     banned = set(banned_turns)
     for edge_id, lanes in net.links.items():
@@ -1126,10 +1127,11 @@ def lane_joins(net_file: Path, *, banned_turns: Collection[tuple[str, str]] = ()
             net.links.setdefault(edge_id, {}).setdefault(lane, set()).add(tuple(target))
         return links
 
-    back = put_back({(link[0], link[2]) for link in ways_back} - {(link[0], link[2]) for link in before})
     kept_shut = set(banned_turns) | (set() if osm_file is None else turns_against_osm(net, osm_file))
+    # These two act only where cars cannot leave a road or cannot enter the next one. One way put back before them would hide that.
     held = held_turn_connections(net, kept_shut, osm_file)
     given_back = [] if reference_connections is None else reference_connections_for(net, reference_connections, kept_shut)
+    back = put_back({(link[0], link[2]) for link in ways_back} - {(link[0], link[2]) for link in _car_connections(net)})
     crossed = crossed_lane_connections(net, banned_turns)
     painted = painted_lane_connections(net, arrows, banned_turns)
     shared = shared_exit_connections(net, banned_turns, arrows)

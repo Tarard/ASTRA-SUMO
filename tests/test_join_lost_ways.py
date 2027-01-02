@@ -104,6 +104,18 @@ def test_a_road_keeps_its_way_straight_on_over_three_short_pieces(tmp_path: Path
     assert _lost_at_joins(grouping) == {"cluster_2_3_4_5": [["20", "-32"], ["20", "21#3"], ["20", "33"]]}
 
 
+def test_a_way_that_comes_back_does_not_hide_that_another_one_is_missing(tmp_path: Path) -> None:
+    """The cycle lane takes the way straight on, and the restriction with an exception the one to the south. The rule that opens what a cycle lane
+    holds acts only where cars cannot leave a road: it has to look before the way to the south is put back."""
+    nodes = {"1": (0, 0), "2": (10, 0), "3": (-180, 0), "4": (190, 0), "5": (0, 180), "6": (10, -180)}
+    road = {**MAIN, "sidewalk": "both", "cycleway:both": "lane"}
+    _grouping, net = _built(tmp_path, nodes, {
+        "20": ("3 1", road), "13": ("1 2", {**road, "lanes": "4"}), "21": ("2 4", STREET), "11": ("1 5", STREET), "12": ("2 6", STREET),
+        "30": ("3 5", MAIN), "31": ("5 4", MAIN), "32": ("3 6", MAIN), "33": ("6 4", MAIN)}, lights="1 2", restriction={
+            "from": "way 20", "via": "node 1", "to": "way 11", "restriction": "no_left_turn", "except": "psv"})
+    assert _gets_to(net, "20", net.car_lanes("20")[0]) >= {"21", "12"}
+
+
 BUS_LANE = {**ONE_WAY, "lanes": "3", "bus:lanes": "yes|designated|yes", "vehicle:lanes": "yes|no|yes"}
 
 

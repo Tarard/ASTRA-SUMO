@@ -106,7 +106,7 @@ How the numbers here were measured:
 - Cause: the map draws an approach as one way up to the place where its lanes part, and every branch has its own stop line behind it. For the
   shape of a junction netconvert cuts the roads so far back that less than 7.5 m are left behind this place, and the import takes it for a
   part of the junction.
-- Fix: `split_junctions.leave_forks_out` takes such a place out of the join, at 10 joins in Hamburg, 5 in Zurich and 3 in Ingolstadt. On small pieces
+- Fix: `split_junctions.leave_forks_out` takes such a place out of the join, at 11 joins in Hamburg, 5 in Zurich and 4 in Ingolstadt. On small pieces
   of the map through the whole chain, 13 places with 17 stop lines: 12 now stand where the map has the light and three 5 or 6 m before it,
   where they stood up to 67 m before it or 9 m behind it. Five approaches have the lane that was missing. The import loses no way, no junction
   has a light more.
@@ -116,6 +116,23 @@ How the numbers here were measured:
 - Open: at Budapester Strasse `car_network/places.py` joins the place again, and the cars still wait 9 and 32 m before their lights there:
   netconvert draws one branch to begin 12 m behind the place where the road parts, and from there to its stop line it is 5 m. On the map it
   is 18 m.
+
+### 2027-01-02 Two lanes ran into one behind the light, and crossings locked for good
+
+- Symptom: in a test with full roads the cars of two lanes ran into each other inside eight junctions, 150 times. And by a reader of the code: at
+  20 junctions without a light in Ingolstadt and 3 in Zurich all cars stood for good after some minutes of traffic.
+- Cause of the first: behind a light the map has the number of lanes of the street further on, and two lanes of an approach lead into one
+  (14 / 10 / 12 exits of Hamburg / Zurich / Ingolstadt). Now an exit begins with the lanes of the approach (`car_network/exits.py`).
+- More lanes alone were no cure. In a `zipper` of SUMO the cars make room for each other from 100 m before it on, and that is before the stop line:
+  8.6 cars through 20 s of green instead of 8.0. With `visibility` 20 m on its links 16.0, and 19.9 with two lanes all along. At the eight exits 8 %
+  more cars an hour when all roads into them are full, 21 % when one is, and 1 collision. An exit that ends at a second light or gets narrower within
+  50 m stays: 4 to 9 % fewer cars got through at three such places. The mean of a whole city does not show any of it.
+- Cause of the second: where the main road bends netconvert writes a ring into the right-of-way table. The left turn from the main road waits for the
+  car that goes straight on from the south, that one for the one from the east, and that one for the first. A plain crossing with 1,760 cars an
+  hour came to a stand in five of five runs, 100 cars in it and 405 to 476 before it; with one order for the three (`prohibition`) all 532 to 592 got
+  through. A plain import has 11 such junctions in Ingolstadt and one in Zurich.
+- A light is lost where all its links are written anew: netconvert writes `tl="dummy"`, and neither it nor SUMO reads the file again. Told once more
+  that these links have a light (`uncontrolled="false"`, `--tls.set`), it makes a program.
 
 ### 2027-01-01 Lanes lost turns they are painted for, and roads closed to cars stayed open
 
