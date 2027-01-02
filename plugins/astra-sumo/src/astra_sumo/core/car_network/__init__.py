@@ -27,11 +27,13 @@ a step that fails as a whole leaves the network as it was before it. In this ord
 6. ``surface`` **Two roads never lie on the same ground.** Once more after the stop lines: later steps move roads, too.
 7. ``room`` **Two cars have room in front of every light**, and where cars come into the network.
 8. ``turns`` **Every lane leads where the map says** (``street_map``): turn restrictions, painted arrows, no turning back at a light.
-9. ``drivable`` **Every way can be driven** by a lane, without a lane change on a road that is too short for it.
-10. ``drawing`` **An exit begins where its lane ends**, and a place where a road only runs on takes no ground.
-11. ``stop_lines`` **The stop line stands where the map has it**, and a road goes on to the first path that crosses its way.
-12. ``right_of_way`` **Two ways that cross know each other**: one of them yields, and they never have green together as if they did not meet.
-13. ``waiting`` **Who waits inside a junction stands in nobody's way.**
+9. ``exits`` **An exit begins with as many lanes as one approach leads into it**: nobody merges inside a junction. Where the added lanes end
+   the road is cut, and the cars let each other in there. An old edge on such a road can lie on both parts (``also`` in the table below).
+10. ``drivable`` **Every way can be driven** by a lane, without a lane change on a road that is too short for it.
+11. ``drawing`` **An exit begins where its lane ends**, and a place where a road only runs on takes no ground.
+12. ``stop_lines`` **The stop line stands where the map has it**, and a road goes on to the first path that crosses its way.
+13. ``right_of_way`` **Two ways that cross know each other**: one of them yields, and they never have green together as if they did not meet.
+14. ``waiting`` **Who waits inside a junction stands in nobody's way.**
 
 **The way of every lane stays** through all steps but ``turns`` and ``drivable``. For every lane that leads into a joined junction the
 lanes it reached through the short pieces are worked out, with the classes that may go there, and written as the links of the new
@@ -56,6 +58,7 @@ import shapely
 from .drawing import draw_anew, draw_the_ways, on_their_line
 from .drivable import make_drivable
 from .ends import draw_to_the_ends
+from .exits import widen_exits
 from .model import CAR_M, Net, Roads, cars_only
 from .named_lights import leave_the_other_direction_free, stop_at_the_own_light
 from .places import join_all_places
@@ -129,6 +132,7 @@ def _clean(net_file: Path, output: Path, street_map: Path | None, join_places: b
     run("room", give_room)
     if street_map:
         run("turns", apply_the_maps_turns, street_map)
+    run("exits", widen_exits, street_map)
     run("drivable", make_drivable, street_map)
     run("drawing", draw_anew)
     if street_map:

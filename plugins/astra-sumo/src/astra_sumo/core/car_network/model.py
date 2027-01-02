@@ -401,12 +401,13 @@ class Net:
         self.made_of: dict[str, set[str]] = {}  # joined junction: the nodes it was joined from
         self.in_pieces: set[str] = set()  # edges of roads that are left in their pieces, because a merge changed a link
         self.map_lines: dict[str, list[Point]] = {}  # lines of the roads from node to node, before they ended where they are drawn
+        self.begins: dict[str, str] = {}  # road that was cut in two (``exits``): its first part; what follows has the name of the road
         self.error = ""
 
     def copy(self) -> Net:
         other = copy.copy(self)
         other.take(ET.ElementTree(_copied(self.root)))
-        other.places, other.made_of, other.in_pieces = dict(self.places), dict(self.made_of), set(self.in_pieces)
+        other.places, other.made_of, other.in_pieces, other.begins = dict(self.places), dict(self.made_of), set(self.in_pieces), dict(self.begins)
         return other
 
     def start_places(self, roads: Roads) -> None:
@@ -419,33 +420,56 @@ class Net:
 
         ``shift_m`` carries a position over: new position = ``shift_m`` + old position. It is below zero where the old edge began in what is now
         the junction. An edge that lies wholly in a junction has no position on a road: where it was the end or the beginning of one, ``edge``
-        and ``at_m`` name the place where that road stops now."""
+        and ``at_m`` name the place where that road stops now. Where a road was cut an old edge can lie on two: the row is that of the one with
+        the most of it, and ``also`` has the rows of the others."""
         rows: dict[str, dict[str, Any]] = {}
         pieces: dict[str, list[tuple[float, float, str]]] = defaultdict(list)
 
-        def put(old: str, name: str, begin: float, stop: float) -> None:
-            length = roads.length(name)
-            if begin >= length or stop <= 0.0:
-                rows[old] = {"inside": "junction", "edge": name, "at_m": round(length, 2) if begin >= length else 0.0}
-            elif name != old or abs(begin) > 1.0 or abs(stop - length) > 1.0:
-                rows[old] = {"edge": name, "from_m": round(max(begin, 0.0), 2), "to_m": round(min(stop, length), 2), "shift_m": round(begin, 2)}
+        def put(old: str, *places: tuple[str, float, float]) -> None:
+            """``places``: a road and where the old edge begins and stops on it; the same for every part of a road that was cut."""
+            on, off = [], []
+            for name, begin, stop in places:
+                length = roads.length(name)
+                if begin >= length or stop <= 0.0:
+                    off.append({"inside": "junction", "edge": name, "at_m": round(length, 2) if begin >= length else 0.0})
+                elif len(places) > 1 or name != old or abs(begin) > 1.0 or abs(stop - length) > 1.0:
+                    on.append({"edge": name, "from_m": round(max(begin, 0.0), 2), "to_m": round(min(stop, length), 2), "shift_m": round(begin, 2)})
+            on.sort(key=lambda row: row["from_m"] - row["to_m"])
+            if on:
+                also = [row for row in on[1:] if row["to_m"] - row["from_m"] > 1.0]
+                rows[old] = {**on[0], **({"also": also} if also else {})}
+            elif off:
+                rows[old] = next((row for row in reversed(off) if row["at_m"]), off[0])
 
         part_of = {node: joined for joined, members in self.made_of.items() for node in members}
         for old, now in self.places.items():
             if now is not None:
                 pieces[now[0]].append((now[1], now[2], old))
             elif place := self._on_a_road(roads, old, {part_of.get(node, node) for node in self.old_nodes[old]}):
-                put(old, *place)
+                put(old, place)
             else:
                 rows[old] = {"inside": "junction"}
         for name, parts in pieces.items():
-            line = shapely.LineString(points_of(roads.edges[name].findall("lane")[0].get("shape", "")))
-            length, reckoned = roads.length(name), max(end for _start, end, _old in parts)
+            line, at = self._whole(roads, name)
+            reckoned = max(end for _start, end, _old in parts)
             for start, end, old in sorted(parts):
                 # Metres reckoned from the lengths of the pieces are off by the junctions between them; the lines on the map are not.
-                put(old, name, *(_metre_of(line, point, metre / reckoned * line.length) * length / line.length
-                                 for point, metre in ((self.old_lanes[old][0], start), (self.old_lanes[old][-1], end))))
+                begin, stop = (_metre_of(line, point, metre / reckoned * line.length)
+                               for point, metre in ((self.old_lanes[old][0], start), (self.old_lanes[old][-1], end)))
+                put(old, *((part, (begin - low) * share, (stop - low) * share) for part, low, share in at))
         return dict(sorted(rows.items()))
+
+    def _whole(self, roads: Roads, name: str) -> tuple[shapely.LineString, list[tuple[str, float, float]]]:
+        """The right lane of a road, over all its parts where it was cut; and of each part, in the direction of driving, where it begins on this
+        line and how many metres of its length go to one metre of the line."""
+        parts, points, at = [name], [], []
+        while parts[0] in self.begins:
+            parts.insert(0, self.begins[parts[0]])
+        for part in parts:
+            lane = points_of(roads.edges[part].findall("lane")[0].get("shape", ""))
+            at.append((part, shapely.LineString([*points, lane[0]]).length if points else 0.0, roads.length(part) / shapely.LineString(lane).length))
+            points += lane
+        return shapely.LineString(points), at
 
     def _on_a_road(self, roads: Roads, old: str, nodes: set[str]) -> tuple[str, float, float] | None:
         """The road at one of these junctions that an old edge lies on all the same, from which metre to which: a join took the piece for its

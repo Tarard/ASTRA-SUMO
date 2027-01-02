@@ -206,12 +206,13 @@ def _car_edges(net_file: Path, ways: Iterable[str]) -> list[tuple[str, str]]:
 
 def _carried_over(edges: list[tuple[str, str]], net_file: Path, old_edges_file: Path) -> list[tuple[str, str, str]]:
     """The same roads in a network whose edges were put together from these (``car_network``): edge now, way, edge before. A road that
-    is closed on one of its pieces is closed: nobody gets through. Pieces inside a junction now are no road any more."""
+    is closed on one of its pieces is closed: nobody gets through. Pieces inside a junction now are no road any more. A piece that lies on
+    two edges now, where the network cut the road, is closed on both."""
     with Path(net_file).open("rb") as stream:
         there = {element.get("id", "") for element in _elements(stream) if element.tag == "edge"}
     table = json.loads(Path(old_edges_file).read_text(encoding="utf-8"))
-    now = {edge_id: table[edge_id].get("edge", "") if edge_id in table else edge_id for edge_id, _ in edges}
-    return [(now[edge_id], way, edge_id) for edge_id, way in edges if now[edge_id] in there]
+    now = {edge_id: [row.get("edge", "") for row in (table[edge_id], *table[edge_id].get("also", ()))] if edge_id in table else [edge_id] for edge_id, _ in edges}
+    return [(part, way, edge_id) for edge_id, way in edges for part in now[edge_id] if part in there]
 
 
 def write_time_bans(osm_file: Path, net_file: Path, output_file: Path, scenario_window: str | None,
