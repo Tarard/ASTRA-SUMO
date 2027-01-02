@@ -386,7 +386,7 @@ def _write_kept_osm(source: Path, target: Path, kept: Mapping[str, set], *, name
         payload = ET.tostring(root, encoding="utf-8", xml_declaration=True)
         target.parent.mkdir(parents=True, exist_ok=True)
         with atomic_writer(target) as raw:
-            with (gzip.GzipFile(filename="", mode="wb", compresslevel=9, fileobj=raw)
+            with (gzip.GzipFile(filename="", mode="wb", compresslevel=9, fileobj=raw, mtime=0)
                   if target.suffix == ".gz" else nullcontext(raw)) as handle:
                 if not any(spool.tell() for spool in spools.values()):
                     handle.write(payload)
@@ -489,7 +489,7 @@ def _state_way_tags(osm_file: Path, left_hand: bool = False, bbox: Bbox | None =
     if edited:
         # The writer stages under a name nothing else has: the source file may lie in the same folder.
         with atomic_writer(osm_file) as raw:
-            with (gzip.GzipFile(filename="", mode="wb", fileobj=raw) if osm_file.suffix == ".gz" else nullcontext(raw)) as handle:
+            with (gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) if osm_file.suffix == ".gz" else nullcontext(raw)) as handle:
                 tree.write(handle, encoding="utf-8", xml_declaration=True)
     closed = {way_id: row["closed"] for way_id, row in access.items() if row["closed"]}
     no_car_lane = sorted(way_id for way_id, row in access.items() if row["no_car_lane"])

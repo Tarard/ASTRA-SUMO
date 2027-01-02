@@ -108,7 +108,7 @@ def take_signals_out(osm_file: Path, nodes: Collection[str]) -> None:
                 if tag.get("k") == "highway":
                     tag.set("k", _KEPT_TAG)
     with atomic_writer(osm_file) as raw:
-        with (gzip.GzipFile(filename="", mode="wb", fileobj=raw) if osm_file.suffix == ".gz" else nullcontext(raw)) as handle:
+        with (gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) if osm_file.suffix == ".gz" else nullcontext(raw)) as handle:
             tree.write(handle, encoding="utf-8", xml_declaration=True)
 
 

@@ -49,8 +49,10 @@ _ROUNDS = 6
 
 
 def is_one_way(tags: Mapping[str, str]) -> bool:
-    return (tags.get("oneway") in {"yes", "true", "1"} or tags.get("junction") == "roundabout"
-            or tags.get("highway", "").startswith("motorway"))
+    """Whether cars may drive a road along its line only. A motorway and a roundabout are one-way unless the map says no, as for netconvert."""
+    stated = tags.get("oneway")
+    return stated in {"yes", "true", "1"} or stated not in {"no", "false", "0"} and (
+        tags.get("junction") == "roundabout" or tags.get("highway", "").startswith("motorway"))
 
 
 def is_reversed(tags: Mapping[str, str]) -> bool:
@@ -104,7 +106,7 @@ def infer_lane_counts(ways: Mapping[str, tuple[Mapping[str, str], Sequence[str]]
 
     def left_by(stems: Sequence[str], branches: Sequence[str], way_id: str, stem_end: bool) -> int | None:
         """The lanes that the widest road way_id continues leaves for it beside the other branches."""
-        onward = [other for other in stems if other != way_id and known[other] is not None
+        onward = [other for other in stems if other != way_id and known[other]
                   and _turn(heading(other, stem_end), heading(way_id, not stem_end)) <= STRAIGHT_ON_DEG]
         if not onward:
             return None
@@ -131,9 +133,10 @@ def infer_lane_counts(ways: Mapping[str, tuple[Mapping[str, str], Sequence[str]]
 
 
 def _car_lanes(tags: Mapping[str, str]) -> int | None:
-    """The lanes of a one-way road that cars may use, or None when the map does not count its lanes, or has none for cars."""
+    """The lanes of a one-way road that cars may use, or None when the map does not count its lanes. A road that has lanes, and none for
+    cars, gets no number from the roads beside it: that would open it."""
     lanes = _count(tags.get("lanes")) and _lanes_towards(tags, backward=False)
-    return max(0, lanes - fit_lane_access(tags)["closed"]) or None if lanes else None
+    return max(0, lanes - fit_lane_access(tags)["closed"]) if lanes else None
 
 
 def one_lane_each_way(tags: Mapping[str, str]) -> bool:
@@ -166,10 +169,23 @@ def _lanes_towards(tags: Mapping[str, str], backward: bool) -> int | None:
 
 
 def _bus_lanes(tags: Mapping[str, str], direction: str) -> int:
-    """How many lanes for buses the map counts in one direction (``lanes:bus``, ``lanes:psv``)."""
-    own = max(_count(tags.get(f"lanes:{name}:{direction}")) or 0 for name in ("bus", "psv"))
-    both = max(_count(tags.get(f"lanes:{name}")) or 0 for name in ("bus", "psv"))
-    return own or (both if is_one_way(tags) or is_reversed(tags) else both // 2 if both % 2 == 0 else 0)
+    """How many lanes for buses the map counts in one direction (``lanes:bus``, ``lanes:psv``). Of the number for both those of the other
+    direction come off; on a one-way road with a number for each, whoever comes against the cars is a bus."""
+    def stated(end: str) -> int | None:
+        counts = [count for name in ("bus", "psv") if (count := _count(tags.get(f"lanes:{name}{end}"))) is not None]
+        return max(counts) if counts else None
+
+    own, both, single = stated(f":{direction}"), stated("") or 0, is_one_way(tags) or is_reversed(tags)
+    if own is not None:
+        return own
+    opposite = "forward" if direction == "backward" else "backward"
+    other = stated(f":{opposite}")
+    if single:
+        # Without a number for its own direction netconvert builds all the lanes that way.
+        other = (other if other is not None else _count(tags.get(f"lanes:{opposite}"))) if f"lanes:{direction}" in tags else None
+    if other is not None:
+        return max(0, both - other)
+    return both if single else both // 2 if both % 2 == 0 else 0
 
 
 def _with_the_middle_lane(tags: Mapping[str, str]) -> Mapping[str, str]:
@@ -180,7 +196,7 @@ def _with_the_middle_lane(tags: Mapping[str, str]) -> Mapping[str, str]:
     if not middle or not back or is_one_way(tags) or is_reversed(tags) or not _closed_to_cars(_as_netconvert_reads(row, cycle_lanes=True)):
         return tags
     changed = {f"{name}:lanes:backward": "|".join([row.get(name, "")] * middle + (tags.get(f"{name}:lanes:backward") or "|" * (back - 1)).split("|"))
-               for name in {*names, *(name for name in (*_CAR_ACCESS, "bus", "psv", "bicycle") if f"{name}:lanes:backward" in tags)}}
+               for name in (*_CAR_ACCESS, "bus", "psv", "bicycle") if name in names or f"{name}:lanes:backward" in tags}
     if "turn:lanes:backward" in tags:
         changed["turn:lanes:backward"] = "none|" * middle + tags["turn:lanes:backward"]
     return {**tags, **changed, "lanes:backward": str(back + middle)}

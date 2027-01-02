@@ -8,7 +8,7 @@ import shutil
 import pytest
 import sumolib
 
-from astra_sumo.core.osm_lanes import fit_lane_access, idle_exceptions, infer_lane_counts, one_lane_each_way
+from astra_sumo.core.osm_lanes import fit_lane_access, idle_exceptions, infer_lane_counts, is_one_way, one_lane_each_way
 from astra_sumo.core.osm_network import build_osm_network
 
 # A straight west-east street of five ways along latitude 53.55, and a side street going north at node c.
@@ -63,6 +63,20 @@ def test_lanes_for_buses_and_trams_of_the_road_before_are_no_lanes_for_cars() ->
     # A road for buses only says nothing of the lanes for cars.
     only_buses = {**ONE_WAY, "lanes": "1", "bus:lanes": "designated"}
     assert infer_lane_counts({"1": (only_buses, ["a", "b"]), "2": (ONE_WAY, ["b", "c"])}, POSITIONS) == {}
+
+
+def test_a_road_whose_lanes_are_all_for_buses_gets_no_lane_from_its_neighbours() -> None:
+    two, buses = {**ONE_WAY, "lanes": "2"}, {**ONE_WAY, "lanes": "1", "bus:lanes": "designated", "vehicle:lanes": "no"}
+    assert infer_lane_counts({"1": (two, ["a", "b"]), "2": (buses, ["b", "c"]), "3": (two, ["c", "d"])}, POSITIONS) == {}
+    # And it is no road that an untagged one continues.
+    assert infer_lane_counts({"1": (buses, ["a", "b"]), "2": (ONE_WAY, ["b", "c"])}, POSITIONS) == {}
+
+
+@pytest.mark.parametrize("tags, one_way", [
+    ({"highway": "motorway_link"}, True), ({"highway": "motorway_link", "oneway": "no"}, False), ({"junction": "roundabout", "oneway": "0"}, False),
+    ({"junction": "roundabout"}, True), ({"highway": "primary", "oneway": "yes"}, True), ({"highway": "primary"}, False)])
+def test_a_link_of_a_motorway_has_two_directions_where_the_map_says_so(tags: dict[str, str], one_way: bool) -> None:
+    assert is_one_way(tags) is one_way
 
 
 @pytest.mark.parametrize("tags,one", [({"highway": "primary"}, True), ({"highway": "trunk", "oneway": "no"}, True), ({"highway": "secondary"}, False),
@@ -131,6 +145,16 @@ def test_lanes_for_buses_that_are_only_counted_lie_at_the_kerb() -> None:
     assert _fit(oneway="yes", lanes="2", lanes__bus="1", bus__lanes="no|yes") == ({"vehicle:lanes": "|no"}, {}, 1)
     # A road whose lanes are all for buses keeps them as they are: that is a matter of the road, not of its lanes.
     assert _fit(oneway="yes", lanes="1", lanes__bus="1") == ({}, {}, 0)
+
+
+def test_a_lane_for_buses_against_the_cars_is_taken_off_their_number() -> None:
+    against = {"highway": "secondary", "oneway": "yes", "oneway:bus": "no", "lanes": "3", "lanes:forward": "2", "lanes:backward": "1", "lanes:bus": "1"}
+    assert fit_lane_access(against)["tags"] == {}
+    assert fit_lane_access({**against, "lanes:bus": "2"})["tags"] == {"vehicle:lanes:forward": "|no", "bus:lanes:forward": "|designated"}
+    # Both lanes for buses on one side of a road with two directions.
+    one_side = {"highway": "secondary", "lanes": "6", "lanes:forward": "2", "lanes:backward": "4", "lanes:bus": "2", "lanes:bus:backward": "2"}
+    assert fit_lane_access(one_side)["tags"] == {"vehicle:lanes:backward": "||no|no", "bus:lanes:backward": "||designated|designated"}
+    assert fit_lane_access({**one_side, "lanes:bus:forward": "0"}) == fit_lane_access(one_side)
 
 
 def test_a_lane_for_buses_in_the_middle_is_the_innermost_of_one_side() -> None:
