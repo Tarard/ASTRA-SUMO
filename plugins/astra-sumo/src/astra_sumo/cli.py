@@ -178,6 +178,8 @@ _REQUEST_COMMANDS: dict[tuple[str, str | None], tuple[str, str, str]] = {
                                   "Apply edits read off aerial photos through the controlled edit path."),
     ("review", "approaches"): ("astra_sumo.tools.aerial_tools", "sumo_review_approach_photos",
                                "Draw every approach to a light on aerial photos for a blind count of its lanes."),
+    ("review", "lane-page"): ("astra_sumo.tools.aerial_tools", "sumo_review_lane_page",
+                              "Write a page on which a person settles the lanes that the sources do not agree on."),
     ("network", "lane-audit"): ("astra_sumo.tools.aerial_tools", "sumo_network_lane_audit",
                                 "Hold blind counts of the lanes against the network and write evidence for the build."),
     ("source", "hamburg-signals"): ("astra_sumo.tools.source_tools", "sumo_source_hamburg_signal_states",

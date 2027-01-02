@@ -5,6 +5,7 @@ from typing import Any
 from astra_sumo.core.network.aerial_junctions import apply_aerial_edits, render_junction_views
 from astra_sumo.core.network.aerial_queue_strips import render_queue_strips
 from astra_sumo.core.network.approach_photos import render_approach_photos
+from astra_sumo.core.network.lane_decisions import write_decision_page
 from astra_sumo.core.network.lane_readings import audit_lane_readings
 
 _ERRORS = (OSError, ValueError, KeyError)
@@ -86,11 +87,26 @@ def sumo_network_lane_audit(
     map_changes_file: str | None = None,
     photo_date: str | None = None,
     behind_files: list[str] | None = None,
+    official_file: str | None = None,
 ) -> dict[str, Any]:
     """Hold blind readings of the lanes against each other and against the network, and write what the build may use as evidence."""
     try:
         return audit_lane_readings(network_file=network_file, readings_files=readings_files, output_dir=output_dir, third_file=third_file,
                                    checks_file=checks_file, person_file=person_file, map_changes_file=map_changes_file, photo_date=photo_date,
-                                   behind_files=behind_files)
+                                   behind_files=behind_files, official_file=official_file)
+    except _ERRORS as exc:
+        return {"status": "blocked", "reason": f"invalid_request: {type(exc).__name__}: {exc}"}
+
+
+def sumo_review_lane_page(
+    audit_file: str,
+    photos_dir: str,
+    output_dir: str,
+    links: list[dict[str, str]] | None = None,
+    limit: int | None = None,
+) -> dict[str, Any]:
+    """Write a page on which a person settles the lanes that photo, official table and network do not agree on."""
+    try:
+        return write_decision_page(audit_file=audit_file, photos_dir=photos_dir, output_dir=output_dir, links=links, limit=limit)
     except _ERRORS as exc:
         return {"status": "blocked", "reason": f"invalid_request: {type(exc).__name__}: {exc}"}

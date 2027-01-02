@@ -16,6 +16,10 @@ street as it was before, and the place goes to a person instead (Hamburg, Januar
 A road of the network may hold the lanes of a slip road behind an island that the reader counts apart, so a network with both is right as well.
 The readings carry their place and direction, not only the id of an edge, and can be used for a later version of the network.
 
+**An official table** (``official_file``) is a second source beside the photo. Where both have the same number it is taken without further checks; where
+they differ, or where the photo is silent and the table is not the network's number, a person decides. A table that is used here can not measure
+the result any more.
+
 A building site is no evidence for the street as it will be: a correction that rests on a reading with ``works`` goes to a person, too.
 
 **Further back.** How many lanes the road has behind the stop line is a question of its own, asked for the corrections alone and again twice
@@ -49,13 +53,13 @@ Reading = dict[str, Any]
 
 def audit_lane_readings(*, network_file: str | Path, readings_files: list[str | Path], output_dir: str | Path, third_file: str | Path | None = None,
                         checks_file: str | Path | None = None, person_file: str | Path | None = None, map_changes_file: str | Path | None = None,
-                        photo_date: str | None = None, behind_files: list[str | Path] | None = None) -> dict[str, Any]:
+                        photo_date: str | None = None, behind_files: list[str | Path] | None = None, official_file: str | Path | None = None) -> dict[str, Any]:
     """Write ``lane-evidence.json``, ``lane-audit.json`` and ``open.json`` into ``output_dir``.
 
     ``network_file`` is the ``network.json`` of the pictures. ``readings_files`` are the two blind readings, ``third_file`` and ``person_file``
     readings of the same form, ``checks_file`` what became of the attempts to refute the corrections: ``{"checks": [{"id", "stands", "why"}]}``. ``map_changes_file`` says
     when the lane tags of the map last changed there, ``{"<approach>": "2026-09-27"}``, and ``photo_date`` when the newest photo was taken. ``behind_files``: two files
-    ``{"places_m": [10, 20, ...], "readings": [{"id", "cars": [2, 2, null, ...]}]}``.
+    ``{"places_m": [10, 20, ...], "readings": [{"id", "cars": [2, 2, null, ...]}]}``. ``official_file``: ``{"<approach>": lanes for cars}``.
     """
     network_file, output_dir = Path(network_file).resolve(strict=True), Path(output_dir).resolve()
     network = json.loads(network_file.read_text(encoding="utf-8"))
@@ -71,6 +75,7 @@ def audit_lane_readings(*, network_file: str | Path, readings_files: list[str | 
     if bool(map_changes_file) != bool(photo_date):
         raise ValueError("map_changes_file and photo_date go together")
     changes = json.loads(Path(map_changes_file).read_text(encoding="utf-8")) if map_changes_file else {}
+    official = json.loads(Path(official_file).read_text(encoding="utf-8")) if official_file else {}
     rows = []
     what = {row["edge_id"]: what_counts(*(reader.get(row["approach"]) for reader in (first, second, third, person))) for row in network["approaches"]}
     numbers = {edge: None if counts is None else cars_of(counts) for edge, (counts, _basis) in what.items()}
@@ -78,6 +83,8 @@ def audit_lane_readings(*, network_file: str | Path, readings_files: list[str | 
         name = row["approach"]
         judged = _judged(row, {"first": first.get(name), "second": second.get(name), "third": third.get(name), "person": person.get(name)}, what[row["edge_id"]],
                          numbers, checks.get((name, "number")))
+        if official.get(name) is not None and judged.get("basis") != "person":
+            judged = _beside_the_table(judged, int(official[name]))
         arrows = _judged_arrows(judged, row.get("leads"), checks.get((name, "arrows")))
         if str(changes.get(name) or "") > str(photo_date or "9") and judged.get("basis") != "person" and "corrected" in {judged["verdict"], arrows}:
             judged, arrows = {**judged, "verdict": "open" if judged["verdict"] == "corrected" else judged["verdict"], "why": "the_map_is_newer_than_the_photo"}, "unknown"
@@ -88,11 +95,13 @@ def audit_lane_readings(*, network_file: str | Path, readings_files: list[str | 
     counted = Counter(row["verdict"] for row in rows)
     files = {"network_file": network_file, "first_reading": Path(readings_files[0]), "second_reading": Path(readings_files[1]),
              **{name: Path(path) for name, path in (("third_reading", third_file), ("checks", checks_file), ("person", person_file),
-                                                                ("map_changes", map_changes_file)) if path}}
+                                                                ("map_changes", map_changes_file), ("official", official_file)) if path}}
     sources = {name: {"path": str(path), "sha256": file_sha256(path)} for name, path in files.items()}
     # Also the approaches that are right: the build leaves a road alone that leads to one of them.
     behind = _the_same_further_back(behind_files) if behind_files else {}
-    evidence = [{**({"behind": behind[row["approach"]]} if behind.get(row["approach"]) and row["verdict"] == "corrected" else {})} | {key: row[key] for key in ("approach", "verdict", "arrows", "basis", "lon", "lat", "heading_deg", "ways", "lanes", "stop_line_m", "seen", "edge_id", "car_lanes_in_network")}
+    told = ("approach", "verdict", "arrows", "basis", "lon", "lat", "heading_deg", "ways", "stop_line_m", "seen", "edge_id", "car_lanes_in_network")
+    evidence = [{**{key: row.get(key) for key in told}, "lanes": row.get("lanes", []),
+                 **({"behind": behind[row["approach"]]} if behind.get(row["approach"]) and row["verdict"] == "corrected" else {})}
                 for row in rows if row["verdict"] in {"corrected", "agrees"}]
     write_json_atomic(output_dir / "lane-evidence.json", {"schema": EVIDENCE_SCHEMA, "net_sha256": network.get("net_sha256"), "sources": sources, "approaches": evidence})
     write_json_atomic(output_dir / "open.json", {"approaches": [{"approach": row["approach"], "why": row["why"]} for row in rows if row["verdict"] in _FOR_A_PERSON]})
@@ -131,6 +140,8 @@ def read_readings(path: str | Path) -> dict[str, Reading]:
     found: dict[str, Reading] = {}
     for row in payload["readings"]:
         name = str(row.get("id"))
+        if "lanes" not in row and isinstance(row.get("cars"), int):  # a person gives the number alone
+            row = {"sure": "clear", "seen": "", **row, "lanes": [{"kind": "car", "arrow": "unreadable", "from_m": None}] * row["cars"]}
         if name in found:
             raise ValueError(f"{path}: two readings of approach {name}")
         if row.get("sure") not in SURE or not isinstance(row.get("lanes"), list) or any(
@@ -147,7 +158,9 @@ def cars_of(reading: Reading) -> int:
 def what_counts(first: Reading | None, second: Reading | None, third: Reading | None = None, person: Reading | None = None) -> tuple[Reading | None, str]:
     """The reading that counts, and on what it rests: ``person``, ``two_readings``, ``third_reading``; without one, why not."""
     if person is not None and person["sure"] != "no":
-        return person, "person"
+        # What the readers say of the lanes goes with the number that the person took for right.
+        same = [reading for reading in (first, second, third) if reading is not None and reading["sure"] != "no" and cars_of(reading) == cars_of(person)]
+        return (together(*same[:2]) if len(same) > 1 else same[0] if same else person), "person"
     if first is None or second is None:
         return None, "a_reading_is_missing"
     both = {first["sure"], second["sure"]}
@@ -204,6 +217,16 @@ def _judged(row: dict[str, Any], readings: dict[str, Reading | None], what: tupl
     if check is None:
         return {**told, "verdict": "to_be_checked", "why": "nobody_has_tried_to_refute_it"}
     return {**told, "verdict": "corrected" if check["stands"] else "refuted", "why": str(check.get("why", ""))}
+
+
+def _beside_the_table(row: dict[str, Any], lanes: int) -> dict[str, Any]:
+    """An approach with the number of an official table beside what the photo says."""
+    told = {**row, "official": lanes}
+    if row["verdict"] in {"open", "third_reading"}:
+        return {**told, "verdict": "agrees", "why": "map_and_table_have_one_number", "basis": "official"} if lanes == row["car_lanes_in_network"] and "cars" not in row else told
+    if lanes in {row["cars"], row["cars"] + row["beyond_island"]} or (row["verdict"] == "agrees" and lanes == row["car_lanes_in_network"]):
+        return told if row["verdict"] == "agrees" else {**told, "verdict": "corrected", "why": "photo_and_table_have_one_number"}
+    return {**told, "verdict": "open", "why": "photo_and_table_differ"}
 
 
 def _on_roads_side_by_side(row: dict[str, Any], cars: int, numbers: dict[str, int | None]) -> bool:

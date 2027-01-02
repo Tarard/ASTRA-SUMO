@@ -67,6 +67,16 @@ approaches agree with the network, `needs_a_third_reading` and `to_be_checked`; 
 5. Run the command again into a new directory with these files. `open.json` names what is left for a person. His answers go into `person_file`, in the
    form of a reading; they count before everything else.
 
+**With an official lane table.** `official_file` (`{"<approach>": lanes for cars}`) puts a city's own numbers beside the photo. Where both agree the number is
+taken; where they differ, or the photo is silent and the table is not the network's number, a person decides. Never tell the readers the table: they would
+copy it, its errors too. A table used here can no longer measure the result.
+
+**The person.** `astra review lane-page <request.json> --json` with `audit_file` (`lane-audit.json`), `photos_dir` (the output of step 1), a new `output_dir` and
+optional `links` (`[{"label": "...", "url": "https://...{lat}...{lon}...{heading}"}]`, also `{back_lat}`, `{back_lon}`, 10 m before the stop line) and `limit`. Open
+`index.html` in a browser: the person counts first, then sees the numbers of network, readers and table, and decides. "Save the answers" writes
+`person.json`, the `person_file` of the next audit; it also says which links were opened. Before you link a map service, read whether its terms allow such use;
+do not copy its pictures.
+
 Two readers of the same model make the same mistakes. Never skip the check, and never let the reader judge his own result: measure it with something he
 has not seen, a city's lane table or a person who counts a sample without knowing the answers.
 

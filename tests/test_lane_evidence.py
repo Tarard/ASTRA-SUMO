@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from astra_sumo.core.network.lane_decisions import write_decision_page
 from astra_sumo.core.network.lane_readings import _leads_as_painted, audit_lane_readings, cars_of, what_counts
 from astra_sumo.core.osm_lane_evidence import state_lane_evidence
 
@@ -113,6 +114,43 @@ def test_a_building_site_goes_to_a_person_and_counts_further_back_need_two_equal
     (row,) = json.loads(Path(report["evidence_file"]).read_text(encoding="utf-8"))["approaches"]
     assert (row["approach"], row["behind"]) == ("2", [[10, 2], [60, 1]])
     assert json.loads(Path(report["open_file"]).read_text(encoding="utf-8"))["approaches"] == [{"approach": "1", "why": "a_building_site"}]
+
+
+def test_photo_and_official_table_together_settle_a_place_and_a_person_the_rest(tmp_path: Path) -> None:
+    """1: both say two where the network has one. 2: they differ. 3: the photo is silent, the table has the network's number. 4: silent, and the table has another."""
+    seen = [reading("1", lane(arrow="left"), lane()), reading("2", lane(), lane()), reading("3", lane(), sure="no"), reading("4", lane(), sure="no")]
+    (tmp_path / "table.json").write_text('{"1": 2, "2": 3, "3": 1, "4": 2}', encoding="utf-8")
+    (tmp_path / "third.json").write_text(json.dumps({"schema": "astra.lane-readings/v1", "readings": seen[2:]}), encoding="utf-8")
+    sources = {"official_file": tmp_path / "table.json", "third_file": tmp_path / "third.json"}
+    report = _audit(tmp_path / "a", dict.fromkeys("1234", 1), seen, seen, **sources)
+    rows = {row["approach"]: row["verdict"] for row in json.loads(Path(report["report_file"]).read_text(encoding="utf-8"))["rows"]}
+    assert rows == {"1": "corrected", "2": "open", "3": "agrees", "4": "open"}
+    # The person gives numbers alone. What the readers saw of the lanes goes with the number that they share.
+    (tmp_path / "person.json").write_text(json.dumps({"schema": "astra.lane-readings/v1", "readings": [{"id": "2", "cars": 2}, {"id": "4", "cars": 0, "sure": "no"}]}), encoding="utf-8")
+    report = _audit(tmp_path / "b", dict.fromkeys("1234", 1), seen, seen, person_file=tmp_path / "person.json", **sources)
+    evidence = {row["approach"]: row for row in json.loads(Path(report["evidence_file"]).read_text(encoding="utf-8"))["approaches"]}
+    assert (evidence["2"]["verdict"], evidence["2"]["basis"], len(evidence["2"]["lanes"])) == ("corrected", "person", 2) and "4" not in evidence
+
+
+def test_the_page_for_a_person_holds_the_open_places_alone(tmp_path: Path) -> None:
+    seen = [reading("1", lane(), lane()), reading("2", lane())]
+    (tmp_path / "table.json").write_text('{"1": 3}', encoding="utf-8")
+    report = _audit(tmp_path / "a", {"1": 1, "2": 1}, seen, seen, official_file=tmp_path / "table.json")
+    photos = tmp_path / "views" / "photos"
+    photos.mkdir(parents=True)
+    for name in ("1.jpg", "1-back.jpg"):
+        (photos / name).write_bytes(b"jpeg")
+    (tmp_path / "views" / "approaches.json").write_text(json.dumps({"schema": "astra.approach-photos/v1", "imagery": [{"attribution": "Test <city>", "licence": "CC0"}], "approaches": [
+        {"approach": "1", "near": "photos/1.jpg", "back": "photos/1-back.jpg"}, {"approach": "2", "near": "photos/2.jpg", "back": "photos/2-back.jpg"}]}), encoding="utf-8")
+    links = [{"label": "View", "url": "https://example.org/@{back_lat},{back_lon}?heading={heading}"}]
+    page = write_decision_page(audit_file=report["report_file"], photos_dir=tmp_path / "views", output_dir=tmp_path / "page", links=links)
+    text = Path(page["page"]).read_text(encoding="utf-8")
+    data = json.loads(text.split('id="data">')[1].split("</script>")[0])
+    assert page["approaches"] == 1 and [(item["id"], item["network"], item["readers"], item["official"]) for item in data["items"]] == [("1", 1, 2, 3)]
+    # The road leads east: the place to look from lies west of the stop line.
+    assert data["items"][0]["links"] == ["https://example.org/@50.000000,9.999860?heading=90"] and "Test &lt;city&gt;, CC0" in text
+    with pytest.raises(ValueError, match="https"):
+        write_decision_page(audit_file=report["report_file"], photos_dir=tmp_path / "views", output_dir=tmp_path / "other", links=[{"label": "x", "url": "javascript:alert(1)"}])
 
 
 def test_a_reading_that_is_not_in_the_form_is_an_error(tmp_path: Path) -> None:
