@@ -16,8 +16,8 @@ import shapely
 from astra_sumo.core.car_network import right_of_way
 from astra_sumo.core.car_network.drawing import _parts_inside, write_ways
 from astra_sumo.core.car_network.model import Net, Roads, attributes_of_links
-from astra_sumo.core.car_network.right_of_way import _unseen, _waits_for, _ways, _yields_to, let_crossing_ways_yield
-from astra_sumo.core.car_network.waiting import CAR_WIDTH_M, CLEAR_M, _cars_on, _driven_over, clear_the_waiting_places
+from astra_sumo.core.car_network.right_of_way import _rings, _unseen, _waits_for, _ways, _yields_to, let_crossing_ways_yield
+from astra_sumo.core.car_network.waiting import CAR_WIDTH_M, CLEAR_M, _cars_on, _driven_over, _with_its_lanes, clear_the_waiting_places
 from astra_sumo.core.command_runner import run_command
 
 pytestmark = pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
@@ -100,16 +100,47 @@ def test_no_ways_wait_for_each_other_in_a_ring() -> None:
     assert len(told) == 3 and sorted(len(first_of[name]) for name in "abc") == [0, 1, 2]  # from the right each: b before a, c before b, a before c
 
 
+@pytest.mark.parametrize("left_hand", [False, True])
+def test_where_the_main_road_bends_no_cars_wait_for_each_other_in_a_ring(tmp_path: Path, left_hand: bool) -> None:
+    """A plain crossing of four streets, and the main road comes from the north and leaves to the east. By netconvert's table the left turns from the
+    north and the cars that go straight on from the south and from the east wait for one another: nobody drives any more."""
+    for kind, text in {
+            "nod": "<nodes>" + "".join(f'<node id="{n}" x="{x}" y="{y}" type="priority"/>' for n, x, y in (
+                ("c", 0, 0), ("n", 0, 200), ("e", 200, 0), ("s", 0, -200), ("w", -200, 0))) + "</nodes>",
+            "edg": "<edges>" + "".join(f'<edge id="{sign}{n}" from="{a}" to="{b}" numLanes="1" speed="13.89" priority="{10 if n in "ne" else 3}"/>'
+                                       for n in "nesw" for sign, a, b in (("in", n, "c"), ("out", "c", n))) + "</edges>"}.items():
+        (tmp_path / f"in.{kind}.xml").write_text(text)
+    done = run_command(["netconvert", "-n", str(tmp_path / "in.nod.xml"), "-e", str(tmp_path / "in.edg.xml"), "--no-turnarounds", "true",
+                        *(["--lefthand", "true"] if left_hand else []), "-o", str(tmp_path / "in.net.xml")])
+    assert done.returncode == 0, done.stderr
+    net = Net(tmp_path / "in.net.xml", tmp_path / "work.net.xml", 60.0)
+    links, was = Roads(net.root).links, _yields_to(net.root)["c"]
+    assert _rings(was)
+    report = let_crossing_ways_yield(net)
+    assert (report["status"], report["junctions_with_a_ring"], report["rings_left"]) == ("measured", 1, 0) and Roads(net.root).links == links
+    for _later in range(2):  # and netconvert keeps it
+        now = _yields_to(net.root)["c"]
+        assert not _rings(now)
+        # Who knew of each other does so still: one of the two yields.
+        assert all(other in now[way] or way in now[other] for way, others in was.items() for other in others)
+        net.take(net.convert())
+
+
+def test_rings_are_groups_in_which_each_waits_for_every_other() -> None:
+    assert _rings({1: {2}, 2: {3}, 3: {1, 4}, 4: {5}, 5: set(), 6: {7}, 7: {6}, 8: {1}}) == [{1, 2, 3}, {6, 7}]
+    assert _rings({1: {2, 3}, 2: {3}, 3: set()}) == []
+
+
 def _room_beside_waiting_cars(net: Net, column: str = "response") -> float:
     """Metres between a car that waits inside a junction and the cars that it lets go first, or all that it meets (``foes``); the least of all."""
-    parts, yields, ways = _parts_inside(net.root), _yields_to(net.root, column), _ways(net.root)
+    parts, yields, ways, roads = _parts_inside(net.root), _yields_to(net.root, column), _ways(net.root), Roads(net.root)
     least = math.inf
     for way in (way for way in ways if len(parts[way.link]) > 1):
         place = shapely.LineString(parts[way.link][0]).length
         (car,) = _cars_on(way.line, np.array([place]))
         for other in ways:
             if other.node == way.node and other.index in yields[way.node][way.index] and other.link[0] != way.link[0]:
-                least = min(least, car.distance(_driven_over(other.line)))
+                least = min(least, car.distance(_driven_over(_with_its_lanes(roads, other))))
     return least
 
 
@@ -133,6 +164,18 @@ def test_who_waits_inside_stands_clear_of_those_too_that_have_to_let_it_go(tmp_p
     assert _room_beside_waiting_cars(net) > CLEAR_M > 0.0 == _room_beside_waiting_cars(net, "foes")
     clear_the_waiting_places(net)
     assert _room_beside_waiting_cars(net, "foes") >= CLEAR_M - 0.05
+
+
+def test_who_waits_inside_stands_on_no_lane_that_others_leave_by(tmp_path: Path) -> None:
+    """The road to the west begins in the middle of the junction, beside the place where the cars from the south wait to turn into it."""
+    net = _wide_junction(tmp_path, light=True, apart_m=12.0)
+    let_crossing_ways_yield(net)
+    (lane,) = next(edge for edge in net.root.iter("edge") if edge.get("id") == "-west").findall("lane")
+    (way,) = (way for way in _ways(net.root) if way.roads == ("-east", "-west"))
+    line = _with_its_lanes(Roads(net.root), way)
+    behind = shapely.LineString([tuple(map(float, point.split(","))) for point in lane.get("shape", "").split()]).interpolate(9.0)
+    assert shapely.LineString(line).distance(behind) < 0.01 and _driven_over(line).contains(behind) and not _driven_over(way.line).contains(behind)
+    assert shapely.LineString(line).length == pytest.approx(shapely.LineString(way.line).length + 20, abs=0.5)
 
 
 def test_a_car_is_straight_and_cuts_the_corner() -> None:

@@ -14,6 +14,12 @@ meet and that the right-of-way table knows nothing of
   left, then the one that turns right, then the road with the lower priority; without a light the way that has to yield to others
   already, then the road with the lower priority, then the one that turns; else the one that comes from the left. No three ways wait for
   each other in a ring: the order is turned round where it would close one.
+
+**No ring of ways that wait for each other.** netconvert writes such rings itself where the main road bends at a junction without a light: from
+the north to the east waits for from the south to the west, that one for from the east to the west, and that one for the first. Three cars then stand at
+their stop lines for good, and everybody behind them; SUMO 1.27.1 does not solve it (Zurich 3 such junctions, Ingolstadt 20, January 2027: 12 of
+them came to a stand in 20 minutes of traffic). The ways of a ring get one order, the one above. Where everybody yields to the right SUMO solves
+rings by itself.
 """
 from __future__ import annotations
 
@@ -27,11 +33,14 @@ import shapely
 
 from .drawing import curve_between, write_ways
 from .model import EXAMPLES, Link, Net, Point, Roads, direction_of, line_of, points_of
+from .street_map import CAR
 
 NEAR_M = 1.2  # two cars whose middles pass closer than this touch (1.8 m wide; a drawn line is not exact to the decimetre)
 OVER_M = 2.5  # and do so over this length: at a right angle they are that near for twice NEAR_M anyway
 _TURNS = {"s": 0, "r": 1, "R": 1, "l": 2, "L": 2, "t": 3}
 _ARMS = (0.5, 0.4, 0.3, 0.6, 0.7, 0.2, 0.1, 0.0)  # of a curve, as drawing.curve_between; the first is what netconvert comes near to
+
+_ROUNDS = 3
 
 Turn = tuple[str, str]  # from one road into another
 
@@ -188,32 +197,79 @@ def _who_yields(roads: Roads, ways: list[_Way], yields: dict[str, dict[int, set[
     return list(told)
 
 
+def _rings(waits: dict[int, set[int]]) -> list[set[int]]:
+    """Groups of ways in which each waits for every other one, directly or over others."""
+    reach: dict[int, set[int]] = {}
+    for way in waits:
+        seen, stack = set(), [way]
+        while stack:
+            new = waits.get(stack.pop(), set()) - seen
+            seen |= new
+            stack += new
+        reach[way] = seen
+    return [set(ring) for ring in dict.fromkeys(frozenset(other for other in reach[way] if way in reach.get(other, ())) for way in waits if way in reach[way])]
+
+
+def _in_one_order(roads: Roads, ways: list[_Way], yields: dict[str, dict[int, set[int]]]) -> list[tuple[Turn, Turn]]:
+    """For every two ways of a ring that stand against the order of ``_rank``: the one that goes first now, and the one that yields."""
+    lights = roads.lights | {junction.get("id", "") for junction in roads.junctions if junction.get("type") != "priority"}
+    at: dict[str, dict[int, _Way]] = defaultdict(dict)
+    for way in ways:
+        if CAR in roads.links[way.link] and way.node not in lights:
+            at[way.node][way.index] = way
+    told: dict[tuple[Turn, Turn], None] = {}
+    for node, here in sorted(at.items()):
+        for ring in _rings({index: yields[node].get(index, set()) & here.keys() for index in here}):
+            first: dict[Turn, tuple[int, ...]] = {}
+            for index in sorted(ring):
+                way = here[index]
+                first[way.roads] = min(first.get(way.roads, (9,)), (*_rank(roads, way), index))
+            told |= dict.fromkeys((here[index].roads, here[other].roads) for index in sorted(ring) for other in sorted(yields[node][index] & ring)
+                                  if here[index].roads != here[other].roads and first[here[index].roads] < first[here[other].roads])
+    return list(told)
+
+
+def _tell(net: Net, told: list[tuple[Turn, Turn]]) -> str:
+    """Write who goes first and who yields. Returns why it was not done, or ""."""
+    roads, patch = Roads(net.root), ET.Element("connections")
+    for first, second in told:
+        ET.SubElement(patch, "prohibition", prohibitor="->".join(first), prohibited="->".join(second))
+    tree = net.convert(patch=patch, patch_option="--connection-files")
+    if tree is None:
+        return "netconvert_could_not_write_who_yields"
+    after = Roads(tree.getroot())
+    if after.links != roads.links or after.lit != roads.lit:
+        return "a_link_between_two_roads_changed"
+    net.take(tree)
+    return ""
+
+
 def let_crossing_ways_yield(net: Net) -> dict[str, Any]:
-    """Draw ways apart that do not meet, and write who yields where two meet. To be called last. Lanes, links and lights stay as they are."""
+    """Draw ways apart that do not meet, and write who yields where two meet or where ways wait for each other in a ring. To be called last.
+    Lanes, links and lights stay as they are."""
     roads = Roads(net.root)
     ways, yields = _ways(net.root), _yields_to(net.root)
-    unseen = _unseen(ways, yields)
+    unseen, in_a_ring = _unseen(ways, yields), _in_one_order(roads, ways, yields)
     report: dict[str, Any] = {"junctions": len({one.node for one, _other in unseen}),
-                              "junctions_with_a_light": len({one.node for one, _other in unseen} & roads.lights), "pairs_of_ways": len(unseen)}
-    if not unseen:
+                              "junctions_with_a_light": len({one.node for one, _other in unseen} & roads.lights), "pairs_of_ways": len(unseen),
+                              "junctions_with_a_ring": len({roads.end(first[0]) for first, _second in in_a_ring})}
+    if not unseen and not in_a_ring:
         return {"status": "no_effect", **report}
-    curves, not_drawn, reason = write_ways(net, _drawn_apart(roads, ways, yields, unseen))
+    if unseen:
+        curves, not_drawn, reason = write_ways(net, _drawn_apart(roads, ways, yields, unseen))
+        ways, yields = _ways(net.root), _yields_to(net.root)
+        told = _who_yields(roads, ways, yields, _unseen(ways, yields))
+        report |= {"ways_drawn_apart": len(curves), "not_drawn": not_drawn[:EXAMPLES], **({"drawing_failed": reason} if reason else {}),
+                   "told_who_yields": len(told), "examples": [[*first, *second] for first, second in told[:EXAMPLES]]}
+        if told and (reason := _tell(net, told)):
+            return {"status": "blocked", "reason": reason, "error": net.error, **report}
+    ordered: list[tuple[Turn, Turn]] = []
+    for _round in range(_ROUNDS):  # a row holds for all lanes of two roads, and may close another ring
+        if not (in_a_ring := _in_one_order(roads, _ways(net.root), _yields_to(net.root))):
+            break
+        if reason := _tell(net, in_a_ring):
+            return {"status": "blocked", "reason": reason, "error": net.error, **report}
+        ordered += in_a_ring
     ways, yields = _ways(net.root), _yields_to(net.root)
-    unseen = _unseen(ways, yields)
-    told = _who_yields(roads, ways, yields, unseen)
-    report |= {"ways_drawn_apart": len(curves), "not_drawn": not_drawn[:EXAMPLES], **({"drawing_failed": reason} if reason else {}),
-               "told_who_yields": len(told), "examples": [[*first, *second] for first, second in told[:EXAMPLES]]}
-    if told:
-        patch = ET.Element("connections")
-        for first, second in told:
-            ET.SubElement(patch, "prohibition", prohibitor="->".join(first), prohibited="->".join(second))
-        tree = net.convert(patch=patch, patch_option="--connection-files")
-        if tree is None:
-            return {"status": "blocked", "reason": "netconvert_could_not_write_who_yields", "error": net.error, **report}
-        after = Roads(tree.getroot())
-        if after.links != roads.links or after.lit != roads.lit:
-            return {"status": "blocked", "reason": "a_link_between_two_roads_changed", **report,
-                    "examples": sorted(after.links.keys() ^ roads.links.keys())[:EXAMPLES]}
-        net.take(tree)
-    report["pairs_left"] = len(_unseen(_ways(net.root), _yields_to(net.root)))
-    return {"status": "measured", **report}
+    return {"status": "measured", **report, "pairs_left": len(_unseen(ways, yields)), "told_in_a_ring": [[*first, *second] for first, second in ordered[:EXAMPLES]],
+            "rings_left": len({roads.end(first[0]) for first, _second in _in_one_order(roads, ways, yields)})}
