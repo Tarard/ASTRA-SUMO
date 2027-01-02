@@ -71,9 +71,9 @@ def _ways(root: ET.Element) -> list[_Way]:
     return ways
 
 
-def _yields_to(root: ET.Element) -> dict[str, dict[int, set[int]]]:
-    """Of every junction: way to the ways it yields to, by their number in the table."""
-    return {junction.get("id", ""): {int(row.get("index", "0")): {number for number, bit in enumerate(reversed(row.get("response", ""))) if bit == "1"}
+def _yields_to(root: ET.Element, column: str = "response") -> dict[str, dict[int, set[int]]]:
+    """Of every junction: way to the ways it yields to, or to all that it meets (``foes``), by their number in the table."""
+    return {junction.get("id", ""): {int(row.get("index", "0")): {number for number, bit in enumerate(reversed(row.get(column, ""))) if bit == "1"}
                                      for row in junction.findall("request")} for junction in root.findall("junction") if junction.get("type") != "internal"}
 
 

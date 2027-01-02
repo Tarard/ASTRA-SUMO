@@ -9,15 +9,15 @@ from pathlib import Path
 import shutil
 import xml.etree.ElementTree as ET
 
+import numpy as np
 import pytest
 import shapely
-from shapely.ops import substring
 
 from astra_sumo.core.car_network import right_of_way
 from astra_sumo.core.car_network.drawing import _parts_inside, write_ways
 from astra_sumo.core.car_network.model import Net, Roads, attributes_of_links
 from astra_sumo.core.car_network.right_of_way import _unseen, _waits_for, _ways, _yields_to, let_crossing_ways_yield
-from astra_sumo.core.car_network.waiting import CAR_LENGTH_M, CAR_WIDTH_M, CLEAR_M, clear_the_waiting_places
+from astra_sumo.core.car_network.waiting import CAR_WIDTH_M, CLEAR_M, _cars_on, _driven_over, clear_the_waiting_places
 from astra_sumo.core.command_runner import run_command
 
 pytestmark = pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
@@ -100,16 +100,16 @@ def test_no_ways_wait_for_each_other_in_a_ring() -> None:
     assert len(told) == 3 and sorted(len(first_of[name]) for name in "abc") == [0, 1, 2]  # from the right each: b before a, c before b, a before c
 
 
-def _room_beside_waiting_cars(net: Net) -> float:
-    """Metres between a car that waits inside a junction and the cars that it lets go first; the least of all."""
-    parts, yields, ways = _parts_inside(net.root), _yields_to(net.root), _ways(net.root)
+def _room_beside_waiting_cars(net: Net, column: str = "response") -> float:
+    """Metres between a car that waits inside a junction and the cars that it lets go first, or all that it meets (``foes``); the least of all."""
+    parts, yields, ways = _parts_inside(net.root), _yields_to(net.root, column), _ways(net.root)
     least = math.inf
     for way in (way for way in ways if len(parts[way.link]) > 1):
         place = shapely.LineString(parts[way.link][0]).length
-        car = substring(shapely.LineString(way.line), max(place - CAR_LENGTH_M, 0.0), place).buffer(CAR_WIDTH_M / 2, cap_style="flat")
+        (car,) = _cars_on(way.line, np.array([place]))
         for other in ways:
             if other.node == way.node and other.index in yields[way.node][way.index] and other.link[0] != way.link[0]:
-                least = min(least, car.distance(shapely.LineString(other.line).buffer(CAR_WIDTH_M / 2, cap_style="flat")))
+                least = min(least, car.distance(_driven_over(other.line)))
     return least
 
 
@@ -127,9 +127,25 @@ def test_who_waits_inside_a_junction_stands_in_nobodys_way(tmp_path: Path, apart
     assert _room_beside_waiting_cars(net) >= CLEAR_M - 0.05
 
 
+def test_who_waits_inside_stands_clear_of_those_too_that_have_to_let_it_go(tmp_path: Path) -> None:
+    """While it stands they drive on."""
+    net = _wide_junction(tmp_path, apart_m=4.5)
+    assert _room_beside_waiting_cars(net) > CLEAR_M > 0.0 == _room_beside_waiting_cars(net, "foes")
+    clear_the_waiting_places(net)
+    assert _room_beside_waiting_cars(net, "foes") >= CLEAR_M - 0.05
+
+
+def test_a_car_is_straight_and_cuts_the_corner() -> None:
+    """Round a quarter of a circle of 8 m: the middle of a car of 5 m runs 0.4 m inside the way of its ends."""
+    bend = [(8 * math.sin(math.radians(a)), 8 - 8 * math.cos(math.radians(a))) for a in range(0, 91, 3)]
+    ground = _driven_over(bend)
+    inner = [8 - math.dist((0, 8), (x, y)) for x, y in shapely.get_coordinates(ground) if 2 < x < 7 and y < 6]
+    assert max(inner) == pytest.approx(CAR_WIDTH_M / 2 + 0.4, abs=0.1)
+
+
 def test_of_two_lanes_that_lead_into_one_only_one_waits_inside_the_junction(tmp_path: Path) -> None:
     links = [("north", 0, "east", 0), ("north", 1, "east", 0)]
-    net = _wide_junction(tmp_path, light=True, lanes={"north": 2}, links="".join(
+    net = _wide_junction(tmp_path, light=True, apart_m=12.0, lanes={"north": 2}, links="".join(
         f'<connection from="{start}" to="{end}" fromLane="{a}" toLane="{b}"/>' for start, a, end, b in links))
     let_crossing_ways_yield(net)
     assert [len(_parts_inside(net.root)[link]) for link in links] == [2, 2]
@@ -139,7 +155,9 @@ def test_of_two_lanes_that_lead_into_one_only_one_waits_inside_the_junction(tmp_
 
 def test_a_waiting_place_that_is_clear_stays(tmp_path: Path) -> None:
     net = _wide_junction(tmp_path, apart_m=4.5)
+    assert clear_the_waiting_places(net)["status"] == "measured"
     was = ET.tostring(net.root)
+    assert any(len(parts) > 1 for parts in _parts_inside(net.root).values())
     assert clear_the_waiting_places(net)["status"] == "no_effect" and ET.tostring(net.root) == was
 
 
