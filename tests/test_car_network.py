@@ -11,7 +11,7 @@ import pytest
 
 from astra_sumo.core.car_network import one_road_for_cars, roads as road_rules
 from astra_sumo.core.car_network.model import Net, Roads, cars_only
-from astra_sumo.core.car_network.places import _has_light, _take_over
+from astra_sumo.core.car_network.places import _has_light, _take_over, _up_to_its_stop_line
 from astra_sumo.core.car_network.roads import levels_of
 from astra_sumo.core.car_network.surface import shared_ground
 from astra_sumo.core.command_runner import run_command
@@ -238,6 +238,22 @@ def test_a_road_with_room_up_to_its_stop_line_on_the_map_is_a_road(tmp_path: Pat
         tmp_path, {-300, 0, 36, 300}, {-9, stop_line_at}, set()))
     roads = Roads(ET.parse(report["file"] or net).getroot())
     assert len(roads.lights) == lights and ("a_b" in roads.edges) is (lights == 2)
+
+
+@pytest.mark.parametrize(("from_y", "metres"), [(-200, 29), (-3, 12)])
+def test_the_room_up_to_a_stop_line_counts_only_where_no_other_road_lies(tmp_path: Path, from_y: int, metres: int) -> None:
+    """Both roads end at the light b. Of a_b 12 m are drawn, and the map has its stop line 1 m before b."""
+    root = ET.parse(_net(tmp_path, {"a": (0, 0, "priority"), "b": (30, 0, "traffic_light"), "c": (0, from_y, "priority"), "e": (300, 0, "priority")},
+                         {"a_b": ("a", "b", 1, ""), "c_b": ("c", "b", 1, ""), "b_e": ("b", "e", 1, "")})).getroot()
+    lane = next(edge for edge in root.iter("edge") if edge.get("id") == "a_b").find("lane")
+    lane.set("shape", "0.00,-1.60 12.00,-1.60")
+    lane.set("length", "12.00")
+
+    class Map:
+        def own_stop_line(self, _roads: Roads, name: str, *_more: float, line: object) -> float | None:
+            return -1.0 if name == "a_b" else None
+
+    assert _up_to_its_stop_line(Roads(root), Map(), {}) == {"a_b": pytest.approx(metres, abs=0.5)}
 
 
 @pytest.mark.parametrize("both_ways", [False, True])

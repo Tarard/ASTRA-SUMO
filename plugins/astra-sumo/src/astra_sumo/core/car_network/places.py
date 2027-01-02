@@ -9,12 +9,14 @@ from pathlib import Path
 from typing import Any
 
 import shapely
+from shapely.ops import substring
 
 from .map_lights import MapLights
-from .model import CAR_M, EXAMPLES, Link, Net, Point, Roads, centre_line, direction_of, heading_change, line_of, points_of, set_line, tell_ends
+from .model import (CAR_M, EXAMPLES, Link, Net, Point, Roads, centre_line, direction_of, heading_change, line_of, moved_right, points_of, set_line, tell_ends,
+                    width_of)
 from .pockets import has_lanes_of_its_own
 from .roads import merge_roads
-from .surface import never_apart
+from .surface import SHARED_M2, ground_of, never_apart, on_one_level
 
 # Two lights with less road than this between them stand at one junction. Held against the stop lines of Hamburg's real controllers
 # (January 2027): of 23 such gaps the 13 whose two ends are known belong to one controller, and 3 have a stop line of their own.
@@ -122,14 +124,28 @@ def _inside(roads: Roads, around: dict[str, set[str]], node: str) -> set[str]:
 
 def _up_to_its_stop_line(roads: Roads, map_lights: MapLights | None, lines: dict[str, list[Point]]) -> dict[str, float]:
     """Roads with a light and a stop line of their own on the map: metres to it from where the road begins as it is drawn. ``lines``: of the
-    roads from node to node. netconvert may have ended such a road far before its stop line, where the ground of the next junction begins."""
-    found = {}
-    for name in {link[0] for link in roads.lit} if map_lights else ():
-        line = lines.get(name) or line_of(roads, name)
+    roads from node to node. netconvert may have ended such a road far before its stop line, where the ground of the next junction begins. It
+    can be drawn on up to there (``stop_lines``), unless another road lies there: then the metres are those that are drawn."""
+    found: dict[str, float] = {}
+    ahead: dict[str, Any] = {}
+    for name in sorted({link[0] for link in roads.lit}) if map_lights else ():
+        edge, line = roads.edges[name], lines.get(name) or line_of(roads, name)
         own = map_lights.own_stop_line(roads, name, _BEYOND_M, line=line)
-        if own is not None:
-            way = shapely.LineString(line)
-            found[name] = way.length + own - way.project(shapely.Point(points_of(roads.edges[name].findall("lane")[0].get("shape", ""))[0]))
+        if own is None:
+            continue
+        way, lane = shapely.LineString(line), points_of(edge.findall("lane")[0].get("shape", ""))
+        begin, end = (way.project(shapely.Point(point)) for point in (lane[0], lane[-1]))
+        found[name] = way.length + own - begin
+        if (stop := way.length + min(own, 0.0)) > end + 1.0:
+            half = width_of(edge) / 2
+            aside = 0.0 if edge.get("spreadType", "right") == "center" else -half if roads.left_hand else half
+            ahead[name] = shapely.LineString(moved_right(list(substring(way, end, stop).coords), aside)).buffer(half - 0.1, cap_style="flat")
+    for name, strip in ahead.items():
+        beside = {other for node in (roads.start(name), roads.end(name)) for other in (*roads.incoming.get(node, ()), *roads.outgoing.get(node, ()))}
+        for other in beside - {name}:
+            both = strip.intersection(shapely.union_all([ground_of(roads.edges[other]), *([ahead[other]] if other in ahead else [])]))
+            if both.area > SHARED_M2 and on_one_level(roads, name, other, both):
+                found[name] = roads.length(name)
     return found
 
 
