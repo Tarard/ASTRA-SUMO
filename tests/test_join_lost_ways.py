@@ -234,6 +234,9 @@ def _street_with_an_island(link: dict[str, str], **more: str) -> dict[str, Way]:
 
 @pytest.mark.parametrize(("link", "painted", "there"), [
     ({"highway": "secondary_link"}, {}, True),
+    ({"highway": "secondary_link"}, {"turn:lanes": "left|through"}, True),
+    # Straight-on arrows on all lanes before the link forbid turning onto it.
+    ({"highway": "secondary_link"}, {"turn:lanes": "through|through"}, False),
     # Any other piece of road is an accident of the map, unless an arrow for turning back leads over it.
     ({"highway": "secondary"}, {}, False),
     ({"highway": "secondary"}, {"turn:lanes": "reverse;left|through"}, True),

@@ -1081,21 +1081,35 @@ def osm_restrictions_over_ways(osm_file: Path) -> list[dict[str, Any]]:
     return [{**row, "over": set(via["way"])} for row, via in _restrictions(osm_file) if via["way"]]
 
 
-def roads_painted_to_turn_back(osm_file: Path) -> set[str]:
-    """The ways of the map with a lane whose arrow leads back (``reverse``), with "-" where that is against the way."""
+_STRAIGHT_ARROWS = frozenset({"through", "merge_to_left", "merge_to_right"})
+
+
+def _painted_turn_arrows(osm_file: Path) -> tuple[set[str], dict[str, bool]]:
+    """Ways with a ``reverse`` arrow, and for every way with ``turn:lanes`` whether every lane is painted straight-on only."""
     from .osm_lanes import lane_arrows
 
-    roads = set()
+    reverse_roads: set[str] = set()
+    straight_only: dict[str, bool] = {}
     opener = gzip.open if str(osm_file).endswith(".gz") else open
     with opener(osm_file, "rb") as handle:
         for _, element in ET.iterparse(handle, events=("end",)):
             if element.tag == "way":
                 tags = {tag.get("k", ""): tag.get("v", "") for tag in element.findall("tag")}
-                roads |= {side + element.get("id", "") for side in ("", "-")
-                          if any("reverse" in lane for lane in lane_arrows(tags, side == "-") or ())}
+                way_id = element.get("id", "")
+                for side in ("", "-"):
+                    arrows = lane_arrows(tags, side == "-")
+                    if arrows:
+                        if any("reverse" in lane for lane in arrows):
+                            reverse_roads.add(side + way_id)
+                        straight_only[side + way_id] = all(lane and set(lane) <= _STRAIGHT_ARROWS for lane in arrows)
             if element.tag in {"node", "way", "relation"}:
                 element.clear()
-    return roads
+    return reverse_roads, straight_only
+
+
+def roads_painted_to_turn_back(osm_file: Path) -> set[str]:
+    """The ways of the map with a lane whose arrow leads back (``reverse``), with "-" where that is against the way."""
+    return _painted_turn_arrows(osm_file)[0]
 
 
 def _way(edge_id: str) -> str:
@@ -1203,17 +1217,29 @@ def lost_ways(base: NetView, joined: NetView, groups: Iterable[Iterable[str]],
     lost: LostWays = {}
     bans: list[Mapping[str, Any]] | None = None
     painted: set[str] = set()
+    straight_only: dict[str, bool] = {}
     for nodes in map(frozenset, groups):
         cluster = cluster_id(nodes)
         for way, links in _missing_ways(base, joined, nodes) if cluster in joined.junctions else ():
             if bans is None:
-                bans, painted = [*restrictions, *osm_restrictions_over_ways(osm_file)], roads_painted_to_turn_back(osm_file)
+                bans = [*restrictions, *osm_restrictions_over_ways(osm_file)]
+                painted, straight_only = _painted_turn_arrows(osm_file)
             if _turns_back(base, way[0], way[-1]) and painted.isdisjoint(map(_driven_way, way[:-1])) and not any(
-                    _made_for_turning_back(base, road) for road in way):
+                    _made_for_turning_back(base, road) and not _painted_straight_before(way[:index], straight_only)
+                    for index, road in enumerate(way)):
                 continue
             if not any(_forbids(row, base, way) for row in bans):
                 lost.setdefault(cluster, {}).setdefault((way[0], way[-1]), set()).update(links)
     return lost
+
+
+def _painted_straight_before(way: tuple[str, ...], straight_only: Mapping[str, bool]) -> bool:
+    """Whether the last painted piece along ``way`` before a link road paints every lane straight-on only."""
+    for road in reversed(way):
+        driven = _driven_way(road)
+        if driven in straight_only:
+            return straight_only[driven]
+    return False
 
 
 def _missing_ways(base: NetView, joined: NetView,
