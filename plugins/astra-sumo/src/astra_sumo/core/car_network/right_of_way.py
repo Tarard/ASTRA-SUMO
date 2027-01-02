@@ -40,7 +40,7 @@ OVER_M = 2.5  # and do so over this length: at a right angle they are that near 
 _TURNS = {"s": 0, "r": 1, "R": 1, "l": 2, "L": 2, "t": 3}
 _ARMS = (0.5, 0.4, 0.3, 0.6, 0.7, 0.2, 0.1, 0.0)  # of a curve, as drawing.curve_between; the first is what netconvert comes near to
 
-_ROUNDS = 3
+_ROUNDS = 8
 
 Turn = tuple[str, str]  # from one road into another
 
@@ -255,21 +255,23 @@ def let_crossing_ways_yield(net: Net) -> dict[str, Any]:
                               "junctions_with_a_ring": len({roads.end(first[0]) for first, _second in in_a_ring})}
     if not unseen and not in_a_ring:
         return {"status": "no_effect", **report}
+    told: list[tuple[Turn, Turn]] = []
     if unseen:
         curves, not_drawn, reason = write_ways(net, _drawn_apart(roads, ways, yields, unseen))
-        ways, yields = _ways(net.root), _yields_to(net.root)
-        told = _who_yields(roads, ways, yields, _unseen(ways, yields))
-        report |= {"ways_drawn_apart": len(curves), "not_drawn": not_drawn[:EXAMPLES], **({"drawing_failed": reason} if reason else {}),
-                   "told_who_yields": len(told), "examples": [[*first, *second] for first, second in told[:EXAMPLES]]}
-        if told and (reason := _tell(net, told)):
-            return {"status": "blocked", "reason": reason, "error": net.error, **report}
+        report |= {"ways_drawn_apart": len(curves), "not_drawn": not_drawn[:EXAMPLES], **({"drawing_failed": reason} if reason else {})}
     ordered: list[tuple[Turn, Turn]] = []
-    for _round in range(_ROUNDS):  # a row holds for all lanes of two roads, and may close another ring
-        if not (in_a_ring := _in_one_order(roads, _ways(net.root), _yields_to(net.root))):
+    for _round in range(_ROUNDS):  # a row holds for all lanes of two roads: it may close a ring, or take away what two other ways knew of each other
+        ways, yields = _ways(net.root), _yields_to(net.root)
+        rows = [row for row in _who_yields(roads, ways, yields, _unseen(ways, yields)) if row not in told]
+        told += rows
+        if not rows:
+            rows = _in_one_order(roads, ways, yields)
+            ordered += rows
+        if not rows:
             break
-        if reason := _tell(net, in_a_ring):
+        if reason := _tell(net, rows):
             return {"status": "blocked", "reason": reason, "error": net.error, **report}
-        ordered += in_a_ring
     ways, yields = _ways(net.root), _yields_to(net.root)
-    return {"status": "measured", **report, "pairs_left": len(_unseen(ways, yields)), "told_in_a_ring": [[*first, *second] for first, second in ordered[:EXAMPLES]],
+    return {"status": "measured", **report, "told_who_yields": len(told), "examples": [[*first, *second] for first, second in told[:EXAMPLES]],
+            "told_in_a_ring": [[*first, *second] for first, second in ordered[:EXAMPLES]], "pairs_left": len(_unseen(ways, yields)),
             "rings_left": len({roads.end(first[0]) for first, _second in _in_one_order(roads, ways, yields)})}
