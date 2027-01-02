@@ -206,18 +206,18 @@ def test_two_junctions_close_together_run_on_one_clock_and_still_follow_the_cars
     joined = Path(report["file"])
     [row] = report["junction_lights_together"]
     assert report["lights_after"] == 1 and set(row["starts_later_by_s"]) == {"2", "3"}
-    [share] = row["share_of_cars_let_in_that_arrive_at_red"].values()
-    assert share["one_clock"] < share["two_clocks"]
+    [share] = row["green_of_use_on_the_way_that_fares_worst"].values()
+    assert share["one_clock"] >= junction_lights.KEPT * share["two_clocks"]
     for turn in (("1-2", "2-3"), ("5-2", "2-3"), ("2-3", "3-9"), ("6-3", "3-9")):
         assert _share(joined, turn) == pytest.approx(_share(net, turn), abs=0.012)
-    # The road between them is open for most of the cars that are let in, far more than two clocks would give by chance.
+    # Both roads that lead into the piece between find the second stop line open for their share of its green: neither gives way to the other.
     [states] = _programs(joined).values()
     seconds = [state for length, state in states for _ in range(round(length))]
     links = _links(joined)
-    into = [links[("1-2", "2-3")][1], links[("5-2", "2-3")][1]]
-    fed = [sum(state[index] in "Gg" for index in into) for state in seconds]
-    through = sum(count for second, count in enumerate(fed) if seconds[(second + 4) % len(seconds)][links[("2-3", "3-9")][1]] in "Gg")
-    assert through / sum(fed) > _share(joined, ("2-3", "3-9")) + 0.02
+    onward = links[("2-3", "3-9")][1]
+    open_for = [sum(state[links[(road, "2-3")][1]] in "Gg" and seconds[(second + 4) % len(seconds)][onward] in "Gg"
+                    for second, state in enumerate(seconds)) for road in ("1-2", "5-2")]
+    assert min(open_for) >= 0.4 * sum(open_for)
 
 
 def test_the_joint_program_still_follows_the_cars(tmp_path: Path) -> None:
@@ -250,12 +250,17 @@ def test_a_short_green_keeps_a_stage_to_grow_in(tmp_path: Path) -> None:
     assert longest >= 50
 
 
-def test_junctions_whose_cars_gain_nothing_by_one_clock_stay_apart(tmp_path: Path) -> None:
-    """Node 2 lets a car in every second, whatever the other light shows: no start of the other one is better than another."""
-    net = _two_junctions(tmp_path)
-    west, south = _links(net)[("1-2", "2-3")][1], _links(net)[("5-2", "2-3")][1]
-    one, other = ("".join("G" if index == green else "r" for index in range(2)) for green in (west, south))
-    _with_programs(net, {"2": [(45, one), (45, other)], "3": [(45, "Gr"), (45, "rG")]})
+def test_junctions_stay_apart_where_one_clock_would_starve_a_road(tmp_path: Path) -> None:
+    """Three roads lead into the piece between, one after the other, and its second stop line is open for a third of the cycle. On one clock that
+    is always the same road's third; on two clocks each has its turn."""
+    net = _net(tmp_path, {WEST: (0, 0), "2": (400, 0), "3": (425, 0), EAST: (900, 0), SOUTH: (400, -300), "7": (400, 300), NORTH: (425, 300)},
+               ["1-2", "2-3", "3-9", "5-2", "7-2", "6-3"], {"2", "3"})
+    links = _links(net)
+    into = {road: links[(road, "2-3")][1] for road in ("1-2", "5-2", "7-2")}
+    onward = links[("2-3", "3-9")][1]
+    _with_programs(net, {"2": [(30, "".join("G" if index == green else "r" for index in range(3))) for green in into.values()],
+                         "3": [(30, "".join("G" if index == onward else "r" for index in range(2))),
+                               (60, "".join("r" if index == onward else "G" for index in range(2)))]})
     report = one_light_per_junction(net, _osm(tmp_path), tmp_path / "joined.net.xml")
     assert report["status"] == "no_effect"
     assert [(row["light"], row["near"], row["reason"]) for row in report["left_open"]] == [("2", "3", "one_clock_does_not_help")]
@@ -276,13 +281,14 @@ def test_the_starts_of_a_ring_of_lights_are_the_best_of_all(step: int) -> None:
     import numpy as np
 
     numbers, cycle = np.random.default_rng(3), 12
-    between = {pair: junction_lights._Between(numbers.uniform(0, 10, cycle), 5.0, 20, numbers.integers(0, 2, cycle)) for pair in ("ab", "bc", "cd", "da")}
+    between = {pair: junction_lights._Between([(numbers.uniform(0, 10, cycle), 10) for _way in range(2)], numbers.integers(0, 2, cycle))
+               for pair in ("ab", "bc", "cd", "da")}
     between = {tuple(pair): row for pair, row in between.items()}
 
     def cost(shift: dict[str, int]) -> tuple[float, int, float]:
         at = [(row, (shift[one] - shift[other]) % cycle) for (one, other), row in between.items()]
-        return (round(sum(max(0.0, row.missing(row.by_shift[seconds])) for row, seconds in at), 5), sum(int(row.stuck[seconds]) for row, seconds in at),
-                round(sum(float(row.by_shift[seconds]) for row, seconds in at), 4))
+        return (round(sum(float(row.lacks()[seconds]) for row, seconds in at), 5), sum(int(row.stuck[seconds]) for row, seconds in at),
+                round(sum(float(row.unserved()[seconds]) for row, seconds in at), 5))
 
     found = junction_lights._best_shifts(list("abcd"), between, cycle, step)
     assert cost(found) == min(cost(dict(zip("abcd", (0, *rest)))) for rest in product(range(0, cycle, step), repeat=3))
@@ -291,7 +297,7 @@ def test_the_starts_of_a_ring_of_lights_are_the_best_of_all(step: int) -> None:
 def test_lights_that_hang_together_too_closely_are_searched_in_wider_steps(monkeypatch) -> None:
     import numpy as np
 
-    row = junction_lights._Between(np.arange(12.0), 5.0, 20, np.zeros(12))
+    row = junction_lights._Between([(np.arange(12.0), 12)], np.zeros(12))
     monkeypatch.setattr(junction_lights, "_TABLE_LIMIT", 40)
     between = {("a", "b"): row, ("b", "c"): row, ("c", "a"): row}
     assert junction_lights._best_shifts(["a", "b", "c"], between, 12, 1) is None

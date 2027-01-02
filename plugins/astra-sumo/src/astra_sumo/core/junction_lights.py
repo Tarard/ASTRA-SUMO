@@ -18,9 +18,11 @@ What goes together:
    lights at most, and at most ``PIECES_M`` lie between the outlines of their nodes; or at most ``TOUCH_M`` lie between them. A
    street with two carriageways cuts a junction into pieces that one-way roads connect. Between two junctions of a street cars
    drive both ways: they keep a light each, also where they stand close. The pieces go under one controller. Each keeps the stages
-   netconvert planned for it, and they still follow the cars. They are shifted against each other so that the roads between them
-   are open while cars are fed into them: on every such road in the group fewer cars must arrive at red than with two clocks. A
-   light for which no shift does that keeps its own clock.
+   netconvert planned for it, and they still follow the cars. They are shifted against each other so that cars which get green at
+   one stop line find the next one open, or room before it. Every way over two stop lines counts by itself: it keeps at least
+   ``KEPT`` of the green that would be of use to it on two clocks, and then the ways that fare worst get as much as can be. (Until January
+   2027 the cars at red were added up over all ways: a main road then won and a side street could lose all its green.) A light
+   for which no shift does that keeps its own clock.
 2. A plain light goes to the nearest junction light at most ``NEAR_M`` away (outline to outline, or along the road to the stop line)
    and is open in every stage: the junction's own stop line stops the cars. The light stays in the network, for a program that
    knows when people cross. It stops nobody until then.
@@ -55,7 +57,7 @@ import math
 import re
 import xml.etree.ElementTree as ET
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -72,6 +74,11 @@ WIDE_M = 75.0
 # A car needs about this long to react, and drives about this fast over the few metres between two lights.
 START_S = 2.0
 SPEED_MPS = 10.0
+# Room that a standing car takes, and the time after which the next one follows it over a stop line.
+CAR_M = 7.5
+CAR_S = 2.0
+# On one clock every way over two stop lines keeps at least this share of the green that is of use to it on two clocks.
+KEPT = 0.8
 _GREEN = frozenset("Gg")
 _ROW_LIMIT = 200
 _TABLE_LIMIT = 2_000_000
@@ -409,20 +416,28 @@ class _Near:
 
 
 class _Between(NamedTuple):
-    """Of the cars that two lights let into the roads between them, those that arrive at red at the other one.
+    """Two lights with roads between them, for every number of seconds that the first light starts later than the second."""
 
-    For every number of seconds that the first light starts later than the second, and for two clocks that know nothing of each
-    other. A stream counts as one car in every second of its green."""
-
-    by_shift: Any
-    two_clocks: float
-    cars: int
+    # Each way over both stop lines: how many seconds of its green are of use (``_ways``), and how long the green is.
+    ways: list[tuple[Any, int]]
     # How many greens of the two find no second in which the other light follows the cars too: they could not get longer.
     stuck: Any
 
-    def missing(self, at_red: Any) -> Any:
-        """By how many cars one clock fails to be better than two: at least one car fewer must arrive at red."""
-        return at_red - self.two_clocks + 1.0
+    def lacks(self) -> Any:
+        """The seconds that the ways lack to ``KEPT`` of what two clocks that know nothing of each other give them, all together."""
+        import numpy as np
+
+        return sum((np.maximum(KEPT * useful.mean() - useful, 0.0) for useful, _green in self.ways), np.zeros(len(self.stuck)))
+
+    def unserved(self) -> Any:
+        """How far the ways are from having all their green; a way with little of it counts more than two with half of theirs."""
+        import numpy as np
+
+        return sum(((1.0 - useful / green) ** 2 for useful, green in self.ways), np.zeros(len(self.stuck)))
+
+    def worst(self, later: int) -> tuple[float, float] | None:
+        """For the way that fares worst the share of its green that is of use, on two clocks and on one."""
+        return min(((float(useful.mean() / green), float(useful[later] / green)) for useful, green in self.ways), key=lambda row: row[1], default=None)
 
 
 def _by_second(stages: list[_Stage]) -> list[int]:
@@ -430,12 +445,45 @@ def _by_second(stages: list[_Stage]) -> list[int]:
     return [number for number, stage in enumerate(stages) for _ in range(round(stage.seconds))]
 
 
+def _ways(net: _Net, start: str, end: str, edge_id: str, metres: float, feeding: set[int], later: int) -> Iterator[tuple[Any, int]]:
+    """The ways over two stop lines: from a road into light ``start``, along ``edge_id``, out of light ``end`` into another road.
+
+    A second of the first green is of use when a car that starts in it finds the second light open, or finds room before it: one car for every
+    ``CAR_M``, one every ``CAR_S`` seconds. Yields these seconds for every shift of the two lights, and the length of the green. ``later``
+    is 1 if the shift is that of ``start`` and -1 if it is that of ``end``."""
+    import numpy as np
+
+    cycle, room_s = net.cycle(start), CAR_S * max(metres / CAR_M, 1.0)
+    arrive = np.arange(cycle) + round(START_S + metres / SPEED_MPS)
+    into: dict[str, set[int]] = defaultdict(set)
+    out: dict[str, set[int]] = defaultdict(set)
+    for index in feeding:
+        for link in net.links[start][index]:
+            if link.car:
+                into[link.start].add(index)
+    for index, rows in net.links[end].items():
+        for link in rows:
+            if link.start == edge_id and link.car:
+                out[link.end].add(index)
+
+    def green(tl: str, links: set[int]) -> Any:
+        stages = net.stages(tl)
+        return np.array([any(stages[number].state[index] in _GREEN for index in links) for number in _by_second(stages)])
+
+    for _road, before in sorted(into.items()):
+        starts = green(start, before)
+        for _exit, behind in sorted(out.items()):
+            goes_on = green(end, behind)
+            if starts.any() and not goes_on.all():
+                both = np.array([int((starts & goes_on[(arrive + later * seconds) % cycle]).sum()) for seconds in range(cycle)])
+                yield both + np.minimum(room_s, starts.sum() - both), int(starts.sum())
+
+
 def _between(net: _Net, pair: tuple[str, str]) -> _Between:
     import numpy as np
 
-    cycle = net.cycle(pair[0])
-    by_shift, two_clocks, cars = np.zeros(cycle), 0.0, 0
-    for start, end, sign in ((*pair, 1), (*pair[::-1], -1)):
+    cycle, ways = net.cycle(pair[0]), []
+    for start, end, later in ((*pair, 1), (*pair[::-1], -1)):
         feeding: dict[str, tuple[float, set[int]]] = {}
         for index, rows in net.links[start].items():
             for link in rows:
@@ -443,48 +491,36 @@ def _between(net: _Net, pair: tuple[str, str]) -> _Between:
                 if hit is not None:
                     metres, indices = feeding.setdefault(hit[1], (hit[0], set()))
                     indices.add(index)
-        first, second = net.stages(start), net.stages(end)
         for edge_id, (metres, indices) in sorted(feeding.items()):
-            lanes: dict[str, set[int]] = defaultdict(set)
-            for index, rows in net.links[end].items():
-                for link in rows:
-                    if link.start == edge_id and link.car:
-                        lanes[link.lane].add(index)
-            let_in = np.array([sum(first[number].state[index] in _GREEN for index in indices) for number in _by_second(first)])
-            shut = np.array([1.0 - sum(any(second[number].state[index] in _GREEN for index in lane) for lane in lanes.values()) / len(lanes)
-                             for number in _by_second(second)])
-            arrive = np.arange(cycle) + round(START_S + metres / SPEED_MPS)
-            by_shift += [float(let_in @ shut[(arrive + sign * seconds) % cycle]) for seconds in range(cycle)]
-            two_clocks += float(let_in.sum() * shut.mean())
-            cars += int(let_in.sum())
+            ways += _ways(net, start, end, edge_id, metres, indices, later)
     stuck = np.zeros(cycle)
-    for tl, other, sign in ((*pair, 1), (*pair[::-1], -1)):
+    for tl, other, later in ((*pair, 1), (*pair[::-1], -1)):
         running, following = np.array(_by_second(net.stages(tl))), np.array([
             net.stages(other)[number].longest > net.stages(other)[number].shortest for number in _by_second(net.stages(other))])
         for number, stage in enumerate(net.stages(tl)):
             if stage.longest > stage.shortest:
                 at = np.flatnonzero(running == number)
-                stuck += [not following[(at + sign * seconds) % cycle].any() for seconds in range(cycle)]
-    return _Between(by_shift, two_clocks, cars, stuck)
+                stuck += [not following[(at + later * seconds) % cycle].any() for seconds in range(cycle)]
+    return _Between(ways, stuck)
 
 
 def _shifts(lights: list[str], between: Mapping[tuple[str, str], _Between], cycle: int) -> dict[str, int]:
-    """By how many seconds each light of a group starts later: each pair better than with two clocks, then as few greens as can be
-    that could not get longer, then the fewest cars at red.
+    """By how many seconds each light of a group starts later: no way may lack green against two clocks, then as few greens as can be
+    that could not get longer, then the ways that fare worst get the most.
 
     In steps of a second, or wider ones where so many lights hang together that the tables would get too large."""
     return next(shift for step in range(1, cycle + 1) if (shift := _best_shifts(lights, between, cycle, step)) is not None)
 
 
 def _best_shifts(lights: list[str], between: Mapping[tuple[str, str], _Between], cycle: int, step: int) -> dict[str, int] | None:
-    """The best of all combinations. The cars at red of a pair depend on the difference of its shifts alone, so one light after the
-    other can be taken out, with its best start for every start of its neighbours."""
+    """The best of all combinations. How a pair fares depends on the difference of its shifts alone, so one light after the other can be
+    taken out, with its best start for every start of its neighbours."""
     import numpy as np
 
     starts = np.arange(0, cycle, step)
     tables = []
     for pair, row in between.items():
-        cost = np.round(np.maximum(row.missing(row.by_shift), 0.0), 6) * 1e7 + row.stuck * 1e4 + row.by_shift
+        cost = np.round(row.lacks(), 6) * 1e7 + row.stuck * 1e4 + row.unserved() * 100.0
         tables.append((pair, cost[(starts[:, None] - starts[None, :]) % cycle]))
     taken = []
     for _ in lights[1:]:
@@ -546,8 +582,8 @@ class _Joint(NamedTuple):
     junctions: list[str]
     stages: list[_Stage]
     shift: dict[str, int]
-    # For each pair of junction lights with a road between them, and the cars at red on it on one clock.
-    roads: dict[tuple[str, str], tuple[_Between, float]]
+    # For each pair of junction lights with a road between them, and by how many seconds the first starts later than the second.
+    roads: dict[tuple[str, str], tuple[_Between, int]]
     # Light and seconds of the greens that no longer follow the cars.
     stuck: list[tuple[str, float]]
 
@@ -568,8 +604,7 @@ def _joint_program(net: _Net, lights: list[str]) -> _Joint:
     if len(junctions) > 1:
         between = {pair: _between(net, pair) for pair in net.linked(junctions)}
         shift = _shifts(junctions, between, net.cycle(order[0]))
-        roads = {(one, other): (row, float(row.by_shift[(shift[one] - shift[other]) % len(row.by_shift)]))
-                 for (one, other), row in between.items()}
+        roads = {(one, other): (row, (shift[one] - shift[other]) % len(row.stuck)) for (one, other), row in between.items()}
         stages, stuck = _side_by_side({tl: net.stages(tl) for tl in junctions}, shift)
     rows = []
     for stage in stages:
@@ -645,10 +680,10 @@ def one_light_per_junction(net_file: Path, osm_file: Path | None, output: Path, 
         programs = [_joint_program(net, lights) for lights in groups]
         missing: dict[str, float] = defaultdict(float)
         for row in programs:
-            for pair, (road, one_clock) in row.roads.items():
-                if (cars := road.missing(one_clock)) > 1e-6:
+            for pair, (road, later) in row.roads.items():
+                if (seconds := float(road.lacks()[later])) > 1e-6:
                     for tl in pair:
-                        missing[tl] += cars
+                        missing[tl] += seconds
         if not missing:
             break
         # The light that fits least keeps its own clock.
@@ -668,9 +703,9 @@ def one_light_per_junction(net_file: Path, osm_file: Path | None, output: Path, 
         "lights_open_in_every_stage": sum(len(row.base) - len(row.junctions) for row in programs if row.junctions),
         "junction_lights_together": [
             {"controller": next(iter(row.base)), "starts_later_by_s": row.shift,
-             "share_of_cars_let_in_that_arrive_at_red": {
-                 " - ".join(pair): {"two_clocks": round(road.two_clocks / road.cars, 2), "one_clock": round(one_clock / road.cars, 2)}
-                 for pair, (road, one_clock) in row.roads.items()},
+             "green_of_use_on_the_way_that_fares_worst": {
+                 " - ".join(pair): {"two_clocks": round(worst[0], 2), "one_clock": round(worst[1], 2)}
+                 for pair, (road, later) in row.roads.items() if (worst := road.worst(later))},
              "greens_that_no_longer_follow_the_cars": [{"light": tl, "seconds": seconds} for tl, seconds in row.stuck]}
             for row in programs if row.shift][:_ROW_LIMIT],
         "wider_than_m": {"limit": WIDE_M, "controllers": wide}, "left_open_count": len(left_open), "left_open": left_open[:_ROW_LIMIT],

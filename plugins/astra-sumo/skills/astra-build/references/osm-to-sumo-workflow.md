@@ -66,8 +66,9 @@ few metres, on two clocks. So a build that writes only the `vehicle` layer puts 
   page. `maybe_two_junctions` are junction lights within 35 m that the map does not tell apart from two junctions: some are one.
   Which lights belong together is read from distances, directions, street names and crossings, not from the city's controllers,
   and the distances are fitted. Where the city publishes its controllers, compare.
-- The greens stay those of netconvert's plan. `junction_lights_together` gives, for each road between two junction lights, the
-  share of the cars that arrive at red, on two clocks and on one.
+- The greens stay those of netconvert's plan. `junction_lights_together` gives, for each two junction lights with a road between them, how much
+  of its green is of use to the way over both that fares worst (the second stop line is open or has room before it), on two clocks and on
+  one. Where one clock would take more than a fifth of that from any way, the lights keep two: `one_clock_does_not_help` in `left_open`.
 - A twin run and `astra network lane-movements` may plan all programs again; the lights stay together.
 - A build with the `multimodal` layer keeps its separate lights: people walk there.
 
