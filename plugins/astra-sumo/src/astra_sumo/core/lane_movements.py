@@ -287,7 +287,7 @@ def restate_connections(*, net_file: Path, movements_csv: Path, output_dir: Path
     lane binds to the network, or netconvert fails, or the candidate does not hold the stated connections.
     """
     from .command_runner import run_command
-    from .junction_lights import plan_lights_again
+    from .junction_lights import plan_lights_again, settle_waiting_places
 
     net_file, movements_csv, output_dir = Path(net_file).resolve(strict=True), Path(movements_csv).resolve(strict=True), Path(output_dir).resolve()
     candidate, patch, report_file = output_dir / "network.net.xml", output_dir / "lane-movements.con.xml", output_dir / "lane-movements.json"
@@ -338,6 +338,7 @@ def restate_connections(*, net_file: Path, movements_csv: Path, output_dir: Path
             return finish("blocked", reason="netconvert_could_not_plan_the_signal_programs_again", patch_file=str(patch),
                           signal_programs=signals, error=(again.stderr or again.error)[-800:])
         first.unlink()
+        signals["waiting_places"] = settle_waiting_places(candidate, timeout_seconds=timeout_seconds)
         left = controllers_without_a_state_for_every_link(candidate)
         if left:
             return finish("blocked", reason="signal_programs_do_not_cover_their_links", patch_file=str(patch),

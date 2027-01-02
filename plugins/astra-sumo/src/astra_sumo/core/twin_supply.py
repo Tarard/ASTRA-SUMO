@@ -172,8 +172,9 @@ def replanned_network(net_file: Path, output: Path, *, timeout_seconds: float = 
 
     Nothing is written when no program of the network has such a phase: its programs may be somebody's own and
     stay. The signal indices of the copy differ from the network's, so programs made for one do not fit the other.
+    ``waiting_places`` says what became of the places inside junctions where cars wait, which netconvert sets anew in such a run.
     """
-    from .junction_lights import plan_lights_again
+    from .junction_lights import plan_lights_again, settle_waiting_places
 
     probe = served_programs(net_file, output.with_suffix(".probe.add.xml"))
     if probe["file"] is None:
@@ -184,9 +185,10 @@ def replanned_network(net_file: Path, output: Path, *, timeout_seconds: float = 
         return {"status": "blocked", "reason": "netconvert_could_not_plan_the_programs_again", "file": None,
                 "programs_with_unserved_phases": probe["programs_without_unserved_phases"],
                 "error": (result.stderr or result.error)[-800:]}
+    waiting = settle_waiting_places(output, timeout_seconds=timeout_seconds)
     controllers = sum(1 for _event, element in ET.iterparse(output, events=("end",)) if element.tag == "tlLogic")
     return {"status": "measured", "file": str(output), "controllers": controllers,
-            "programs_with_unserved_phases": probe["programs_without_unserved_phases"]}
+            "programs_with_unserved_phases": probe["programs_without_unserved_phases"], "waiting_places": waiting}
 
 
 # Arms within this angle of each other arrive side by side; arms further than 180 minus it apart face each other.

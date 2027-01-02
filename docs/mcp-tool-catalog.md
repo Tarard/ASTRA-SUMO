@@ -53,7 +53,7 @@ without a lane change on a road too short for it, and of two ways that cross ins
 file) and waits where it stands in nobody's way (`contPos`). Each step has its own report there, with the places it left as they were;
 `steps_blocked` names a step that could not be used as a whole. `old_edges_file` says where every edge of the layer went (`shift_m`: new
 position = `shift_m` + old position; `also`: further rows where the road was cut, as behind a widened exit; `inside`: it lies in a junction
-now, and `edge` and `at_m` name the road that stops there). Then its lights are planned again for the roads it has (`car_signals`). The layer file itself and a build that writes the `multimodal` layer stay as they are.
+now, and `edge` and `at_m` name the road that stops there). Then its lights are planned again for the roads it has (`car_signals`), and the places where cars wait inside a junction, which netconvert sets anew with the lights, are looked at once more (`car_signals.waiting_places`). The layer file itself and a build that writes the `multimodal` layer stay as they are.
 The lights of one junction then become one light (`car_signals.one_light_per_junction`). Foot crossings and stop lines up to
 35 m from a junction light go into it and are open in every stage; the pieces into which a street with two carriageways cuts a
 junction run on one clock. The report names the joint controllers, those wider than 75 m, and with its reason every light that

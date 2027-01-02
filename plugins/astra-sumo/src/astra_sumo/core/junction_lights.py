@@ -44,6 +44,7 @@ Left as it is, and listed in ``left_open`` with the reason:
 - two pieces of a junction with different cycles, or for which one clock does not help.
 
 ``plan_lights_again`` is for a network whose programs netconvert has to plan anew: it takes the lights apart for that run.
+``settle_waiting_places`` comes after such a run, because netconvert then also decides anew who waits inside a junction.
 
 The distances are fitted to three registers of real controllers, those of Hamburg and Zurich and the numbers in a hand-made network of
 Ingolstadt. ``NEAR_M`` is the distance at which the build joins signals anyway (``tls_join_distance_m``). Over one-way roads two
@@ -767,3 +768,37 @@ def plan_lights_again(net_file: Path, output: Path, *, timeout_seconds: float) -
         groups = [[light for light in lights if light in again.lights] for lights in net.together.values()]
         _write(again, [_joint_program(again, lights) for lights in groups if len(lights) > 1], output, output)
     return result
+
+
+def settle_waiting_places(net_file: Path, *, timeout_seconds: float) -> dict[str, Any]:
+    """Look once more, in a network for cars alone, at who waits inside a junction (``car_network.waiting``).
+
+    netconvert decides that anew whenever it plans the lights and adds places that no step before has seen: 6, 13 and 25 in Hamburg,
+    Zurich and Ingolstadt (January 2027). Cars with green drove into who waited at 2, 3 and 7 of them. The file is written again only if
+    every link, light and program, and every row that says who gives way (``prohibition``), stays as it is."""
+    from .car_network import _FAILURES
+    from .car_network.model import Net, classes_of
+    from .car_network.waiting import clear_the_waiting_places
+
+    def programs_and_rights(root: ET.Element) -> tuple[dict[str, Any], list[dict[str, str]]]:
+        return ({logic.get("id", ""): (dict(logic.attrib), [(part.tag, dict(part.attrib)) for part in logic]) for logic in root.iter("tlLogic")},
+                [dict(row.attrib) for row in root.iter("prohibition")])
+
+    net_file = Path(net_file).resolve()
+    work = net_file.with_name(net_file.name + ".waiting.net.xml")
+    try:
+        net = Net(net_file, work, timeout_seconds)
+        if any(not classes_of(lane) for edge in net.root.findall("edge") if edge.get("function") != "internal" for lane in edge.findall("lane")):
+            return {"status": "no_effect", "reason": "the_network_has_lanes_for_walkers_or_cycles"}
+        before = programs_and_rights(net.root)
+        report = clear_the_waiting_places(net)
+        if report["status"] != "measured":
+            return report
+        if programs_and_rights(net.root) != before:
+            return {**report, "status": "blocked", "reason": "a_program_or_a_prohibition_changed"}
+        net.tree.write(work, encoding="utf-8", xml_declaration=True)
+        work.replace(net_file)
+    except _FAILURES as error:
+        work.unlink(missing_ok=True)
+        return {"status": "blocked", "reason": "the_waiting_places_could_not_be_settled", "error": repr(error)[:400]}
+    return report

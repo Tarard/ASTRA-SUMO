@@ -113,7 +113,8 @@ def test_programs_that_lack_a_state_are_planned_again_with_the_lights_of_a_junct
     report = sumo_network_lane_movements(net_file=str(net), movements_csv=str(_movements(tmp_path / "in/movements.csv")),
                                          output_dir=str(tmp_path / "out"))
     assert report["status"] == "measured" and calls == [("network.kept-programs.net.xml", "network.net.xml")]
-    assert report["signal_programs"] == {"planned_again": True, "controllers_whose_program_lacked_a_state": ["j"]}
+    waiting = report["signal_programs"].pop("waiting_places")
+    assert report["signal_programs"] == {"planned_again": True, "controllers_whose_program_lacked_a_state": ["j"]} and waiting["status"] == "measured"
     assert sorted(path.name for path in (tmp_path / "out").glob("*.xml")) == ["lane-movements.con.xml", "network.net.xml"]
 
 

@@ -11,7 +11,7 @@ import pytest
 from astra_sumo.core.candidate_contracts import file_sha256
 from astra_sumo.core.command_runner import run_command
 from astra_sumo.core import junction_lights
-from astra_sumo.core.junction_lights import one_light_per_junction, plan_lights_again
+from astra_sumo.core.junction_lights import one_light_per_junction, plan_lights_again, settle_waiting_places
 from native_sumo import start_sumo
 
 pytestmark = pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
@@ -378,6 +378,70 @@ def test_a_twin_keeps_the_lights_together_when_it_plans_the_programs_again(tmp_p
     report = replanned_network(joined, tmp_path / "again.net.xml")
     assert (report["status"], report["controllers"]) == ("measured", 1)
     assert _programs(tmp_path / "again.net.xml") == programs
+
+
+def _slanting_junction(tmp_path: Path, *options: str) -> Path:
+    """Two nodes on a slant joined to one junction with a light: cars that turn left wait on the way of those they let go."""
+    nodes = {"p": (0, 0), "q": (7, -7), "w": (-200, 0), "n": (158, 123), "e": (205, -35), "s": (-21, -205)}
+    roads = {"west": "w-p", "mid": "p-q", "east": "q-e", "north": "n-p", "south": "s-q"}
+    (tmp_path / "in.nod.xml").write_text("<nodes>" + "".join(
+        f'<node id="{name}" x="{x}" y="{y}" type="{"traffic_light" if name in "pq" else "priority"}"/>' for name, (x, y) in nodes.items())
+        + '<join nodes="p q"/></nodes>')
+    (tmp_path / "in.edg.xml").write_text("<edges>" + "".join(
+        f'<edge id="{sign}{name}" from="{row[0]}" to="{row[1]}" numLanes="1" speed="13.89" disallow="pedestrian"/>'
+        for name, road in roads.items() for sign, row in (("", road.split("-")), ("-", road.split("-")[::-1]))) + "</edges>")
+    net = tmp_path / "in.net.xml"
+    done = run_command(["netconvert", "-n", str(tmp_path / "in.nod.xml"), "-e", str(tmp_path / "in.edg.xml"), "--no-turnarounds", "true", *options,
+                        "-o", str(net)])
+    assert done.returncode == 0, done.stderr
+    return net
+
+
+def _told_to_wait(net: Path) -> set[str]:
+    """The places inside junctions where cars wait that are written into the file."""
+    return {link.get("contPos") for link in ET.parse(net).getroot().iter("connection") if link.get("contPos")}
+
+
+def test_who_waits_inside_a_junction_is_looked_at_again_when_the_lights_are_planned_again(tmp_path: Path) -> None:
+    """netconvert sets the places where cars wait anew with every light it plans, and some of them lie in the way of cars with green."""
+    from astra_sumo.core.twin_supply import replanned_network
+
+    net = _slanting_junction(tmp_path)
+    assert plan_lights_again(net, tmp_path / "planned.net.xml", timeout_seconds=60).status == "pass"
+    planned = tmp_path / "planned.net.xml"
+    programs, links = _programs(planned), _links(planned)
+    report = settle_waiting_places(planned, timeout_seconds=60)
+    assert report["status"] == "measured" and report["places_moved_back"] + report["wait_at_the_stop_line"] == len(_told_to_wait(planned)) > 0
+    assert (_programs(planned), _links(planned)) == (programs, links)
+    was = file_sha256(planned)
+    assert settle_waiting_places(planned, timeout_seconds=60)["status"] == "no_effect" and file_sha256(planned) == was
+    assert not list(tmp_path.glob("*.waiting*"))
+    # The step that plans the lights of a network for cars does it by itself. It plans only where a stage serves nobody.
+    tree = ET.parse(net)
+    logic = tree.getroot().find("tlLogic")
+    logic.insert(0, ET.Element("phase", duration="20", state="r" * len(logic.find("phase").get("state"))))
+    tree.write(net)
+    again = replanned_network(net, tmp_path / "again.net.xml")
+    assert again["waiting_places"]["status"] == "measured" and _told_to_wait(Path(again["file"])) == _told_to_wait(planned)
+
+
+def test_places_where_cars_wait_stay_in_a_network_with_cycle_lanes_and_where_a_program_would_change(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from astra_sumo.core.car_network import waiting
+
+    for name, options in (("cycle", ("--bikelanes.guess", "true")), ("cars", ())):
+        (tmp_path / name).mkdir()
+        net = _slanting_junction(tmp_path / name, *options)
+        was = file_sha256(net)
+        if name == "cars":
+            def another_program(given: object) -> dict[str, str]:
+                given.root.find("tlLogic").find("phase").set("duration", "1")
+                return {"status": "measured"}
+
+            monkeypatch.setattr(waiting, "clear_the_waiting_places", another_program)
+        report = settle_waiting_places(net, timeout_seconds=60)
+        assert (report["status"], report["reason"]) == {
+            "cycle": ("no_effect", "the_network_has_lanes_for_walkers_or_cycles"), "cars": ("blocked", "a_program_or_a_prohibition_changed")}[name]
+        assert file_sha256(net) == was
 
 
 def test_a_counted_flow_is_set_against_the_junction_and_not_against_the_open_light(tmp_path: Path) -> None:
