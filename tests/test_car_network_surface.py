@@ -10,6 +10,7 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 import pytest
+import scipy.sparse
 import shapely
 
 from astra_sumo.core.car_network import surface
@@ -78,12 +79,33 @@ def _two_directions(folder: Path, lanes: int = 2, apart_m: float = 5.0, *options
                 {"east": ("a", "b", lanes, CENTRE), "west": ("c", "d", lanes, CENTRE)}, tags, *options)
 
 
-def _merge(folder: Path, main: int, ramp: int, on: int) -> Net:
-    """A motorway and a ramp that meet at 11 degrees and go on in one road, each drawn to the end of its line."""
+def _merge(folder: Path, main: int, ramp: int, on: int, rank: tuple[int, int] = (9, 5)) -> Net:
+    """A motorway and a ramp that meet at 11 degrees and go on in one road, each drawn to the end of its line. ``rank``: of the two."""
     net = _net(folder, {"a": (0, 0, "priority"), "r": (0, -60, "priority"), "m": (300, 0, "priority"), "b": (600, 0, "priority")},
-               {"main": ("a", "m", main, f'{CENTRE} priority="9"'), "ramp": ("r", "m", ramp, f'{CENTRE} priority="5"'),
+               {"main": ("a", "m", main, f'{CENTRE} priority="{rank[0]}"'), "ramp": ("r", "m", ramp, f'{CENTRE} priority="{rank[1]}"'),
                 "on": ("m", "b", on, f'{CENTRE} priority="9"')})
     return _ended(net, {"main": [(0, 0), (297, 0)], "ramp": [(0, -60), (297, -0.6)], "on": [(303, 0), (600, 0)]})
+
+
+def _lets_go_first(net: Net) -> set[tuple[str, str]]:
+    """(road, other): at the end of the two the cars of the road let those of the other go first, by the states that SUMO reads."""
+    states = {name: {link.get("state") for link in net.root.findall("connection") if link.get("from") == name} for name in Roads(net.root).edges}
+    return {(name, other) for name, other in itertools.permutations(states, 2)
+            if states[name] == {"m"} and states[other] == {"M"} and Roads(net.root).end(name) == Roads(net.root).end(other)}
+
+
+def _at(degrees: float, metres: float) -> Point:
+    """A place so many metres before the node at the origin, on a line that leads into it from the south-west."""
+    angle = np.radians(degrees)
+    return -metres * float(np.cos(angle)), -metres * float(np.sin(angle))
+
+
+def _two_into_one(folder: Path, lanes: int, one: tuple[float, float, int], two: tuple[float, float, int]) -> Net:
+    """Two roads of so many lanes that go on in one with as many. ``one`` and ``two``: degrees, metres and rank of each."""
+    net = _net(folder, {"a": (*_at(*one[:2]), "priority"), "r": (*_at(*two[:2]), "priority"), "m": (0, 0, "priority"), "b": (300, 0, "priority")},
+               {"one": ("a", "m", lanes, f'{CENTRE} priority="{one[2]}"'), "two": ("r", "m", lanes, f'{CENTRE} priority="{two[2]}"'),
+                "on": ("m", "b", lanes, f'{CENTRE} priority="9"')})
+    return _ended(net, {"one": [_at(*one[:2]), _at(one[0], 3)], "two": [_at(*two[:2]), _at(two[0], 3)], "on": [(3, 0), (300, 0)]})
 
 
 def test_two_carriageways_share_the_move(tmp_path: Path) -> None:
@@ -146,6 +168,76 @@ def test_a_ramp_without_a_lane_of_its_own_ends_where_it_is_clear(tmp_path: Path)
     assert report["m2_before"] > 50 and _shared_m2(after) == 0 and report["roads_ended_where_clear"] == ["ramp"]
     assert before.length("ramp") - 50 < after.length("ramp") < before.length("ramp") - 10
     assert all(abs(y) < 0.2 for _x, y in line_of(after, "main"))
+
+
+def test_the_road_that_lets_the_other_go_first_ends_also_when_it_goes_straight_on(tmp_path: Path) -> None:
+    """The cars of the ramp have the right of way here. Ended where it is clear they would drive over the last metres of the other road, where its
+    cars wait for them."""
+    net = _merge(tmp_path, 2, 2, 2, (5, 9))
+    assert _lets_go_first(net) == {("main", "ramp")}
+    report, before, after = _apart(net)
+    assert report["m2_before"] > 50 and _shared_m2(after) == 0 and report["roads_ended_where_clear"] == ["main"]
+    assert before.length("main") - 50 < after.length("main") < before.length("main") - 10 and _lets_go_first(net) == {("main", "ramp")}
+    assert after.length("ramp") == pytest.approx(before.length("ramp"), abs=1)
+
+
+@pytest.mark.parametrize(("rank", "waiting"), [((9, 5), False), ((5, 9), True)])
+def test_what_cars_drive_over_inside_a_junction_is_counted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rank: tuple[int, int], waiting: bool) -> None:
+    """The ramp ends where it is clear; its cars go on over the last metres of the other road, which is no shared ground of two roads."""
+    monkeypatch.setattr(surface._Plan, "who_ends", lambda _plan, _first, _second, _which: ("ramp", "main", True))
+    report, _before, _after = _apart(_merge(tmp_path, 2, 2, 2, rank))
+    assert report["m2_after"] == 0 and report["m2_driven_over_before"] < 5 < 20 < report["m2_driven_over_after"]
+    assert (report["m2_driven_over_where_cars_wait_after"] > 20) == waiting == bool(report["driven_over_where_cars_wait"])
+
+
+def test_both_roads_end_beside_each_other_where_the_one_that_waits_is_too_short(tmp_path: Path) -> None:
+    net = _two_into_one(tmp_path, 5, (0, 60, 12), (-25, 24, 11))  # 24 m of road, and the two are not clear of each other on any of them
+    report, before, after = _apart(net)
+    assert report["m2_before"] > 150 and _shared_m2(after) == 0 and report["roads_ended_where_clear"] == ["one", "two"]
+    assert 10 < after.length("two") < 12 and before.length("one") - after.length("one") == pytest.approx(before.length("two") - after.length("two"), abs=1)
+    assert report["m2_driven_over_where_cars_wait_after"] == 0
+
+
+@pytest.mark.parametrize(("degrees", "ended"), [((4, 8), ["two"]), ((5, 6), [])])
+def test_the_right_of_way_does_not_turn_round(tmp_path: Path, degrees: tuple[float, float], ended: list[str]) -> None:
+    """Of two roads of one rank netconvert lets the straighter one go first, and the end of a road that is drawn anew points elsewhere."""
+    net = _two_into_one(tmp_path, 2, (degrees[0], 200, 9), (degrees[1], 200, 9))
+    assert _lets_go_first(net) == {("two", "one")}
+    report, _before, after = _apart(net)
+    assert report["roads_ended_where_clear"] == ended and _shared_m2(after) == 0 and _lets_go_first(net) == {("two", "one")}
+    assert report["m2_driven_over_where_cars_wait_after"] == 0
+
+
+def test_a_road_that_ends_keeps_10_m_and_room_for_two_cars_before_a_light(tmp_path: Path) -> None:
+    net = _net(tmp_path, {"a": (0, 0, "priority"), "f": (100, 0, "priority"), "b": (300, 0, "priority"), "m": (122, -4, "priority"), "l": (142, -4, "traffic_light"),
+                          "c": (300, -40, "priority"), "s": (142, -90, "priority")},
+               {"in": ("a", "f", 2, CENTRE), "main": ("f", "b", 2, CENTRE), "off": ("f", "m", 2, CENTRE), "last": ("m", "l", 2, f'{CENTRE} speed="8.33"'),
+                "on": ("l", "c", 2, CENTRE), "side": ("s", "l", 1, CENTRE)})
+    plan = surface._Plan(_ended(net, {"off": [(103, -0.5), (121, -4)], "last": [(123, -4), (136, -4)]}).root)
+    metres = {name: plan.roads.length(name) for name in plan.roads.edges}
+    assert plan.room("main") == np.inf and plan.room("off") == pytest.approx(metres["off"] + metres["last"]) and plan.room("last") == metres["last"]
+    assert plan.spare("main") == pytest.approx(metres["main"] - 10.5, abs=0.5) and plan.spare("off") == pytest.approx(metres["off"] - 10.5, abs=0.5)
+    assert plan.spare("last") < 0  # 13 m to the light, if a road parted from it there
+
+
+def _fork(folder: Path, main: int, off: int) -> Net:
+    """A road of three lanes that runs straight on, and lanes that leave it to a light 54 m behind."""
+    net = _net(folder, {"a": (-200, 0, "priority"), "f": (0, 0, "priority"), "b": (300, 0, "priority"), "l": (54, -6, "traffic_light"), "x": (150, -40, "priority"),
+                        "y": (54, -90, "priority")},
+               {"in": ("a", "f", 3, f'{CENTRE} priority="9"'), "main": ("f", "b", main, f'{CENTRE} priority="9"'),
+                "off": ("f", "l", off, f'{CENTRE} priority="5"'), "on": ("l", "x", 2, CENTRE), "side": ("y", "l", 1, CENTRE)})
+    return _ended(net, {"in": [(-200, 0), (-2, 0)], "main": [(2, 0), (300, 0)], "off": [(2, -0.2), (50, -6)], "on": [(60, -6), (150, -40)],
+                        "side": [(54, -90), (54, -12)]})
+
+
+@pytest.mark.parametrize("main", [3, 4])
+def test_the_road_that_goes_straight_on_stays_where_two_lanes_are_too_many(tmp_path: Path, main: int) -> None:
+    """The lanes that leave it are on its ground all the way to their light. They move and begin later, but give up no more than it needs."""
+    report, before, after = _apart(_fork(tmp_path, main, 2))
+    assert report["m2_before"] > 150 and _shared_m2(after) == 0 and report["roads_ended_where_clear"] == ["off"]
+    aside = np.mean([_lane(after, "main", lane)[0][1] - _lane(after, "in", lane)[-1][1] for lane in range(3)])
+    assert abs(aside) < 1.7  # half a lane beside the lanes in front of it; 3.6 and 4.0 m if both made room alike
+    assert 1 < before.length("off") - after.length("off") < before.length("off") / 4 + 1 and report["metres_given_up"]["off"][0] < 13
 
 
 def test_a_ramp_with_a_lane_of_its_own_is_drawn_in_front_of_it(tmp_path: Path) -> None:
@@ -303,12 +395,50 @@ def test_roads_in_a_row_are_told_by_where_they_are_planned(tmp_path: Path) -> No
     assert [row.kind for row in surface._shared(roads, lies, 0.3)] == ["beside"]
 
 
+def _a_place_without_room_and_another(folder: Path) -> Net:
+    return _net(folder, {"a": (0, 0, "priority"), "b": (400, 0, "priority"), "c": (400, 1, "priority"), "d": (0, 1, "priority"),
+                         "e": (0, 500, "priority"), "f": (400, 500, "priority"), "g": (400, 505, "priority"), "h": (0, 505, "priority")},
+                {"wide1": ("a", "b", 5, CENTRE), "wide2": ("c", "d", 5, CENTRE), "east": ("e", "f", 2, CENTRE), "west": ("g", "h", 2, CENTRE)})
+
+
+def test_a_place_that_finds_no_end_does_not_stop_the_others(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """There is always one way more to try here. Every group of roads has tries of its own."""
+    asked = []
+    monkeypatch.setattr(surface._Plan, "other_way", lambda _plan, names, _spoilt: asked.append(set(names)) or True)
+    report, before, after = _apart(_a_place_without_room_and_another(tmp_path))
+    assert report["status"] == "measured" and [row[1:3] for row in report["refused"]] == [["wide1", "wide2"]]
+    assert report["pairs_after"] == 1 and [row[1:] for row in report["settled"]] == [["east", "west"]]
+    assert asked == [{"wide1", "wide2"}] * surface._TRIES and _as_before(before, after, "wide1")
+
+
+def test_all_lanes_of_a_toll_plaza_are_settled_at_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Eight ways of one lane fan out from a road with three and run together again: every one begins and ends where it is clear of the next."""
+    places = [3.3 * (number - 3.5) for number in range(8)]
+    net = _net(tmp_path, {"a": (-200, 0, "priority"), "f": (0, 0, "priority"), "j": (90, 0, "priority"), "b": (290, 0, "priority")},
+               {"in": ("a", "f", 3, CENTRE), "out": ("j", "b", 3, CENTRE)}
+               | {f"booth{number}": ("f", "j", 1, f'{CENTRE} shape="0,0 30,{y:.2f} 60,{y:.2f} 90,0"') for number, y in enumerate(places)})
+    runs, run = [], surface._Plan.run
+    monkeypatch.setattr(surface._Plan, "run", lambda plan: runs.append(run(plan)) or runs[-1])
+    report, _before, after = _apart(_ended(net, {"in": [(-200, 0), (-3, 0)], "out": [(93, 0), (290, 0)]}))
+    assert report["m2_before"] > 400 and report["m2_after"] == 0 and report["refused"] == []
+    assert sum(map(bool, runs)) == 1  # once some roads would have been spoilt; then all of them ended where they are clear
+    assert all(after.length(name) > 20 for name in after.edges)
+
+
+def test_a_road_that_is_spoilt_where_it_is_clear_ends_further_on(tmp_path: Path) -> None:
+    plan = surface._Plan(_merge(tmp_path, 3, 1, 4).root)
+    assert plan.run() == {} and not plan.ended
+    given_up = []
+    for _try in range(3):
+        assert plan.other_way({"main", "ramp"}, {"ramp"})
+        given_up.append(plan.of("ramp").cut[-1])
+    assert plan.ended == {"ramp"} and given_up[0] > 10 and np.diff(given_up) == pytest.approx([5.0, 5.0], abs=0.1)
+    assert plan.other_way({"main", "ramp"}, {"main"}) is False  # the two are clear of each other, and the ramp is not what is spoilt
+
+
 def test_roads_without_room_stay_and_another_place_is_settled(tmp_path: Path) -> None:
     """Two times five lanes on one line would have to move 8 m each. Every place is settled or refused by itself."""
-    net = _net(tmp_path, {"a": (0, 0, "priority"), "b": (400, 0, "priority"), "c": (400, 1, "priority"), "d": (0, 1, "priority"),
-                          "e": (0, 500, "priority"), "f": (400, 500, "priority"), "g": (400, 505, "priority"), "h": (0, 505, "priority")},
-               {"wide1": ("a", "b", 5, CENTRE), "wide2": ("c", "d", 5, CENTRE), "east": ("e", "f", 2, CENTRE), "west": ("g", "h", 2, CENTRE)})
-    report, before, after = _apart(net)
+    report, before, after = _apart(_a_place_without_room_and_another(tmp_path))
     ((_m2, first, second, reason),) = report["refused"]
     assert (first, second) == ("wide1", "wide2") and ("no room" in reason or "would move" in reason)
     assert _as_before(before, after, "wide1") and _as_before(before, after, "wide2")
@@ -325,6 +455,45 @@ def test_a_piece_shorter_than_a_car_stays(tmp_path: Path) -> None:
     assert all(_as_before(before, after, name) for name in before.edges)
 
 
+def test_a_piece_beside_a_place_may_be_drawn_elsewhere(tmp_path: Path) -> None:
+    """A light, 1.5 m behind it a fork, and a side street that comes in there: netconvert draws the 0.2 m between them 2 m from their place."""
+    net = _net(tmp_path, {"a": (0, 0, "priority"), "m": (200, 0, "traffic_light"), "n": (201.5, 0, "priority"), "b": (500, 0, "priority"),
+                          "c": (500, -45, "priority"), "s": (200, 120, "priority"), "t": (202, -120, "priority")},
+               {"in": ("a", "m", 2, CENTRE), "piece": ("m", "n", 2, CENTRE), "on": ("n", "b", 2, CENTRE), "side": ("s", "m", 1, CENTRE),
+                "off": ("n", "c", 2, f'{CENTRE} shape="201.5,0 215,-3.5 400,-3.5 500,-45"'), "late": ("t", "n", 1, CENTRE)})
+    report, before, after = _apart(net)
+    assert before.length("piece") < 1 and report["m2_before"] > 400 and report["m2_after"] == 0 and report["refused"] == []
+
+
+def test_the_ends_of_a_long_road_move_no_further_than_the_rest(tmp_path: Path) -> None:
+    """Two roads of five lanes lie on each other on the last 25 m of 600: they would have to move 8 m each there."""
+    net = _net(tmp_path, {"a": (0, 0, "priority"), "b": (600, 0, "priority"), "c": (600, 1, "priority"), "d": (0, 150, "priority")},
+               {"east": ("a", "b", 5, CENTRE), "west": ("c", "d", 5, f'{CENTRE} shape="600,1 578,1 500,60 0,150"')})
+    report, before, after = _apart(net)
+    assert report["status"] == "no_effect" and "would move" in report["refused"][0][3]
+    assert all(_as_before(before, after, name) for name in before.edges)
+
+
+def test_a_ramp_moves_as_far_as_it_takes_to_lie_beside_a_wide_road(tmp_path: Path) -> None:
+    """The map draws it from the middle of the road that it leaves: five lanes and its own, 9.6 m from middle to middle."""
+    net = _net(tmp_path, {"a": (-300, 0, "priority"), "f": (0, 0, "priority"), "b": (400, 0, "priority"), "r": (300, -40, "priority")},
+               {"in": ("a", "f", 6, f'{CENTRE} priority="12"'), "main": ("f", "b", 5, f'{CENTRE} priority="12"'),
+                "ramp": ("f", "r", 1, f'{CENTRE} priority="5"')})
+    report, before, after = _apart(_ended(net, {"in": [(-300, 0), (-3, 0)], "main": [(3, 0), (400, 0)], "ramp": [(3, -0.4), (300, -40)]}))
+    assert report["m2_before"] > 100 and report["m2_after"] == 0 and report["refused"] == [] == report["roads_ended_where_clear"]
+    assert 6.5 < _lane(before, "ramp")[0][1] - _lane(after, "ramp")[0][1] < 9
+
+
+@pytest.mark.parametrize(("gap", "along"), [(8, True), (22, False)])
+def test_a_road_is_not_taken_along_over_a_long_junction(tmp_path: Path, gap: int, along: bool) -> None:
+    """Where a car has room to go over inside the junction, the road before it and its stop line stay."""
+    net = _net(tmp_path, {"a": (0, 0, "priority"), "l": (100, 0, "traffic_light"), "b": (300, 0, "priority"), "c": (300, 1.5, "priority"), "d": (112, 1.5, "priority")},
+               {"before": ("a", "l", 2, CENTRE), "behind": ("l", "b", 2, CENTRE), "west": ("c", "d", 2, CENTRE)})
+    report, before, after = _apart(_ended(net, {"before": [(0, 0), (112 - gap, 0)], "behind": [(112, 0), (300, 0)], "west": [(300, 1.5), (112, 1.5)]}))
+    moved = [_lane(before, name)[end][1] - _lane(after, name)[end][1] for name, end in (("before", -1), ("behind", 0))]
+    assert report["m2_after"] == 0 and moved[1] > 1 and moved[0] == pytest.approx(moved[1] if along else 0.0, abs=0.1)
+
+
 @pytest.mark.parametrize(("limit", "value", "reason"), [
     ("_BEND_DEG", -1.0, "would bend"), ("_MOST_M", 0.4, "would move"), ("_LOST_SHARE", -1.0, "would lose")])
 def test_a_road_that_would_be_spoilt_stays(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: str, value: float, reason: str) -> None:
@@ -336,11 +505,26 @@ def test_a_road_that_would_be_spoilt_stays(tmp_path: Path, monkeypatch: pytest.M
     assert all(_as_before(before, after, name) for name in before.edges)
 
 
-def test_gaps_without_a_solution_count_as_no_room(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def no_end(*_args: object, **_more: object) -> None:
-        raise RuntimeError("Maximum number of iterations reached.")
+@pytest.mark.parametrize("points", [60, 400])  # a full matrix, and one of its few entries
+def test_the_places_are_the_cheapest_ones(points: int) -> None:
+    """At the lowest cost nothing pulls at any point any more: the price of its place and its bending and the gaps that push are in balance."""
+    chance = np.random.default_rng(3)
+    for _case in range(5):
+        bends = scipy.sparse.diags([1.0, -2.0, 1.0], [0, 1, 2], shape=(points - 2, points))
+        near = chance.integers(0, points - 6, size=3 * points)
+        gaps = scipy.sparse.csr_matrix((np.tile([1.0, -0.6, -0.4], len(near)), (np.repeat(np.arange(len(near)), 3), np.column_stack([near, near + 4, near + 5]).ravel())),
+                                       shape=(len(near), points))
+        rows = scipy.sparse.vstack([scipy.sparse.identity(points), bends, gaps]).tocsr()
+        firm, goal = 2 * points - 2, np.concatenate([np.zeros(2 * points - 2), chance.normal(-1.0, 1.0, len(near))])
+        price = np.concatenate([np.ones(points), np.full(points - 2, 1000.0), np.full(len(near), surface._STIFF)])
+        places = surface._cheapest(rows, price, goal, firm, np.zeros(points))
+        misses = goal - rows @ places
+        misses[firm:] = np.maximum(misses[firm:], 0.0)  # a gap that is wide enough does not pull
+        assert np.abs(rows.T @ (price * misses)).max() < 0.01 * np.abs(price * misses).max() and np.abs(places).max() > 0.5
 
-    monkeypatch.setattr(surface, "nnls", no_end)
+
+def test_gaps_that_stay_too_narrow_count_as_no_room(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(surface, "_STIFF", 1.0)  # too weak to push a road aside
     report, before, after = _apart(_two_directions(tmp_path))
     assert report["status"] == "no_effect" and "no room beside" in report["refused"][0][3]
     assert all(_as_before(before, after, name) for name in before.edges)
