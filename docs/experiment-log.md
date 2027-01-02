@@ -91,6 +91,29 @@ How the numbers here were measured:
   cycle lane whatever cars can choose: at Zurich's Hohlstrasse it led three times across the cycle lane of an approach that was right.
 - On the way: the links of netconvert do not prove that the map allows a way. Beside a restriction with an exception it can leave a lane
   open to cars, and it does not read restrictions over ways (131 of them in Ingolstadt).
+- Later the same day: a way back is not always an accident. At Zurich's Utoquai the two lanes for the turn to the left run over a link road
+  that leads back to the other carriageway; the import had left it out as a turning round, and the lanes led nowhere. A link road that serves
+  nothing else now keeps its way (one join in Hamburg, two in Zurich, one in Ingolstadt), and so does an arrow for turning round. Link roads
+  that others use, too, do not: of 35 turnings back at lights that Hamburg's own table can judge one exists.
+
+### 2027-01-02 Cars waited where a road parts, not at their stop lines
+
+- Symptom: at Budapester Strasse in Hamburg the cars of an approach stood 41 m before their stop line, at about 20 more approaches of
+  Hamburg, Zurich and Ingolstadt 12 to 42 m before it. These metres were missing for the queue. And where a lane began just before the
+  light, the stop line had a lane less than the map and the city.
+- Cause: the map draws an approach as one way up to the place where its lanes part, and every branch has its own stop line behind it. For the
+  shape of a junction netconvert cuts the roads so far back that less than 7.5 m are left behind this place, and the import takes it for a
+  part of the junction.
+- Fix: `split_junctions.leave_forks_out` takes such a place out of the join, at 10 joins in Hamburg, 5 in Zurich and 3 in Ingolstadt. On small pieces
+  of the map through the whole chain, 13 places with 17 stop lines: 12 now stand where the map has the light and three 5 or 6 m before it,
+  where they stood up to 67 m before it or 9 m behind it. Five approaches have the lane that was missing. The import loses no way, no junction
+  has a light more.
+- Tried and dropped: to take out every such place. Two branches are two approaches, and netconvert gives each a stage of its own: a program
+  of 90 s became one of 196 s, and the guard then dropped the whole join. Such a place goes back into the join. And to leave the light of
+  lanes that pass beside a junction to itself: Budapester Strasse then had a third light.
+- Open: at Budapester Strasse `car_network/places.py` joins the place again, and the cars still wait 9 and 32 m before their lights there:
+  netconvert draws one branch to begin 12 m behind the place where the road parts, and from there to its stop line it is 5 m. On the map it
+  is 18 m.
 
 ### 2027-01-01 Lanes lost turns they are painted for, and roads closed to cars stayed open
 

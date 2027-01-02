@@ -127,8 +127,14 @@ Domain packages never import `tools` or `server`. Commands that take a JSON requ
 - A join takes no way from cars. netconvert guesses the lanes of a joined junction anew and can leave out a way that
   nobody forbids. The import compares every joined junction with its nodes before the join and states the missing links in
   its last compile. Car lanes on one side of a bus or cycle lane get a link of their own only where cars cannot choose their
-  side on a road before. `split_junction_joins.lost_way_joins` in the build report names the ways that joins took,
-  `plain_finish.remaining_lost_ways` those that are still missing.
+  side on a road before. A way back counts where the map has a link road that serves nothing else, or a painted arrow, for
+  it; every other one is an accident of short pieces. `split_junction_joins.lost_way_joins` in the build report names the
+  ways that joins took, `plain_finish.remaining_lost_ways` those that are still missing.
+- A joined junction begins at its stop lines. The place where a road parts, or gets more car lanes, before the lights of the
+  map stays outside the join when there is room for two cars between it and every light behind it (for one where the road
+  does not part), no other road comes in there, and the rest stays one junction. It goes back into the join where the lights
+  would need more than 90 s for the branches. `split_junction_joins.forks_left_out` and `forks_kept_in` name these places,
+  with the reason.
 - A road that leaves the box goes on for one more way beyond it, so that it leaves the network there. Without that
   piece all its lanes would turn into a side street that comes back into the box. The download asks for these ways; an
   extract given by the user may lack them, and the build then names the roads (`filter_stats.roads_cut_at_the_box`).

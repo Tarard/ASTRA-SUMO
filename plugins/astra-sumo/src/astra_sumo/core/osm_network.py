@@ -2386,6 +2386,30 @@ def _pocket_joins(joined_view: Any, fresh: list[list[str]], geometry_groups: lis
     return grown, pocketed
 
 
+def _forks_put_back(fresh: list[list[str]], long_cycles: Collection[str],
+                    forks: Collection[dict[str, Any]]) -> dict[str, list[str]]:
+    """The joins of a round whose program is over the cycle limit since a road parts before them
+    (split_junctions.leave_forks_out), by cluster id with all nodes they then have.
+
+    Two branches to one junction are one approach more, and netconvert gives each a stage of its own. Where the road parts
+    in the junction there is one, so such a fork goes back first, and the others when that is not enough.
+    """
+    from . import split_junctions
+
+    wider = {}
+    for nodes in fresh:
+        cluster = split_junctions.cluster_id(nodes)
+        out = [fork for fork in forks if fork["join"] == cluster and not fork["reason"]] if cluster in long_cycles else []
+        back = [fork for fork in out if len(fork["lights"].keys() & set(nodes)) > 1] or out
+        if back:
+            wider[cluster] = sorted({*nodes, *(node for fork in back for node in fork["nodes"])})
+            for fork in back:
+                fork["reason"] = split_junctions.FORK_COSTS_A_STAGE
+            for fork in out:
+                fork["join"] = split_junctions.cluster_id(wider[cluster])
+    return wider
+
+
 def _settle_master_signals(
     signal_grouping: dict[str, Any], result: dict[str, Any], *, net_file: Path, osm_file: Path,
     regroup: Callable[..., dict[str, Any]], rebuild: Callable[[], dict[str, Any]],
@@ -2422,11 +2446,16 @@ def _settle_master_signals(
     the links that led there before the join. ``lost_way_joins`` in the report names these ways,
     ``remaining_lost_ways`` those that no car lane of the road has in the finished master.
 
+    The place where a road parts, or gets more lanes, before its stop lines is left out of its join
+    (split_junctions.leave_forks_out): ``forks_left_out`` in the report, and ``forks_kept_in`` with the reason. One goes
+    back when the program of the join would be over the cycle limit.
+
     ``exits`` are the nodes outside the box where a road leaves the network. They are part of no join: a junction near
     the border would swallow the last piece of the road, and nobody could leave there.
     """
-    from .split_junctions import (JUNCTION_LINK_LIMIT, LostWays, cluster_id, lost_ways, merge_with_earlier_joins,
-                                  osm_turn_restrictions, read_net, restriction_changes, split_junction_groups)
+    from .split_junctions import (FORK_COSTS_A_STAGE, JUNCTION_LINK_LIMIT, LostWays, cluster_id, leave_forks_out,
+                                  lost_ways, merge_with_earlier_joins, osm_turn_restrictions, read_net,
+                                  restriction_changes, split_junction_groups)
 
     rounds: list[dict[str, Any]] = []
     traps_seen: dict[tuple[str, ...], dict[str, Any]] = {}
@@ -2446,6 +2475,7 @@ def _settle_master_signals(
     pocket_grown: set[str] = set()
     first_view: Any = None  # the net before any join: merged joins are checked against it
     lost: LostWays = {}
+    forks: dict[str, dict[str, Any]] = {}  # the nodes where a road only parts before its stop lines
     merged_from: dict[str, tuple[list[list[str]], dict[str, list[dict[str, str]]]]] = {}
 
     def drop(clusters: set[str]) -> None:
@@ -2491,10 +2521,12 @@ def _settle_master_signals(
                 joining.setdefault("pocket_joins", {}).update(
                     {cluster_id(grown[cluster]): sorted(set(grown[cluster]) - set(nodes))
                      for nodes in fresh if (cluster := cluster_id(nodes)) in grown})
-                joins = [grown.get(cluster_id(nodes), nodes) for nodes in joins]
-                fresh = [grown.get(cluster_id(nodes), nodes) for nodes in fresh]
                 pocket_grown.update(cluster_id(nodes) for nodes in grown.values())
-                changed = True
+            # So are the joins whose lights cannot do with a road that parts before them.
+            grown.update(_forks_put_back(fresh, check["long_joined_cycles"], forks.values()))
+            joins = [grown.get(cluster_id(nodes), nodes) for nodes in joins]
+            fresh = [grown.get(cluster_id(nodes), nodes) for nodes in fresh]
+            changed = bool(grown)
         if join_state == "guard" and not grown:
             changes = restriction_changes(base_view, joined_view, fresh, restrictions)
             lost.update(lost_ways(base_view, joined_view, fresh, restrictions, osm_file))
@@ -2562,25 +2594,32 @@ def _settle_master_signals(
             found = split_junction_groups(
                 base_view, excluded=excluded, exits=exits, geometry_groups=() if joining["rounds"] else geometry_found,
                 centre_signals={} if joining["rounds"] else signal_grouping.get("centre_group_signals", {}))
+            first_view = first_view or base_view
             # Groups that touch an earlier join would need that join's restrictions checked again; they wait. A
             # group that was dropped as it is does not come back.
             fresh = [row["nodes"] for row in found["groups"]
                      if not any(node_id.startswith("cluster_") for node_id in row["nodes"])
                      and frozenset(row["nodes"]) not in dropped_groups]
-            first_view = first_view or base_view
-            merged_count = 0
+            wholes, parts = [], {}
             if _MERGE_LATER_JOINS and joining["rounds"]:
                 joins, wholes, parts = merge_with_earlier_joins(
                     [row["nodes"] for row in found["groups"]], joins, dropped_groups)
-                for whole in wholes:
-                    cluster = cluster_id(whole)
-                    merged_from[cluster] = (parts[cluster], {earlier: deletions.pop(earlier)
-                                                             for earlier in map(cluster_id, parts[cluster])
-                                                             if earlier in deletions})
-                fresh += wholes
-                merged_count = len(wholes)
-                if merged_count:
-                    base_view = first_view
+            earlier_joins = [parts[cluster_id(whole)] for whole in wholes]
+            forks.update((fork["node"], fork) for fork in leave_forks_out(
+                first_view, [*fresh, *wholes], joins, osm_file,
+                stay={node for node, fork in forks.items() if fork["reason"] == FORK_COSTS_A_STAGE}))
+            fresh = [nodes for nodes in fresh if len(nodes) > 1]
+            merged_count = 0
+            for whole, earlier in zip(wholes, earlier_joins):
+                if [sorted(whole)] == [sorted(nodes) for nodes in earlier]:
+                    joins += earlier  # only the place where a road parts would have come to this join
+                    continue
+                merged_from[cluster_id(whole)] = (earlier, {cluster: deletions.pop(cluster)
+                                                            for cluster in map(cluster_id, earlier)
+                                                            if cluster in deletions})
+                fresh.append(whole)
+                merged_count += 1
+                base_view = first_view
             measured = {"edge_m": found["edge_m"], "controller_edge_m": found["controller_edge_m"],
                         "span_m": found["span_m"], "linker_edge_count": found["linker_edge_count"],
                         "controller_linker_edge_count": found["controller_linker_edge_count"],
@@ -2659,6 +2698,13 @@ def _settle_master_signals(
             break
         signal_grouping = regrouped
         result = rebuild()
+    joined = {node: cluster_id(nodes) for nodes in joins for node in nodes}
+    for fork in forks.values():
+        fork["join"] = next((joined[node] for node in (fork["node"], *fork["lights"]) if node in joined), "")
+        if not fork["reason"] and fork["node"] in joined:
+            fork["reason"] = "only the junction leads to it"  # _pocket_joins took it in
+    joining.update(forks_left_out=[fork for fork in forks.values() if not fork["reason"]],
+                   forks_kept_in=[fork for fork in forks.values() if fork["reason"]])
     final = rounds[-1] if rounds else {"status": "blocked", "reason": "master_build_failed"}
     finishing: dict[str, Any] = {"status": "not_applicable"}
     if finish is not None and rounds and result.get("status") == "pass" and net_file.is_file():

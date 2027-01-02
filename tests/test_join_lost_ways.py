@@ -46,7 +46,7 @@ def _built(tmp_path: Path, nodes: dict[str, tuple[float, float]], ways: dict[str
     source = tmp_path / "area.osm.xml"
     source.write_text(_osm(nodes, ways, lights, restriction), encoding="utf-8")
     report = build_osm_network(bbox="13.6,50.9,13.9,51.1", output_dir=tmp_path / "out", prefix="demo", source_osm_path=source,
-                               netconvert_profile="multimodal", allowed_highways={"secondary", "residential", "footway"})
+                               netconvert_profile="multimodal", allowed_highways={"secondary", "secondary_link", "residential", "footway"})
     assert report["status"] == "pass", report
     return report["netconvert_signal_grouping"], read_lane_net(Path(report["net_file"]))
 
@@ -185,3 +185,50 @@ def test_a_bus_lane_and_a_line_part_the_car_lanes_of_a_road(tmp_path: Path) -> N
         ("", 'changeRight="bus"', 'allow="bus"', "")))
     net.write_text(f'<net><edge id="r" from="a" to="b">{lanes}</edge></net>', encoding="utf-8")
     assert read_net(net).car_lanes == {"r": {0: {0, 1}, 1: {1}, 3: {3}}}
+
+
+# A street of two carriageways, to the east (20 and 22) and to the west (21), is crossed by another (30) at the lit nodes 2 and 3. Seven metres
+# before the first a link road (25) leaves for the other carriageway in a half circle round the end of the island.
+ISLAND = {"1": (-200, -3), "2": (0, -3), "3": (0, 3), "4": (200, -3), "5": (200, 3), "6": (-200, 3), "7": (0, -200), "8": (0, 200),
+          **{f"1{at}": (-7 + 2 * math.sin(math.pi * at / 8) + at / 8, -3 * math.cos(math.pi * at / 8)) for at in range(9)}}
+RING = {**ONE_WAY, "lanes": "2", "name": "Ring"}
+
+
+def _street_with_an_island(link: dict[str, str], **more: str) -> dict[str, Way]:
+    return {"20": ("1 10", {**RING, **more}), "22": ("10 2 4", RING), "21": ("5 3 18 6", RING), "30": ("7 2 3 8", MAIN),
+            "25": (" ".join(f"1{at}" for at in range(9)), {"oneway": "yes", "lanes": "1", "name": "Ring", **link})}
+
+
+@pytest.mark.parametrize(("link", "painted", "there"), [
+    ({"highway": "secondary_link"}, {}, True),
+    # Any other piece of road is an accident of the map, unless an arrow for turning back leads over it.
+    ({"highway": "secondary"}, {}, False),
+    ({"highway": "secondary"}, {"turn:lanes": "reverse;left|through"}, True),
+])
+def test_a_road_made_for_turning_round_keeps_its_way(tmp_path: Path, link: dict[str, str], painted: dict[str, str], there: bool) -> None:
+    """The join takes up the link road with both its ends, and netconvert makes no way back at a junction."""
+    grouping, net = _built(tmp_path, ISLAND, _street_with_an_island(link, **painted), lights="2 3")
+    assert _lost_at_joins(grouping) == ({"cluster_10_18_2_3": [["20", "21#2"]]} if there else {})
+    assert ("21#2" in _gets_to(net, "20", 1)) == there
+
+
+@pytest.mark.parametrize(("more", "there"), [
+    ({}, True),
+    # From the end of the link a street goes on, or another street comes onto it: then it is there for a turn to the left.
+    ({"street": ((-6, 3), (-6, 200))}, False), ({"street": ((-7, -200), (-7, -3))}, False),
+])
+def test_a_link_road_that_others_use_is_not_made_for_turning_round(tmp_path: Path, more: dict[str, tuple[tuple[float, float], ...]],
+                                                                   there: bool) -> None:
+    roads = {"in": ((-200, -3), (-7, -3)), "link": ((-7, -3), (-6, 3)), "back": ((-6, 3), (-200, 3)), "on": ((-7, -3), (200, -3)), **more}
+    view = NetView(link_roads={"link"}, junctions={"cluster_-6,3_-7,-3": ("priority", 0.0, 0.0)})
+    for name, line in roads.items():
+        start, end = (f"{x},{y}" for x, y in line)
+        view.edges[name], view.car_lanes[name], view.lines[name] = (start, end, [math.dist(*line)], True, True), {0: frozenset({0})}, [*line]
+        view.incoming.setdefault(end, []).append(name)
+    for name in roads:
+        view.passenger_links[name] = {other for other in roads if view.edges[other][0] == view.edges[name][1]}
+        view.car_links[name] = {(0, other, 0) for other in view.passenger_links[name]}
+    (tmp_path / "area.osm.xml").write_text("<osm/>")
+    joined = NetView(junctions=view.junctions)
+    lost = lost_ways(view, joined, [["-6,3", "-7,-3"]], [], tmp_path / "area.osm.xml")
+    assert (("in", "back") in lost["cluster_-6,3_-7,-3"]) == there
