@@ -67,6 +67,17 @@ def test_the_map_tells_how_far_round_a_turn_goes(tmp_path: Path) -> None:
     assert street_map.turns_back("10", "-10")
 
 
+def test_a_short_piece_that_stands_across_makes_no_turning_back(tmp_path: Path) -> None:
+    """The last three metres of the road from the west lead to the south-east, as if the road to the north led back."""
+    nodes = {**NODES, 9: (-2.0, 2.5), 4: (-100.0, 280.0)}
+    net, osm = _city(tmp_path, nodes, {**CROSS, **RING, 10: ([2, 9, 1], {})})
+    place = _map(net, osm).place
+    for lane in next(edge for edge in net.root.findall("edge") if edge.get("id") == "10").findall("lane"):  # up to the node, as a join may draw it
+        lane.set("shape", " ".join(f"{x:.2f},{y:.2f}" for x, y in (place[node] for node in "291")))
+    street_map = _map(net, osm)
+    assert street_map.front("10") == ("10", False, 2) and not street_map.turns_back("10", "30")
+
+
 def test_a_road_that_begins_on_the_piece_where_the_other_ends_is_a_way_on(tmp_path: Path) -> None:
     """The network parts the road a little behind a node of the map, so both roads lie on one piece of a way."""
     net, osm = _city(tmp_path, {**NODES, 9: (-20.0, 0.0)}, {**CROSS, **RING, 10: ([2, 9], {}), 11: ([9, 1], {})})

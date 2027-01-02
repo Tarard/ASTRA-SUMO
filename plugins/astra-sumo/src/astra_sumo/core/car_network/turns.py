@@ -15,15 +15,17 @@ order across the road, every arrow to the bends it can mean, and every road to n
 answers the one that has all ways of the other counts, and if there is none the approach is left alone. A lane without an arrow among
 painted ones goes straight on. Paint closes a road only if it states all ways of the approach: every car lane has an arrow, there are as
 many arrows as lanes up to the stop line, and none of them can mean the road, not even one on a lane that is closed to cars. Else the road
-stays with the outer lane that has it. Where the map contradicts itself, an arrow for the turn at the kerb against ``only_straight_on``,
-and no other road answers to the arrow, the arrow is right.
+stays with the outer lane that has it. A joined junction may hold further painted lines, as between two carriageways that are crossed: the
+last one before the turn tells whether a road is closed. Where the map contradicts itself, an arrow for the turn at the kerb against
+``only_straight_on``, and no other road answers to the arrow, the arrow is right, and the report names it among ``ways_left_open``.
 
 **Without any arrow all lanes go straight on** (``no_arrows_straight_on``), if it is clear which road that is and it has as many lanes
 as arrive, or more. The turns are for the outer lanes: to the left from the left lane, to the right from the right one.
 
-**At a light nobody turns back** (``turning_back``) where another way goes on, unless the arrow for it is painted or the other
-carriageway is so far away that a car gets round in one go. Only what leads back on the same street is a turning back. Away from the
-lights the map says nothing about it, and it stays unless a restriction forbids it.
+**At a light nobody turns back** (``turning_back``) where another way goes on, unless the arrow for it is painted. On the same street it
+stays where the other carriageway is so far away that a car gets round in one go. Past another road on the same side nobody turns back,
+however wide the street is and whatever it is called there, unless the map has a link road for it. Away from the lights the map says
+nothing about it, and it stays unless a restriction forbids it.
 
 **Every car lane leads on** (``every_lane_leads_on``). A lane without any way takes that of the lane beside it. Two lanes may run into
 one where the road itself goes on with fewer lanes, or at a light; else a lane that ends stays one that ends. And where its arrow points
@@ -33,10 +35,10 @@ to a road that the map closes to cars it is no lane for them, and stays as it is
 any road of the other. Cars of one road do not yield to each other. Which road is further left is told by its place round the junction,
 not by its bend: at a fork two roads begin side by side in one direction.
 
-**Every approach is a correction of its own.** It is taken only if afterwards every way that the map has from here is still there, no
-lane has lost its last way, and a road that is no longer a way on from here can still be reached from here by another way, by every
-class that took this one; so no road is left without an entry. Otherwise the approach stays as it was, and the report says why. A new
-link has the light of its road, or none if that has none.
+**Every approach is a correction of its own.** It is taken only if it gives nobody a way that the map does not have for him, and if
+afterwards every way that the map has from here is still there, no lane has lost its last way, and a road that is no longer a way on from
+here can still be reached from here by another way, by every class that took this one; so no road is left without an entry. Otherwise the
+approach stays as it was, and the report says why. A new link has the light of its road, or none if that has none.
 """
 from __future__ import annotations
 
@@ -51,7 +53,7 @@ from typing import Any
 from ..lane_joins import CLEAR_MATCH_DEG, STRAIGHT_ON_DEG
 from .model import EXAMPLES, Link, Net, Roads, points_of
 from .places import LINK_LIMIT, _link_element
-from .street_map import ALL, ARROWS, CAR, NO, Kinds, StreetMap
+from .street_map import ALL, ARROWS, CAR, NO, Kinds, Paint, StreetMap
 
 _ORDER = tuple(ARROWS)
 # Matching arrows and roads: what an arrow without a road costs, a road without an arrow, and a lane more than the road has, in degrees of
@@ -66,6 +68,9 @@ _TRIES = 6
 # Of 35 turnings back at lights that Hamburg's own table can judge 34 do not exist, among them all into a lane less than 10 m away
 # (January 2027).
 _TURNING_CIRCLE_M = 11.0
+# Another road on the side to which a road leads back bends by more than this. Of the ways at lights that lead back past such a road, and that
+# the map allows, one of 40 is in Hamburg's own table; of those without another road on that side 2 of 16 are (January 2027).
+_ASIDE_DEG = 30.0
 
 
 def _is_fork(bends: Sequence[float]) -> bool:
@@ -168,6 +173,11 @@ class _Approaches:
             self._against_only[name] = found
         return self._against_only[name]
 
+    def _map_has(self, name: str, other: str) -> Kinds:
+        """Who may be given a new way from one road to another: whom the map lets go there. An arrow at the kerb stands against a restriction
+        that allows only another way, and against nothing else."""
+        return self.map.exits(name, NO if other in self.painted_against_only(name) else ALL).get(other, frozenset())
+
     def _room_to_turn(self, link: Link) -> float:
         """Metres across the road between the lane a link leaves and the lane it enters."""
         name, lane, other, to = link
@@ -194,6 +204,8 @@ class _Approaches:
         """Why the new links of an approach, which are in ``links`` already, cannot be taken, or "". ``denied``: roads that the arrows say are
         no way on from here."""
         ways, lanes = ([{(link[at], kind) for link, kinds in links.items() for kind in kinds} for links in (old, new)] for at in (2, 1))
+        if any(kind not in self._map_has(name, other) for other, kind in ways[1] - ways[0]):
+            return "the_map_has_no_such_way"
         lost = sorted(ways[0] - ways[1])
         if any(other not in denied and kind not in self.map.barred(name, other)[0] and not self.map.turns_back(name, other) for other, kind in lost):
             return "a_way_of_the_map_would_be_closed"
@@ -227,12 +239,23 @@ class _Approaches:
     def _why_closed(self, name: str, other: str, rule: str, old: Mapping[Link, Kinds]) -> tuple[str, dict[str, Any]]:
         """Why a road is no way on any more, and what says so; ``old``: the links that led there."""
         if rule == "turning_back":
-            return "nobody turns back at a light into a lane so near", {
-                "metres": round(max(self._room_to_turn(link) for link, kinds in old.items() if link[2] == other and CAR in kinds), 1)}
+            metres = max(self._room_to_turn(link) for link, kinds in old.items() if link[2] == other and CAR in kinds)
+            if self.map.turns_back(name, other) and metres < _TURNING_CIRCLE_M:
+                return "nobody turns back at a light into a lane so near", {"metres": round(metres, 1)}
+            return "nobody turns back at a light past another road on that side", {"metres": round(metres, 1), "other_road": self._beside(name, other)}
         if rule == "turn_not_on_the_map":
             return self.map.barred(name, other)[1:]
         paint = self.map.paint(name, len(self.lanes(name)))
-        return "no arrow names it", {"way": paint.way, "turn_lanes": paint.text}
+        line = self._closed_by(name, other, paint, False) or paint
+        return "no arrow names it", {"way": line.way, "turn_lanes": line.text}
+
+    def doubt(self, name: str, other: str) -> tuple[str, dict[str, Any]] | None:
+        """What speaks against a way for cars that is there, if anything does."""
+        doubt = self.map.doubt(name, other)
+        if doubt is None or other not in self.painted_against_only(name):
+            return doubt
+        paint = self.map.paint(name, len(self.lanes(name)))
+        return "an arrow names it, against a restriction that allows only another way", {**doubt[1], "way": paint.way, "turn_lanes": paint.text}
 
     def told(self, name: str, links: Mapping[Link, Kinds]) -> dict[str, list[str]]:
         """For every lane the roads it leads to, with the classes if they are not all that may use both lanes."""
@@ -261,28 +284,39 @@ class _Approaches:
         """Close the turning back at a light where another way goes on.
 
         The map states it by the arrow for turning back: a lane that has it keeps the way. Where it states nothing nobody turns back into a
-        lane so near that the car would have to stop and reverse; buses may where the map leaves the turn to them alone."""
+        lane so near that the car would have to stop and reverse. And nobody turns back past another road on the same side, however wide
+        the street is, unless the map has a link road for it: an arrow to that side means the other road. Buses may where the map leaves the
+        turn to them alone."""
         roads = {link[2] for link in self.links[name]}
-        back = {other for other in roads if self.map.turns_back(name, other)}
+        back = {other for other in roads if self.map.leads_back(name, other)}
         if back and roads - back and self.roads.end(name) in self.roads.lights:
             lanes = self.lanes(name)
             painted = {lane for lane, arrows in zip(lanes, self.map.arrows(name, len(lanes))) if "reverse" in arrows}
+            past = {other for other in back if self._beside(name, other) and not self.map.over_a_link(name, other)}
 
             def stays(link: Link, kinds: Kinds) -> bool:
-                return link[2] not in back or CAR not in kinds or link[1] in painted or self._room_to_turn(link) >= _TURNING_CIRCLE_M
+                return link[2] not in back or CAR not in kinds or link[1] in painted or (link[2] not in past and (
+                    not self.map.turns_back(name, link[2]) or self._room_to_turn(link) >= _TURNING_CIRCLE_M))
 
-            self._close(name, "turning_back", lambda link, kinds: kinds if stays(link, kinds) else frozenset())
+            self._close(name, "turning_back", lambda link, kinds: kinds if stays(link, kinds) else frozenset(), past)
 
-    def _close(self, name: str, rule: str, rest: Callable[[Link, Kinds], Kinds]) -> None:
+    def _beside(self, name: str, back: str) -> str:
+        """Another road on the side to which a road leads back, or "": one that cars take now, or that the map lets them take."""
+        roads = set().union(*self.leads_to(name)) | {other for other, kinds in self.map.exits(name).items() if CAR in kinds}
+        bends = {other: self.map.bend(name, other) for other in sorted(roads - {back}) if not self.map.leads_back(name, other)}
+        beside = [other for other, bend in bends.items() if abs(bend) > _ASIDE_DEG and (bend < 0.0) == (self.map.bend(name, back) < 0.0)]
+        return min(beside, key=lambda other: abs(bends[other]), default="")
+
+    def _close(self, name: str, rule: str, rest: Callable[[Link, Kinds], Kinds], denied: Collection[str] = ()) -> None:
         """Take classes off links, road by road; ``rest`` are those that stay. A lane that has no other way keeps the one it has."""
         for other in sorted({link[2] for link, kinds in self.links[name].items() if rest(link, kinds) != kinds}):
             links = self.links[name]
             new = {link: rest(link, kinds) if link[2] == other else kinds for link, kinds in links.items()}
             lead_on = {link[1] for link, kinds in new.items() if kinds}
             kept = {link: kinds if link[1] in lead_on else links[link] for link, kinds in new.items()}
-            self.correct(name, rule, kept)
+            self.correct(name, rule, kept, denied)
             if new != kept:
-                self.correct(name, rule, new)  # for the report: it is refused
+                self.correct(name, rule, new, denied)  # for the report: it is refused
 
     def painted(self, name: str) -> None:
         """Let every lane lead to the roads its arrows name.
@@ -297,8 +331,7 @@ class _Approaches:
         if any(way in self.map.ways_of[other] and abs(self.map.bend(name, other)) < _LATER_DEG for other in ways):
             return
         arrows, bends = [lane or ["through"] for lane in paint.arrows], [self.map.bend(name, other) for other in ways]
-        closed = {other for other, bend in zip(ways, bends) if paint.complete and not any(
-            _can_mean(arrow, bend, True, _is_fork(bends)) for arrow in paint.every if arrow in ARROWS)}
+        closed = {other for other in ways if self._closed_by(name, other, paint, _is_fork(bends))}
         answers = []
         for cost, names in _matches(bends, arrows):
             want = self._by_arrows(name, ways, names, arrows, now, paint.complete)
@@ -314,6 +347,18 @@ class _Approaches:
                         want[holders[0] if ways.index(other) < len(ways) / 2 else holders[-1]].add(other)
                 self._deal_out(name, "painted_lanes", want, closed.difference(*want))
                 break
+
+    def _closed_by(self, name: str, other: str, paint: Paint, fork: bool) -> Paint | None:
+        """The painted line that closes a road: it states all ways, and none of its arrows can mean the turn that a car makes between it and the
+        next line, or the road. Straight on to a further line is no turn: the arrows speak of what comes there. Nothing is closed where the
+        line of the approach itself does not state all ways."""
+        lines = self.map.lines(name, other, paint) if paint.complete else []
+        for number, (line, turn) in enumerate(lines, 1):
+            on_to_the_next = number < len(lines) and abs(turn) <= STRAIGHT_ON_DEG
+            arrows = line.every.intersection(ARROWS)
+            if line.complete and not on_to_the_next and not any(_can_mean(arrow, turn, line is paint, fork) for arrow in arrows):
+                return line
+        return None
 
     def _by_arrows(self, name: str, ways: Sequence[str], names: Sequence[str], arrows: Sequence[Sequence[str]], now: Sequence[set[str]],
                    complete: bool) -> list[set[str]] | None:
@@ -416,8 +461,7 @@ class _Approaches:
                 continue
             there, bend = self.lanes(other), self.map.bend(name, other)
             from_the_left = bend <= 30.0 if self.map.left_hand else bend < -30.0
-            by_map = self.map.exits(name, NO if other in self.painted_against_only(name) else ALL)
-            may = frozenset().union(*old.values()) if old else by_map.get(other, frozenset())
+            may = frozenset().union(*old.values()) if old else self._map_has(name, other)
             for number, lane in enumerate(wanted):
                 to = there[min(max(number if from_the_left else len(there) - len(wanted) + number, 0), len(there) - 1)]
                 new[name, lane, other, to] = self.roads.lanes[name][lane] & self.roads.lanes[other][to] & may
@@ -432,8 +476,8 @@ def apply_the_maps_turns(net: Net, osm_file: Path | None) -> dict[str, Any]:
 
     ``ways_closed`` has every turn of cars that is no more: the two roads, the reason, and what says so. That is the number of the
     restriction (``relation``) and the ways it is carried on over to the road (``over``); the way that is closed to cars, with its ``tags``; the
-    way with the arrows (``way``, ``turn_lanes``); or the ``metres`` across to the lane behind a turning back. ``ways_left_open`` has in the
-    same form every turn that stays although something on the map speaks against it.
+    way with the arrows (``way``, ``turn_lanes``); or the ``metres`` across to the lane behind a turning back, and the ``other_road`` that lies
+    on the same side. ``ways_left_open`` has in the same form every turn that stays although something on the map speaks against it.
     """
     location = net.root.find("location")
     if osm_file is None or location is None or not location.get("projParameter", "").startswith("+"):
@@ -491,7 +535,7 @@ def _report(work: _Approaches) -> dict[str, Any]:
     lost = sorted(name for name in work.roads.edges if work.map.front(name) is None)
     closed = {way: why for way, why in work.closed.items() if way[1] not in set().union(*work.leads_to(way[0]))}
     doubts = [[name, other, *doubt] for name in sorted(work.roads.edges) if work.map.front(name) is not None
-              for other in sorted(set().union(*work.leads_to(name))) if (doubt := work.map.doubt(name, other))]
+              for other in sorted(set().union(*work.leads_to(name))) if (doubt := work.doubt(name, other))]
     missing = [[name, other] for name in sorted(work.roads.edges) if work.lanes(name) for other, kinds in sorted(work.map.exits(name).items())
                if CAR in kinds and not work.map.turns_back(name, other) and (name, other) not in closed
                and other not in set().union(*work.leads_to(name))]

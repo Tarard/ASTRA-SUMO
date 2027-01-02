@@ -33,6 +33,8 @@ from .model import CAR_M, MOTOR, TURN_BACK_DEG, Point, Roads, points_of
 CAR = "passenger"
 _ROADS = MAIN_ROADS | {"unclassified", "residential", "living_street", "road", "service"}
 _SHUT = frozenset({"no", "bus", "psv"})
+# Who may drive there only to get to a place on the way itself: it is no way through a junction to another street.
+_NOT_THROUGH = frozenset({"destination", "customers", "private", "permit", "residents"})
 # An edge lies on a piece of a way that runs within so many metres and degrees of it and does not end before it.
 _BESIDE_M, _ALONG_DEG, _PAST_M = 14.0, 40.0, 1.0
 _STEP_M = 6.0
@@ -288,15 +290,44 @@ class StreetMap:
         bend, place = _bend(self.ends[name], self.starts[other]), self.clockwise(name, other) - 180.0
         return min((bend, bend - 360.0, bend + 360.0), key=lambda turned: abs(turned - place))
 
-    def turns_back(self, name: str, other: str) -> bool:
-        """Whether an edge leads back on the street that another one comes from: the same way driven back, or the same name, or both without
-        one, and round by more than 150 degrees where the two meet on the map. The ends of the edges do not tell it, for a join may have
-        drawn them round."""
+    def leads_back(self, name: str, other: str) -> bool:
+        """Whether an edge leads back round by more than 150 degrees on the map, where it meets the other one and over its first metres. One
+        alone does not tell it: a short piece may stand across at the end of a road, and a road may turn off before it leads back. Nor do the
+        ends of the edges: a join may have drawn them round."""
         front, first = self.front(name), self._first.get(other)
         if front is None or first is None:
             return abs(self.bend(name, other)) > TURN_BACK_DEG
-        return (first[0] == front[0] and first[1] != front[1]) or (self.street(front[0]) == self.street(first[0]) and abs(
-            _bend(self._heading_to(front), self._heading_to(first))) > TURN_BACK_DEG)
+        same_way = first[0] == front[0] and first[1] != front[1]
+        out = _bend(self._heading_out(name, front, False) + 180.0, self._heading_out(other, first, True))
+        return abs(out) > TURN_BACK_DEG and (same_way or abs(_bend(self._heading_to(front), self._heading_to(first))) > TURN_BACK_DEG)
+
+    def turns_back(self, name: str, other: str) -> bool:
+        """Whether an edge leads back on the street that another one comes from: the same name, or both without one."""
+        front, first = self.front(name), self._first.get(other)
+        return self.leads_back(name, other) and (front is None or first is None or self.street(front[0]) == self.street(first[0]))
+
+    def _heading_out(self, name: str, at: Arrival, ahead: bool) -> float:
+        """The heading from a junction along an edge, over its first metres on the map: ahead from where it begins, or back from its end."""
+        way, backward, number = at
+        nodes, place = (self.nodes[way][::-1], len(self.nodes[way]) - 1 - number) if backward else (self.nodes[way], number)
+        line, left = nodes[place - 1:] if ahead else nodes[place::-1], [other for other in self.ways_of[name] if other != way]
+        drawn = shapely.LineString([self.place[node] for node in line])
+        while drawn.length < _OUT_M:
+            following = next((other for other in left if line[-1] in (self.nodes[other][0], self.nodes[other][-1])), None)
+            if following is None:
+                break
+            left.remove(following)
+            line = [*line, *(self.nodes[following][1:] if self.nodes[following][0] == line[-1] else self.nodes[following][-2::-1])]
+            drawn = shapely.LineString([self.place[node] for node in line])
+        return _heading(self.place[line[0]], shapely.get_coordinates(shapely.line_interpolate_point(drawn, _OUT_M))[0])
+
+    def over_a_link(self, name: str, other: str) -> bool:
+        """Whether the lawful way from one edge to another runs over a link road inside the junction, which the map has for such turns."""
+        went = Went(CAR, {}, {})
+        self._search(name, ALL, went=went)
+        streets = {*self.ways_of[name], *self.ways_of[other]}
+        between = {way for way, *_ in went.to(went.roads[other][0])} - streets if other in went.roads else set()
+        return any(self.tags[way].get("highway", "").endswith("_link") for way in between)
 
     def street(self, way: str) -> str:
         return self.tags[way].get("name", "")
@@ -423,7 +454,7 @@ class StreetMap:
     def exits(self, name: str, level: int = ALL) -> dict[str, Kinds]:
         """The roads that leave the junction at the end of a road and that the map has a way to from there, with the classes that may
         take it. ``level``: which restrictions count. To drive on and come back is no way round a restriction: the way may not get
-        longer by more than a slip road beside the junction would be."""
+        longer by more than a slip road beside the junction would be. Nor is a way that is only for those who have to get to a place on it."""
         if (name, level) not in self._exits:
             metres, restricted = self._search(name, level)
             free = self._search(name, NONE)[0] if restricted else metres
@@ -444,16 +475,18 @@ class StreetMap:
                                    if (may := frozenset(row) - forbidden.get(other, frozenset()))}
         return self._allowed[name]
 
-    def _search(self, name: str, level: int, any_way: bool = False, went: Went | None = None, whoever: bool = False,
+    def _search(self, name: str, level: int, any_way: bool = False, went: Went | None = None, whoever: bool = False, yards: bool = False,
                 ) -> tuple[dict[str, dict[str, float]], bool]:
         """The roads reached from the end of a road over the ground between the ends of the roads of the junction, with the metres to them
-        for every class; and whether a restriction was met. ``went`` takes up the way of one class. ``whoever``: as for ``onward``."""
+        for every class; and whether a restriction was met. ``went`` takes up the way of one class. ``whoever``: as for ``onward``.
+        ``yards``: also over ways that are only there to get to a place on them; ``any_way`` has them too."""
         node, arrivals = self.roads.end(name), self.arrivals(name)
         leaving = set(self.roads.outgoing.get(node, ()))
         corners = [*(self._line[other][-1] for other in self.roads.incoming[node]), *(self._line[other][0] for other in leaving),
                    *(self._begins[other] for other in leaving & self._begins.keys()), *(self.place[self.node(at)] for at, _metres in arrivals)]
         inside = shapely.buffer(shapely.convex_hull(shapely.multipoints(np.array(corners))), _AROUND_M)
         shapely.prepare(inside)
+        streets = {way for road in leaving.union(self.roads.incoming[node]) for way in self.ways_of[road]}
         found: dict[str, dict[str, float]] = defaultdict(dict)
         number = itertools.count()
         todo = [(metres, next(number), at, MOTOR, frozenset(), None) for at, metres in arrivals]
@@ -476,6 +509,8 @@ class StreetMap:
             restricted |= bool(under) or any(ban.counts(level) for ban in self.bans.get(at[0], ()))
             for there, _bend_, may, then in self.onward(at, kinds, under, level, 180.0 if any_way else TURN_BACK_DEG, whoever=whoever):
                 on = self._edges_to(there) | (self._edges_to(there, self._starts_on) & leaving)
+                if not (on or any_way or yards or there[0] in streets) and _NOT_THROUGH & {self.tags[there[0]].get(key) for key in _names_of(CAR)}:
+                    continue
                 for other in on & leaving:
                     for kind in may:
                         found[other].setdefault(kind, metres)
@@ -495,7 +530,7 @@ class StreetMap:
         another turn inside the junction holds for those who have no lawful way there on the ground of the junction, however long."""
         if name not in self._banned:
             self._banned[name] = {}
-            lawful = self._search(name, ALL)[0] if self.forbidden(name) else {}
+            lawful = self._search(name, ALL, yards=True)[0] if self.forbidden(name) else {}
             for other, kinds in self.forbidden(name).items():
                 found = self._restriction(name, other, CAR if CAR in kinds else min(kinds))
                 if found is None:
@@ -503,21 +538,27 @@ class StreetMap:
                 ban, before, after = found
                 names_it = len(after) == 1 and len({*map(self.street, before)} - {""}) < 2
                 if shut := kinds & ban.kinds - (frozenset() if names_it else lawful.get(other, {}).keys()):
-                    self._banned[name][other] = shut, {"relation": ban.relation, **({"over": after[:-1]} if after[1:] else {})}
+                    self._banned[name][other] = shut, self._told(found)
         return self._banned[name]
 
-    def _restriction(self, name: str, other: str, kind: str) -> tuple[Ban, list[str], list[str]] | None:
+    @staticmethod
+    def _told(found: tuple[Ban, list[str], list[str]]) -> dict[str, Any]:
+        ban, _before, after = found
+        return {"relation": ban.relation, **({"over": after[:-1]} if after[1:] else {})}
+
+    def _restriction(self, name: str, other: str, kind: str, any_way: bool = False) -> tuple[Ban, list[str], list[str]] | None:
         """The restriction that bars the shortest way from one road to another, the ways driven up to the first one it names, and those from
         the node where it bars the way to the road."""
         went = Went(kind, {}, {})
-        self._search(name, NONE, went=went)
+        self._search(name, NONE, any_way, went)
         if other not in went.roads:
             return None
         at, last = went.roads[other]
         row, under = [*went.to(at), last], frozenset()
         for number, (at, there) in enumerate(itertools.pairwise(row)):
             barred: dict[Arrival, Ban] = {}
-            onward = {to: then for to, _bend_, _may, then in self.onward(at, frozenset({kind}), under, barred=barred)}
+            most_deg = 180.0 if any_way else TURN_BACK_DEG
+            onward = {to: then for to, _bend_, _may, then in self.onward(at, frozenset({kind}), under, ALL, most_deg, barred)}
             if there not in onward:
                 ban = barred[there]
                 before, after = (list(dict.fromkeys(way for way, _backward, _number in part)) for part in (row[:number + 1], row[number + 1:]))
@@ -532,9 +573,13 @@ class StreetMap:
         if other in self.banned(name):
             kinds, evidence = self.banned(name)[other]
             return kinds, "a restriction forbids it", evidence
-        if CAR in self.exits(name, NONE).get(other, ()) or CAR in self.allowed(name).get(other, ()) or self.turns_back(name, other):
-            return frozenset(), "", {}
         others = self.allowed(name).get(other, frozenset())
+        if CAR in self.exits(name, NONE).get(other, ()) or self.turns_back(name, other):
+            return frozenset(), "", {}
+        if CAR in others:  # a way with a very sharp bend, or over a yard: that one may be forbidden as well
+            shut = others - self._search(name, ALL, any_way=True)[0].get(other, {}).keys()
+            found = self._restriction(name, other, CAR, any_way=True) if CAR in shut else None
+            return (shut, "a restriction forbids it", self._told(found)) if found else (frozenset(), "", {})
         went = Went(min(others, default=CAR), {}, {})
         self._search(name, NONE, any_way=True, went=went, whoever=not others)
         if other not in went.roads:
@@ -556,9 +601,7 @@ class StreetMap:
         if CAR in kinds:
             return why, evidence
         if CAR in self.forbidden(name).get(other, ()):
-            ban, _before, after = self._restriction(name, other, CAR)
-            over = {"over": after[:-1]} if after[1:] else {}
-            return "a restriction bars the shortest way there, a longer one is lawful", {"relation": ban.relation, **over}
+            return "a restriction bars the shortest way there, a longer one is lawful", self._told(self._restriction(name, other, CAR))
         if CAR in self.allowed(name).get(other, ()):
             return None
         went = Went(CAR, {}, {})
@@ -610,6 +653,36 @@ class StreetMap:
             elif found.complete and _lanes_towards(tags, backward) != count:  # the lanes change after the arrows: these are not those of the junction
                 found = found._replace(complete=False)
         return found
+
+    def lines(self, name: str, other: str, first: Paint) -> list[tuple[Paint, float]]:
+        """The painted lines that a car passes on its lawful way from one road to another, each with the degrees it turns from there to the next
+        one, or from the last one to the road. ``first`` is that of the approach. A joined junction may hold further ones, as between the two
+        carriageways of a road that is crossed; the lanes there, and what is painted on them, are others."""
+        went = Went(CAR, {}, {})
+        self._search(name, ALL, went=went)
+        if other not in went.roads:
+            return [(first, self.bend(name, other))]
+        at, last = went.roads[other]
+        row, own = [*went.to(at), last], {way for way, _backward in self.stop_line(name)} | set(self.ways_of[name])
+        turned = [0.0, *itertools.accumulate(_bend(self._heading_to(here), self._heading_to(there)) for here, there in itertools.pairwise(row))]
+        found, leaves = [first], [max((number for number, (way, *_) in enumerate(row) if way in own), default=0)]
+        enters = []
+        for number, (way, backward, _node) in enumerate(row):
+            tags, side = self.tags[way], "backward" if backward else "forward"
+            text = tags.get(f"turn:lanes:{side}") or tags.get("turn:lanes", "")
+            if number <= leaves[0] or way in self.ways_of[other] or not text:
+                continue
+            if way == found[-1].way:
+                leaves[-1] = number
+                continue
+            read, every = lane_arrows(tags, backward), [_read_arrows(lane.split(";")) for lane in text.split("|")]
+            complete = bool(read) and all(map(_read_arrows, read)) and len(every) == _lanes_towards(tags, backward)
+            found.append(Paint([], complete, frozenset(itertools.chain(*every)), way, text))
+            leaves.append(number)
+            enters.append(number)
+        if not enters:
+            return [(first, self.bend(name, other))]
+        return [(line, turned[to] - turned[start]) for line, start, to in zip(found, leaves, [*enters, len(row) - 1])]
 
     def arrows(self, name: str, lanes: int) -> list[list[str]]:
         """The arrows of the car lanes of an approach, from the left."""

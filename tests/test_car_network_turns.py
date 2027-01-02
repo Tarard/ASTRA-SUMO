@@ -181,6 +181,17 @@ def test_a_restriction_on_the_only_way_to_a_road_closes_the_way(tmp_path: Path, 
     assert report["ways_closed"] == [["10", "30", "a restriction forbids it", {"relation": "900", "over": ["80"]}]] and not report["ways_left_open"]
 
 
+def test_a_restriction_holds_on_a_way_with_a_very_sharp_bend_too(tmp_path: Path) -> None:
+    """On the map the road to the north-west is reached over a piece to the east, from where it leads back. That one may not be taken."""
+    nodes = {**NODES, 11: (12.0, 2.0), 4: (-280.0, 60.0)}
+    ways = {**CROSS, **RING, 30: ([11, 4], {}), 80: ([1, 11], {}), 52: ([4, 5], {})}
+    net, osm = _city(tmp_path, nodes, ways, join="1 11", links=_links("-40", (0, "20", 0), (0, "-10", 0), (0, "30", 0)),
+                     relations=[{"from": "way 40", "via": "node 1", "to": "way 80", "restriction": "no_right_turn"}])
+    report = apply_the_maps_turns(net, osm)
+    assert _leads_to(net, "-40")[0] == {"20", "-10"}
+    assert report["ways_closed"] == [["-40", "30", "a restriction forbids it", {"relation": "900", "over": ["80"]}]]
+
+
 def test_a_restriction_on_the_shortest_way_closes_nothing_where_a_longer_one_is_lawful(tmp_path: Path) -> None:
     """Who may not turn left into the middle drives round the small block beside it."""
     nodes = {**_carriageways(), 11: (22.0, 0.0), 12: (22.0, 12.0)}
@@ -295,6 +306,31 @@ def test_arrows_before_a_change_of_lanes_close_nothing(tmp_path: Path, lanes: st
     assert ("40" not in _leads_to(net, "10")[0]) is closed and len(report["ways_closed"]) == closed
 
 
+TWICE = {40: ([5, 1], {"lanes": "4"}), 80: ([1, 6], {"lanes": "4"}), 30: ([6, 4], {"lanes": "4"})}
+
+
+@pytest.mark.parametrize(("second", "closed"), [("left|through", False), ("|through", False), ("through|through", True)])
+def test_the_last_painted_line_before_a_turn_tells_whether_it_is_closed(tmp_path: Path, second: str, closed: bool) -> None:
+    """From the south over two carriageways: before the first one nobody is told to turn left, for there it goes to the right only. Between
+    the two a line of its own says who may."""
+    links = _links("40", (0, "20", 0), (0, "30", 0), (1, "30", 1), (1, "70", 0))
+    net, osm = _city(tmp_path, _carriageways(), {**_divided(), **TWICE}, lights=[1, 6], join="1 6", links=links,
+                     paint={40: {"turn:lanes:forward": "through|through;right"}, 80: {"turn:lanes:forward": second}})
+    report = apply_the_maps_turns(net, osm)
+    assert _leads_to(net, "40") == {0: {"20", "30"}, 1: {"30"} if closed else {"30", "70"}}
+    assert report["ways_closed"] == ([["40", "70", "no arrow names it", {"way": "80", "turn_lanes": second}]] if closed else [])
+
+
+def test_a_painted_line_behind_the_turn_opens_nothing(tmp_path: Path) -> None:
+    """From the west nobody is told to turn left. The arrows between the carriageways are for those who come from the south."""
+    ways = {**_divided(), **TWICE, 10: ([2, 1], {**ONE_WAY, "lanes": "2"}), 20: ([1, 3], {**ONE_WAY, "lanes": "2"})}
+    net, osm = _city(tmp_path, _carriageways(), ways, lights=[1, 6], join="1 6", links=_links("10", (0, "-40", 0), (0, "20", 0), (1, "20", 1), (1, "30", 1)),
+                     paint={10: {"turn:lanes": "through|through;right"}, 80: {"turn:lanes:forward": "left|through"}})
+    report = apply_the_maps_turns(net, osm)
+    assert _leads_to(net, "10") == {0: {"20", "-40"}, 1: {"20"}}
+    assert report["ways_closed"] == [["10", "30", "no arrow names it", {"way": "10", "turn_lanes": "through|through;right"}]]
+
+
 def test_an_arrow_keeps_every_road_open_that_it_may_mean(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Round this junction the road straight on lies further left than the one to the left, so the arrows cannot be given out in order."""
     place = {"20": 120.0, "30": 150.0, "40": 270.0}
@@ -310,8 +346,22 @@ def test_an_arrow_at_the_kerb_is_right_against_a_restriction_that_allows_only_an
     """No other road answers to the arrow: the map contradicts itself. Across the oncoming traffic the restriction is right."""
     net, osm = _city(tmp_path, NODES, _wide(), lights=[1], links=_links("10", (0, "40", 0), (0, "20", 0), (1, "20", 1)),
                      paint={10: {"turn:lanes:forward": "left|through;right"}}, relations=[{**NO_LEFT, "to": "way 20", "restriction": "only_straight_on"}])
-    apply_the_maps_turns(net, osm)
+    report = apply_the_maps_turns(net, osm)
     assert _leads_to(net, "10") == {0: {"20", "40"}, 1: {"20"}}
+    assert report["ways_left_open"] == [["10", "40", "an arrow names it, against a restriction that allows only another way", {
+        "relation": "900", "way": "10", "turn_lanes": "left|through;right"}]]
+
+
+def test_an_arrow_opens_no_way_over_the_yard_beside_the_junction(tmp_path: Path) -> None:
+    """To turn left is forbidden, and the network knows it. That one could drive over the yard at the corner makes no turn of it."""
+    nodes = {**NODES, 14: (-8.0, 0.0), 15: (0.0, 8.0), 16: (-8.0, 8.0)}
+    ways = {**CROSS, **RING, 10: ([2, 14, 1], {}), 30: ([1, 15, 4], {})}
+    net, osm = _city(tmp_path, nodes, ways, lights=[1], links=_links("10", (0, "20", 0), (0, "40", 0)), relations=[NO_LEFT],
+                     paint={10: {"turn:lanes:forward": "left;through;right"}})
+    yard = '<way id="90"><nd ref="14"/><nd ref="16"/><nd ref="15"/><tag k="highway" v="service"/><tag k="access" v="destination"/></way>'
+    osm.write_text(osm.read_text().replace("<relation", yard + "<relation", 1))
+    apply_the_maps_turns(net, osm)
+    assert _leads_to(net, "10")[0] == {"20", "40"}
 
 
 def test_the_arrows_are_those_at_the_stop_line(tmp_path: Path) -> None:
@@ -448,8 +498,8 @@ def test_a_lane_painted_for_a_road_that_is_closed_to_cars_is_none_of_theirs(tmp_
 
 @pytest.mark.parametrize(("apart", "stays"), [(8.0, False), (24.0, True)])
 def test_a_car_turns_back_at_a_light_where_it_gets_round_in_one_go(tmp_path: Path, apart: float, stays: bool) -> None:
-    net, osm = _city(tmp_path, _carriageways(apart), _divided(), lights=[1, 6], join="1 6",
-                     links=_links("10", (0, "20", 0), (0, "30", 0), (0, "70", 0), (0, "-40", 0)))
+    ways = {name: way for name, way in _divided().items() if name != 30} | {51: ([2, 7, 8, 3, 5, 2], {})}
+    net, osm = _city(tmp_path, _carriageways(apart), ways, lights=[1, 6], join="1 6", links=_links("10", (0, "20", 0), (0, "70", 0), (0, "-40", 0)))
     assert "70" in _leads_to(net, "10")[0]
     apply_the_maps_turns(net, osm)
     assert ("70" in _leads_to(net, "10")[0]) is stays
@@ -461,13 +511,37 @@ def test_the_metres_across_are_the_evidence_for_a_turning_back(tmp_path: Path) -
     assert (way, why, list(evidence)) == (["10", "70"], "nobody turns back at a light into a lane so near", ["metres"]) and 4.0 < evidence["metres"] < 11.0
 
 
-def test_only_the_same_street_is_a_turning_back(tmp_path: Path) -> None:
-    """A street of another name that leads off backwards is a turn like any other."""
-    names = {10: {"name": "Quay"}, 70: {"name": "Old Lane"}}
-    net, osm = _city(tmp_path, _carriageways(8.0), _divided(), lights=[1, 6], join="1 6", paint=names,
-                     links=_links("10", (0, "20", 0), (0, "30", 0), (0, "70", 0), (0, "-40", 0)))
+def test_a_street_of_another_name_that_leads_off_backwards_is_a_turn_like_any_other(tmp_path: Path) -> None:
+    """Near as it is, if no other road lies on that side."""
+    ways = {name: way for name, way in _divided().items() if name != 30} | {51: ([2, 7, 8, 3, 5, 2], {})}
+    net, osm = _city(tmp_path, _carriageways(8.0), ways, lights=[1, 6], join="1 6", paint={10: {"name": "Quay"}, 70: {"name": "Old Lane"}},
+                     links=_links("10", (0, "20", 0), (0, "70", 0), (0, "-40", 0)))
     report = apply_the_maps_turns(net, osm)
     assert "70" in _leads_to(net, "10")[0] and not report["ways_closed"]
+
+
+@pytest.mark.parametrize(("more", "open_"), [({}, False), ({10: {"turn:lanes": "left|through;right"}}, False), ({10: {"turn:lanes": "reverse;left|through;right"}}, True),
+                                             ({80: {"highway": "primary_link"}}, True), ({70: {"name": "Old Lane"}}, False)])
+def test_nobody_turns_back_at_a_light_past_another_road_on_the_same_side(tmp_path: Path, more: dict[int, dict[str, str]], open_: bool) -> None:
+    """Wide as the street is. An arrow to that side means the other road, and the name of the street behind does not count. But an arrow for
+    turning back says it, and so does a link road that is there for it."""
+    ways = {**_divided(), 10: ([2, 1], {**ONE_WAY, "lanes": "2"}), 20: ([1, 3], {**ONE_WAY, "lanes": "2"})}
+    links = _links("10", (0, "-40", 0), (0, "20", 0), (1, "20", 1), (1, "30", 0), (1, "70", 0))
+    net, osm = _city(tmp_path, _carriageways(24.0), ways, lights=[1, 6], join="1 6", links=links, paint=more)
+    report = apply_the_maps_turns(net, osm)
+    assert _leads_to(net, "10")[1] - {"20"} == {"30"} | ({"70"} if open_ else set())
+    told = [[*row[:3], row[3].get("other_road")] for row in report["ways_closed"]]
+    assert told == ([] if open_ else [["10", "70", "nobody turns back at a light past another road on that side", "30"]])
+
+
+def test_a_turn_into_the_other_end_of_a_ring_street_is_no_turning_back(tmp_path: Path) -> None:
+    """One way of the map comes from the west, runs round the block and ends where it began to: who turns left drives against its direction."""
+    nodes = {1: (0.0, 0.0), 2: (-300.0, 0.0), 3: (300.0, 0.0), 4: (0.0, 300.0), 5: (0.0, -300.0)}
+    ways = {10: ([2, 1, 3, 4, 1], {}), 40: ([1, 5], {}), 51: ([2, 4], {}), 53: ([3, 5], {})}
+    net, osm = _city(tmp_path, nodes, ways, lights=[1], links=_links("10#0", (0, "40", 0), (0, "10#1", 0), (0, "-10#3", 0)))
+    assert "-10#3" in _leads_to(net, "10#0")[0]
+    report = apply_the_maps_turns(net, osm)
+    assert _leads_to(net, "10#0")[0] == {"40", "10#1", "-10#3"} and not report["ways_closed"]
 
 
 @pytest.mark.parametrize(("light", "arrow", "stays"), [(True, "", False), (True, "reverse;left;through;right", True), (False, "", True)])
@@ -497,6 +571,17 @@ def test_no_way_of_the_map_is_closed(tmp_path: Path) -> None:
     links = dict(work.links["10"])
     work.correct("10", "a_rule", {link: kinds for link, kinds in links.items() if link[2] != "30"})
     assert [row["left_as_it_was"] for row in work.rows] == ["a_way_of_the_map_would_be_closed"] and work.links["10"] == links
+
+
+def test_nobody_is_given_a_way_that_the_map_does_not_have(tmp_path: Path) -> None:
+    net, osm = _city(tmp_path, NODES, {**CROSS, **RING}, links=_links("10", (0, "20", 0), (0, "40", 0)), relations=[{**NO_LEFT, "except": "psv"}])
+    roads = Roads(net.root)
+    work = _Approaches(roads, StreetMap(osm, net.root, roads))
+    links = dict(work.links["10"])
+    for kinds, reasons in ((frozenset({"bus"}), []), (frozenset({"bus", "passenger"}), ["the_map_has_no_such_way"])):
+        work.rows.clear()
+        work.correct("10", "a_rule", {**links, ("10", 0, "30", 0): kinds})
+        assert [row["left_as_it_was"] for row in work.rows if "left_as_it_was" in row] == reasons
 
 
 def test_no_lane_loses_its_last_way(tmp_path: Path) -> None:
