@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 import itertools
 from pathlib import Path
 import shutil
@@ -18,7 +19,7 @@ from astra_sumo.core.command_runner import run_command
 
 pytestmark = pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
 
-CENTRE = 'spreadType="center"'
+CENTRE, SPEED = 'spreadType="center"', 'speed="13.89"'
 
 
 def _net(folder: Path, nodes: dict[str, tuple[float, float, str]], edges: dict[str, tuple[str, str, int, str]],
@@ -27,7 +28,7 @@ def _net(folder: Path, nodes: dict[str, tuple[float, float, str]], edges: dict[s
     texts = {
         "nod": "<nodes>" + "".join(f'<node id="{n}" x="{x}" y="{y}" type="{kind}"/>' for n, (x, y, kind) in nodes.items()) + "</nodes>",
         "edg": "<edges>" + "".join(
-            f'<edge id="{n}" from="{a}" to="{b}" numLanes="{count}" speed="13.89" disallow="pedestrian" {more}>'
+            f'<edge id="{n}" from="{a}" to="{b}" numLanes="{count}" {more if "speed" in more else SPEED + " " + more} disallow="pedestrian">'
             + "".join(f'<param key="{key}" value="{value}"/>' for key, value in (tags or {}).get(n, {}).items()) + "</edge>"
             for n, (a, b, count, more) in edges.items()) + "</edges>"}
     for kind, text in texts.items():
@@ -207,6 +208,90 @@ def test_two_roads_that_end_at_one_long_junction_can_still_run_beside_each_other
     report, _before, after = _apart(_ended(net, {"east": [(0, 0), (99, 0)], "west": [(200, 1), (85, 1), (60, 20)], "on": [(104, 6), (100, 80)]}))
     assert report["m2_before"] > 20 and report["m2_after"] == 0 and report["refused"] == []
     assert after.length("east") > 95 and after.length("west") > 140
+
+
+def _street_of_crossings(folder: Path, count: int) -> Net:
+    """A street with a side street every 60 m, and one road beside it that lies on the middle one of its pieces."""
+    nodes = {f"n{i}": (60.0 * i, 0.0, "priority") for i in range(count + 1)} | {f"s{i}": (60.0 * i, -60.0, "priority") for i in range(1, count)}
+    half = 60.0 * (count // 2)
+    nodes |= {"p": (half + 5, 5.0, "priority"), "q": (half + 55, 5.0, "priority")}
+    return _net(folder, nodes, {f"r{i}": (f"n{i}", f"n{i + 1}", 2, CENTRE) for i in range(count)}
+                | {f"side{i}": (f"n{i}", f"s{i}", 1, CENTRE) for i in range(1, count)} | {"beside": ("q", "p", 2, CENTRE)})
+
+
+def test_one_place_does_not_lead_to_the_next_through_the_city(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    net = _street_of_crossings(tmp_path, 14)
+    report, before, after = _apart(net)
+    assert report["m2_before"] > 50 and report["m2_after"] == 0 and report["refused"] == []
+    far = {"r0", "r1", "r2", "r11", "r12", "r13", "side1", "side2", "side12", "side13"}
+    assert far < before.edges.keys() and all(_as_before(before, after, name) for name in far)
+    assert 2 <= report["largest_group"]["roads"] < 8
+
+    # An end that is told is cut square and can touch a neighbour with a corner. Here every one does: it runs on into the next piece.
+    told = surface.tell_ends
+
+    def touching(roads: Roads, nodes: Iterable[str], cuts: dict[tuple[str, bool], float] | None = None) -> None:
+        for node in nodes:
+            gap = {end.road: end.cut_m for end in surface.ends_at(roads, node)}
+            onward = [name for name in roads.outgoing[node] if name.startswith("r")]
+            told(roads, [node], {(name, True): -gap[onward[0]] - 0.1 for name in roads.incoming[node]} if onward else cuts)
+
+    monkeypatch.setattr(surface, "tell_ends", touching)
+    plan = surface._Plan(_street_of_crossings(tmp_path, 14).root)
+    plan.run()
+    assert "r7" in plan.road and len(plan.road) < 8 and not far & plan.road.keys()  # of 28 roads
+
+
+def _side_by_side(folder: Path, places: list[float]) -> Net:
+    """Roads of one lane beside each other, 200 m long, at these distances from the first one."""
+    nodes = {f"{end}{i}": (x, y, "priority") for i, y in enumerate(places) for end, x in (("a", 0.0), ("b", 200.0))}
+    return _net(folder, nodes, {f"road{i}": (f"a{i}", f"b{i}", 1, CENTRE) for i in range(len(places))})
+
+
+def test_a_push_is_passed_on_where_there_is_room_behind(tmp_path: Path) -> None:
+    report, before, after = _apart(_side_by_side(tmp_path, [0.0, 1.7, 5.0, 12.0]))  # the third road lies free, 0.1 m beside the second
+    assert report["m2_before"] > 200 and report["m2_after"] == 0 and report["refused"] == []
+    assert line_of(after, "road2")[1][1] > 5.3 and _as_before(before, after, "road3")
+
+
+def test_a_push_that_would_go_on_and_on_is_the_wrong_answer(tmp_path: Path) -> None:
+    """Two roads on one ground between ten that lie close: to part them all would have to move."""
+    places = [3.3 * i for i in range(6)] + [3.3 * i + 1.7 for i in range(5, 11)]
+    report, before, after = _apart(_side_by_side(tmp_path, places))
+    assert report["status"] == "no_effect" and [row[3] for row in report["refused"]] == ["road5: it would push one road after the other aside"]
+    assert all(_as_before(before, after, name) for name in before.edges) and report["largest_group"]["roads"] <= 6
+
+
+def test_too_many_roads_are_not_settled_together(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(surface, "_MOST_TOGETHER", 300)  # the two roads have 400 points
+    report, before, after = _apart(_two_directions(tmp_path))
+    assert report["status"] == "no_effect" and report["refused"][0][3] == "too many roads hang together"
+    assert all(_as_before(before, after, name) for name in before.edges)
+
+
+def test_a_road_that_goes_on_stays_when_too_many_would_hang_together(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def net(folder: Path) -> Net:
+        folder.mkdir()
+        return _net(folder, {"a": (0, 0, "priority"), "b": (200, 0, "priority"), "c": (200, 5, "priority"), "d": (0, 5, "priority"),
+                             "z": (400, 0, "priority")},
+                    {"east": ("a", "b", 2, CENTRE), "west": ("c", "d", 2, CENTRE), "on": ("b", "z", 2, f'{CENTRE} speed="8.33"')})
+
+    report, before, after = _apart(net(tmp_path / "together"))
+    assert report["m2_after"] == 0 and report["largest_group"]["roads"] == 3 and line_of(after, "on")[0][1] < -0.3
+    monkeypatch.setattr(surface, "_MOST_TOGETHER", 250)  # room for two of the three roads
+    report, before, after = _apart(net(tmp_path / "apart"))
+    assert report["m2_before"] > 200 and report["m2_after"] < 2 and report["largest_group"]["roads"] == 2
+    assert _lane(after, "on")[0] == pytest.approx(_lane(before, "on")[0], abs=0.5)  # ends less than a metre apart meet in the middle
+
+
+def test_roads_in_a_row_are_told_by_where_they_are_planned(tmp_path: Path) -> None:
+    """A ramp that was moved 8 m runs into the road behind the junction: the two lie in a row, though neither end is where it was drawn."""
+    roads = Roads(_net(tmp_path, {"a": (0, 0, "priority"), "m": (100, 0, "priority"), "b": (200, 0, "priority")},
+                       {"first": ("a", "m", 1, CENTRE), "second": ("m", "b", 1, CENTRE)}).root)
+    lines = {"first": np.array([[0.0, -8.0], [101.0, -8.0]]), "second": np.array([[99.0, -8.0], [200.0, -8.0]])}
+    lies = {name: shapely.LineString(line).buffer(1.6, cap_style="flat") for name, line in lines.items()}
+    assert [row.kind for row in surface._shared(roads, lies, 0.3, None, lines)] == ["in a row"]
+    assert [row.kind for row in surface._shared(roads, lies, 0.3)] == ["beside"]
 
 
 def test_roads_without_room_stay_and_another_place_is_settled(tmp_path: Path) -> None:

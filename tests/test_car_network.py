@@ -82,16 +82,26 @@ def test_a_node_where_something_happens_for_a_car_stays(tmp_path: Path, change: 
     assert "m" in roads.incoming and "b" not in roads.incoming  # the plain node goes, the one with a change stays
 
 
-def test_a_short_piece_takes_speed_and_level_from_one_side_in_both_directions(tmp_path: Path) -> None:
-    """A street with 50 km/h up to p and 30 km/h behind it, cut by a foot crossing 5 m before p. The piece goes with one of the two."""
-    ends = {"west": ("a", "x"), "piece": ("x", "p"), "east": ("p", "b")}
+@pytest.mark.parametrize("piece", ["13.89", "5.56"])
+def test_a_short_piece_takes_speed_and_level_from_one_side_in_both_directions(tmp_path: Path, piece: str) -> None:
+    """A street with 50 km/h up to x and 30 km/h behind p, and 5 m between the two that are like the one side or like neither. The streets
+    on both sides are about as long as each other, one way the western, the other way the eastern a little longer."""
+    speeds = {"west": "13.89", "piece": piece, "east": "8.33"}
+    lengths = {"west": "200.0", "-west": "200.4", "east": "200.2", "-east": "200.2"}
     edges = {}
-    for name, (start, end) in ends.items():
-        speed = 'speed="8.33"' if name == "east" else 'speed="13.89"'
-        edges |= {name: (start, end, 1, speed), f"-{name}": (end, start, 1, speed)}
-    net = _net(tmp_path, {"a": (0, 0, "priority"), "x": (200, 0, "priority"), "p": (205, 0, "priority"), "b": (400, 0, "priority")}, edges)
-    _report, roads = _clean(net)
-    assert len(roads.edges) == 4 and {roads.start(name) for name in roads.edges} == {"a", "p", "b"}
+    for name, (start, end) in {"west": ("a", "x"), "piece": ("x", "p"), "east": ("p", "b")}.items():
+        for way, row in ((name, (start, end)), (f"-{name}", (end, start))):
+            edges[way] = (*row, 1, f'speed="{speeds[name]}"' + (f' length="{lengths[way]}"' if way in lengths else ""))
+    net = _net(tmp_path, {"a": (0, 0, "priority"), "x": (200, 0, "priority"), "p": (205, 0, "priority"), "b": (405, 0, "priority")}, edges)
+    _report, roads = _clean(net, join_places=False)
+    assert len(roads.edges) == 4 and len({roads.start(name) for name in roads.edges}) == 3
+
+
+def test_the_streets_that_make_one_road_are_named(tmp_path: Path) -> None:
+    net = _net(tmp_path, {"a": (0, 0, "priority"), "b": (200, 0, "priority"), "c": (400, 0, "priority")},
+               {"first": ("a", "b", 1, ""), "second": ("b", "c", 1, "")}, tags={"first": {"name": "Long Street"}, "second": {"name": "Short Street"}})
+    report, _roads = _clean(net)
+    assert report["roads"]["several_names"] == [{"edges": ["first", "second"], "names": ["Long Street", "Short Street"]}]
 
 
 def _crossroads(tmp_path: Path, *, side_street: bool = False, options: tuple[str, ...] = ()) -> Path:

@@ -59,7 +59,8 @@ def _even_out_short_pieces(roads: Roads) -> int:
                                 (roads.start(name), beyond(name, backward), beyond(back, onward) if back else "")):
             if mine:
                 both = its if back and roads.length(back) < CAR_M else ""
-                sides.append((unlike(name, mine) + (unlike(back, both) if both else 0), -roads.length(mine), node, mine))
+                longest = max(roads.length(other) for other in (mine, its) if other)  # of both directions, or each could choose its own side
+                sides.append((unlike(name, mine) + (unlike(back, both) if both else 0), -longest, node, mine))
         if sides:
             plan[name] = min(sides)[-1]
     changed = 0
@@ -139,6 +140,11 @@ def _draw_by_centre_lines(roads: Roads, chain: list[str]) -> None:
         roads.edges[name].set("spreadType", "center")
 
 
+def _name_of(edge: ET.Element) -> str:
+    """The street name: an attribute where netconvert was asked for it, else a param of the map."""
+    return edge.get("name") or next((param.get("value", "") for param in edge.findall("param") if param.get("key") == "name"), "")
+
+
 def _one_look(roads: Roads, chain: list[str]) -> list[str]:
     """Give the pieces of one road the description of the longest; returns their street names.
 
@@ -150,7 +156,7 @@ def _one_look(roads: Roads, chain: list[str]) -> list[str]:
         return max(roads.length(piece) for piece in (name, *back)), min((name, *back), key=lambda piece: (piece.lstrip("-"), piece))
 
     model = roads.edges[max(chain, key=rank)]
-    names = sorted({roads.edges[name].get("name", "") for name in chain} - {""})
+    names = sorted({_name_of(roads.edges[name]) for name in chain} - {""})
     params = [dict(param.attrib) for param in model.findall("param")]
     if len({roads.edges[name].get("spreadType", "right") for name in chain}) > 1:
         _draw_by_centre_lines(roads, chain)
