@@ -580,8 +580,15 @@ def draw_the_ways(net: Net) -> dict[str, Any]:
             "left": (left + not_drawn)[:EXAMPLES]}
 
 
-def curve_between(roads: Roads, link: Link, arm: float) -> list[Point]:
-    """The way of a link from its lane to the next, straighter the smaller ``arm`` is; 0: a straight line."""
+def curve_between(roads: Roads, link: Link, arm: float, aside: float = 0.0) -> list[Point]:
+    """The way of a link from its lane to the next, straighter the smaller ``arm`` is; 0: a straight line. ``aside``: how many metres its middle is led
+    round to the right, or to the left where it is less than nothing; the way leaves and enters the lanes as before."""
     start, a, end, b = link
-    return _curve(_ends_of_lanes(roads, start, True)[a], _heading(_middle(roads, start), True),
-                  _ends_of_lanes(roads, end, False)[b], _heading(_middle(roads, end), False), arm)
+    curve = _curve(_ends_of_lanes(roads, start, True)[a], _heading(_middle(roads, start), True),
+                   _ends_of_lanes(roads, end, False)[b], _heading(_middle(roads, end), False), arm)
+    if not aside:
+        return curve
+    points = np.array(curve)
+    along = np.gradient(points, axis=0)
+    right = np.stack([along[:, 1], -along[:, 0]], axis=1) / np.maximum(np.hypot(*along.T), 1e-6)[:, None]
+    return [(float(x), float(y)) for x, y in points + aside * (np.sin(np.linspace(0.0, np.pi, len(points))) ** 2)[:, None] * right]

@@ -11,7 +11,9 @@ longer than 15 m, and up to 76 m were lost to the surface of junctions.
   distance to the city's own stop lines falls from 5.7 m to 0.5 m (median).
 - **A stop line that was cut back goes on to the end of its line when nobody else drives on the way there.** Then the line ends at the
   stop line. When others drive there it ends somewhere inside the junction and says nothing; the cut stays.
-- **At a fork or a merge without a light the road that runs on is not cut.** The other begins, or ends, where it is clear of it.
+- **At a fork or a merge without a light the road that runs on is not cut.** The other begins, or ends, where it is clear of it. And nobody is drawn on
+  over the way of cars that he has to let go first, at a light of all others: he would stand in it at his stop line. In a part of Hamburg (January 2027)
+  12 lanes did, and none does now.
 - **A join moves no end** (``tell_ends``, called by ``places``).
 
 The ends are written into the lines of the roads, and ``junctionsEndpointShape`` in the net file makes every later netconvert keep them.
@@ -25,6 +27,7 @@ import shapely
 from shapely.ops import substring
 
 from .model import EXAMPLES, Link, Net, Roads, centre_line, direction_of, ends_at, line_of, points_of, tell_ends, width_of
+from .right_of_way import _ways, _yields_to
 
 CUT_M = 5.0  # a road that is cut back by less lost nothing to a road beside it
 # Lanes that go further beyond the end of their line stay as they are: the master has taken the rest of the road into the junction.
@@ -65,8 +68,8 @@ def _links_at(net: Net) -> dict[Link, Any]:
 class _Node:
     """The roads at one node as they are drawn now, and how far each may go on towards it."""
 
-    def __init__(self, roads: Roads, node: str, links: list[tuple[Link, Any]]) -> None:
-        self.roads, self.node, self.links = roads, node, links
+    def __init__(self, roads: Roads, node: str, links: list[tuple[Link, Any]], first: dict[str, set[Link]]) -> None:
+        self.roads, self.node, self.links, self.first = roads, node, links, first
         self.ends = {(end.road, end.last): end for end in ends_at(roads, node)}
         self.points = {key: direction_of(line_of(roads, key[0]), key[1]) for key in self.ends}
         self.ground: dict[tuple[str, bool], Any] = {}
@@ -83,16 +86,18 @@ class _Node:
             if other[0] != name and not (self.roads.start(other[0]) == self.roads.end(name) and self.roads.end(other[0]) == self.roads.start(name)))
 
     def _in_the_way(self, key: tuple[str, bool]) -> list[Any]:
-        """Ground of the other roads and of the cars that cross. Cars that leave the same road, or run into the same one, do not."""
+        """Ground of the other roads and of the cars that cross. Cars that leave the same road, or run into the same one from beside, do not, unless
+        those of this road have to let them go first: then they stand at their stop line while the others drive by."""
         name, last = key
         if not self.ground:
             self.ground = {other: shapely.union_all([
                 shapely.LineString(points_of(lane.get("shape", ""))).buffer(1.5, cap_style="flat")
                 for lane in self.roads.edges[other[0]].findall("lane")]) for other in self.ends}
         grounds = [ground for other, ground in self.ground.items() if other[0] != name]
-        for (start, _a, end, _b), ground in self.links:
+        for link, ground in self.links:
+            start, _a, end, _b = link
             if last:
-                along = start == name or (end in self.roads.ways.get(name, {})
+                along = start == name or (end in self.roads.ways.get(name, {}) and link not in self.first.get(name, ())
                                           and _between(self.points[start, True], self.points[key]) < _BESIDE_DEG)
             else:
                 along = end == name or (start in self.roads.feeders.get(name, ())
@@ -122,6 +127,20 @@ class _Node:
         self.ground[key] = shapely.union(self.ground[key], more)
 
 
+def _who_goes_first(net: Net, roads: Roads) -> dict[str, set[Link]]:
+    """For every road the ways of other roads that its cars let go first: by the right-of-way table, and at a light all, for there they stand at red."""
+    ways, yields = _ways(net.root), _yields_to(net.root)
+    at: dict[str, dict[int, Link]] = defaultdict(dict)
+    for way in ways:
+        at[way.node][way.index] = way.link
+    lit = {link[0] for link in roads.lit}
+    first: dict[str, set[Link]] = defaultdict(set)
+    for way in ways:
+        here = at[way.node]
+        first[way.link[0]] |= set(here.values()) if way.link[0] in lit else {here[index] for index in yields[way.node].get(way.index, ()) if index in here}
+    return first
+
+
 def draw_to_the_ends(net: Net) -> dict[str, Any]:
     """Give every road the ends it has on the map. Lanes, links and lights stay as they are."""
     roads = Roads(net.root)
@@ -129,10 +148,11 @@ def draw_to_the_ends(net: Net) -> dict[str, Any]:
     at: dict[str, list[tuple[Link, Any]]] = defaultdict(list)
     for link, ground in _links_at(net).items():
         at[roads.end(link[0])].append((link, ground))
+    first = _who_goes_first(net, roads)
     cuts: dict[tuple[str, bool], float] = {}
     nodes, back, on, metres = [], 0, 0, 0.0
     for name in sorted(roads.incoming.keys() | roads.outgoing.keys()):
-        node = _Node(roads, name, at[name])
+        node = _Node(roads, name, at[name], first)
         found = {}
         for key in sorted((key for key in node.ends if node.cut_by_a_road_beside_it(key)), key=lambda key: (
                 node.turn(*key), -width_of(roads.edges[key[0]]), key)):

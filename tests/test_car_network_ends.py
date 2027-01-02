@@ -10,9 +10,10 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from astra_sumo.core.car_network import one_road_for_cars, room
-from astra_sumo.core.car_network.ends import BEYOND_M, draw_to_the_ends
+from astra_sumo.core.car_network.ends import BEYOND_M, _who_goes_first, draw_to_the_ends
 from astra_sumo.core.car_network.model import Net, Roads, ends_at, line_of, points_of, set_line, tell_ends
 from astra_sumo.core.car_network.room import give_room
+from astra_sumo.core.car_network.waiting import _stop_lines_in_the_way
 from astra_sumo.core.command_runner import run_command
 
 pytestmark = pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
@@ -113,6 +114,32 @@ def test_lanes_far_beyond_their_line_stay(tmp_path: Path) -> None:
     assert was[0] > -BEYOND_M
     draw_to_the_ends(net)
     assert math.dist(_stop_line(Roads(net.root), "w_j"), was) < 0.5
+
+
+def _beside(tmp_path: Path, kind: str, south: float = -80.0, west: float = -280.0) -> Net:
+    """A side road joins beside the main road, and some of its cars turn back into the other half of that: so the main road ends early, and its cars
+    drive the last metres inside the junction, just where the side road would end."""
+    nodes: Nodes = {"w": (-300, 0, PLAIN), "j": (0, 0, kind), "e": (300, 0, PLAIN), "s": (west, south, PLAIN)}
+    edges: Edges = {"main": ("w", "j", 2), "back": ("j", "w", 1), "side": ("s", "j", 1), "on": ("j", "e", 2)}
+    return _open(_net(tmp_path, nodes, edges, [("main", 0, "on", 0), ("main", 1, "on", 1), ("side", 0, "on", 0), ("side", 0, "back", 0)],
+                      {"back": "0,6 -300,6"}))
+
+
+@pytest.mark.parametrize("kind, south, metres", [(PLAIN, -80.0, 2.0), (LIGHT, -100.0, -1.0)])
+def test_a_road_that_has_to_wait_is_not_drawn_on_over_the_way_of_those_who_go_first(tmp_path: Path, kind: str, south: float, metres: float) -> None:
+    net = _beside(tmp_path, kind, south)
+    was = Roads(net.root)
+    draw_to_the_ends(net)
+    roads = Roads(net.root)
+    assert roads.length("side") > was.length("side") + metres  # it is drawn on as far as it is clear; at a light it stays
+    assert _stop_line(roads, "main")[0] < -8 and not _stop_lines_in_the_way(net)
+
+
+@pytest.mark.parametrize("kind, waits", [(PLAIN, False), (LIGHT, True)])
+def test_at_a_light_the_main_road_waits_as_well(tmp_path: Path, kind: str, waits: bool) -> None:
+    net = _beside(tmp_path, kind)
+    first = _who_goes_first(net, Roads(net.root))
+    assert ("main", 0, "on", 0) in first["side"] and (("side", 0, "on", 0) in first["main"]) == waits
 
 
 def test_where_one_road_has_an_end_of_its_own_all_get_one(tmp_path: Path) -> None:

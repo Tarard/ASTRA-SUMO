@@ -34,7 +34,9 @@ a step that fails as a whole leaves the network as it was before it. In this ord
 11. ``drawing`` **An exit begins where its lane ends**, and a place where a road only runs on takes no ground.
 12. ``stop_lines`` **The stop line stands where the map has it**, and a road goes on to the first path that crosses its way.
 13. ``right_of_way`` **Two ways that cross know each other**: one of them yields, and they never have green together as if they did not meet.
-14. ``waiting`` **Who waits inside a junction stands in nobody's way.**
+   Ways that need not meet are drawn apart, also where one yields.
+14. ``waiting`` **Who waits stands in nobody's way**: at the stop line (before the step above, and once more for those that it told to yield), and
+   inside a junction.
 
 **The way of every lane stays** through all steps but ``turns`` and ``drivable``. For every lane that leads into a joined junction the
 lanes it reached through the short pieces are worked out, with the classes that may go there, and written as the links of the new
@@ -70,7 +72,7 @@ from .room import give_room
 from .stop_lines import draw_stop_lines
 from .surface import keep_roads_apart
 from .turns import apply_the_maps_turns
-from .waiting import clear_the_waiting_places
+from .waiting import clear_the_stop_lines, clear_the_waiting_places
 
 __all__ = ["one_road_for_cars"]
 
@@ -142,8 +144,13 @@ def _clean(net_file: Path, output: Path, street_map: Path | None, join_places: b
             run("room_behind_stop_lines", give_room)  # a stop line that moved back needs its room again
     if keep_apart:
         run("roads_apart_again", keep_roads_apart)  # the last step that moves roads: what the steps since ``surface`` brought back
+    run("clear_stop_lines", clear_the_stop_lines)
     run("ways", draw_the_ways)
     run("right_of_way", let_crossing_ways_yield)
+    run("clear_stop_lines_again", clear_the_stop_lines)  # of those that have to yield only since the step before
+    if report["clear_stop_lines_again"]["status"] == "measured":
+        run("ways_again", draw_the_ways)
+        run("right_of_way_again", let_crossing_ways_yield)
     run("waiting_places", clear_the_waiting_places)
     blocked = [name for name, step in report.items() if step["status"] == "blocked"]
     if not any(removed.values()) and not any(step["status"] == "measured" for step in report.values()):
