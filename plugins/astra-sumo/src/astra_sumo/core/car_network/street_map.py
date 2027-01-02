@@ -488,24 +488,22 @@ class StreetMap:
         return found, restricted
 
     def banned(self, name: str) -> dict[str, tuple[Kinds, dict[str, Any]]]:
-        """The roads that a restriction itself keeps somebody from: the classes, and the number of the restriction (``relation``) with the
-        ways between its own and the road (``over``).
+        """The roads that a restriction keeps somebody from: the classes, and the number of the restriction (``relation``) with the ways
+        between its own and the road (``over``).
 
-        It has to name the turn: from the street of the edge, over the ways it names, into the road. It is carried on over further pieces
-        only as far as they are the street of that road, and if no lawful way is there on the ground of the junction. A piece without a name,
-        like that between two carriageways, belongs to the street it leads to."""
+        It may name the turn itself: from the street of the edge, over the ways it names, into the road. One that bars the shortest way at
+        another turn inside the junction holds for those who have no lawful way there on the ground of the junction, however long."""
         if name not in self._banned:
             self._banned[name] = {}
             lawful = self._search(name, ALL)[0] if self.forbidden(name) else {}
             for other, kinds in self.forbidden(name).items():
-                kind = CAR if CAR in kinds else min(kinds)
-                found = self._restriction(name, other, kind)
+                found = self._restriction(name, other, CAR if CAR in kinds else min(kinds))
                 if found is None:
                     continue
                 ban, before, after = found
-                own, there = ({*map(self.street, ways)} - {""} for ways in (before, after))
-                if len(own) < 2 and (len(after) == 1 or (len(there) < 2 and kind not in lawful.get(other, ()))):
-                    self._banned[name][other] = kinds & ban.kinds, {"relation": ban.relation, **({"over": after[:-1]} if after[1:] else {})}
+                names_it = len(after) == 1 and len({*map(self.street, before)} - {""}) < 2
+                if shut := kinds & ban.kinds - (frozenset() if names_it else lawful.get(other, {}).keys()):
+                    self._banned[name][other] = shut, {"relation": ban.relation, **({"over": after[:-1]} if after[1:] else {})}
         return self._banned[name]
 
     def _restriction(self, name: str, other: str, kind: str) -> tuple[Ban, list[str], list[str]] | None:
@@ -529,27 +527,29 @@ class StreetMap:
 
     def barred(self, name: str, other: str) -> tuple[Kinds, str, dict[str, Any]]:
         """Who may not go from one road to another by the map, why, and what says so: a restriction (``banned``), or the tags of the way
-        there: ``way`` is the first piece that is closed to cars, or one-way against them, and ``tags`` what it says."""
+        there: ``way`` is the first piece that is closed to cars, or one-way against them, and ``tags`` what it says. If others may go there it is
+        a piece of their way."""
         if other in self.banned(name):
             kinds, evidence = self.banned(name)[other]
             return kinds, "a restriction forbids it", evidence
         if CAR in self.exits(name, NONE).get(other, ()) or CAR in self.allowed(name).get(other, ()) or self.turns_back(name, other):
             return frozenset(), "", {}
-        went = Went(CAR, {}, {})
-        self._search(name, NONE, any_way=True, went=went, whoever=True)
+        others = self.allowed(name).get(other, frozenset())
+        went = Went(min(others, default=CAR), {}, {})
+        self._search(name, NONE, any_way=True, went=went, whoever=not others)
         if other not in went.roads:
             return frozenset(), "", {}
         at, last = went.roads[other]
         way, backward, _number = next(there for there in [*went.to(at), last] if CAR not in self.open_to(there))
         against = backward if is_one_way(self.tags[way]) else is_reversed(self.tags[way]) and not backward
         names = {"junction", "oneway"} if against else {*_names_of(CAR), *(name for kind in MOTOR for name in _names_of(kind))}
-        return MOTOR - self.allowed(name).get(other, frozenset()), "the way there is closed to cars", {
+        return MOTOR - others, "the way there is closed to cars", {
             "way": way, "tags": {key: value for key, value in self.tags[way].items() if key.split(":")[0] in names}}
 
     def doubt(self, name: str, other: str) -> tuple[str, dict[str, Any]] | None:
-        """Why the map seems to have no lawful way for cars from one road to another, if it does. Besides what ``barred`` says: a restriction
-        that bars the way without naming this turn; or the map has no way there at all, and ``way`` is the last one on which a search came
-        near to the road, ``metres`` from the end of the first."""
+        """What speaks against a way for cars from one road to another, if anything does. Besides what ``barred`` says: a restriction that bars
+        the shortest way, while a longer one is lawful; or the map has no way there at all, and ``way`` is the last one on which a search
+        came near to the road, ``metres`` from the end of the first."""
         if CAR in self.exits(name).get(other, ()) or self.turns_back(name, other):
             return None
         kinds, why, evidence = self.barred(name, other)
@@ -558,7 +558,7 @@ class StreetMap:
         if CAR in self.forbidden(name).get(other, ()):
             ban, _before, after = self._restriction(name, other, CAR)
             over = {"over": after[:-1]} if after[1:] else {}
-            return "a restriction bars the way but does not name this turn", {"relation": ban.relation, **over}
+            return "a restriction bars the shortest way there, a longer one is lawful", {"relation": ban.relation, **over}
         if CAR in self.allowed(name).get(other, ()):
             return None
         went = Went(CAR, {}, {})

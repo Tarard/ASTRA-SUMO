@@ -121,6 +121,15 @@ def test_a_bridge_over_a_road_is_no_shared_ground(tmp_path: Path) -> None:
     assert keep_roads_apart(net) == {"status": "no_effect", "pairs_before": 0, "m2_before": 0}
 
 
+@pytest.mark.parametrize(("levels", "pairs"), [("1/yes/no:0.5 0/no/no:1", 1), ("0/no/no:0.5 1/yes/no:1", 0)])
+def test_a_road_that_is_one_with_its_bridge_has_every_level_where_it_lies(tmp_path: Path, levels: str, pairs: int) -> None:
+    """A bridge of another street passes over the western half of the road, or lies beside the bridge that the road has there itself."""
+    bridge = {"bridge": "yes", "layer": "1"}
+    net = _net(tmp_path, {"a": (0, 0, "priority"), "b": (400, 0, "priority"), "c": (150, 5, "priority"), "d": (0, 5, "priority")},
+               {"east": ("a", "b", 2, CENTRE), "west": ("c", "d", 2, CENTRE)}, {"east": {**bridge, "levels": levels}, "west": bridge})
+    assert keep_roads_apart(net)["pairs_before"] == pairs
+
+
 def test_two_approaches_of_one_light_stay_side_by_side(tmp_path: Path) -> None:
     net = _net(tmp_path, {"a": (0, 0, "priority"), "f": (200, 0, "priority"), "l": (290, 0, "traffic_light"), "n": (290, 100, "priority"),
                           "s": (290, -100, "priority"), "b": (400, 0, "priority")},

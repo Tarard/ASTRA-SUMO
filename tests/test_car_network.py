@@ -12,7 +12,7 @@ import pytest
 from astra_sumo.core.car_network import one_road_for_cars, roads as road_rules
 from astra_sumo.core.car_network.model import Roads, cars_only
 from astra_sumo.core.car_network.places import _has_light, _take_over
-from astra_sumo.core.car_network.roads import level_of, on_one_level
+from astra_sumo.core.car_network.roads import levels_of
 from astra_sumo.core.car_network.surface import shared_ground
 from astra_sumo.core.command_runner import run_command
 
@@ -96,8 +96,10 @@ def test_a_bridge_that_ends_just_before_the_lanes_part_does_not_cut_the_road(tmp
     _report, roads = _clean(net)
     assert len(roads.edges) - 2 == pieces and ("b" in roads.incoming) is (pieces == 2)
     (road,) = (name for name in roads.edges if roads.start(name) == "a")
-    assert level_of(roads.edges[road]) == ("1", "yes", "no")  # what runs under the bridge is not on its ground
-    assert on_one_level(roads, road, "exit") is (pieces == 1)
+    tags = {param.get("key"): param.get("value") for param in roads.edges[road].findall("param")}
+    assert (tags["layer"], tags["bridge"]) == ("1", "yes")  # for whoever asks for one level: what runs under the bridge is not on its ground
+    bridge, ground = ("1", "yes", "no"), ("0", "no", "no")
+    assert levels_of(roads.edges[road]) == ([(pytest.approx(400 / far, abs=0.01), bridge), (1.0, ground)] if pieces == 1 else [(1.0, bridge)])
 
 
 @pytest.mark.parametrize("piece", ["13.89", "5.56"])

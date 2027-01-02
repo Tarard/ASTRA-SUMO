@@ -4,10 +4,10 @@ Which lane leads into which road is a guess of netconvert, and a joined junction
 old parts. The map knows more (``street_map``): which turns there are, and at many junctions how every lane is painted. This step comes
 late, when a junction is one place and its stop line is the end of one road. Without the OSM file of the build it does nothing.
 
-**Turns that the map forbids are closed** (``turn_not_on_the_map``): by a restriction that names the turn, or by the tags of the way there,
-as at a gate for buses. Every class of vehicles has its own answer: a turn that is forbidden except for buses stays open to buses. Where
-the map only has no way there, and says nothing, the turn stays open and the report names it (``ways_left_open``). A restriction for some
-hours closes nothing, for the network has no clock; the report names it.
+**Turns that the map forbids are closed** (``turn_not_on_the_map``): by a restriction that names the turn or leaves no lawful way there, or
+by the tags of the way there, as at a gate for buses. Every class of vehicles has its own answer: a turn that is forbidden except for
+buses stays open to buses. Where the map only has no way there, and says nothing, the turn stays open and the report names it
+(``ways_left_open``). A restriction for some hours closes nothing, for the network has no clock; the report names it.
 
 **Painted lanes lead where they are painted** (``painted_lanes``). ``turn:lanes`` names the turns of every lane; the arrows are those
 at the stop line, also where the joined junction has swallowed the last metres of the road. Arrows and roads are matched in their
@@ -433,7 +433,7 @@ def apply_the_maps_turns(net: Net, osm_file: Path | None) -> dict[str, Any]:
     ``ways_closed`` has every turn of cars that is no more: the two roads, the reason, and what says so. That is the number of the
     restriction (``relation``) and the ways it is carried on over to the road (``over``); the way that is closed to cars, with its ``tags``; the
     way with the arrows (``way``, ``turn_lanes``); or the ``metres`` across to the lane behind a turning back. ``ways_left_open`` has in the
-    same form every turn that stays although the map seems to have no lawful way there.
+    same form every turn that stays although something on the map speaks against it.
     """
     location = net.root.find("location")
     if osm_file is None or location is None or not location.get("projParameter", "").startswith("+"):

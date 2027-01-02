@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import copy
+import functools
 import math
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -34,22 +35,34 @@ Link = tuple[str, int, str, int]  # from edge, lane, to edge, lane
 Point = tuple[float, float]
 
 
+@functools.lru_cache(maxsize=None)  # a net has a few dozen of these texts, and every look at it asks for all lanes
+def _classes(allow: str | None, disallow: str | None) -> frozenset[str]:
+    return frozenset(_permission_set({key: text for key, text in (("allow", allow), ("disallow", disallow)) if text is not None})) & MOTOR
+
+
 def classes_of(element: ET.Element) -> frozenset[str]:
-    return frozenset(_permission_set(element.attrib)) & MOTOR
+    return _classes(element.get("allow"), element.get("disallow"))
 
 
 def length_of(edge: ET.Element) -> float:
     return max((float(lane.get("length", "0")) for lane in edge.findall("lane")), default=0.0)
 
 
+def take_out(root: ET.Element, elements: Collection[ET.Element]) -> None:
+    """Take elements out of a net all at once. One by one every removal would look through the whole net."""
+    if elements:
+        root[:] = [element for element in root if element not in elements]
+
+
 def cars_only(root: ET.Element) -> dict[str, int]:
     """Take out of a loaded net what only walkers and cycles use. Lanes are numbered again, links follow."""
     lane_shift: dict[str, dict[int, int]] = {}
     gone: set[str] = set()
+    out: set[ET.Element] = set()
     removed: Counter[str] = Counter()
-    for edge in list(root.findall("edge")):
+    for edge in root.findall("edge"):
         if edge.get("function") in {"crossing", "walkingarea"}:
-            root.remove(edge)
+            out.add(edge)
             gone.add(edge.get("id", ""))
             removed["crossings"] += edge.get("function") == "crossing"
             continue
@@ -58,7 +71,7 @@ def cars_only(root: ET.Element) -> dict[str, int]:
         lanes = edge.findall("lane")
         kept = [lane for lane in lanes if classes_of(lane)]
         if not kept:
-            root.remove(edge)
+            out.add(edge)
             gone.add(edge.get("id", ""))
             removed["edges_without_motor_vehicles"] += 1
             continue
@@ -81,18 +94,19 @@ def cars_only(root: ET.Element) -> dict[str, int]:
         lanes = [kept_lanes.get(link.get(side, ""), []) for side in ("from", "to")]
         return not all(lanes) or bool(lanes[0][ends[0] or 0] & lanes[1][ends[1] or 0])
 
-    for link in list(root.findall("connection")):
+    for link in root.findall("connection"):
         ends = []
         for side in ("from", "to"):
             edge_id, lane = link.get(side, ""), int(link.get(f"{side}Lane", "0"))
             ends.append(None if edge_id in gone else lane_shift[edge_id].get(lane) if edge_id in lane_shift else lane)
         own = {"allow", "disallow"} & link.attrib.keys()
         if None in ends or (own and not classes_of(link)) or not shared_by(link, ends):
-            root.remove(link)
+            out.add(link)
             removed["links_of_walkers_and_cycles"] += 1
             continue
         link.set("fromLane", str(ends[0]))
         link.set("toLane", str(ends[1]))
+    take_out(root, out)
     lane_ids = {lane.get("id") for edge in root.findall("edge") for lane in edge.findall("lane")}
     for junction in root.findall("junction"):
         if junction.get("incLanes"):
@@ -365,6 +379,14 @@ def _strips(roads: Roads, node: str, ends: list[End]) -> shapely.Polygon | None:
     return shape if shape.geom_type == "Polygon" else None
 
 
+def _copied(element: ET.Element) -> ET.Element:
+    """As ``copy.deepcopy`` in half the time: that looks at every text of every attribute by itself."""
+    new = ET.Element(element.tag, element.attrib)
+    new.text, new.tail = element.text, element.tail
+    new.extend([_copied(part) for part in element])
+    return new
+
+
 class Net:
     """The network on its way through the steps, with the place every old edge has in it."""
 
@@ -380,7 +402,7 @@ class Net:
 
     def copy(self) -> Net:
         other = copy.copy(self)
-        other.take(copy.deepcopy(self.tree))
+        other.take(ET.ElementTree(_copied(self.root)))
         other.places, other.made_of, other.in_pieces = dict(self.places), dict(self.made_of), set(self.in_pieces)
         return other
 

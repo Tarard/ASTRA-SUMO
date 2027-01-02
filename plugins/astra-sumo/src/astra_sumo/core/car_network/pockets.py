@@ -36,7 +36,7 @@ import shapely
 from shapely.ops import substring
 
 from .map_lights import MapLights
-from .model import CAR_M, EXAMPLES, Net, Point, Roads, heading_change, line_of, set_line
+from .model import CAR_M, EXAMPLES, Net, Point, Roads, heading_change, line_of, set_line, take_out
 
 # Three in four of the second lanes at Hamburg's lights begin further from the stop line than this (271 pairs, the city's lane lines).
 POCKET_M = 35.0
@@ -242,7 +242,29 @@ def _one_lane_each(pairs: set[tuple[int, int]]) -> set[tuple[int, int]]:
     return left
 
 
-def _take_lanes(roads: Roads, links: list[ET.Element], root: ET.Element, change: Change) -> None:
+class _Links:
+    """The links of a net by the roads they join."""
+
+    def __init__(self, root: ET.Element) -> None:
+        self.root = root
+        self.out: set[ET.Element] = set()
+        self.at: dict[str, list[ET.Element]] = defaultdict(list)
+        for link in root.findall("connection"):
+            self._note(link)
+
+    def _note(self, link: ET.Element) -> None:
+        for name in {link.get("from", ""), link.get("to", "")}:
+            self.at[name].append(link)
+
+    def of(self, name: str) -> list[ET.Element]:
+        return [link for link in self.at[name] if link not in self.out]
+
+    def add(self, link: ET.Element) -> None:
+        self.root.append(link)
+        self._note(link)
+
+
+def _take_lanes(roads: Roads, links: _Links, change: Change) -> None:
     """Give the pieces the lanes of the model. Every link into a piece goes on into all lanes that its lane led to further on."""
     model, next_piece = roads.edges[change.model], change.model
     back = change.kind == "before a light"  # the pieces lie before the model in both cases; behind a junction their speed changes too
@@ -273,7 +295,7 @@ def _take_lanes(roads: Roads, links: list[ET.Element], root: ET.Element, change:
         for start, lane, to in more:
             wanted[start].add((lane, to))
         kept: set[tuple[str, str, str, str]] = set()
-        for link in [link for link in links if piece in (link.get("from"), link.get("to"))]:
+        for link in links.of(piece):
             a, b = link.get("from", ""), link.get("to", "")
             if a == piece and b == next_piece or a.startswith(":"):
                 targets: list[tuple[str, str]] = []
@@ -281,18 +303,16 @@ def _take_lanes(roads: Roads, links: list[ET.Element], root: ET.Element, change:
                 targets = [(str(lane), str(to)) for lane, to in sorted(wanted[a]) if str(lane) == link.get("fromLane")]
             else:  # a turning round at the end of the piece
                 targets = [(str(led[int(link.get("fromLane", "0"))][0]), link.get("toLane", "0"))]
-            links.remove(link)
-            root.remove(link)
+            links.out.add(link)
             for start, to in targets:
                 if (a, start, b, to) not in kept:
                     kept.add((a, start, b, to))
                     new = copy.deepcopy(link)
                     new.set("fromLane", start)
                     new.set("toLane", to)
-                    links.append(new)
-                    root.append(new)
+                    links.add(new)
         for number in range(len(model.findall("lane"))):
-            links.append(ET.SubElement(root, "connection", {"from": piece, "to": next_piece, "fromLane": str(number), "toLane": str(number)}))
+            links.add(ET.Element("connection", {"from": piece, "to": next_piece, "fromLane": str(number), "toLane": str(number)}))
         next_piece = piece
 
 
@@ -315,12 +335,13 @@ def _move_node(roads: Roads, junctions: dict[str, ET.Element], along: str, metre
 
 def _apply(net: Net, changes: list[Change]) -> None:
     roads = Roads(net.root)
-    links = net.root.findall("connection")
+    links = _Links(net.root)
     junctions = {junction.get("id", ""): junction for junction in net.root.findall("junction")}
     for change in changes:
-        _take_lanes(roads, links, net.root, change)
+        _take_lanes(roads, links, change)
         if change.metres:
             _move_node(roads, junctions, change.along, change.metres)
+    take_out(net.root, links.out)
 
 
 def _ways(roads: Roads) -> set[tuple[str, str]]:

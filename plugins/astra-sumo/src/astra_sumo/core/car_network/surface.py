@@ -47,7 +47,7 @@ from shapely.ops import substring
 from .model import (
     CAR_M, EXAMPLES, LANE_WIDTH_M, Net, Point, Roads, ends_at, heading_change, line_of, points_of, set_line, side_of, tell_ends,
 )
-from .roads import on_one_level
+from .roads import levels_of
 
 _TOUCH_M = 0.1  # kept free between two roads
 _SHARED_M2 = 1.0  # less is the rounding of a corner
@@ -102,6 +102,20 @@ def _ground(edge: ET.Element, last_m: float | None = None, first_m: float | None
     return shapely.union_all(lanes)
 
 
+def on_one_level(roads: Roads, first: str, second: str, ground: Any) -> bool:
+    """Whether two roads run on one level where both have this ``ground``. A road that is one with the end of its bridge has two levels."""
+    there = []
+    for name in (first, second):
+        levels = levels_of(roads.edges[name])
+        if len(levels) > 1:
+            line = shapely.LineString(line_of(roads, name))
+            at = shapely.line_locate_point(line, shapely.points(shapely.get_coordinates(ground)), normalized=True)
+            begins = [0.0, *(stretch.end for stretch in levels)]
+            levels = [stretch for begin, stretch in zip(begins, levels) if begin <= at.max() and stretch.end >= at.min()]
+        there.append({stretch.level for stretch in levels})
+    return bool(there[0] & there[1])
+
+
 def never_apart(roads: Roads, limit_m: float) -> set[str]:
     """Roads shorter than ``limit_m`` that share ground with a road beside them from the node they both leave, or both enter, to their
     other end. There is no place where the two are two roads: on the map a junction has been drawn with lines inside it. The road
@@ -114,8 +128,8 @@ def never_apart(roads: Roads, limit_m: float) -> set[str]:
                     continue
                 end = _ground(roads.edges[name], **far)
                 beside = {other for other in names if other != name and roads.length(other) >= roads.length(name)
-                          and on_one_level(roads, name, other)
-                          and shapely.intersection(end, _ground(roads.edges[other])).area > _SHARED_M2}
+                          and (both := shapely.intersection(end, _ground(roads.edges[other]))).area > _SHARED_M2
+                          and on_one_level(roads, name, other, both)}
                 if beside:
                     found |= {name} | {other for other in beside if roads.length(other) < limit_m}
     return found
@@ -177,11 +191,11 @@ def _shared(roads: Roads, grounds: dict[str, Any], least_m2: float, of: Iterable
     seen = set()
     for index, other in tree.query([grounds[name] for name in asked], predicate="intersects").T:
         first, second = sorted((asked[index], names[other]))
-        if first == second or (first, second) in seen or not on_one_level(roads, first, second):
+        if first == second or (first, second) in seen:
             continue
         seen.add((first, second))
         both = shapely.intersection(grounds[first], grounds[second])
-        if both.area <= least_m2:
+        if both.area <= least_m2 or not on_one_level(roads, first, second, both):
             continue
         here = both.representative_point()
         ways = []

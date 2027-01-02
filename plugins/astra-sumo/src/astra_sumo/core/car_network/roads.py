@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
-from typing import Any
+from typing import Any, NamedTuple
 
 from .model import CAR_M, EXAMPLES, LANE_WIDTH_M, Net, Roads, centre_line, line_of, set_line
 
@@ -11,10 +11,10 @@ _LANE_KEYS = ("speed", "allow", "disallow", "changeLeft", "changeRight")
 _EDGE_KEYS = ("name", "type", "priority", "spreadType", "routingType")
 _CLASS_KEYS = ("type", "priority")
 # Tags that say on which level a road runs. They stay true on every edge: a road is not merged across the end of a bridge, unless its
-# lanes part behind it before a car had room to change them (``_lanes_part_soon``). It then keeps the level of the bridge, and the other
-# ones are written down beside it.
-_LEVEL_KEYS = ("layer", "bridge", "tunnel")
-_MORE_LEVELS = "other_levels"
+# lanes part behind it before a car had room to change them (``_lanes_part_soon``). It then has the tags of the bridge, and ``levels``
+# says from where to where it runs on which level.
+_LEVEL_KEYS, _ON_THE_GROUND = ("layer", "bridge", "tunnel"), ("0", "no", "no")
+_ALL_LEVELS = "levels"
 # Far below the two decimals of a speed in a net file; some 40 roads may meet at one node.
 _SPEED_MARK = 0.0001
 # Two centre lines that end less than this apart are left as they are; otherwise both end in the middle.
@@ -26,26 +26,43 @@ def _signature(edge: ET.Element) -> list[tuple[Any, ...]]:
     return [tuple(lane.get(key) for key in _LANE_KEYS) for lane in edge.findall("lane")]
 
 
-def level_of(edge: ET.Element) -> tuple[str, ...]:
-    """Layer, bridge and tunnel of a road as the map has them; ("0", "no", "no") on the ground."""
+class Stretch(NamedTuple):
+    """A part of a road on one level, up to ``end``, a share of the length of the road."""
+
+    end: float
+    level: tuple[str, ...]  # layer, bridge and tunnel as the map has them; ("0", "no", "no") on the ground
+
+
+def levels_of(edge: ET.Element) -> list[Stretch]:
+    """The levels of a road from its begin to its end: one, but for a road that was made one over the end of a bridge."""
     tags = {param.get("key"): param.get("value", "") for param in edge.findall("param")}
-    return tuple(tags.get(key) or plain for key, plain in zip(_LEVEL_KEYS, ("0", "no", "no")))
+    if tags.get(_ALL_LEVELS):
+        return [Stretch(float(end), tuple(level.split("/"))) for level, end in (row.rsplit(":", 1) for row in tags[_ALL_LEVELS].split())]
+    return [Stretch(1.0, tuple(tags.get(key) or plain for key, plain in zip(_LEVEL_KEYS, _ON_THE_GROUND)))]
 
 
-def _levels_of(edge: ET.Element) -> set[tuple[str, ...]]:
-    """All levels of a road: of a bridge, and of what was made one with it."""
-    more = next((param.get("value", "") for param in edge.findall("param") if param.get("key") == _MORE_LEVELS), "")
-    return {level_of(edge), *(tuple(level.split("/")) for level in more.split())}
+def _write_levels(edge: ET.Element, levels: list[Stretch]) -> None:
+    for param in [param for param in edge.findall("param") if param.get("key") in {*_LEVEL_KEYS, _ALL_LEVELS}]:
+        edge.remove(param)
+    # The tags of the bridge for whoever asks for one level only: what runs under it does not touch this road.
+    main = min((stretch.level for stretch in levels), key=lambda level: (level[1:] == _ON_THE_GROUND[1:], level))
+    tags = {key: value for key, value, plain in zip(_LEVEL_KEYS, main, _ON_THE_GROUND) if value != plain}
+    if len(levels) > 1:
+        tags[_ALL_LEVELS] = " ".join(f"{'/'.join(level)}:{end:.4f}" for end, level in levels)
+    for key, value in tags.items():
+        ET.SubElement(edge, "param", {"key": key, "value": value})
 
 
-def on_one_level(roads: Roads, first: str, second: str) -> bool:
-    """Whether two roads can share ground. A road that is one with the end of its bridge meets the others at its nodes on the ground, and
-    passes over all the rest."""
-    one, other = roads.edges[first], roads.edges[second]
-    if level_of(one) == level_of(other):
-        return True
-    nodes = {roads.start(first), roads.end(first)} & {roads.start(second), roads.end(second)}
-    return bool(nodes) and bool(_levels_of(one) & _levels_of(other))
+def _one_behind_the_other(pieces: list[tuple[float, list[Stretch]]]) -> list[Stretch]:
+    """The levels of a road made of pieces, each with its length and its own levels."""
+    whole, at, levels = sum(length for length, _levels in pieces) or 1.0, 0.0, []
+    for length, parts in pieces:
+        for end, level in parts:
+            if levels and levels[-1].level == level:
+                levels.pop()
+            levels.append(Stretch((at + end * length) / whole, level))
+        at += length
+    return levels
 
 
 def _even_out_short_pieces(roads: Roads) -> int:
@@ -64,34 +81,32 @@ def _even_out_short_pieces(roads: Roads) -> int:
             other = step.get(other, "")
         return other if other not in seen else ""
 
-    def unlike(name: str, model: str) -> int:
+    def unlike(name: str, model: str, before: bool) -> int:
+        """In how many ways a piece differs from the road that lies ``before`` it, or behind it."""
         one, other = roads.edges[name], roads.edges[model]
-        return (_signature(one) != _signature(other)) + (level_of(one) != level_of(other)) + any(one.get(key) != other.get(key) for key in _CLASS_KEYS)
+        return ((_signature(one) != _signature(other)) + (levels_of(one)[-1].level != levels_of(other)[-1 if before else 0].level)
+                + any(one.get(key) != other.get(key) for key in _CLASS_KEYS))
 
-    plan: dict[str, str] = {}
+    plan: dict[str, tuple[bool, str]] = {}
     for name in roads.edges:
         if roads.length(name) >= CAR_M:
             continue
         back = next((other for other in roads.outgoing.get(roads.end(name), ()) if roads.end(other) == roads.start(name)), "")
         sides = []
-        for node, mine, its in ((roads.end(name), beyond(name, onward), beyond(back, backward) if back else ""),
-                                (roads.start(name), beyond(name, backward), beyond(back, onward) if back else "")):
+        for before, node, mine, its in ((False, roads.end(name), beyond(name, onward), beyond(back, backward) if back else ""),
+                                        (True, roads.start(name), beyond(name, backward), beyond(back, onward) if back else "")):
             if mine:
                 both = its if back and roads.length(back) < CAR_M else ""
                 longest = max(roads.length(other) for other in (mine, its) if other)  # of both directions, or each could choose its own side
-                sides.append((unlike(name, mine) + (unlike(back, both) if both else 0), -longest, node, mine))
+                sides.append((unlike(name, mine, before) + (unlike(back, both, not before) if both else 0), -longest, node, before, mine))
         if sides:
-            plan[name] = min(sides)[-1]
+            plan[name] = min(sides)[-2:]
     changed = 0
-    for name, other in plan.items():
+    for name, (before, other) in plan.items():
         edge, model = roads.edges[name], roads.edges[other]
-        if not unlike(name, other) or any(theirs - mine for mine, theirs in zip(roads.lanes[name], roads.lanes[other])):
+        if not unlike(name, other, before) or any(theirs - mine for mine, theirs in zip(roads.lanes[name], roads.lanes[other])):
             continue
-        if level_of(edge) != level_of(model):
-            for param in [param for param in edge.findall("param") if param.get("key") in _LEVEL_KEYS]:
-                edge.remove(param)
-            for param in [param for param in model.findall("param") if param.get("key") in _LEVEL_KEYS]:
-                ET.SubElement(edge, "param", dict(param.attrib))
+        _write_levels(edge, [Stretch(1.0, levels_of(model)[-1 if before else 0].level)])
         for target, source, keys in ((edge, model, _CLASS_KEYS), *((lane, its, _LANE_KEYS) for lane, its in zip(
                 edge.findall("lane"), model.findall("lane")))):
             for key in keys:
@@ -127,7 +142,7 @@ def _passed_nodes(roads: Roads) -> tuple[dict[str, str], Counter[str]]:
             stays["lanes begin, end or do not lead on one by one"] += 1
         elif any(_signature(roads.edges[name]) != _signature(roads.edges[other]) for name, other in following.items() if other):
             stays["speed, classes or lane-change lines change"] += 1
-        elif any(level_of(roads.edges[name]) != level_of(roads.edges[other]) for name, other in following.items() if other) \
+        elif any(levels_of(roads.edges[name])[-1].level != levels_of(roads.edges[other])[0].level for name, other in following.items() if other) \
                 and not any(_lanes_part_soon(roads, other) for other in following.values() if other):
             stays["a bridge or a tunnel begins"] += 1
         elif any(roads.edges[name].get("priority") != roads.edges[other].get("priority") for name, other in following.items() if other):
@@ -188,11 +203,6 @@ def _one_look(roads: Roads, chain: list[str]) -> list[str]:
     model = roads.edges[max(chain, key=rank)]
     names = sorted({_name_of(roads.edges[name]) for name in chain} - {""})
     params = [dict(param.attrib) for param in model.findall("param")]
-    levels = set().union(*(_levels_of(roads.edges[name]) for name in chain))
-    if len(levels) > 1:  # the bridge first: what runs under it does not touch this road
-        own, *others = sorted(levels, key=lambda level: (level[1:] == ("no", "no"), level))
-        params = [param for param in params if param.get("key") not in {*_LEVEL_KEYS, _MORE_LEVELS}]
-        params += [{"key": key, "value": value} for key, value in (*zip(_LEVEL_KEYS, own), (_MORE_LEVELS, " ".join(map("/".join, others))))]
     if len({roads.edges[name].get("spreadType", "right") for name in chain}) > 1:
         _draw_by_centre_lines(roads, chain)
     values = {key: model.get(key) for key in _EDGE_KEYS}
@@ -258,6 +268,7 @@ def _merge_once(net: Net) -> dict[str, Any]:
     report: dict[str, Any] = {"roads_merged": len(chains), "pieces_evened_out": evened, "nodes_kept": dict(stays)}
     if not chains:
         return {"status": "no_effect", **report}
+    levels = {name: levels_of(roads.edges[name]) for chain in chains for name in chain}
     several = [{"edges": chain, "names": names} for chain in chains if len(names := _one_look(roads, chain)) > 1]
     _tell_apart(roads, chains)
     tree = net.convert("--geometry.remove", "true")
@@ -272,6 +283,8 @@ def _merge_once(net: Net) -> dict[str, Any]:
             if name != chain[-1] and roads.end(name) not in after.place:
                 continue
             new = next((other for other in part if other in after.edges), "")
+            if new:
+                _write_levels(after.edges[new], _one_behind_the_other([(roads.length(other), levels[other]) for other in part]))
             at = 0.0
             for other in part:
                 place[other] = new, at
