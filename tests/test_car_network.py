@@ -146,25 +146,26 @@ def test_a_join_does_not_reopen_a_turn_that_is_forbidden(tmp_path: Path) -> None
     assert _ways(roads) == {"s_a": {"b_n"}, "w_b": {"a_e", "b_n"}}
 
 
-@pytest.mark.parametrize("own_stop_line", [True, False])
-def test_a_second_light_without_a_stop_line_on_the_map_is_the_same_light(tmp_path: Path, own_stop_line: bool) -> None:
-    """Two lights 34 m apart on one road. Whether they are two or one says the map: it has a stop line between them, or none."""
-    net = _net(tmp_path, {"w": (-300, 0, "priority"), "a": (0, 0, "traffic_light"), "b": (34, 0, "traffic_light"), "e": (300, 0, "priority"),
-                          "n": (0, 300, "priority"), "m": (34, 300, "priority")},
+@pytest.mark.parametrize(("metres", "stop_line_at", "lights"), [(34, 26, 2), (34, None, 1), (50, 73, 2), (50, None, 1), (62, None, 2)])
+def test_a_second_light_without_a_stop_line_on_the_map_is_the_same_light(tmp_path: Path, metres: int, stop_line_at: int | None, lights: int) -> None:
+    """Two lights on one road. Whether they are two or one says the map: it has a stop line for the second one, or none. With 50 m between
+    them the stop line counts that lies 23 m behind the end of the road: the junction may have been drawn over it. 62 m are too far."""
+    net = _net(tmp_path, {"w": (-300, 0, "priority"), "a": (0, 0, "traffic_light"), "b": (metres, 0, "traffic_light"), "e": (300, 0, "priority"),
+                          "n": (0, 300, "priority"), "m": (metres, 300, "priority")},
                {"w_a": ("w", "a", 1, ""), "a_b": ("a", "b", 1, ""), "b_e": ("b", "e", 1, ""), "n_a": ("n", "a", 1, ""), "m_b": ("m", "b", 1, "")})
-    nodes = {"1": (-300, 0), "2": (-9, 0), "3": (0, 0), "4": (26, 0), "5": (34, 0), "6": (300, 0)}
-    lights = {"2", "4"} if own_stop_line else {"2"}
+    signals = {-9, *([stop_line_at] if stop_line_at else [])}
+    nodes = {str(number): x for number, x in enumerate(sorted({-300, 0, metres, 300} | signals), start=1)}
     osm = tmp_path / "map.osm.xml"
     osm.write_text("<osm>" + "".join(
-        f'<node id="{node}" lon="{x}" lat="{y}">' + ('<tag k="highway" v="traffic_signals"/>' if node in lights else "") + "</node>"
-        for node, (x, y) in nodes.items()) + '<way id="9">' + "".join(f'<nd ref="{node}"/>' for node in nodes)
+        f'<node id="{node}" lon="{x}" lat="0">' + ('<tag k="highway" v="traffic_signals"/>' if x in signals else "") + "</node>"
+        for node, x in nodes.items()) + '<way id="9">' + "".join(f'<nd ref="{node}"/>' for node in nodes)
         + '<tag k="highway" v="primary"/><tag k="oneway" v="yes"/></way></osm>')
     root = ET.parse(net).getroot()
     assert root.find("location").get("projParameter") == "!"  # the map of this test is in metres
     report = one_road_for_cars(net, tmp_path / "out.net.xml", osm_file=osm)
     roads = Roads(ET.parse(report["file"] or net).getroot())
-    assert len(roads.lights) == (2 if own_stop_line else 1)
-    assert ("a_b" in roads.edges) is own_stop_line
+    assert len(roads.lights) == lights
+    assert ("a_b" in roads.edges) is (lights == 2)
 
 
 def test_two_lights_with_a_side_street_between_them_stay_two(tmp_path: Path) -> None:

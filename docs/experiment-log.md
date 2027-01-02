@@ -19,6 +19,46 @@ How the numbers here were measured:
 
 ## Open
 
+### 2027-01-02 The network for cars was in pieces, its junctions in parts, and there was no room before the lights
+
+- Symptom: pictures of Hamburg's junctions showed roads of a few metres, junctions with several lights and roads on top of each other, in
+  parts worse than a plain import. Car lanes at lights with room for fewer than two cars on main roads: 191 in the old Hamburg box,
+  91 in Zurich, 100 in Ingolstadt (plain import 98, 36, 53).
+- Cause: the layer for cars is cut from a master in which every foot crossing, cycle lane and tag divides the road, and nothing put the
+  pieces together again. netconvert then draws each junction by the widths of its roads and cuts the roads back by up to 86 m. Lane
+  links were guessed again at every join.
+- Now: `core/car_network`, one file per kind of fault, each place accepted or left as it was by itself. Before, plain import and now, for
+  Hamburg / Zurich / Ingolstadt:
+
+  | | before | plain import | now |
+  |---|---|---|---|
+  | car lanes at lights with room for fewer than two cars, main roads | 191 / 91 / 100 | 98 / 36 / 53 | 0 / 0 / 0 |
+  | car roads under 10 m (about 110 of Ingolstadt's lie in roundabouts) | 1,542 / 1,809 / 1,530 | 403 / 420 / 547 | 31 / 43 / 213 |
+  | ground shared by two roads beside each other, m2 | 2,164 / 1,136 / 2,692 | 5,154 / 2,466 / 1,357 | 0 / 0 / 1 |
+  | places where two crossing streams have green together and neither yields | 5 / 2 / 4 | 3 / 0 / 1 | 0 / 0 / 0 |
+  | car lanes that lead nowhere | 29 / 20 / 27 | 76 / 77 / 63 | 2 / 1 / 1 |
+  | stop lines within 3 m of the city's own, Hamburg, % | 40 | 10 | 78 |
+  | approaches that lead where the city's lane table says, Hamburg, % | 46.3 | 48.9 | 59.5 |
+  | same cars on both networks, seconds per trip | 328 / 301 / 579 | | 312 / 295 / 572 |
+
+- What settled the rules: 96 junctions of Hamburg looked at one by one against the photo and the city's lane table, the network of
+  Ingolstadt that people made by hand, 18 further areas counted blind by another session, and one board of about 50 figures that
+  every rule had to pass together with all others.
+- A join must carry over what a car could do on the short pieces: change lanes. Lanes parted by a bus lane each need their own links,
+  otherwise cars stand before the junction for good. A way over two interlocked places is no turning round; a loop round a block is none either.
+- netconvert knows a conflict by the order of the roads round a junction, not by the ways it draws. In a joined junction two ways can cross
+  that it takes for clear of each other. No count of the board saw it; a reader of the code and a check of drawn ways against the
+  right-of-way table did. `<prohibition>` in the net file is the cure, and netconvert keeps it.
+- A car that turns left waits inside the junction, and in a wide joined one often on the way of the cars it lets go first: they drive into
+  it. Moving these places back (`contPos` of a link) took the collisions of the same cars from 23 to 11 in 24 runs over three cities; on the
+  network before all these rules there were 9.
+- `junctionsEndpointShape="true"` in the net file is the tool for stop lines: netconvert then ends a road where its line ends, in this and
+  every later run. At one node all roads need an end of their own or none, and a node that one road only passes needs a shape.
+- Tried and dropped: a width limit over the outline of a junction (would cut ten right junctions in Hamburg to stop one or two wrong ones in
+  18 areas); 20 m instead of 15 m between two lights by length alone; lane counts from the number of arrows (wrong at 10 of 14).
+- The map's limit: of 168 approaches of Hamburg that differed from the city's table, 47 differ because `lanes` in OSM differs from it.
+- Not shown: that a city runs better with it. Same cars on both networks: about as fast, nobody left standing.
+
 ### 2027-01-01 Lanes lost turns they are painted for, and roads closed to cars stayed open
 
 - Symptom: a lane painted for two turns kept one at 23 of 80 such lanes of the Hamburg build and 13 of 61 in Zurich. At

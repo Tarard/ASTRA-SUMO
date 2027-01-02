@@ -8,6 +8,12 @@ joined (``places``), and the stop line loses it.
 
 - **Before a light** a lane that begins less than ``POCKET_M`` before the stop line begins there, or as far back as half of the
   road before it allows: behind that lies the next place where roads meet. It begins on the same side and is reached from the same lanes.
+- **A road that gets narrower just before a light** gets narrower as far before it, when its narrow part has room for less than two
+  cars. A join would take such a piece for a part of the junction, and the stop line would get the lanes of the wide road. Whether the
+  piece lies before the stop line or behind it says the map (``map_lights``): behind the stop line end the lanes that have turned off, and
+  there the wide road is right. Without the map, or without a signal node on the narrow part, nothing is done. In Hamburg, Zurich and
+  Ingolstadt (January 2027) 15 roads get narrower less than 35 m before a light, nine of them with so little room. At four the map has
+  the stop line on the narrow part; three are changed, at the fourth the road behind is too short.
 - **Behind a junction** the first ``EXIT_M`` of a road are like the road that follows: its number of lanes, its speed, its lane-change lines.
   On these metres a car can neither use another lane nor change into it. Where the first metres had a lane more, the cars of that
   lane drive into the lane beside it.
@@ -23,11 +29,13 @@ from __future__ import annotations
 import copy
 import xml.etree.ElementTree as ET
 from collections import defaultdict
+from pathlib import Path
 from typing import Any, NamedTuple
 
 import shapely
 from shapely.ops import substring
 
+from .map_lights import MapLights
 from .model import CAR_M, EXAMPLES, Net, Point, Roads, heading_change, line_of, set_line
 
 # Three in four of the second lanes at Hamburg's lights begin further from the stop line than this (271 pairs, the city's lane lines).
@@ -103,15 +111,23 @@ def has_lanes_of_its_own(roads: Roads, name: str) -> bool:
         len(roads.lanes[name]) > len(roads.lanes[other]) and _car_lanes(roads, name) > _car_lanes(roads, other) for other in before)
 
 
-def _pockets(roads: Roads) -> tuple[list[Change], list[list[Any]]]:
-    """Lanes that begin too late before a light, and how each is lengthened."""
+def _lanes_begin(roads: Roads, before: str, piece: str) -> bool:
+    """Whether a piece of a road has more lanes than the one before it, for cars too."""
+    return len(roads.lanes[piece]) > len(roads.lanes[before]) and _car_lanes(roads, piece) > _car_lanes(roads, before)
+
+
+def _pockets(roads: Roads, map_lights: MapLights | None) -> tuple[list[Change], list[list[Any]]]:
+    """Lanes that begin too late before a light, and roads that get narrower too late before it, and how each last part is lengthened."""
     found, left = [], []
     for name in sorted(roads.edges):
         if roads.end(name) not in roads.lights or not _car_lanes(roads, name):
             continue
         pieces = _plain_road(roads, name, back=True, metres=_LOOK_M)
-        begins = next((number for number, (piece, before) in enumerate(zip(pieces, pieces[1:])) if len(roads.lanes[piece]) > len(
-            roads.lanes[before]) and _car_lanes(roads, piece) > _car_lanes(roads, before)), None)
+        begins = next((number for number, (piece, before) in enumerate(zip(pieces, pieces[1:])) if _lanes_begin(roads, before, piece)), None)
+        narrows = next((number for number, (piece, before) in enumerate(zip(pieces, pieces[1:])) if _lanes_begin(roads, piece, before)), None)
+        if narrows is not None and (begins is None or narrows < begins) and sum(roads.length(piece) for piece in pieces[:narrows + 1]) < EXIT_M:
+            if map_lights and map_lights.own_stop_line(roads, name) is not None:
+                begins = narrows
         if begins is None:
             continue
         was = sum(_metres(roads, piece) for piece in pieces[:begins + 1])
@@ -338,10 +354,11 @@ def _wrong(before: Roads, after: Roads, changes: list[Change]) -> dict[str, str]
     return wrong
 
 
-def settle_lanes(net: Net) -> dict[str, Any]:
-    """Let lanes begin in time before a light, and right at a junction behind it. Status as of every step of ``car_network``."""
+def settle_lanes(net: Net, osm_file: Path | None = None) -> dict[str, Any]:
+    """Let lanes begin, and roads get narrower, in time before a light, and right at a junction behind it. Status as of every step of
+    ``car_network``."""
     roads = Roads(net.root)
-    pockets, short = _pockets(roads)
+    pockets, short = _pockets(roads, MapLights(osm_file, net.root) if osm_file else None)
     exits, others = _exits(roads)
     busy = {name for change in pockets for name in (change.model, *change.pieces, change.along) if name}
     exits = [change for change in exits if not busy & {change.model, *change.pieces}]

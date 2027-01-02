@@ -62,8 +62,9 @@ class MapLights:
                                 self.cells[int(x // _CELL_M), int(y // _CELL_M)].append(((x, y), heading + turned))
                 element.clear()
 
-    def own_stop_line(self, roads: Roads, name: str) -> float | None:
-        """Metres from the end of the line of a road to its stop line on the map, negative before it; None without one."""
+    def own_stop_line(self, roads: Roads, name: str, beyond_m: float = _BEYOND_M) -> float | None:
+        """Metres from the end of the line of a road to its stop line on the map, negative before it; None without one. ``beyond_m``: how
+        far beyond its end it is looked for."""
         line = line_of(roads, name)
         (ax, ay), (x, y) = line[-2:]
         length = sum(math.dist(a, b) for a, b in zip(line, line[1:]))
@@ -73,6 +74,6 @@ class MapLights:
         for (u, v), way in (light for i in (-1, 0, 1) for j in (-1, 0, 1) for light in self.cells.get((cell[0] + i, cell[1] + j), ())):
             along, away = (u - x) * cos + (v - y) * sin, abs((u - x) * sin - (v - y) * cos)
             turned = abs((math.degrees(heading) - way + 180.0) % 360.0 - 180.0)
-            if _BEGIN_M - length < along < _BEYOND_M and away < beside and turned < _ALONG_DEG:
+            if _BEGIN_M - length < along < beyond_m and away < beside and turned < _ALONG_DEG:
                 found.append(along)
         return min(found, key=abs, default=None)

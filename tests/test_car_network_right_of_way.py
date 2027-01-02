@@ -1,4 +1,4 @@
-"""Two ways that cross know each other, on small networks built by netconvert."""
+"""Two ways that cross know each other, and who waits inside a junction stands in nobody's way, on small networks built by netconvert."""
 
 from __future__ import annotations
 
@@ -10,16 +10,20 @@ import shutil
 import xml.etree.ElementTree as ET
 
 import pytest
+import shapely
+from shapely.ops import substring
 
 from astra_sumo.core.car_network import right_of_way
-from astra_sumo.core.car_network.model import Net, Roads
+from astra_sumo.core.car_network.drawing import _parts_inside, write_ways
+from astra_sumo.core.car_network.model import Net, Roads, attributes_of_links
 from astra_sumo.core.car_network.right_of_way import _unseen, _waits_for, _ways, _yields_to, let_crossing_ways_yield
+from astra_sumo.core.car_network.waiting import CAR_LENGTH_M, CAR_WIDTH_M, CLEAR_M, clear_the_waiting_places
 from astra_sumo.core.command_runner import run_command
 
 pytestmark = pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
 
 
-def _wide_junction(tmp_path: Path, *, light: bool = False, apart_m: float = 9.0) -> Net:
+def _wide_junction(tmp_path: Path, *, light: bool = False, apart_m: float = 9.0, links: str = "", lanes: dict[str, int] | None = None) -> Net:
     """Two nodes on a slant, ``apart_m`` to the east and to the south of each other, joined to one junction. The roads to the west and to the
     north-east end at one, those to the east and to the south at the other: they do not stand in a ring round the middle."""
     def far(x: float, y: float, degrees: float) -> tuple[float, float]:
@@ -33,10 +37,12 @@ def _wide_junction(tmp_path: Path, *, light: bool = False, apart_m: float = 9.0)
         f'<node id="{name}" x="{x:.2f}" y="{y:.2f}" type="{kind if name in "pq" else "priority"}"/>' for name, (x, y) in nodes.items())
         + '<join nodes="p q"/></nodes>')
     (tmp_path / "in.edg.xml").write_text("<edges>" + "".join(
-        f'<edge id="{sign}{name}" from="{start}" to="{end}" numLanes="1" speed="13.89" disallow="pedestrian"/>'
+        f'<edge id="{sign}{name}" from="{start}" to="{end}" numLanes="{(lanes or {}).get(sign + name, 1)}" speed="13.89" disallow="pedestrian"/>'
         for name, row in roads.items() for sign, (start, end) in (("", row), ("-", row[::-1]))) + "</edges>")
+    (tmp_path / "in.con.xml").write_text(f"<connections>{links}</connections>")
     net = tmp_path / "in.net.xml"
-    done = run_command(["netconvert", "-n", str(tmp_path / "in.nod.xml"), "-e", str(tmp_path / "in.edg.xml"), "--no-turnarounds", "true", "-o", str(net)])
+    done = run_command(["netconvert", "-n", str(tmp_path / "in.nod.xml"), "-e", str(tmp_path / "in.edg.xml"), "-x", str(tmp_path / "in.con.xml"),
+                        "--no-turnarounds", "true", "-o", str(net)])
     assert done.returncode == 0, done.stderr
     return Net(net, tmp_path / "work.net.xml", 60.0)
 
@@ -92,3 +98,58 @@ def test_no_ways_wait_for_each_other_in_a_ring() -> None:
     for first, second in told:
         first_of[second[0]].add(first[0])
     assert len(told) == 3 and sorted(len(first_of[name]) for name in "abc") == [0, 1, 2]  # from the right each: b before a, c before b, a before c
+
+
+def _room_beside_waiting_cars(net: Net) -> float:
+    """Metres between a car that waits inside a junction and the cars that it lets go first; the least of all."""
+    parts, yields, ways = _parts_inside(net.root), _yields_to(net.root), _ways(net.root)
+    least = math.inf
+    for way in (way for way in ways if len(parts[way.link]) > 1):
+        place = shapely.LineString(parts[way.link][0]).length
+        car = substring(shapely.LineString(way.line), max(place - CAR_LENGTH_M, 0.0), place).buffer(CAR_WIDTH_M / 2, cap_style="flat")
+        for other in ways:
+            if other.node == way.node and other.index in yields[way.node][way.index] and other.link[0] != way.link[0]:
+                least = min(least, car.distance(shapely.LineString(other.line).buffer(CAR_WIDTH_M / 2, cap_style="flat")))
+    return least
+
+
+@pytest.mark.parametrize("apart_m", [3.0, 7.0, 12.0])
+def test_who_waits_inside_a_junction_stands_in_nobodys_way(tmp_path: Path, apart_m: float) -> None:
+    net = _wide_junction(tmp_path, light=True, apart_m=apart_m)
+    let_crossing_ways_yield(net)
+    before = Roads(net.root)
+    assert _room_beside_waiting_cars(net) == 0.0
+    report = clear_the_waiting_places(net)
+    after = Roads(net.root)
+    assert report["status"] == "measured" and _room_beside_waiting_cars(net) >= CLEAR_M - 0.05
+    assert after.links == before.links and after.lit == before.lit and not _pairs(net)
+    net.take(net.convert())  # and netconvert keeps it
+    assert _room_beside_waiting_cars(net) >= CLEAR_M - 0.05
+
+
+def test_of_two_lanes_that_lead_into_one_only_one_waits_inside_the_junction(tmp_path: Path) -> None:
+    links = [("north", 0, "east", 0), ("north", 1, "east", 0)]
+    net = _wide_junction(tmp_path, light=True, lanes={"north": 2}, links="".join(
+        f'<connection from="{start}" to="{end}" fromLane="{a}" toLane="{b}"/>' for start, a, end, b in links))
+    let_crossing_ways_yield(net)
+    assert [len(_parts_inside(net.root)[link]) for link in links] == [2, 2]
+    clear_the_waiting_places(net)
+    assert sorted(len(_parts_inside(net.root)[link]) for link in links) == [1, 2]
+
+
+def test_a_waiting_place_that_is_clear_stays(tmp_path: Path) -> None:
+    net = _wide_junction(tmp_path, apart_m=4.5)
+    was = ET.tostring(net.root)
+    assert clear_the_waiting_places(net)["status"] == "no_effect" and ET.tostring(net.root) == was
+
+
+def test_a_link_that_is_written_anew_keeps_what_it_has_of_its_own(tmp_path: Path) -> None:
+    link = ("north", 0, "east", 0)
+    net = _wide_junction(tmp_path, light=True, links='<connection from="north" to="east" fromLane="0" toLane="0" speed="4.17" allow="bus passenger"/>')
+    line = next(way.line for way in _ways(net.root) if way.link == link)
+    drawn, left, reason = write_ways(net, {link: [line[0], *line[2:-2], line[-1]]})
+    assert (len(drawn) + len(left), reason) == (1, "")
+    let_crossing_ways_yield(net)
+    clear_the_waiting_places(net)
+    own = attributes_of_links(net.root)[link]
+    assert own["speed"] == "4.17" and Roads(net.root).links[link] == {"bus", "passenger"}

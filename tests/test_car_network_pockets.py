@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.car_network import pockets
+from astra_sumo.core.car_network import one_road_for_cars, pockets
 from astra_sumo.core.car_network.model import Net, Roads, cars_only
 from astra_sumo.core.car_network.pockets import has_lanes_of_its_own, settle_lanes
 from astra_sumo.core.command_runner import run_command
@@ -134,6 +134,54 @@ def test_nothing_is_done_without_a_light_or_when_the_lane_is_long(tmp_path: Path
     net = _before_a_light(tmp_path, metres, light=light)
     was = ET.tostring(net.root)
     assert settle_lanes(net)["status"] == "no_effect"
+    assert ET.tostring(net.root) == was
+
+
+def _map(tmp_path: Path, light_at: float) -> Path:
+    """The road from the west and the crossing road on the map; the signal node for the road lies ``light_at`` metres before the junction."""
+    nodes = {"1": (-300, 0), "2": (-light_at, 0), "3": (0, 0), "4": (300, 0), "5": (0, 300), "6": (0, 15), "7": (0, -300)}
+    osm = tmp_path / "map.osm.xml"
+    osm.write_text("<osm>" + "".join(
+        f'<node id="{node}" lon="{x}" lat="{y}">' + ('<tag k="highway" v="traffic_signals"/>' if node in "26" else "") + "</node>"
+        for node, (x, y) in nodes.items()) + "".join(
+        f'<way id="{way}">' + "".join(f'<nd ref="{node}"/>' for node in road) + '<tag k="highway" v="secondary"/><tag k="oneway" v="yes"/></way>'
+        for way, road in {"8": "1234", "9": "5637"}.items()) + "</osm>")
+    return osm
+
+
+def _narrow_before_a_light(tmp_path: Path) -> Net:
+    """A road of three lanes that has one lane for the last 16 m before the light."""
+    nodes = {"w": (-300, 0, "priority"), "k": (-16, 0, "priority"), "j": (0, 0, "traffic_light"), "e": (300, 0, "priority"), **SIDE}
+    roads = {"w_k": ("w", "k", "ccc", ""), "k_j": ("k", "j", "c", ""), "j_e": ("j", "e", "c", ""), **CROSSING}
+    return _net(tmp_path, nodes, roads, [*(("w_k", lane, "k_j", 0) for lane in range(3)), ("k_j", 0, "j_e", 0), ("k_j", 0, "j_z", 0)])
+
+
+def test_a_road_that_gets_narrower_just_before_a_light_does_so_in_time(tmp_path: Path) -> None:
+    net = _narrow_before_a_light(tmp_path)
+    ways, before = _ways(net), Roads(net.root)
+    assert before.length("k_j") < 15
+    report = settle_lanes(net, _map(tmp_path, 7.0))
+    roads = Roads(net.root)
+    assert report["lanes"] == [["k_j", 16.0, 35.0]]
+    assert (len(roads.lanes["k_j"]), len(roads.lanes["w_k"])) == (1, 3) and roads.length("k_j") > 15
+    assert _ways(net) == ways and roads.lit == before.lit
+
+
+def test_a_join_adds_no_lane_at_a_light(tmp_path: Path) -> None:
+    """The narrow piece is shorter than a car. Taken into the junction it would leave the three lanes of the road before at the stop line."""
+    _narrow_before_a_light(tmp_path)
+    report = one_road_for_cars(tmp_path / "in.net.xml", tmp_path / "out.net.xml", osm_file=_map(tmp_path, 7.0))
+    roads = Roads(ET.parse(report["file"]).getroot())
+    (name,) = [name for name in roads.edges if roads.end(name) in roads.lights and name != "n_j"]
+    assert len(roads.lanes[name]) == 1 and roads.length(name) > 15
+
+
+@pytest.mark.parametrize("light_at", [18.0, None])
+def test_lanes_that_end_behind_the_stop_line_leave_the_wide_road_at_it(tmp_path: Path, light_at: float | None) -> None:
+    """The map has the stop line at the end of the wide road: the narrow piece lies in the junction. Without a map nobody knows."""
+    net = _narrow_before_a_light(tmp_path)
+    was = ET.tostring(net.root)
+    assert settle_lanes(net, _map(tmp_path, light_at) if light_at else None)["status"] == "no_effect"
     assert ET.tostring(net.root) == was
 
 

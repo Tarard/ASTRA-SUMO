@@ -31,7 +31,8 @@ import shapely
 from shapely.ops import substring
 
 from .model import (
-    EXAMPLES, Link, Net, Point, Roads, ends_at, heading_change, line_of, other_direction, points_of, set_line, side_of, tell_ends, width_of,
+    EXAMPLES, Link, Net, Point, Roads, attributes_of_links, ends_at, heading_change, line_of, other_direction, points_of, set_line, side_of,
+    tell_ends, width_of,
 )
 from .surface import shared_ground
 
@@ -542,18 +543,11 @@ def _not_as_asked(after: ET.Element, curves: dict[Link, list[Point]]) -> dict[Li
 def write_ways(net: Net, curves: dict[Link, list[Point]]) -> tuple[dict[Link, list[Point]], list[list[Any]], str]:
     """Have netconvert draw these ways; the network is changed by those that it draws as they were asked for. Returns these, the others with
     the reason, and why nothing could be written at all."""
-    before, left = Roads(net.root), []
+    before, own, left = Roads(net.root), attributes_of_links(net.root), []
     while curves:
         patch = ET.Element("connections")
         for link, curve in sorted(curves.items()):
-            start, a, end, b = link
-            row = ET.SubElement(patch, "connection", {"from": start, "to": end, "fromLane": str(a), "toLane": str(b),
-                                                      "shape": " ".join(f"{x:.2f},{y:.2f}" for x, y in curve)})
-            # netconvert forgets what a link that is written anew had of its own
-            if before.links[link] != before.lanes[start][a] & before.lanes[end][b]:
-                row.set("allow", " ".join(sorted(before.links[link])))
-            if before.end(start) in before.lights and link not in before.lit:
-                row.set("uncontrolled", "true")
+            ET.SubElement(patch, "connection", {**own[link], "shape": " ".join(f"{x:.2f},{y:.2f}" for x, y in curve)})
         trial = net.copy()
         tree = trial.convert(patch=patch, patch_option="--connection-files")
         if tree is None:

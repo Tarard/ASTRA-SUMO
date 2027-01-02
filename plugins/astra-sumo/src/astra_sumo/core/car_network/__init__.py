@@ -29,6 +29,7 @@ a step that fails as a whole leaves the network as it was before it. In this ord
 10. ``drawing`` **An exit begins where its lane ends**, and a place where a road only runs on takes no ground.
 11. ``stop_lines`` **The stop line stands where the map has it**, and a road goes on to the first path that crosses its way.
 12. ``right_of_way`` **Two ways that cross know each other**: one of them yields, and they never have green together as if they did not meet.
+13. ``waiting`` **Who waits inside a junction stands in nobody's way.**
 
 **The way of every lane stays** through all steps but ``turns`` and ``drivable``. For every lane that leads into a joined junction the
 lanes it reached through the short pieces are worked out, with the classes that may go there, and written as the links of the new
@@ -63,6 +64,7 @@ from .room import give_room
 from .stop_lines import draw_stop_lines
 from .surface import keep_roads_apart
 from .turns import apply_the_maps_turns
+from .waiting import clear_the_waiting_places
 
 __all__ = ["one_road_for_cars"]
 
@@ -112,7 +114,7 @@ def _clean(net_file: Path, output: Path, street_map: Path | None, join_places: b
         if report[name]["status"] == "measured":
             net = now
 
-    run("lanes", settle_lanes)
+    run("lanes", settle_lanes, street_map)
     run("roads", merge_roads)
     run("ends", draw_to_the_ends)
     if join_places:
@@ -135,6 +137,7 @@ def _clean(net_file: Path, output: Path, street_map: Path | None, join_places: b
         run("roads_apart_again", keep_roads_apart)  # the last step that moves roads: what the steps since ``surface`` brought back
     run("ways", draw_the_ways)
     run("right_of_way", let_crossing_ways_yield)
+    run("waiting_places", clear_the_waiting_places)
     blocked = [name for name, step in report.items() if step["status"] == "blocked"]
     if not any(removed.values()) and not any(step["status"] == "measured" for step in report.values()):
         status = {"status": "blocked", "reason": report[blocked[0]]["reason"]} if blocked else {"status": "no_effect"}

@@ -114,9 +114,10 @@ Domain packages never import `tools` or `server`. Commands that take a JSON requ
   controller with it stay part of the junction and are joined with it.
 - A build for cars alone cleans its network once more, rule by rule (`core/car_network`, one file per rule): a road is one edge, a
   place is one junction, two roads never lie on the same ground, two cars have room in front of every light, lanes lead where turn
-  restrictions and painted arrows say, stop lines stand where the map has them, and of two ways that cross one gives way. Every place
-  is accepted or left as it was by itself, and every step compares the ways of all lanes before and after. Without it the roads stay
-  in the pieces that foot crossings, cycle lanes and map tags leave, because the vehicle layer is cut from the multimodal master.
+  restrictions and painted arrows say, stop lines stand where the map has them, of two ways that cross one gives way, and who waits
+  inside a junction stands in nobody's way. Every place is accepted or left as it was by itself, and every step compares the ways of
+  all lanes before and after. Without it the roads stay in the pieces that foot crossings, cycle lanes and map tags leave, because
+  the vehicle layer is cut from the multimodal master.
 - A junction join stays when a turn restriction through its nodes cannot be stated on the joined junction or when
   its controller stands in series with a neighbouring signal; both are listed in the build report. Taken apart,
   the nodes stay unsignalised between the stop lines.

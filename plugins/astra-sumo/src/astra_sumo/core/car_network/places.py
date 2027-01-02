@@ -17,9 +17,11 @@ from .surface import never_apart
 # Two lights with less road than this between them stand at one junction. Held against the stop lines of Hamburg's real controllers
 # (January 2027): of 23 such gaps the 13 whose two ends are known belong to one controller, and 3 have a stop line of their own.
 GAP_M = 15.0
-# Two lights with more road between them are one when the map has no stop line on that road: of the pairs of Hamburg that the city's table
-# knows all 8 under this distance, and all 11 under 45 m, belong to one controller (January 2027).
-SECOND_M = 30.0
+# Two lights with more road between them are one when the map has no stop line on that road: of the pairs under this distance all 11 that the
+# city's table of Hamburg knows belong to one controller, and so do all 5 of Ingolstadt that photos settle (January 2027). With FAR_M of road
+# and more the stop line is looked for as far beyond its end: junctions so far apart are large, and one may be drawn over the stop line
+# (Zurich, Uraniastrasse: by 22 m).
+SECOND_M, FAR_M = 45.0, 30.0
 # The widest joined junction, as split_junctions.SPLIT_SPAN_M.
 SPAN_M = 75.0
 # A longer road between two nodes of one group is a road of its own (a loop, a service road): the two are not joined.
@@ -128,9 +130,11 @@ def _reason_to_stay_apart(roads: Roads, around: dict[str, set[str]], lights: set
 
 def _second_lights(roads: Roads, between: dict[frozenset[str], list[str]], map_lights: MapLights | None) -> set[str]:
     """Short roads between two lights on which the map shows no stop line: the second light is the same light."""
+    def stop_line(name: str) -> float | None:
+        return map_lights.own_stop_line(roads, name, *((FAR_M,) if roads.length(name) >= FAR_M else ()))
+
     return {name for pair, names in between.items() if map_lights and len(pair) == 2 and pair <= roads.lights
-            and max(roads.length(name) for name in names) < SECOND_M
-            and all(map_lights.own_stop_line(roads, name) is None for name in names) for name in names}
+            and max(roads.length(name) for name in names) < SECOND_M and all(stop_line(name) is None for name in names) for name in names}
 
 
 def _places_that_are_one(roads: Roads, spread: dict[str, list[Point]], map_lights: MapLights | None, made_of: dict[str, set[str]],

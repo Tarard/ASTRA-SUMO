@@ -23,6 +23,7 @@ SLOW = ("pedestrian", "bicycle", "wheelchair", "scooter")
 # A way back to the place a road came from that bends less than this is a loop round a block, not a turning round (lane_joins).
 TURN_BACK_DEG = 150.0
 _OWN_ENDS = "junctionsEndpointShape"  # of a net file: a road ends where its line ends, not where netconvert would cut it
+_WORKED_OUT = frozenset({"via", "tl", "linkIndex", "linkIndex2", "dir", "state"})  # of a link in a net file, by netconvert
 EXAMPLES = 20
 ONE_POINT_M = 1.0  # roads that end this close together end at one point
 _TOLD_M = 0.05  # an end this far from its node is the road's own; netconvert cuts the others itself
@@ -182,6 +183,14 @@ class Roads:
 
     def short_count(self, limit_m: float = CAR_M) -> int:
         return sum(self.length(name) < limit_m and any("passenger" in lane for lane in self.lanes[name]) for name in self.edges)
+
+
+def attributes_of_links(root: ET.Element) -> dict[Link, dict[str, str]]:
+    """What is written for every link that netconvert does not work out by itself: the lanes, and a shape, classes, a speed or a waiting
+    place of its own. A link that is written anew needs all of it again."""
+    return {(link.get("from", ""), int(link.get("fromLane", "0")), link.get("to", ""), int(link.get("toLane", "0"))):
+            {key: value for key, value in link.attrib.items() if key not in _WORKED_OUT}
+            for link in root.findall("connection") if not link.get("from", "").startswith(":")}
 
 
 def points_of(text: str) -> list[Point]:
