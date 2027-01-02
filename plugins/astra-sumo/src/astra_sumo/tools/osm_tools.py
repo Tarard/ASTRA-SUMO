@@ -192,6 +192,7 @@ def sumo_osm_cleanup_workflow(
     traffic_side: Literal["auto", "right", "left"] = "auto",
     one_stage_lights_keep_cycle: bool = False,
     scenario_window: str | None = None,
+    lane_evidence_file: str | None = None,
 ) -> dict[str, Any]:
     return run_osm_cleanup_workflow(
         output_dir=Path(output_dir),
@@ -204,4 +205,5 @@ def sumo_osm_cleanup_workflow(
         traffic_side=traffic_side,
         one_stage_lights_keep_cycle=one_stage_lights_keep_cycle,
         scenario_window=scenario_window,
+        lane_evidence_file=Path(lane_evidence_file) if lane_evidence_file else None,
     )

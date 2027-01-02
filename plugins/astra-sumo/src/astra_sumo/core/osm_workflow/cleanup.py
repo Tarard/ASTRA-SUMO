@@ -188,6 +188,8 @@ def _build_master(r: _Run) -> None:
                                                timeout_seconds=min(float(r.timeout_seconds), 120.0))
     if _supports_keyword(build_osm_network, "traffic_side"):
         r.build_kwargs["traffic_side"] = r.traffic_side_report["traffic_side"]
+    if r.lane_evidence_file is not None:
+        r.build_kwargs["lane_evidence_file"] = Path(r.lane_evidence_file).resolve(strict=True)
     r.build_report = build_osm_network(**r.build_kwargs)
     r.build_gate = _build_gate_value(r.build_report)
     if r.build_gate not in {"pass", "review_required"}:
@@ -949,11 +951,12 @@ def run_osm_cleanup_workflow(
     traffic_side: Literal["auto", "right", "left"] = "auto",
     one_stage_lights_keep_cycle: bool = False,
     scenario_window: str | None = None,
+    lane_evidence_file: Path | None = None,
 ) -> dict[str, Any]:
     r = _Run(output_dir=output_dir, bbox=bbox, profile=profile, source_osm_path=source_osm_path,
              traffic_layers=traffic_layers, network_layers=network_layers, timeout_seconds=timeout_seconds,
              traffic_side=traffic_side, one_stage_lights_keep_cycle=one_stage_lights_keep_cycle,
-             scenario_window=scenario_window)
+             scenario_window=scenario_window, lane_evidence_file=lane_evidence_file)
     for stage in _STAGES:
         stage(r)
         if r.result is not None:

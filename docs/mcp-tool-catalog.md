@@ -24,12 +24,14 @@ Exit code 0 means `pass`, `measured` or `no_effect`; 1 means review is needed; 3
 | `astra network aerial-edits <request.json>` | Optional: apply edits read off the junction views (each with its image and a confidence) one after the other through `verify-edit`; writes a new candidate and a report per edit |
 | `astra source hamburg-signals <request.json>` | Fetch `signal-states.csv`, every switch of Hamburg's car signal groups (dl-de/by-2-0) for a bbox and a time window of about the last week; needs network access |
 | `astra network observed-signals <request.json>` | Write the recorded signal program of every junction whose car links all find their signal group in a movement table and a state table, for `supply.signal_program_file` of a twin run |
+| `astra network lane-audit <request.json>` | Hold two blind readings of the lanes on photos against each other and against the network, with a third reading, an attempt to refute each correction and a person's word; writes `lane-evidence.json` for the build and `open.json` for a person |
 | `astra network verify-edit <ledger.json> <new-dir>` | Build and check one typed road edit in explore or release mode |
 | `astra network check-change <before.net.xml> <after.net.xml> <new-dir>` | After any edit: list the ways, greens and crossings it broke and what else changed outside the declared list, with what is not compared (`--declared <list.csv>`); `--signal-states <before> <after>` also compares the greens of two drives |
 | `astra network calibrate <net.xml> <facts.json> <out.json>` | Measure a network against dated road facts |
 
-The request of `astra build` has ten fields: `output_dir`, `bbox`, `profile`, `source_osm_path`, `traffic_layers`,
-`network_layers`, `timeout_seconds`, `traffic_side`, `one_stage_lights_keep_cycle` and `scenario_window`. `standard` is the only profile.
+The request of `astra build` has eleven fields: `output_dir`, `bbox`, `profile`, `source_osm_path`, `traffic_layers`,
+`network_layers`, `timeout_seconds`, `traffic_side`, `one_stage_lights_keep_cycle`, `scenario_window` and `lane_evidence_file`.
+`standard` is the only profile.
 `traffic_side` is `auto` by default: bundled country boundaries give left- or right-hand traffic without a network
 request; `right` or `left` sets it. Next to a border between a left-hand and a right-hand country the build asks
 Overpass for the country, and a failed lookup builds right-hand and opens the `traffic_side` review gate. Every build
@@ -72,6 +74,10 @@ the network keeps these roads. Conditions it cannot read, such as public holiday
 window the result says how many ways have such a condition, and a warning names the roads that are closed but for some hours:
 they stay open all day.
 
+`lane_evidence_file` (none by default) holds lanes that were seen on the road where the map has others, as `astra network lane-audit`
+writes them. They go into ASTRA's own copy of the map before every other rule, with each lane where it begins, and
+`build.filter_stats.lane_evidence` names every approach: stated, already right on the map, or without a way.
+
 `astra network compare-reference` compares after the build: road hierarchy, road scope, junction joins, topology
 and road connectivity. `--bbox=<west,south,east,north>` clips a copy of the reference to the built area first
 (write `--bbox=` with the equals sign: a negative longitude otherwise reads as an option). It writes
@@ -89,6 +95,7 @@ whichever version is first on `PATH`.
 | `astra review render <request.json> <new-dir>` | Fixed before/after views over bounded imagery or a registered screenshot |
 | `astra review junctions <request.json>` | Optional: for each junction the aerial photo and the built network at the same extent, with labels and a table of lanes and connections; imagery from a WMS or an image file |
 | `astra review queue-strips <request.json>` | Optional: the last metres of signal approaches cut out of aerial imagery (`imagery` as for `review junctions`, `times` for several photo epochs), turned to the driving direction with a line every metre, so that the spacing of queued vehicles can be read off; writes `strips/` and `strips.json`. The reading goes into the evidence of `astra twin vehicle-type` |
+| `astra review approaches <request.json>` | Optional: every approach to a light cut out of aerial imagery (one source or several side by side), turned to the driving direction, for a blind count of its lanes; what the network has goes into a file of its own, `network.json` |
 | `astra review motion ...` | One or two SUMO runs side by side from their FCD output, as a GIF |
 | `astra review replay-motion ...` | A window of one or two networks of a load replay, side by side |
 | `astra netedit review|open|observe|act|close` | A hash-bound NetEdit diagnostic session on a copy; the source is never modified |

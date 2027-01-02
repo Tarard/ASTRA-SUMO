@@ -16,6 +16,7 @@
 | `traffic_side` | `auto` (default): left- or right-hand traffic from bundled country boundaries, no network needed; `right` or `left` sets it. Check `traffic_side` in the result; next to a left/right border the country is looked up online, and a failed lookup builds right-hand and opens the `traffic_side` review gate |
 | `one_stage_lights_keep_cycle` | `false` (default). `true`: lights with one green stage for cars run their planned cycle; see "Lights with one car stage" |
 | `scenario_window` | optional: the modelled day and hours in local time, `2026-12-01T06:00/2026-12-01T10:00`. Roads that OSM closes to cars in these hours go into `time_bans.file`; load it beside the network. Ask the user for the day when `time_bans.ways_with_a_condition_for_cars` is not 0 |
+| `lane_evidence_file` | optional: `lane-evidence.json` of `astra network lane-audit`, lanes seen on the road where the map has others; see `approach-lanes.md` |
 
 ```json
 {"output_dir": "outputs/area-v1", "bbox": "<west>,<south>,<east>,<north>", "profile": "standard", "traffic_layers": "passenger"}

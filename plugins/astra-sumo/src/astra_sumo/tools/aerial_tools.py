@@ -4,6 +4,8 @@ from typing import Any
 
 from astra_sumo.core.network.aerial_junctions import apply_aerial_edits, render_junction_views
 from astra_sumo.core.network.aerial_queue_strips import render_queue_strips
+from astra_sumo.core.network.approach_photos import render_approach_photos
+from astra_sumo.core.network.lane_readings import audit_lane_readings
 
 _ERRORS = (OSError, ValueError, KeyError)
 
@@ -57,3 +59,38 @@ def sumo_review_queue_strips(
                                    pixels_per_metre=pixels_per_metre)
     except _ERRORS as exc:
         return {"status": "blocked", "reason": f"invalid_request_or_imagery_error: {type(exc).__name__}: {exc}"}
+
+
+def sumo_review_approach_photos(
+    net_file: str,
+    output_dir: str,
+    imagery: dict[str, Any] | list[dict[str, Any]],
+    edge_ids: list[str] | None = None,
+    bbox: list[float] | None = None,
+    limit: int | None = None,
+) -> dict[str, Any]:
+    """Draw every approach to a light on aerial photos, turned to the driving direction, for a blind count of its lanes."""
+    try:
+        return render_approach_photos(net_file=net_file, output_dir=output_dir, imagery=imagery, edge_ids=edge_ids, bbox=bbox, limit=limit)
+    except _ERRORS as exc:
+        return {"status": "blocked", "reason": f"invalid_request_or_imagery_error: {type(exc).__name__}: {exc}"}
+
+
+def sumo_network_lane_audit(
+    network_file: str,
+    readings_files: list[str],
+    output_dir: str,
+    third_file: str | None = None,
+    checks_file: str | None = None,
+    person_file: str | None = None,
+    map_changes_file: str | None = None,
+    photo_date: str | None = None,
+    behind_files: list[str] | None = None,
+) -> dict[str, Any]:
+    """Hold blind readings of the lanes against each other and against the network, and write what the build may use as evidence."""
+    try:
+        return audit_lane_readings(network_file=network_file, readings_files=readings_files, output_dir=output_dir, third_file=third_file,
+                                   checks_file=checks_file, person_file=person_file, map_changes_file=map_changes_file, photo_date=photo_date,
+                                   behind_files=behind_files)
+    except _ERRORS as exc:
+        return {"status": "blocked", "reason": f"invalid_request: {type(exc).__name__}: {exc}"}

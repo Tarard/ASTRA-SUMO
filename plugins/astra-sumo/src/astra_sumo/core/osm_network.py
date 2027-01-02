@@ -411,18 +411,21 @@ _STATE_URBAN_SPEEDS = True
 _LANE_ACCESS_OPTION = "--osm.lane-access"
 
 
-def _state_way_tags(osm_file: Path, left_hand: bool = False, bbox: Bbox | None = None) -> dict[str, Any]:
+def _state_way_tags(osm_file: Path, left_hand: bool = False, bbox: Bbox | None = None, lane_evidence: Path | None = None) -> dict[str, Any]:
     """Write into the filtered extract (ASTRA's own copy, never the source file) what the map says and netconvert does not read: pieces of
     road closed by barriers and bans, roads that ``access=no`` shuts to all but cars, lane counts, lanes for buses, speed limits by word and the
-    urban speed of main roads without one. ``bbox``: the area the extract was cut to."""
+    urban speed of main roads without one. ``bbox``: the area the extract was cut to. ``lane_evidence``: lanes that were seen on the road where the
+    map has others (``osm_lane_evidence``); they come first, and every rule reads them as it reads the map."""
     from .osm_access import access_for_cars, lane_closures
     from .osm_dead_ends import dead_ends, write_dead_ends
+    from .osm_lane_evidence import state_lane_evidence
     from .osm_lanes import fit_lane_access, idle_exceptions, infer_lane_counts, one_lane_each_way
     from .osm_speeds import URBAN_SPEED_KMH, speed_by_word, urban_speeds
 
     with _open_xml(osm_file, "rt") as handle:
         tree = ET.parse(handle)
     root = tree.getroot()
+    evidence = {"lane_evidence": state_lane_evidence(root, lane_evidence)} if lane_evidence else {}
     positions = {node.get("id", ""): (float(node.get("lon", "0")), float(node.get("lat", "0")))
                  for node in root.findall("node")}
     barriers = {node.get("id", ""): tags for node in root.findall("node")
@@ -437,7 +440,7 @@ def _state_way_tags(osm_file: Path, left_hand: bool = False, bbox: Bbox | None =
     write_dead_ends(root, ends, barriers)
     positions |= ends.nodes
     elements, ways = read_ways()
-    edited: set[str] = set(ends.ways)
+    edited: set[str] = set(ends.ways) | ({"lane_evidence"} if evidence else set())
 
     def state(way_id: str, changes: Mapping[str, str | None]) -> None:
         """Set the tags of a way, or take them out (None), in the extract and in ``ways``."""
@@ -492,6 +495,7 @@ def _state_way_tags(osm_file: Path, left_hand: bool = False, bbox: Bbox | None =
     no_car_lane = sorted(way_id for way_id, row in access.items() if row["no_car_lane"])
     left_out = {way_id: row["left_out"] for way_id, row in access.items() if row["left_out"]}
     return {
+        **evidence,
         "dead_ends": {"status": "measured" if ends.ways or ends.left_open or ends.pockets_left_open else "no_effect",
                       "barriers_that_stop_cars": len(ends.barriers),
                       "barriers": ends.barriers[:_STOP_LINE_CENTRE_LIMIT], "metres_closed_at_barriers": round(ends.barrier_m),
@@ -2786,6 +2790,7 @@ def build_osm_network(
     clip_source_ways_to_bbox: bool = True,
     sumo_home: Path | None = None,
     traffic_side: str = "right",
+    lane_evidence_file: Path | None = None,
 ) -> dict[str, Any]:
     """Build from selected source ways, preserving every selected way's geometry.
 
@@ -2793,6 +2798,7 @@ def build_osm_network(
     it does not geometrically clip them at the rectangle boundary.
     multimodal_modes (bicycle, pedestrian; default both) selects the lane options
     of netconvert_profile="multimodal" and is rejected by every other profile.
+    lane_evidence_file holds lanes that were seen on the road where the map has others (osm_lane_evidence).
     """
     crash_retries: list[dict[str, Any]] = []
     command_runner = _retrying_crashed_commands(command_runner, crash_retries)
@@ -2876,7 +2882,7 @@ def build_osm_network(
             include_railway=include_railway,
             allowed_railways=allowed_railways,
         )
-        filter_stats.update(_state_way_tags(filtered_osm, left_hand=normalized_traffic_side == "left", bbox=selection_bbox))
+        filter_stats.update(_state_way_tags(filtered_osm, left_hand=normalized_traffic_side == "left", bbox=selection_bbox, lane_evidence=lane_evidence_file))
         emergency_rows = emergency_signals.emergency_signal_nodes(filtered_osm)
         source_osm_sha256 = _file_sha256(source_osm)
         filtered_osm_sha256 = _file_sha256(filtered_osm)
