@@ -2104,6 +2104,7 @@ def _finish_master_on_plain(
     netconvert_binary: str, options: Iterable[str], edge_patches: Iterable[Path] = (), cwd: Path | None = None,
     timeout_seconds: float = 600.0, command_runner: Callable[..., Any] = run_command,
     lane_join_nodes: Path | None = None, osm_file: Path | None = None, reference_connections: Path | None = None,
+    ways_back: Collection[tuple[str, int, str, int]] = (),
 ) -> dict[str, Any]:
     """Compile the final master from the plain files of the last import, without the forbidden ``turns``.
 
@@ -2115,8 +2116,9 @@ def _finish_master_on_plain(
 
     With ``lane_join_nodes`` (the path of a node file to write) the compile also states the connections of the car
     lanes that cross, lead nowhere, end or begin in the import master, and the type and shape of the nodes concerned
-    (lane_joins.lane_joins). They are read from the import master, never for a forbidden turn. When netconvert
-    does not compile the plain files with them, the master is compiled without them and the report says so.
+    (lane_joins.lane_joins). They are read from the import master, never for a forbidden turn. ``ways_back`` are the
+    links (from edge, lane, to edge, lane) of ways that a join took from cars. When netconvert does not compile the
+    plain files with all these, the master is compiled without them and the report says so.
 
     ``drivable`` in the report names the turns the compile lost and the paths over several roads that no car can
     follow lane by lane although every turn is there (lane_joins.drivable_review).
@@ -2151,7 +2153,8 @@ def _finish_master_on_plain(
     nodes: list[dict[str, str]] = []
     if lane_join_nodes is not None:
         lane_join_nodes = Path(lane_join_nodes).resolve()
-        joins = lane_joins(net_file, banned_turns=turns, osm_file=osm_file, reference_connections=reference_connections)
+        joins = lane_joins(net_file, banned_turns=turns, osm_file=osm_file, reference_connections=reference_connections,
+                           ways_back=ways_back)
         stated, nodes = joins.pop("connections"), joins.pop("nodes")
         replaced = joins.pop("removed_connections")
     if stated or nodes:
@@ -2348,7 +2351,7 @@ def _settle_master_signals(
     signal_grouping: dict[str, Any], result: dict[str, Any], *, net_file: Path, osm_file: Path,
     regroup: Callable[..., dict[str, Any]], rebuild: Callable[[], dict[str, Any]],
     lane_width_patch: Path | None = None, turn_patch: Path | None = None,
-    finish: Callable[[list[tuple[str, str]]], dict[str, Any]] | None = None,
+    finish: Callable[..., dict[str, Any]] | None = None,
     geometry_groups: Callable[[], dict[str, Any]] | None = None, exits: Collection[str] = (),
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Check the master against its signal node file and rebuild it while the check finds something to change.
@@ -2376,11 +2379,15 @@ def _settle_master_signals(
     junction; a missing row in the plain connections can. The finished master is checked against the restrictions
     once more. Without ``finish`` a join that changes a restriction is dropped.
 
+    A join that takes a way from cars which nobody forbids (split_junctions.lost_ways) stays as well: ``finish`` gets
+    the links that led there before the join. ``lost_way_joins`` in the report names these ways,
+    ``remaining_lost_ways`` those that no car lane of the road has in the finished master.
+
     ``exits`` are the nodes outside the box where a road leaves the network. They are part of no join: a junction near
     the border would swallow the last piece of the road, and nobody could leave there.
     """
-    from .split_junctions import (JUNCTION_LINK_LIMIT, cluster_id, merge_with_earlier_joins, osm_turn_restrictions,
-                                  read_net, restriction_changes, split_junction_groups)
+    from .split_junctions import (JUNCTION_LINK_LIMIT, LostWays, cluster_id, lost_ways, merge_with_earlier_joins,
+                                  osm_turn_restrictions, read_net, restriction_changes, split_junction_groups)
 
     rounds: list[dict[str, Any]] = []
     traps_seen: dict[tuple[str, ...], dict[str, Any]] = {}
@@ -2399,6 +2406,7 @@ def _settle_master_signals(
     dropped_groups: set[frozenset[str]] = set()
     pocket_grown: set[str] = set()
     first_view: Any = None  # the net before any join: merged joins are checked against it
+    lost: LostWays = {}
     merged_from: dict[str, tuple[list[list[str]], dict[str, list[dict[str, str]]]]] = {}
 
     def drop(clusters: set[str]) -> None:
@@ -2450,6 +2458,7 @@ def _settle_master_signals(
                 changed = True
         if join_state == "guard" and not grown:
             changes = restriction_changes(base_view, joined_view, fresh, restrictions)
+            lost.update(lost_ways(base_view, joined_view, fresh, restrictions, osm_file))
             oversized = {cluster: count for cluster in map(cluster_id, fresh)
                          if (count := joined_view.link_counts.get(cluster, 0)) > JUNCTION_LINK_LIMIT}
             by_cluster: dict[str, list[dict[str, Any]]] = {}
@@ -2614,15 +2623,22 @@ def _settle_master_signals(
     final = rounds[-1] if rounds else {"status": "blocked", "reason": "master_build_failed"}
     finishing: dict[str, Any] = {"status": "not_applicable"}
     if finish is not None and rounds and result.get("status") == "pass" and net_file.is_file():
-        finishing = finish(sorted({(row["from"], row["to"]) for rows in deletions.values() for row in rows}))
+        turns = sorted({(row["from"], row["to"]) for rows in deletions.values() for row in rows})
+        kept = {cluster_id(nodes) for nodes in joins}
+        lost = {cluster: ways for cluster, ways in sorted(lost.items()) if cluster in kept}
+        links = [(start, lane, end, to) for ways in lost.values() for (start, end), lanes in ways.items()
+                 for lane, to in sorted(lanes)]
+        finishing = finish(turns, links) if links else finish(turns)
+        joining.update(lost_way_joins={cluster: sorted(map(list, ways)) for cluster, ways in lost.items()})
         if finishing.get("status") == "pass":
             finished_view = read_net(net_file)
-            kept = {cluster_id(nodes) for nodes in joins}
             left = [change for before, groups in guarded for change in restriction_changes(
                 before, finished_view, [nodes for nodes in groups if cluster_id(nodes) in kept], restrictions)]
+            missing = [[start, end] for ways in lost.values() for start, end in ways
+                       if end not in finished_view.passenger_links.get(start, ())]
             checked = _signal_node_file_master_check(Path(signal_grouping["node_file"]), net_file)
             checked.pop("series_traps")
-            finishing.update(remaining_restriction_change_count=len(left),
+            finishing.update(remaining_restriction_change_count=len(left), remaining_lost_ways=sorted(missing),
                              remaining_restriction_changes=left[:_STOP_LINE_CENTRE_LIMIT])
             final = {**checked, "checked_net": "plain_compile"}
         elif deletions or finishing.get("reason") != "plain_files_missing":
@@ -3003,9 +3019,11 @@ def build_osm_network(
         if signal_grouping is not None and signal_grouping.get("node_file"):
             from . import split_junctions
 
-            def finish_on_plain(turns: list[tuple[str, str]]) -> dict[str, Any]:
+            def finish_on_plain(turns: list[tuple[str, str]],
+                                ways_back: Collection[tuple[str, int, str, int]] = ()) -> dict[str, Any]:
                 return _finish_master_on_plain(
                     net_file=net_file, plain_prefix=plain_prefix, turns=turns, netconvert_binary=netconvert_binary,
+                    ways_back=ways_back,
                     edited_connections=logs_dir / f"{prefix}_plain_finished.con.xml",
                     staged_net=logs_dir / f"{prefix}_plain_finished.net.xml",
                     lane_join_nodes=logs_dir / f"{prefix}_lane_joins.nod.xml", osm_file=filtered_osm,

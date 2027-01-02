@@ -54,10 +54,28 @@ How the numbers here were measured:
   network before all these rules there were 9.
 - `junctionsEndpointShape="true"` in the net file is the tool for stop lines: netconvert then ends a road where its line ends, in this and
   every later run. At one node all roads need an end of their own or none, and a node that one road only passes needs a shape.
+- A road made one over the end of a bridge needs every level at its place (param `levels`). With the level of the bridge over its whole
+  length it seemed to lie on another bridge that crosses its part on the ground.
 - Tried and dropped: a width limit over the outline of a junction (would cut ten right junctions in Hamburg to stop one or two wrong ones in
   18 areas); 20 m instead of 15 m between two lights by length alone; lane counts from the number of arrows (wrong at 10 of 14).
 - The map's limit: of 168 approaches of Hamburg that differed from the city's table, 47 differ because `lanes` in OSM differs from it.
 - Not shown: that a city runs better with it. Same cars on both networks: about as fast, nobody left standing.
+
+### 2027-01-02 Joining nodes at import took ways from cars
+
+- Symptom: in 18 areas three ways of cars were gone after the import, and on one road the cars on one side of a bus lane stood for
+  good. No count saw it: from road to road the way was still there, for bicycles.
+- Cause: netconvert guesses the links of a joined junction anew. A cycle lane takes the only lane of the street ahead and the car lanes
+  get none. And beside a restriction with an exception (`except=bicycle`) a road keeps the links of its first node only: after the
+  join all its ways over the pieces behind that node are gone.
+- Fix: the guard of the join round compares before and after for each group of car lanes (`split_junctions.lost_ways`), and the last
+  compile states the links that led there. In Hamburg, Zurich and Ingolstadt 7 of 4,313 joins lose a way; the other rules of the last
+  compile had already mended all of them, so these networks stay as they are.
+- Tried and dropped: taking such a join back and leaving it to `car_network/places.py`. At two of six places it was not made again: the
+  network for cars had three junctions and two in place of one, and at one of them a way was missing. And a link for each side of a
+  cycle lane whatever cars can choose: at Zurich's Hohlstrasse it led three times across the cycle lane of an approach that was right.
+- On the way: the links of netconvert do not prove that the map allows a way. Beside a restriction with an exception it can leave a lane
+  open to cars, and it does not read restrictions over ways (131 of them in Ingolstadt).
 
 ### 2027-01-01 Lanes lost turns they are painted for, and roads closed to cars stayed open
 

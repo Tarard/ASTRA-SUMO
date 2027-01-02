@@ -1,8 +1,10 @@
 """Lanes that cross, lead nowhere, end or begin at a node, and the form of a node where a carriageway splits or merges.
 
 OpenStreetMap gives the number of lanes of a way, not what each lane does where the number changes, and netconvert
-connects the lanes of an approach by rules of its own. Nine things then come out in a way no road is built:
+connects the lanes of an approach by rules of its own. Ten things then come out in a way no road is built:
 
+- A join of several nodes takes a way from cars that nobody forbids: the lanes are dealt out anew at the joined junction
+  (``split_junctions.lost_ways`` finds it, ``ways_back`` of ``lane_joins`` brings it back).
 - The ways on of a road start in a lane closed to cars, and no car lane has them (``held_turn_connections``).
 - A restriction with an exception takes all ways on from a road; the build of the vehicle roads alone has them
   (``reference_connections_for``).
@@ -1098,11 +1100,17 @@ def _car_connections(net: LaneNet) -> set[tuple[str, int, str, int]]:
 
 
 def lane_joins(net_file: Path, *, banned_turns: Collection[tuple[str, str]] = (),
-               osm_file: Path | None = None, reference_connections: Path | None = None) -> dict[str, Any]:
+               osm_file: Path | None = None, reference_connections: Path | None = None,
+               ways_back: Collection[tuple[str, int, str, int]] = ()) -> dict[str, Any]:
     """Run the rules on a net, with the painted arrows of ``osm_file`` where it has them. ``connections`` and
     ``nodes`` are the rows for netconvert's plain files and ``removed_connections`` the rows of the plain connection
     file that they replace. The build takes the ``banned_turns`` out of that file: the rules see the net without them, or
-    a lane that only a forbidden turn leaves would count as one that goes on."""
+    a lane that only a forbidden turn leaves would count as one that goes on.
+
+    ``ways_back`` are the links (from edge, lane, to edge, lane) of ways that a join of junctions took from cars
+    (split_junctions.lost_ways). A way that no car lane of the road has any more comes back before the rules. One that the road
+    still has on the other side of a bus or cycle lane is no loss where cars choose their side on a road before: a right-turn lane
+    beyond a cycle lane leads to the right only. Where they cannot choose and no other rule helps, it comes back at the end."""
     net = read_lane_net(Path(net_file))
     banned = set(banned_turns)
     for edge_id, lanes in net.links.items():
@@ -1111,6 +1119,14 @@ def lane_joins(net_file: Path, *, banned_turns: Collection[tuple[str, str]] = ()
     unread: list[dict[str, Any]] = []
     arrows = {} if osm_file is None else painted_arrows(osm_file, net, unread)
     before = _car_connections(net)
+
+    def put_back(turns: Collection[tuple[str, str]]) -> list[tuple[str, int, str, int]]:
+        links = [link for link in ways_back if (link[0], link[2]) in turns]
+        for edge_id, lane, *target in links:
+            net.links.setdefault(edge_id, {}).setdefault(lane, set()).add(tuple(target))
+        return links
+
+    back = put_back({(link[0], link[2]) for link in ways_back} - {(link[0], link[2]) for link in before})
     kept_shut = set(banned_turns) | (set() if osm_file is None else turns_against_osm(net, osm_file))
     held = held_turn_connections(net, kept_shut, osm_file)
     given_back = [] if reference_connections is None else reference_connections_for(net, reference_connections, kept_shut)
@@ -1121,6 +1137,7 @@ def lane_joins(net_file: Path, *, banned_turns: Collection[tuple[str, str]] = ()
     dead = dead_lane_connections(net, banned_turns, arrows)
     counts = lane_count_connections(net, banned_turns)
     reached = parted_road_connections(net, banned_turns)
+    for_one_side = put_back({path[-2:] for path in undrivable_paths(net)}) if len(back) < len(ways_back) else []
     shapes = thin_node_shapes(net)
     left = lanes_without_a_way(net, arrows)
     lost = lost_painted_turns(net, arrows)
@@ -1129,7 +1146,7 @@ def lane_joins(net_file: Path, *, banned_turns: Collection[tuple[str, str]] = ()
         return [{"from": from_edge, "to": to_edge, "fromLane": str(from_lane), "toLane": str(to_lane)}
                 for from_edge, from_lane, to_edge, to_lane in sorted(links)]
 
-    connections = rows_of(after - before)
+    connections = rows_of(after - before) + rows_of(for_one_side)
     connections += [{"from": row["from"], "to": row["to"], "fromLane": str(row["from_lane"]), "toLane": str(row["to_lane"])}
                     for row in (*dead, *reached)]
     connections += [{"from": row["from"], "to": row["to"], "fromLane": str(from_lane), "toLane": str(to_lane)}
@@ -1139,6 +1156,7 @@ def lane_joins(net_file: Path, *, banned_turns: Collection[tuple[str, str]] = ()
     nodes += [{"id": row["node"], "shape": row["shape"]} for row in shapes]
     return {
         "status": "measured" if connections or nodes else "no_effect",
+        "ways_back": {"connection_count": len(back) + len(for_one_side), "rows": rows_of([*back, *for_one_side])[:REPORT_ROW_LIMIT]},
         "held_turns": {"connection_count": len(held), "rows": held[:REPORT_ROW_LIMIT]},
         "ways_from_the_vehicle_build": {"approach_count": len({row["from"] for row in given_back}),
                                         "connection_count": sum(len(row["added"]) for row in given_back),

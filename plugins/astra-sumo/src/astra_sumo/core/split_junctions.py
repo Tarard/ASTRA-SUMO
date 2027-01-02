@@ -10,6 +10,7 @@ one junction (a <join> row in the node file) gives it one polygon and one set of
 from __future__ import annotations
 
 import gzip
+import itertools
 import math
 import re
 import xml.etree.ElementTree as ET
@@ -17,6 +18,10 @@ from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+import shapely
+
+from .lane_joins import _points
 
 # A vehicle edge whose every lane is shorter than SPLIT_EDGE_M after netconvert cut the junction polygons links two
 # parts of one junction (central Dresden: 0.1-1.34 m, median edges of Koenneritzstrasse 1.02 and 1.27 m). Between
@@ -131,6 +136,14 @@ SKIP_ROUNDABOUT_RING_JOINS = True
 POCKET_EDGE_M: float | None = 1.0
 # SUMO does not load a net with a junction of more links than this ("Junction logic ... is larger than allowed").
 JUNCTION_LINK_LIMIT = 256
+# A way through a junction that bends this far leads back to where the car came from. Looked at over so many metres of
+# both roads: the two carriageways of a street part at any angle and run side by side only after that. Of the ways that
+# joins took away in Hamburg, Zurich and Ingolstadt (January 2027) 17 turned round the end of an island: they bend
+# 90-150 degrees over the first 7.5 m and 150-169 over 30 m, the other ways 92 at most.
+TURN_BACK_DEG = 120.0
+TURN_BACK_LOOK_M = 30.0
+# Ways of cars that joins took away: joined junction: (from road, to road): (lane of the first, lane of the second).
+LostWays = dict[str, dict[tuple[str, str], set[tuple[int, int]]]]
 _WAY_ID = re.compile(r"-?(\d+)")
 
 
@@ -149,6 +162,9 @@ class NetView:
     incoming: dict[str, list[str]] = field(default_factory=dict)
     outgoing: dict[str, list[str]] = field(default_factory=dict)
     roundabouts: list[frozenset[str]] = field(default_factory=list)  # the junctions of each roundabout ring
+    car_lanes: dict[str, dict[int, frozenset[int]]] = field(default_factory=dict)  # edge: car lane: lanes within reach
+    car_links: dict[str, set[tuple[int, str, int]]] = field(default_factory=dict)  # from edge: lane, to edge, its lane
+    lines: dict[str, list[tuple[float, float]]] = field(default_factory=dict)  # car edge: line of its first car lane
 
 
 def _elements(path: Path) -> Iterator[ET.Element]:
@@ -166,6 +182,18 @@ def _elements(path: Path) -> Iterator[ET.Element]:
             root.remove(element)
 
 
+def _within_reach(car_lanes: Mapping[int, ET.Element], index: int) -> frozenset[int]:
+    """The lanes a car on lane ``index`` can change to, itself included: those side by side with it. A lane closed to
+    cars parts them, and so does a line that cars may not cross (``changeLeft``, ``changeRight``)."""
+    reach = {index}
+    for step, key in ((1, "changeLeft"), (-1, "changeRight")):
+        at = index
+        while at + step in car_lanes and {"passenger", "all"} & set(car_lanes[at].get(key, "all").split()):
+            at += step
+            reach.add(at)
+    return frozenset(reach)
+
+
 def read_net(net_file: Path) -> NetView:
     from .network.network_layers import VEHICLE_LAYER_CLASSES
     from .osm_access import _permission_set
@@ -177,14 +205,20 @@ def read_net(net_file: Path) -> NetView:
     for element in _elements(Path(net_file)):
         if element.tag == "edge" and not element.get("function"):
             lengths, passenger, vehicle = [], False, False
+            car_lanes: dict[int, ET.Element] = {}
             for lane in element.findall("lane"):
                 attributes = lane.attrib if "allow" in lane.attrib or "disallow" in lane.attrib else element.attrib
                 classes = frozenset(_permission_set(attributes))
                 lane_classes[lane.get("id")] = classes
                 lengths.append(float(lane.get("length", "0")))
-                passenger |= "passenger" in classes
                 vehicle |= bool(classes & vehicle_classes)
+                if "passenger" in classes:
+                    passenger = True
+                    car_lanes[int(lane.get("index", "0"))] = lane
             view.edges[element.get("id")] = (element.get("from"), element.get("to"), lengths, passenger, vehicle)
+            if passenger:
+                view.car_lanes[element.get("id")] = {index: _within_reach(car_lanes, index) for index in car_lanes}
+                view.lines[element.get("id")] = _points(next(iter(car_lanes.values())).get("shape", ""))
             road = (element.get("type") or "").split("|")[0].removeprefix("highway.")
             if road == "service" or road in _PUBLIC_ROAD_CLASSES:
                 view.road_edges.add(element.get("id"))
@@ -211,6 +245,8 @@ def read_net(net_file: Path) -> NetView:
                     and "passenger" in lane_classes.get(f"{from_edge}_{element.get('fromLane')}", ()) \
                     and "passenger" in lane_classes.get(f"{to_edge}_{element.get('toLane')}", ()):
                 view.passenger_links.setdefault(from_edge, set()).add(to_edge)
+                view.car_links.setdefault(from_edge, set()).add(
+                    (int(element.get("fromLane", "0")), to_edge, int(element.get("toLane", "0"))))
     view.yielding_edges = {edge_id for edge_id, states in link_states.items() if states == {"m"}}
     return view
 
@@ -653,10 +689,9 @@ def _absorb_approach_splits(view: NetView, kept: list[dict[str, Any]], excluded:
             taken |= added | {junction_id}
 
 
-def osm_turn_restrictions(osm_file: Path) -> list[dict[str, Any]]:
-    """Turn restriction relations with one from way, one via node and one to way."""
+def _restrictions(osm_file: Path) -> Iterator[tuple[dict[str, Any], dict[str, list[str]]]]:
+    """Turn restriction relations with one from way and one to way, each with its via members by kind."""
     opener = gzip.open if str(osm_file).endswith(".gz") else open
-    rows = []
     with opener(osm_file, "rb") as handle:
         for _, element in ET.iterparse(handle, events=("end",)):
             if element.tag == "relation":
@@ -665,15 +700,25 @@ def osm_turn_restrictions(osm_file: Path) -> list[dict[str, Any]]:
                 members = [(member.get("type"), member.get("ref"), member.get("role")) for member in element.findall("member")]
                 ways = {role: [ref for kind, ref, member_role in members if kind == "way" and member_role == role]
                         for role in ("from", "to")}
-                via = [ref for kind, ref, role in members if kind == "node" and role == "via"]
                 if tags.get("type") == "restriction" and value.split("_")[0] in {"no", "only"} \
-                        and len(ways["from"]) == 1 and len(ways["to"]) == 1 and len(via) == 1:
-                    rows.append({"id": element.get("id"), "restriction": value, "from": ways["from"][0],
-                                 "via": via[0], "to": ways["to"][0]})
+                        and len(ways["from"]) == 1 and len(ways["to"]) == 1:
+                    row = {"id": element.get("id"), "restriction": value, "from": ways["from"][0], "to": ways["to"][0]}
+                    yield row, {kind: [ref for member_kind, ref, role in members if (member_kind, role) == (kind, "via")]
+                                for kind in ("node", "way")}
                 element.clear()
             elif element.tag in {"node", "way"}:
                 element.clear()
-    return rows
+
+
+def osm_turn_restrictions(osm_file: Path) -> list[dict[str, Any]]:
+    """Turn restriction relations with one from way, one via node and one to way."""
+    return [{**row, "via": via["node"][0]} for row, via in _restrictions(osm_file) if len(via["node"]) == 1]
+
+
+def osm_restrictions_over_ways(osm_file: Path) -> list[dict[str, Any]]:
+    """Turn restriction relations that name the ways between the from way and the to way (``over``) in place of a node.
+    netconvert 1.27.1 does not read them, so its networks have ways that they forbid."""
+    return [{**row, "over": set(via["way"])} for row, via in _restrictions(osm_file) if via["way"]]
 
 
 def _way(edge_id: str) -> str:
@@ -758,3 +803,104 @@ def restriction_changes(
             changes.append({**row, "status": status, "group": sorted(nodes),
                             "links": [] if lost else [list(link) for link in sorted(links)]})
     return changes
+
+
+def lost_ways(base: NetView, joined: NetView, groups: Iterable[Iterable[str]],
+              restrictions: Iterable[Mapping[str, Any]], osm_file: Path) -> LostWays:
+    """The ways of cars that a join took away: by joined junction, the road a car comes from and the road it no longer
+    gets to, with the links that led there.
+
+    netconvert guesses the lane links of a joined junction anew, and a way can go missing that nobody forbids: straight
+    on over an offset of a few metres, or a turn that only the cycle lane keeps. Lists of turns do not show it: from
+    road to road that way is still there. ``restrictions`` are those of the map at its nodes; those over ways are read
+    from ``osm_file`` once a way is missing.
+    """
+    lost: LostWays = {}
+    bans: list[Mapping[str, Any]] | None = None
+    for nodes in map(frozenset, groups):
+        cluster = cluster_id(nodes)
+        for way, links in _missing_ways(base, joined, nodes) if cluster in joined.junctions else ():
+            if bans is None:
+                bans = [*restrictions, *osm_restrictions_over_ways(osm_file)]
+            if not any(_forbids(row, base, way) for row in bans):
+                lost.setdefault(cluster, {}).setdefault((way[0], way[-1]), set()).update(links)
+    return lost
+
+
+def _missing_ways(base: NetView, joined: NetView,
+                  nodes: frozenset[str]) -> Iterator[tuple[tuple[str, ...], set[tuple[int, int]]]]:
+    """The ways of cars through a group of nodes (``_ways_of_cars``) that the joined junction does not have. Turns back
+    are left out: netconvert makes none at a junction.
+
+    Asked for the lanes of a road that a car can change between, not for the road: when a bus lane parts its car lanes,
+    each side needs a link of its own, for a car that came in on the other side would stand there for good.
+    """
+    entries = [edge_id for node_id in nodes for edge_id in base.incoming.get(node_id, ())
+               if edge_id in base.car_lanes and base.edges[edge_id][0] not in nodes]
+    for entry in entries:
+        for lanes in set(base.car_lanes[entry].values()):
+            kept = {to_edge for lane, to_edge, _ in joined.car_links.get(entry, ()) if lane in lanes}
+            for way, links in _ways_of_cars(base, entry, lanes, nodes):
+                if way[-1] not in kept and not _turns_back(base, entry, way[-1]):
+                    yield way, links
+
+
+def _ways_of_cars(view: NetView, entry: str, lanes: frozenset[int],
+                  nodes: frozenset[str]) -> Iterator[tuple[tuple[str, ...], set[tuple[int, int]]]]:
+    """The ways from some lanes of ``entry`` over the pieces between ``nodes`` to the roads that leave them: the edges
+    in a row, and which lanes of the first lead to which of the last with the fewest lane changes on the pieces.
+
+    No way passes a node twice: a turn that is forbidden at one node is not made legal by driving on to the next one
+    and back.
+    """
+    todo = [((entry,), {(lane, lane): 0 for lane in lanes})]  # the way so far; first lane, lane now: lane changes
+    while todo:
+        way, here = todo.pop()
+        onward: dict[str, dict[tuple[int, int], int]] = {}
+        for lane, to_edge, to_lane in view.car_links.get(way[-1], ()):
+            inside = view.edges[to_edge][1] in nodes
+            for (first, at), changes in here.items():
+                for beside in (view.car_lanes[to_edge][to_lane] if inside else (to_lane,)) if at == lane else ():
+                    there, count = onward.setdefault(to_edge, {}), changes + abs(beside - to_lane)
+                    there[first, beside] = min(count, there.get((first, beside), count))
+        for to_edge, there in onward.items():
+            if view.edges[to_edge][1] not in nodes:
+                yield (*way, to_edge), {link for link, changes in there.items() if changes == min(there.values())}
+            elif all(view.edges[to_edge][1] != view.edges[passed][1] for passed in way):
+                todo.append(((*way, to_edge), there))
+
+
+def _turns_back(view: NetView, entry: str, exit_edge: str) -> bool:
+    """Whether a road leads back to where a car came from: to the same node, or in the direction it came from."""
+    apart = _course(view, exit_edge, forward=True) - _course(view, entry, forward=False)
+    return (view.edges[exit_edge][1] == view.edges[entry][0]
+            or abs((apart + 180.0) % 360.0 - 180.0) < 180.0 - TURN_BACK_DEG)
+
+
+def _course(view: NetView, edge_id: str, *, forward: bool) -> float:
+    """Where a road leads from its start, or from its end back to where cars come from, in degrees: to its point
+    TURN_BACK_LOOK_M away. A path that crosses a road cuts it, so a short piece is followed while there is one way on."""
+    step = 1 if forward else -1
+    line = shapely.LineString(view.lines[edge_id][::step])
+    while line.length < TURN_BACK_LOOK_M:
+        onward = (sorted(view.passenger_links.get(edge_id, ())) if forward else
+                  [other for other in view.incoming.get(view.edges[edge_id][0], ())
+                   if edge_id in view.passenger_links.get(other, ())])
+        if len(onward) != 1:
+            break
+        edge_id = onward[0]
+        line = shapely.LineString([*line.coords, *view.lines[edge_id][::step]])
+    (x, y), (u, v) = line.coords[0], line.interpolate(TURN_BACK_LOOK_M).coords[0]
+    return math.degrees(math.atan2(v - y, u - x))
+
+
+def _forbids(row: Mapping[str, Any], view: NetView, way: tuple[str, ...]) -> bool:
+    """Whether a restriction forbids these edges in a row. The links of a net do not tell it for sure: beside a
+    restriction with an exception netconvert leaves a lane open to cars, and it does not read one over ways."""
+    only = row["restriction"].startswith("only_")
+    if "over" not in row:
+        return any(_way(edge_id) == row["from"] and view.edges[edge_id][1] == row["via"]
+                   and (_way(following) == row["to"]) != only for edge_id, following in itertools.pairwise(way))
+    names = [name for name, _ in itertools.groupby(map(_way, way))]
+    return any(name == row["from"] and set(names[at + 1:to]) == row["over"] and (names[to] == row["to"]) != only
+               for at, name in enumerate(names) if (to := at + 1 + len(row["over"])) < len(names))
