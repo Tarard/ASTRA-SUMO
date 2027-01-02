@@ -118,6 +118,22 @@ How the numbers here were measured:
   netconvert draws one branch to begin 12 m behind the place where the road parts, and from there to its stop line it is 5 m. On the map it
   is 18 m.
 
+### 2027-01-02 Cars waited at red on slip roads that have no light
+
+- Symptom: a count of roads that the joins take in named slip roads round a corner. Of 69 in Hamburg, Zurich and Ingolstadt that leave before the stop
+  line and have no light, 27 were gone or ended at the junction's light. 16 of these come into an exit; the others are turns to the left across the
+  other carriageway or ways to turn round, and belong to the junction.
+- Cause: netconvert cuts the short pieces at both ends of a slip road to less than 7.5 m, and the import takes them for parts of the junction.
+- Fix: `split_junctions.leave_forks_out` takes both ends out of the join. On pieces of the map through the whole chain the slip roads are roads of 19 to
+  50 m, their cars give way at the end or have a lane of their own, no junction has a light more and no way of cars is gone.
+- The first list was wrong: 16 of its 18 slip roads "without a light" begin behind a stop line, so their cars have waited already. Look on the road
+  before (nothing stands 20 to 40 m before such a place), and at the photo.
+- To take out only the place where it leaves does not help: the slip road then ends at the junction's light with a stage of its own.
+- At 9 of 37 such ends the slip road had the right of way against the cars that leave the junction: netconvert lets the road go first that bends less.
+- A lane that the map draws as a way of its own looks the same in the data. The ground between it and the way round the corner tells them apart: 3.2 m and
+  more at 49 of 50 slip roads, none at such a lane.
+- Open: where the exit has less than 15 m (10 m in a street with both directions) up to the slip road the cars still wait for the light: three places.
+
 ### 2027-01-02 Two lanes ran into one behind the light, and crossings locked for good
 
 - Symptom: in a test with full roads the cars of two lanes ran into each other inside eight junctions, 150 times. And by a reader of the code: at

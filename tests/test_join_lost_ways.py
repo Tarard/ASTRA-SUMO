@@ -12,7 +12,7 @@ import pytest
 
 from astra_sumo.core.lane_joins import LaneNet, _car_lane_groups, read_lane_net, undrivable_paths
 from astra_sumo.core.osm_network import build_osm_network
-from astra_sumo.core.split_junctions import NetView, lost_ways, read_net
+from astra_sumo.core.split_junctions import NetView, lost_ways, osm_turn_restrictions, read_net
 
 pytestmark = pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
 
@@ -25,7 +25,7 @@ Way = tuple[str, dict[str, str]]  # its nodes in a row, its tags
 
 
 def _osm(nodes: dict[str, tuple[float, float]], ways: dict[str, Way], lights: str, restriction: dict[str, str] | None) -> str:
-    """``nodes`` in metres. ``restriction``: its tags, and ``from``, ``via`` and ``to`` as in "way 10" or "node 2"."""
+    """``nodes`` in metres. ``restriction``: its tags, and ``from``, ``via`` and ``to`` as in "way 10", "way 10 20" or "node 2"."""
     def tags(row: dict[str, str]) -> str:
         return "".join(f"<tag k={quoteattr(key)} v={quoteattr(value)}/>" for key, value in row.items())
 
@@ -34,7 +34,8 @@ def _osm(nodes: dict[str, tuple[float, float]], ways: dict[str, Way], lights: st
     text += "".join(f'<way id="{name}">' + "".join(f'<nd ref="{node}"/>' for node in row.split()) + tags(more) + "</way>"
                     for name, (row, more) in ways.items())
     if restriction:
-        members = "".join('<member type="{}" ref="{}" role="{}"/>'.format(*restriction[role].split(), role) for role in ("from", "via", "to"))
+        members = "".join(f'<member type="{restriction[role].split()[0]}" ref="{ref}" role="{role}"/>' for role in ("from", "via", "to")
+                          for ref in restriction[role].split()[1:])
         more = {key: value for key, value in restriction.items() if key not in {"from", "via", "to"}}
         text += f'<relation id="900">{members}{tags({"type": "restriction", **more})}</relation>'
     return f'<osm version="0.6">{text}</osm>'
@@ -139,10 +140,15 @@ def test_cars_that_choose_their_side_of_a_bus_lane_need_no_link_across_it(tmp_pa
     assert _lost_at_joins(grouping) == {"cluster_2_3": [["10", "12"], ["10", "21#1"]]}
 
 
-@pytest.mark.parametrize("says", [{"restriction": "no_straight_on", "to": "way 12"}, {"restriction": "only_left_turn", "to": "way 21"}])
+@pytest.mark.parametrize("says", [
+    {"restriction": "no_straight_on", "from": "way 10", "via": "way 11", "to": "way 12"},
+    {"restriction": "only_left_turn", "from": "way 10", "via": "way 11", "to": "way 21"},
+    {"restriction": "no_entry", "from": "way 11 21", "via": "node 3", "to": "way 12"},
+    {"restriction:motor_vehicle": "no_straight_on", "from": "way 11", "via": "node 3", "to": "way 12"}])
 def test_a_way_that_the_map_forbids_is_not_missed(tmp_path: Path, says: dict[str, str]) -> None:
-    """netconvert does not read a restriction that names a way in place of a node, so the network has the way before the join."""
-    grouping, net = _built(tmp_path, TWO_CARRIAGEWAYS, BESIDE_THE_CYCLE_LANE, lights="2 3", restriction={"from": "way 10", "via": "way 11", **says})
+    """netconvert reads no restriction that names a way in place of a node, or several roads, or cars alone: the network has the way before
+    the join."""
+    grouping, net = _built(tmp_path, TWO_CARRIAGEWAYS, BESIDE_THE_CYCLE_LANE, lights="2 3", restriction=says)
     assert "12" not in _gets_to(net, "10", 3) and _lost_at_joins(grouping) == {}
 
 
@@ -155,6 +161,21 @@ def test_a_turn_back_round_the_end_of_an_island_is_no_way(tmp_path: Path) -> Non
         "20": ("1 2", {"highway": "secondary"}), "21": ("2 3 5 11", ONE_WAY), "22": ("12 6 4 2", ONE_WAY), "30": ("9 5 6 10", STREET),
         "40": ("7 3 4 8", CROSSING)}, lights="5 6")
     assert _gets_to(net, "22#1", 0) == {"-20"} and _lost_at_joins(grouping, join_count=2) == {}
+
+
+@pytest.mark.parametrize(("says", "roads"), [
+    ({"restriction": "no_entry", "from": "way 11 21", "to": "way 12"}, {("11", "12"), ("21", "12")}),
+    ({"restriction": "no_exit", "from": "way 11", "to": "way 12 21"}, {("11", "12"), ("11", "21")}),
+    ({"restriction": "no_left_turn", "from": "way 11 21", "to": "way 12"}, set()),
+    ({"restriction:motorcar": "no_left_turn", "from": "way 11", "to": "way 12"}, {("11", "12")}),
+    # What is said to cars alone comes first, and the exception is one of the general word.
+    ({"restriction:motor_vehicle": "no_left_turn", "restriction": "no_entry", "except": "motorcar", "from": "way 11", "to": "way 12"}, {("11", "12")}),
+    ({"restriction": "no_left_turn", "except": "psv;motorcar", "from": "way 11", "to": "way 12"}, set()),
+    ({"restriction:hgv": "no_left_turn", "from": "way 11", "to": "way 12"}, set()),
+])
+def test_which_restrictions_of_the_map_hold_for_cars(tmp_path: Path, says: dict[str, str], roads: set[tuple[str, str]]) -> None:
+    (tmp_path / "area.osm.xml").write_text(_osm({}, {}, "", {"via": "node 3", **says}), encoding="utf-8")
+    assert {(row["from"], row["to"]) for row in osm_turn_restrictions(tmp_path / "area.osm.xml")} == roads
 
 
 PLACES = {"s": (0, -200), "a": (0, 0), "b": (0, 10), "n": (0, 200), "e": (200, 0), "w": (-200, 10)}

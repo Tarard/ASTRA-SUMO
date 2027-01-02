@@ -2,9 +2,9 @@
 
 After the joins a few roads are still too short for two cars between their stop line and the place behind it: a fork whose lanes part
 just before the light, the mouth of a side street, or the end of the map. Cars that wait there stand in that place. A place without
-a light is moved back along the road that leads into it, by the metres that are missing and at most ``MOST_M``. The stop line and
-the light stay where they are, and no road gets a light or loses one. An end of the network is moved outwards, where the
-road goes on in reality.
+a light is moved back along the road that leads into it, by the metres that are missing and at most ``MOST_M``; where a road only parts it
+may be all of them, for nobody else drives there. The stop line and the light stay where they are, and no road gets a light or loses one. An
+end of the network is moved outwards, where the road goes on in reality.
 
 A place less than one car behind a stop line was joined with it before (``places``).
 """
@@ -17,7 +17,7 @@ import shapely
 from shapely.ops import substring
 
 from .model import CAR_M, EXAMPLES, LANE_WIDTH_M, Net, Point, Roads, heading_change, line_of, points_of, set_line, tell_ends
-from .places import GAP_M
+from .places import GAP_M, only_parts
 from .surface import SHARED_M2, ground_of, on_one_level
 
 ROOM_M = GAP_M + 0.1  # netconvert rounds
@@ -168,7 +168,7 @@ def _plan(roads: Roads) -> tuple[dict[str, tuple[float, str, str | None]], list[
                 reason = "a roundabout or a railway crossing"
             elif piece not in roads.ways.get(before, {}) or heading_change(line_of(roads, before), line_of(roads, piece)) > 45.0:
                 reason = "no road runs straight on to it"
-            elif missing > MOST_M:
+            elif missing > (ROOM_M if only_parts(roads, place) else MOST_M):
                 reason = "too much is missing"
             elif _in_need(roads, before, missing):
                 reason = "the other direction of the road before would be short"

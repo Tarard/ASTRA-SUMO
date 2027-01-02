@@ -53,7 +53,7 @@ from shapely.ops import substring
 
 from .model import EXAMPLES, LANE_WIDTH_M, Net, Roads, direction_of, line_of, moved_right, other_direction, points_of, set_line, take_out, tell_ends
 from .pockets import EXIT_M, _Links, _only_road
-from .street_map import CAR, StreetMap
+from .street_map import CAR, StreetMap, on_the_map
 from .surface import keep_roads_apart, shared_ground
 from .turns import _can_mean, _is_fork
 
@@ -398,7 +398,7 @@ def widen_exits(net: Net, osm_file: Path | None = None) -> dict[str, Any]:
     refused: dict[str, list[Any]] = {}
     while True:
         roads = Roads(net.root)
-        wanted, left, unknown = _plan(roads, StreetMap(Path(osm_file), net.root, roads) if osm_file and _on_the_map(net.root) else None)
+        wanted, left, unknown = _plan(roads, StreetMap(Path(osm_file), net.root, roads) if osm_file and on_the_map(net.root) else None)
         refused |= {row[1]: row for row in left}
         wanted = {exit.name: exit for exit in wanted if exit.name not in refused}
         # of the two directions of a road one waits for the next round: it finds the road cut already
@@ -426,8 +426,3 @@ def widen_exits(net: Net, osm_file: Path | None = None) -> dict[str, Any]:
             "refused": len(refused), "left": list(refused.values())[:EXAMPLES], "not_known": unknown[:EXAMPLES],
             "zippers_seen_late": len(seen_late), "zippers": seen_late[:EXAMPLES],
             "let_in_as_well": _let_in_as_well(Roads(net.root), done)[:EXAMPLES]}
-
-
-def _on_the_map(root: ET.Element) -> bool:
-    location = root.find("location")
-    return location is not None and location.get("projParameter", "").startswith("+")

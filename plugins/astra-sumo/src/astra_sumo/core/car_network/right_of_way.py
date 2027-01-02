@@ -15,6 +15,11 @@ meet and that the right-of-way table knows nothing of
   already, then the road with the lower priority, then the one that turns; else the one that comes from the left. No three ways wait for
   each other in a ring: the order is turned round where it would close one.
 
+**A slip road gives way at its end.** It passes beside a junction with a light and comes into the exit behind it. netconvert lets the road go
+first that it ranks higher or that bends less, and at 9 of 37 such ends in Hamburg, Zurich and Ingolstadt (January 2027) that was the slip
+road: the cars that leave the junction would stop for it, and stand back into the junction. Where the exit has a lane more for the slip road
+nobody gives way.
+
 **No ring of ways that wait for each other.** netconvert writes such rings itself where the main road bends at a junction without a light: from
 the north to the east waits for from the south to the west, that one for from the east to the west, and that one for the first. Three cars then stand at
 their stop lines for good, and everybody behind them; SUMO 1.27.1 does not solve it (Zurich 3 such junctions, Ingolstadt 20, January 2027: 12 of
@@ -32,11 +37,12 @@ import numpy as np
 import shapely
 
 from .drawing import curve_between, write_ways
-from .model import EXAMPLES, Link, Net, Point, Roads, direction_of, line_of, points_of
+from .model import EXAMPLES, Link, Net, Point, Roads, direction_of, line_of, other_direction, points_of
 from .street_map import CAR
 
 NEAR_M = 1.2  # two cars whose middles pass closer than this touch (1.8 m wide; a drawn line is not exact to the decimetre)
 OVER_M = 2.5  # and do so over this length: at a right angle they are that near for twice NEAR_M anyway
+SLIP_M = 150.0  # no slip road round a corner is longer
 _TURNS = {"s": 0, "r": 1, "R": 1, "l": 2, "L": 2, "t": 3}
 _ARMS = (0.5, 0.4, 0.3, 0.6, 0.7, 0.2, 0.1, 0.0)  # of a curve, as drawing.curve_between; the first is what netconvert comes near to
 
@@ -229,6 +235,30 @@ def _in_one_order(roads: Roads, ways: list[_Way], yields: dict[str, dict[int, se
     return list(told)
 
 
+def _slip_roads(roads: Roads, ways: list[_Way], yields: dict[str, dict[int, set[int]]], foes: dict[str, dict[int, set[int]]]) -> list[tuple[Turn, Turn]]:
+    """Where a slip road comes into the exit of a junction with a light and goes first: the way of the exit, and its own.
+
+    A slip road is one-way. It runs free from a place to the exit, and from the same place another road leads to the light: three roads round
+    one corner."""
+    def round_a_corner(name: str, out: str) -> bool:
+        place, junction = roads.start(name), roads.start(out)
+        return (junction in roads.lights and place not in roads.lights and max(roads.length(name), roads.length(out)) < SLIP_M
+                and other_direction(roads, name) is None
+                and any(roads.end(other) == junction for before in roads.feeders.get(name, ()) for other in roads.ways.get(before, ())))
+
+    told: dict[tuple[Turn, Turn], None] = {}
+    at: dict[str, list[_Way]] = defaultdict(list)
+    for way in ways:
+        if CAR in roads.links[way.link] and way.node not in roads.lights:
+            at[way.node].append(way)
+    for node, here in sorted(at.items()):
+        for slip, out in itertools.permutations(here, 2):
+            if (slip.link[2] == out.link[2] and out.index in foes[node].get(slip.index, ()) and out.index not in yields[node].get(slip.index, ())
+                    and round_a_corner(slip.link[0], out.link[0])):
+                told[out.roads, slip.roads] = None
+    return list(told)
+
+
 def _tell(net: Net, told: list[tuple[Turn, Turn]]) -> str:
     """Write who goes first and who yields. Returns why it was not done, or ""."""
     roads, patch = Roads(net.root), ET.Element("connections")
@@ -245,16 +275,22 @@ def _tell(net: Net, told: list[tuple[Turn, Turn]]) -> str:
 
 
 def let_crossing_ways_yield(net: Net) -> dict[str, Any]:
-    """Draw ways apart that do not meet, and write who yields where two meet or where ways wait for each other in a ring. To be called last.
-    Lanes, links and lights stay as they are."""
+    """Draw ways apart that do not meet, and write who yields where two meet, where ways wait for each other in a ring, and at the end of a slip
+    road. To be called last. Lanes, links and lights stay as they are."""
     roads = Roads(net.root)
     ways, yields = _ways(net.root), _yields_to(net.root)
+    slips = _slip_roads(roads, ways, yields, _yields_to(net.root, "foes"))
+    if slips and (reason := _tell(net, slips)):
+        return {"status": "blocked", "reason": reason, "error": net.error, "slip_roads": len(slips)}
+    if slips:
+        roads, ways, yields = Roads(net.root), _ways(net.root), _yields_to(net.root)
     unseen, in_a_ring = _unseen(ways, yields), _in_one_order(roads, ways, yields)
     report: dict[str, Any] = {"junctions": len({one.node for one, _other in unseen}),
                               "junctions_with_a_light": len({one.node for one, _other in unseen} & roads.lights), "pairs_of_ways": len(unseen),
-                              "junctions_with_a_ring": len({roads.end(first[0]) for first, _second in in_a_ring})}
+                              "junctions_with_a_ring": len({roads.end(first[0]) for first, _second in in_a_ring}),
+                              "slip_roads_that_give_way": [second[0] for _first, second in slips]}
     if not unseen and not in_a_ring:
-        return {"status": "no_effect", **report}
+        return {"status": "measured" if slips else "no_effect", **report}
     told: list[tuple[Turn, Turn]] = []
     if unseen:
         curves, not_drawn, reason = write_ways(net, _drawn_apart(roads, ways, yields, unseen))

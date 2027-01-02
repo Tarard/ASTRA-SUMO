@@ -2402,14 +2402,16 @@ def _forks_put_back(fresh: list[list[str]], long_cycles: Collection[str],
     (split_junctions.leave_forks_out), by cluster id with all nodes they then have.
 
     Two branches to one junction are one approach more, and netconvert gives each a stage of its own. Where the road parts
-    in the junction there is one, so such a fork goes back first, and the others when that is not enough.
+    in the junction there is one, so such a fork goes back first, and the others when that is not enough. A slip road is
+    no approach to the lights and stays out.
     """
     from . import split_junctions
 
     wider = {}
     for nodes in fresh:
         cluster = split_junctions.cluster_id(nodes)
-        out = [fork for fork in forks if fork["join"] == cluster and not fork["reason"]] if cluster in long_cycles else []
+        out = [fork for fork in forks if fork["join"] == cluster and not fork["reason"]
+               and "slip_road_m" not in fork] if cluster in long_cycles else []
         back = [fork for fork in out if len(fork["lights"].keys() & set(nodes)) > 1] or out
         if back:
             wider[cluster] = sorted({*nodes, *(node for fork in back for node in fork["nodes"])})
@@ -2458,7 +2460,8 @@ def _settle_master_signals(
 
     The place where a road parts, or gets more lanes, before its stop lines is left out of its join
     (split_junctions.leave_forks_out): ``forks_left_out`` in the report, and ``forks_kept_in`` with the reason. One goes
-    back when the program of the join would be over the cycle limit.
+    back when the program of the join would be over the cycle limit. ``slip_roads_left_out`` and ``slip_roads_kept_in``
+    name the free slip roads, whose two ends go out together.
 
     ``exits`` are the nodes outside the box where a road leaves the network. They are part of no join: a junction near
     the border would swallow the last piece of the road, and nobody could leave there.
@@ -2617,11 +2620,12 @@ def _settle_master_signals(
             earlier_joins = [parts[cluster_id(whole)] for whole in wholes]
             forks.update((fork["node"], fork) for fork in leave_forks_out(
                 first_view, [*fresh, *wholes], joins, osm_file,
-                stay={node for node, fork in forks.items() if fork["reason"] == FORK_COSTS_A_STAGE}))
+                stay={node for node, fork in forks.items() if fork["reason"] == FORK_COSTS_A_STAGE},
+                gone={node for fork in forks.values() if "slip_road_m" in fork and not fork["reason"] for node in fork["nodes"]}))
             fresh = [nodes for nodes in fresh if len(nodes) > 1]
             merged_count = 0
             for whole, earlier in zip(wholes, earlier_joins):
-                if [sorted(whole)] == [sorted(nodes) for nodes in earlier]:
+                if len(whole) < 2 or [sorted(whole)] == [sorted(nodes) for nodes in earlier]:
                     joins += earlier  # only the place where a road parts would have come to this join
                     continue
                 merged_from[cluster_id(whole)] = (earlier, {cluster: deletions.pop(cluster)
@@ -2713,8 +2717,10 @@ def _settle_master_signals(
         fork["join"] = next((joined[node] for node in (fork["node"], *fork["lights"]) if node in joined), "")
         if not fork["reason"] and fork["node"] in joined:
             fork["reason"] = "only the junction leads to it"  # _pocket_joins took it in
-    joining.update(forks_left_out=[fork for fork in forks.values() if not fork["reason"]],
-                   forks_kept_in=[fork for fork in forks.values() if fork["reason"]])
+    for name, slip in (("forks", False), ("slip_roads", True)):
+        found = [fork for fork in forks.values() if ("slip_road_m" in fork) == slip]
+        joining.update({f"{name}_left_out": [fork for fork in found if not fork["reason"]],
+                        f"{name}_kept_in": [fork for fork in found if fork["reason"]]})
     final = rounds[-1] if rounds else {"status": "blocked", "reason": "master_build_failed"}
     finishing: dict[str, Any] = {"status": "not_applicable"}
     if finish is not None and rounds and result.get("status") == "pass" and net_file.is_file():

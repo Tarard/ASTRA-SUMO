@@ -21,7 +21,7 @@ from typing import Any
 
 import shapely
 
-from .lane_joins import _points
+from .lane_joins import DEFAULT_LANE_WIDTH_M, _points
 
 # A vehicle edge whose every lane is shorter than SPLIT_EDGE_M after netconvert cut the junction polygons links two
 # parts of one junction (central Dresden: 0.1-1.34 m, median edges of Koenneritzstrasse 1.02 and 1.27 m). Between
@@ -149,6 +149,19 @@ TURN_BACK_LOOK_M = 30.0
 FORK_ROOM_M = 2 * SPLIT_EDGE_M
 FORK_LIGHTS_M = 30.0
 FORK_COSTS_A_STAGE = "the lights would take too long"
+# A free slip road: it leaves a road with no light in the SLIP_BEFORE_M before the place, has none itself, and the junction's
+# light stands within SLIP_AHEAD_M on the other way (_slip_road). Of the places of Hamburg, Zurich and Ingolstadt where a
+# branch meets no light, 31 have the last light of their road 0 to 20 m before them, none 20 to 40 m, and 11 farther away:
+# the first leave behind the stop line. 69 slip roads are free by it; with 30 or 50 m it is the same 69, with 60 m ahead 64.
+# No road is left shorter than SLIP_ROOM_M. Where a slip road is farthest from the way round the corner, SLIP_GROUND_M of ground
+# or more lie between their lanes: 3.2 m and more at 49 of the 50 that come into an exit, none at a turning lane that the map
+# draws as a way of its own (Hamburg, Theodor-Heuss-Platz; January 2027). It is no longer than SLIP_M and its exit no longer than
+# SLIP_AHEAD_M: 86 and 35 m are the most at the slip roads that joins had taken, 195 and 182 m at streets that only look like one.
+SLIP_BEFORE_M = 40.0
+SLIP_AHEAD_M = 80.0
+SLIP_M = 150.0
+SLIP_ROOM_M = 10.0
+SLIP_GROUND_M = 2.0
 # Ways of cars that joins took away: joined junction: (from road, to road): (lane of the first, lane of the second).
 LostWays = dict[str, dict[tuple[str, str], set[tuple[int, int]]]]
 _WAY_ID = re.compile(r"-?(\d+)")
@@ -173,6 +186,7 @@ class NetView:
     car_lanes: dict[str, dict[int, frozenset[int]]] = field(default_factory=dict)  # edge: car lane: lanes within reach
     car_links: dict[str, set[tuple[int, str, int]]] = field(default_factory=dict)  # from edge: lane, to edge, its lane
     lines: dict[str, list[tuple[float, float]]] = field(default_factory=dict)  # car edge: line of its first car lane
+    sides: dict[str, list[list[tuple[float, float]]]] = field(default_factory=dict)  # car edge: lines of its outermost lanes
 
 
 def _elements(path: Path) -> Iterator[ET.Element]:
@@ -212,21 +226,23 @@ def read_net(net_file: Path) -> NetView:
     link_states: dict[str, set[str]] = {}
     for element in _elements(Path(net_file)):
         if element.tag == "edge" and not element.get("function"):
-            lengths, passenger, vehicle = [], False, False
+            lengths, passenger, roadway = [], False, []
             car_lanes: dict[int, ET.Element] = {}
             for lane in element.findall("lane"):
                 attributes = lane.attrib if "allow" in lane.attrib or "disallow" in lane.attrib else element.attrib
                 classes = frozenset(_permission_set(attributes))
                 lane_classes[lane.get("id")] = classes
                 lengths.append(float(lane.get("length", "0")))
-                vehicle |= bool(classes & vehicle_classes)
+                if classes & vehicle_classes:
+                    roadway.append(lane)
                 if "passenger" in classes:
                     passenger = True
                     car_lanes[int(lane.get("index", "0"))] = lane
-            view.edges[element.get("id")] = (element.get("from"), element.get("to"), lengths, passenger, vehicle)
+            view.edges[element.get("id")] = (element.get("from"), element.get("to"), lengths, passenger, bool(roadway))
             if passenger:
                 view.car_lanes[element.get("id")] = {index: _within_reach(car_lanes, index) for index in car_lanes}
                 view.lines[element.get("id")] = _points(next(iter(car_lanes.values())).get("shape", ""))
+                view.sides[element.get("id")] = [_points(lane.get("shape", "")) for lane in (roadway[0], roadway[-1])]
             road = (element.get("type") or "").split("|")[0].removeprefix("highway.")
             if road == "service" or road in _PUBLIC_ROAD_CLASSES:
                 view.road_edges.add(element.get("id"))
@@ -699,22 +715,31 @@ def _absorb_approach_splits(view: NetView, kept: list[dict[str, Any]], excluded:
             taken |= added | {junction_id}
 
 
+def _says_to_cars(tags: Mapping[str, str]) -> str:
+    """What a restriction of the map says to cars. One for them alone comes before the general one, and ``except`` takes them out of that."""
+    own = tags.get("restriction:motorcar") or tags.get("restriction:motor_vehicle", "")
+    spared = {"motorcar", "motor_vehicle"} & set(tags.get("except", "").replace(" ", "").split(";"))
+    return own or ("" if spared else tags.get("restriction", ""))
+
+
 def _restrictions(osm_file: Path) -> Iterator[tuple[dict[str, Any], dict[str, list[str]]]]:
-    """Turn restriction relations with one from way and one to way, each with its via members by kind."""
+    """Turn restriction relations for cars with one from way and one to way, each with its via members by kind. ``no_entry`` holds for
+    several from ways and ``no_exit`` for several to ways: a row for each pair."""
     opener = gzip.open if str(osm_file).endswith(".gz") else open
     with opener(osm_file, "rb") as handle:
         for _, element in ET.iterparse(handle, events=("end",)):
             if element.tag == "relation":
                 tags = {tag.get("k"): tag.get("v") for tag in element.findall("tag")}
-                value = tags.get("restriction", "")
+                value = _says_to_cars(tags)
+                several = {"no_entry": "from", "no_exit": "to"}.get(value)
                 members = [(member.get("type"), member.get("ref"), member.get("role")) for member in element.findall("member")]
                 ways = {role: [ref for kind, ref, member_role in members if kind == "way" and member_role == role]
                         for role in ("from", "to")}
                 if tags.get("type") == "restriction" and value.split("_")[0] in {"no", "only"} \
-                        and len(ways["from"]) == 1 and len(ways["to"]) == 1:
-                    row = {"id": element.get("id"), "restriction": value, "from": ways["from"][0], "to": ways["to"][0]}
-                    yield row, {kind: [ref for member_kind, ref, role in members if (member_kind, role) == (kind, "via")]
-                                for kind in ("node", "way")}
+                        and all(len(refs) == 1 or role == several for role, refs in ways.items()):
+                    via = {kind: [ref for member_kind, ref, role in members if (member_kind, role) == (kind, "via")] for kind in ("node", "way")}
+                    for start, end in itertools.product(ways["from"], ways["to"]):
+                        yield {"id": element.get("id"), "restriction": value, "from": start, "to": end}, via
                 element.clear()
             elif element.tag in {"node", "way"}:
                 element.clear()
@@ -740,7 +765,7 @@ def map_lights(osm_file: Path) -> dict[str, str]:
 
 
 def leave_forks_out(view: NetView, groups: list[list[str]], joins: Iterable[Iterable[str]], osm_file: Path,
-                    stay: Collection[str] = ()) -> list[dict[str, Any]]:
+                    stay: Collection[str] = (), gone: Collection[str] = ()) -> list[dict[str, Any]]:
     """Take out of each group of nodes those where a road only parts, or gets more car lanes, before its stop lines; the
     lists are changed.
 
@@ -760,13 +785,26 @@ def leave_forks_out(view: NetView, groups: list[list[str]], joins: Iterable[Iter
     With it go the nodes of the group on the branches before the lights and on the road before it. Lanes that pass beside
     the junction to a light of their own stay part of it, light and foot crossing (``_light_beside``).
 
-    ``view`` is the net before any join and ``joins`` are the joins that stand already. Nodes in ``stay`` are not looked at.
+    A free slip road goes out with both its ends, the place where it leaves and the one where it comes into an exit
+    (``_slip_road``): its cars wait for no light, but for a gap at its end.
+
+    ``view`` is the net before any join and ``joins`` are the joins that stand already. Nodes in ``stay`` are not looked at,
+    and those in ``gone``, the slip roads of an earlier round, are taken out at once.
     Returns a row for every such node, with the reason when it stays in its group.
     """
+    for nodes in groups:
+        nodes[:] = [node for node in nodes if node not in gone]
     parting = {node: roads for nodes in groups for node in nodes if node not in stay and (roads := _roads_that_part(view, node))}
-    lights = map_lights(osm_file) if parting else {}
+    merging = {node: roads for nodes in groups for node in nodes if node not in stay and (roads := _roads_that_merge(view, node))}
+    lights = map_lights(osm_file) if parting or merging else {}
     joined = {node for nodes in joins for node in nodes}
-    rows = []
+    rows, slips = [], []
+    for node, road in ((node, road) for node in sorted(merging) for road in merging[node]):
+        home = next((nodes for nodes in groups if node in nodes), None)
+        if home is not None and (slip := _slip_road(view, road, groups, joined, lights)):
+            slips.append((slip, home))
+            for nodes in groups if not slip["reason"] else ():
+                nodes[:] = [name for name in nodes if name not in slip["nodes"]]
     for nodes in groups:
         found = []
         for node in sorted(parting.keys() & set(nodes)):
@@ -786,7 +824,7 @@ def leave_forks_out(view: NetView, groups: list[list[str]], joins: Iterable[Iter
         for fork in found:
             fork["join"] = cluster_id(nodes)
         rows += [fork for fork in found if not fork["reason"] or fork["node"] in nodes]  # not one that went with another
-    return rows
+    return rows + [{**slip, "join": cluster_id(nodes)} for slip, nodes in slips]
 
 
 def _light_beside(view: NetView, light: str, nodes: list[str], groups: Iterable[list[str]]) -> list[str]:
@@ -826,18 +864,9 @@ def _fork(view: NetView, road: str, group: set[str], lights: Mapping[str, str]) 
     if not any(light in group for light, _, _ in ends):
         return None
     out = {view.edges[road][1]} | {node for light, _, passed in ends if light for node in passed} & group
-    before, lit = road, _stops_cars(view, road, lights)
-    while view.edges[before][0] in group - out and len(into := [
-            other for other in view.incoming.get(view.edges[before][0], ()) if _leads_to(view, other) == {before}]) == 1:
-        out.add(view.edges[before][0])
-        before = into[0]
-        lit = lit or _stops_cars(view, before, lights)
-    reason = ""
     room = FORK_ROOM_M if len(ends) > 1 else SPLIT_EDGE_M
-    if lit:
-        reason = "its road has a light before"
-    elif view.edges[before][0] in group:
-        reason = "its road begins in the junction"
+    if reason := _before_the_place(view, road, group, out, lights):
+        pass
     elif any(light and metres < room for light, metres, _ in ends):
         reason = "a light is too near"
     elif any(not light and group & set(passed) for light, _, passed in ends):
@@ -849,14 +878,162 @@ def _fork(view: NetView, road: str, group: set[str], lights: Mapping[str, str]) 
             "lights": {light: round(metres, 1) for light, metres, _ in ends if light}}
 
 
+def _before_the_place(view: NetView, road: str, group: set[str], out: set[str], lights: Mapping[str, str]) -> str:
+    """Why a place cannot be left out for the road that leads to it, or "". ``out`` takes up the nodes of the group on this road."""
+    before, lit = road, _stops_cars(view, road, lights)
+    while view.edges[before][0] in group - out and len(into := [
+            other for other in view.incoming.get(view.edges[before][0], ()) if _leads_to(view, other) == {before}]) == 1:
+        out.add(view.edges[before][0])
+        before = into[0]
+        lit = lit or _stops_cars(view, before, lights)
+    return "its road has a light before" if lit else "its road begins in the junction" if view.edges[before][0] in group else ""
+
+
+def _roads_that_merge(view: NetView, node: str) -> list[str]:
+    """The roads that come into another one at a node where nothing else happens: the cars of both go on along one road, and
+    those of its other direction come past on the far side."""
+    found = []
+    for road in sorted(view.incoming.get(node, ())):
+        onward = _leads_to(view, road)
+        others = [other for other in view.incoming[node] if other != road and _leads_to(view, other)]
+        beside = [other for other in others if _leads_to(view, other) == onward]
+        if len(onward) == len(beside) == 1 and all(
+                view.edges[other][0] == view.edges[next(iter(onward))][1] and not _same_side(view, road, other, next(iter(onward)))
+                for other in others if other not in beside):
+            found.append(road)
+    return found
+
+
+def _same_side(view: NetView, road: str, oncoming: str, onward: str) -> bool:
+    """Whether a road comes into ``onward`` from the side on which its other direction drives, and crosses that."""
+    course, (x, y) = math.radians(_course(view, onward, forward=True)), view.lines[onward][0]
+    left = [math.cos(course) * (v - y) - math.sin(course) * (u - x) > 0.0 for u, v in (view.lines[road][0], view.lines[oncoming][-1])]
+    return left[0] == left[1]
+
+
+def _slip_road(view: NetView, last: str, groups: Iterable[list[str]], joined: Collection[str],
+               lights: Mapping[str, str]) -> dict[str, Any] | None:
+    """A free slip road that comes into an exit of a junction with the road ``last``, and why it stays in its groups. None if it is none.
+
+    Free: no light in the SLIP_BEFORE_M before the place where it leaves a road, none on it, and the junction's light within
+    SLIP_AHEAD_M on the other way; and it comes into an exit as near to the junction. The place where it leaves and the one where it comes in go out together: at the end of a slip
+    road that only begins outside cars would wait for the light. So it stays as a whole where a road that is left would be
+    too short: itself, the one to the light, or the exit between the junction and its end. SLIP_ROOM_M is the least. A one-way
+    exit needs FORK_ROOM_M: where the road behind it is full, two cars stand on it and not in the junction. Where cars also come
+    the other way, to a stop line, the car network gives both directions that room (``car_network.room``).
+    """
+    pieces, slip_m, before = _back_to_a_place(view, last, lights)
+    road = next((road for road in before if _parts_before_a_light(view, road, pieces[-1], lights)), "")
+    if not road or _stops_cars(view, last, lights):
+        return None
+    place, merge = view.edges[pieces[-1]][0], view.edges[last][1]
+    (exit_road,) = onward = _leads_to(view, last)
+    behind, exit_m, _ = _back_to_a_place(
+        view, next(other for other in view.incoming[merge] if other != last and _leads_to(view, other) == onward), lights)
+    back = [_on_to_a_place(view, way, lights) for other in view.incoming[merge] if _leads_to(view, other) != onward
+            for way in sorted(_leads_to(view, other))]
+    ahead = [_on_to_a_place(view, branch, lights) for branch in sorted(_leads_to(view, road) - {pieces[-1]})]
+    exit_least, exit_m = SLIP_ROOM_M if back else FORK_ROOM_M, min([exit_m, *(metres for _, metres in back)])
+    if slip_m > SLIP_M or exit_m > SLIP_AHEAD_M:
+        return None
+
+    out = {merge, *(view.edges[piece][0] for piece in (*pieces[:-1], *behind[:-1])),
+           *(view.edges[piece][1] for roads, _ in back for piece in roads[:-1])}
+    mine = [set(nodes) for nodes in groups if {place, *out} & set(nodes)]
+    group = set().union(*mine)
+    reason = "it leaves in another junction" if place in joined else ""
+    if place in group:
+        out |= {place, *(view.edges[piece][1] for roads, _ in ahead for piece in roads[:-1])}
+        reason = _before_the_place(view, road, group, out, lights)
+    if reason:
+        pass
+    elif _ground_between(view, pieces, [[*roads, *reversed(behind)] for roads, _ in ahead]) < SLIP_GROUND_M:
+        reason = "no ground lies beside it: it is a lane"
+    elif slip_m < SLIP_ROOM_M or (place in group and any(metres < SLIP_ROOM_M for _, metres in ahead)):
+        reason = "it leaves too near to the junction"
+    elif exit_m < exit_least:
+        reason = "it comes in too near to the junction"
+    elif any(view.edges[piece][1] in group for piece in _on_to_a_place(view, exit_road, lights)[0]):
+        reason = "the road that it comes into leads back into the junction"
+    elif any(_falls_apart(view, nodes - out) for nodes in mine):
+        reason = "the rest would fall apart"
+    return {"node": merge, "from": place, "nodes": sorted(out & group), "road": pieces[-1], "reason": reason,
+            "slip_road_m": round(slip_m, 1), "exit_m": round(exit_m, 1),
+            "lights": {light: round(metres, 1) for roads, _ in ahead for light, metres, _ in _first_lights(view, roads[0], lights, SLIP_AHEAD_M) if light}}
+
+
+def _parts_before_a_light(view: NetView, road: str, slip_road: str, lights: Mapping[str, str]) -> bool:
+    """Whether a slip road leaves a road before the light of a junction, and nothing else happens there: one other road at most
+    comes in, the other direction, whose cars may turn onto the slip road, too."""
+    others = _leads_to(view, road) - {slip_road}
+    oncoming = {view.edges[branch][1] for branch in others}
+    others_in = [other for other in view.incoming[view.edges[road][1]] if other != road and _leads_to(view, other)]
+    return (len(others_in) < 2 and any(light and metres <= SLIP_AHEAD_M for branch in others for light, metres, _ in _first_lights(view, branch, lights, SLIP_AHEAD_M))
+            and not _light_before(view, road, lights)
+            and all(view.edges[other][0] in oncoming or all(_turns_back(view, road, way) for way in _leads_to(view, other))
+                    for other in others_in))
+
+
+def _ground_between(view: NetView, slip_road: list[str], corners: list[list[str]]) -> float:
+    """The ground between a slip road and the ways round the corner where they are farthest apart, in metres: from lane to lane,
+    less the width of one. From the stop line to the exit the way is straight, as a car turns: a lane drawn round the corner has
+    no ground beside it."""
+    def line(pieces: list[str], side: int) -> shapely.LineString:
+        return shapely.LineString([point for piece in pieces for point in view.sides[piece][side]])
+
+    ways = shapely.union_all([line(corner, side) for corner in corners for side in (0, 1)])
+    return min(max(ways.distance(shapely.Point(point)) for point in line(slip_road[::-1], side).segmentize(1.0).coords)
+               for side in (0, 1)) - DEFAULT_LANE_WIDTH_M
+
+
+def _metres(view: NetView, pieces: Iterable[str]) -> float:
+    return sum(math.dist(*(view.junctions[node][1:] for node in view.edges[piece][:2])) for piece in pieces)
+
+
+def _back_to_a_place(view: NetView, road: str, lights: Mapping[str, str]) -> tuple[list[str], float, list[str]]:
+    """A road back to where roads meet or its cars pass a light: its pieces, its metres, and the roads that lead into it there."""
+    pieces = [road]
+    while True:
+        start = view.edges[pieces[-1]][0]
+        before = [other for other in view.incoming.get(start, ()) if pieces[-1] in _leads_to(view, other)]
+        if len(before) != 1 or before[0] in pieces or len(_car_neighbours(view, start)) > 2 or _stops_cars(view, before[0], lights):
+            return pieces, _metres(view, pieces), before
+        pieces += before
+
+
+def _on_to_a_place(view: NetView, road: str, lights: Mapping[str, str]) -> tuple[list[str], float]:
+    """A road on to where roads meet or its cars have a light: its pieces and its metres."""
+    pieces = [road]
+    while (len(_car_neighbours(view, view.edges[pieces[-1]][1])) < 3 and not _stops_cars(view, pieces[-1], lights)
+           and len(onward := _leads_to(view, pieces[-1])) == 1 and not onward & set(pieces)):
+        pieces += onward
+    return pieces, _metres(view, pieces)
+
+
+def _light_before(view: NetView, road: str, lights: Mapping[str, str]) -> bool:
+    """Whether cars have passed a light in the last SLIP_BEFORE_M of a road, looked at along the road that runs straightest into it."""
+    metres = 0.0
+    while metres <= SLIP_BEFORE_M:
+        if _stops_cars(view, road, lights):
+            return True
+        metres += _metres(view, [road])
+        before = [other for other in view.incoming.get(view.edges[road][0], ()) if road in _leads_to(view, other)]
+        if not before:
+            return False
+        way = _course(view, road, forward=True)
+        road = max(before, key=lambda other: abs((way - _course(view, other, forward=False) + 180.0) % 360.0 - 180.0))
+    return False
+
+
 def _stops_cars(view: NetView, edge_id: str, lights: Mapping[str, str]) -> bool:
     """Whether the map has a light at the end of a road for the cars that come on it."""
     return lights.get(view.edges[edge_id][1]) in {"both", "backward" if edge_id.startswith("-") else "forward"}
 
 
-def _first_lights(view: NetView, branch: str, lights: Mapping[str, str]) -> Iterator[tuple[str, float, list[str]]]:
+def _first_lights(view: NetView, branch: str, lights: Mapping[str, str],
+                  most_m: float = SPLIT_SPAN_M) -> Iterator[tuple[str, float, list[str]]]:
     """The first light on every way that a branch leads on to, its metres behind the last place where the road parts, and
-    the nodes before it. Without a light ("") the way ends where another road comes in, at its end or after SPLIT_SPAN_M."""
+    the nodes before it. Without a light ("") the way ends where another road comes in, at its end or after ``most_m``."""
     todo: list[tuple[str, float, list[str]]] = [(branch, 0.0, [])]
     while todo:
         road, metres, passed = todo.pop()
@@ -865,7 +1042,7 @@ def _first_lights(view: NetView, branch: str, lights: Mapping[str, str]) -> Iter
         onward = _leads_to(view, road)
         if _stops_cars(view, road, lights):
             yield node, metres, passed
-        elif not onward or node in passed or _others_come_in(view, road) or metres > SPLIT_SPAN_M:
+        elif not onward or node in passed or _others_come_in(view, road) or metres > most_m:
             yield "", metres, [*passed, node]
         else:
             todo += [(other, metres if len(onward) == 1 else 0.0, [*passed, node]) for other in sorted(onward)]

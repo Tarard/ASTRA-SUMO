@@ -22,7 +22,8 @@ a step that fails as a whole leaves the network as it was before it. In this ord
 5. ``places`` **One place, one junction.** A piece shorter than a car between two nodes is no road but part of the junction there, and so is
    the gap between two lights of one junction (``map_lights`` tells which). A road on which two cars have room up to its stop line on the map
    stays one, however little of it netconvert has drawn. A join moves no stop line, and a road without a light on the map gets none; a light
-   that the map has for one direction does not stop the other (``named_lights``). Left apart are the ends of the network, a roundabout, a
+   that the map has for one direction does not stop the other (``named_lights``). Whether a way that passes the place twice is a turn into
+   another street, a turning round or a way round a restriction says the map. Left apart are the ends of the network, a roundabout, a
    railway crossing and groups wider than 75 m.
 6. ``surface`` **Two roads never lie on the same ground.** Once more after the stop lines: later steps move roads, too.
 7. ``room`` **Two cars have room in front of every light**, and where cars come into the network.

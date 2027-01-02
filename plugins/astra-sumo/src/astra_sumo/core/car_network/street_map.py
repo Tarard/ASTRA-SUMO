@@ -187,6 +187,12 @@ def _read_arrows(lane: Iterable[str]) -> list[str]:
     return [arrow for arrow in (_ALSO.get(name, name) for name in lane) if arrow in ARROWS or arrow == "reverse"]
 
 
+def on_the_map(root: ET.Element) -> bool:
+    """Whether a network says where on the earth it lies."""
+    location = root.find("location")
+    return location is not None and location.get("projParameter", "").startswith("+")
+
+
 class StreetMap:
     """The roads of an OSM file in the coordinates of a network, and where the edges of the network lie on them."""
 

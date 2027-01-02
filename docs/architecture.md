@@ -135,6 +135,11 @@ Domain packages never import `tools` or `server`. Commands that take a JSON requ
   does not part), no other road comes in there, and the rest stays one junction. It goes back into the join where the lights
   would need more than 90 s for the branches. `split_junction_joins.forks_left_out` and `forks_kept_in` name these places,
   with the reason.
+- A slip road beside the lights of a junction stays a road: one that leaves a road with no light in the 40 m before the place, has
+  none itself, and where the junction's light stands within 80 m on the other way. Both its ends stay outside the join, unless a road
+  round the corner would be too short (10 m, a one-way exit 15 m) or less than 2 m of ground lie beside it: then it is a lane that the
+  map draws as a way of its own. `split_junction_joins.slip_roads_left_out` and `slip_roads_kept_in` name them, with the reason. In the
+  network for cars it gives way where it comes in (`right_of_way.slip_roads_that_give_way`).
 - A road that leaves the box goes on for one more way beyond it, so that it leaves the network there. Without that
   piece all its lanes would turn into a side street that comes back into the box. The download asks for these ways; an
   extract given by the user may lack them, and the build then names the roads (`filter_stats.roads_cut_at_the_box`).
