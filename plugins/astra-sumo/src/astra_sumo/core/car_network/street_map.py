@@ -475,12 +475,16 @@ class StreetMap:
                 rows.append([there, bend, may])
         named = {(ban, driven): ban.to if driven == len(ban.ways) else ban.ways[driven] for ban, driven in itertools.chain(
             under, ((ban, 1) for ban in self.bans.get(at[0], ()) if ban.counts(level) and ban.node in {"", node}))}
-        there_is = {row[0][0] for row in rows}
-        bound = {way for (ban, _driven), way in named.items() if ban.only and way in there_is}
+        free: dict[str, Kinds] = defaultdict(frozenset)  # the ways on, and who may drive on them
+        for there, _bend_, may in rows:
+            free[there[0]] |= may
+        bound = {way for (ban, _driven), way in named.items() if ban.only and way in free}
         for (ban, driven), way in named.items():
+            # "Only this way on" is no word for those who may not drive there.
+            held = ban.kinds & free.get(way, frozenset()) if ban.only else ban.kinds
             for row in rows:
-                if (way in there_is and row[0][0] not in bound) if ban.only else (driven == len(ban.ways) and row[0][0] == way != at[0]):
-                    row[2] = row[2] - ban.kinds
+                if (held and row[0][0] not in bound) if ban.only else (driven == len(ban.ways) and row[0][0] == way != at[0]):
+                    row[2] = row[2] - held
                     if barred is not None and not row[2]:
                         barred.setdefault(row[0], ban)
         for there, bend, may in rows:
@@ -606,10 +610,14 @@ class StreetMap:
     def barred(self, name: str, other: str) -> tuple[Kinds, str, dict[str, Any]]:
         """Who may not go from one road to another by the map, why, and what says so: a restriction (``banned``), or the tags of the way
         there: ``way`` is the first piece that is closed to cars, or one-way against them, and ``tags`` what it says. If others may go there it is
-        a piece of their way."""
-        if other in self.banned(name):
-            kinds, evidence = self.banned(name)[other]
-            return kinds, "a restriction forbids it", evidence
+        a piece of their way. A restriction that holds for buses alone says nothing of the cars."""
+        held, evidence = self.banned(name).get(other, (frozenset(), {}))
+        if CAR not in held and (shut := self._shut(name, other))[0]:
+            return shut[0] | held, *shut[1:]
+        return held, "a restriction forbids it" if held else "", evidence
+
+    def _shut(self, name: str, other: str) -> tuple[Kinds, str, dict[str, Any]]:
+        """The same for a turn that no restriction (``banned``) keeps the cars from."""
         others = self.allowed(name).get(other, frozenset())
         if CAR in self.exits(name, NONE).get(other, ()) or self.turns_back(name, other):
             return frozenset(), "", {}
@@ -637,8 +645,8 @@ class StreetMap:
         kinds, why, evidence = self.barred(name, other)
         if CAR in kinds:
             return why, evidence
-        if CAR in self.forbidden(name).get(other, ()):
-            return "a restriction bars the shortest way there, a longer one is lawful", self._told(self._restriction(name, other, CAR))
+        if CAR in self.forbidden(name).get(other, ()) and (found := self._restriction(name, other, CAR)):
+            return "a restriction bars the shortest way there, a longer one is lawful", self._told(found)
         if CAR in self.allowed(name).get(other, ()):
             return None
         went = Went(CAR, {}, {})

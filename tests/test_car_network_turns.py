@@ -170,6 +170,27 @@ def test_a_restriction_over_the_middle_of_a_joined_junction_holds(tmp_path: Path
     assert _leads_to(net, "10")[0] == {"20", "30", "-40"}, report["turns"]
 
 
+@pytest.mark.parametrize("banned", [False, True])
+def test_a_restriction_for_buses_alone_does_not_hide_a_road_that_is_closed_to_cars(tmp_path: Path, banned: bool) -> None:
+    """In the middle of the joined junction only buses may drive, and the turn into it may be forbidden as well: that holds for them."""
+    links = _links("10", (0, "20", 0), (0, "30", 0), (0, "-40", 0))
+    net, osm = _city(tmp_path, _carriageways(), _divided(), join="1 6", links=links, paint={80: {"vehicle": "no", "psv": "yes", "name": "Bridge"}},
+                     relations=[{"from": "way 10", "via": "node 1", "to": "way 80", "restriction": "no_left_turn"}] if banned else [])
+    report = apply_the_maps_turns(net, osm)
+    assert _leads_to(net, "10")[0] == {"20", "-40"} and ("30" in _leads_to(net, "10", "bus")[0]) is not banned
+    assert [(row[:3], row[3]["way"]) for row in report["ways_closed"] if row[0] == "10"] == [(["10", "30", "the way there is closed to cars"], "80")]
+
+
+def test_a_restriction_to_one_way_only_is_no_word_for_those_who_may_not_drive_there(tmp_path: Path) -> None:
+    """Straight on from 10 lies a piece for buses alone. "Only straight on" leaves the cars their other ways, and it did stop the whole step."""
+    nodes = {**_carriageways(), 11: (22.0, 0.0), 12: (22.0, 12.0)}
+    ways = {**_divided(), 20: ([11, 3], ONE_WAY), 21: ([1, 11], ONE_WAY), 22: ([11, 12], {}), 60: ([8, 12], ONE_WAY), 61: ([12, 6], ONE_WAY)}
+    net, osm = _city(tmp_path, nodes, ways, join="1 6 11 12", links=_links("10", (0, "20", 0), (0, "30", 0), (0, "-40", 0)), paint={21: {"vehicle": "no", "psv": "yes"}},
+                     relations=[{"from": "way 10", "via": "node 1", "to": "way 21", "restriction": "only_straight_on"}])
+    report = apply_the_maps_turns(net, osm)
+    assert report["status"] == "measured" and _leads_to(net, "10")[0] == {"30", "-40"}
+
+
 @pytest.mark.parametrize("street", ["North Street", "Bridge"])
 def test_a_restriction_on_the_only_way_to_a_road_closes_the_way(tmp_path: Path, street: str) -> None:
     """It forbids the left turn into the middle of the joined junction, and from there the way goes on into the road to the north."""
