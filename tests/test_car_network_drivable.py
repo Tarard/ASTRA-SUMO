@@ -359,3 +359,18 @@ def test_the_metres_of_a_road_that_is_cut_into_pieces_add_up(tmp_path: Path, pie
     assert max(lanes.length["one"], lanes.length["two"]) < 30.0 and (lanes.length["one"] + lanes.length["two"] < 45.0) == mended
     _report, new = _mended(net)
     assert new == ({("a1", 0, "one", 1), ("a2", 0, "one", 0)} if mended else set())
+
+
+@pytest.mark.parametrize("across", [True, False])
+def test_no_link_lets_a_lane_cut_across_the_lane_beside_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, across: bool) -> None:
+    """The left lane needs the right lane of the short road for the turn behind it. Where the way there crosses that of the lane beside it, as it is
+    drawn, it gets no link and is named: SUMO gives no right of way between the lanes of one road, and lets their cars hit each other."""
+    nodes = {"west": (-200.0, 0.0), "fork": (0.0, 0.0), "next": (22.0, 0.0), "east": (250.0, 0.0), "south": (40.0, -200.0), "side": (-60.0, -200.0)}
+    roads = {"in": ("west", "fork", "cc"), "mid": ("fork", "next", "ccc"), "on": ("next", "east", "cc"), "right": ("next", "south", "c"), "side": ("fork", "side", "c")}
+    net = _net(tmp_path, nodes, roads, {("in", 1, "mid", 2), ("mid", 2, "on", 1), ("mid", 1, "on", 0), ("mid", 0, "right", 0), ("in", 0, "side", 0)})
+    pair = frozenset({("in", 1, "mid", 0), ("in", 0, "side", 0)})
+    monkeypatch.setattr(drivable, "lanes_across", lambda net, links: ({pair} if across and pair <= Roads(net.root).links.keys() else set(), set()))
+    report, new = _mended(net)
+    assert new == (set() if across else {("in", 1, "mid", 0)})
+    assert [row["way"] for row in report["not_offered"]] == ([["in", "mid", "right"]] if across else [])
+    assert report["links_refused"] == ([["in", 1, "mid", 0]] if across else [])

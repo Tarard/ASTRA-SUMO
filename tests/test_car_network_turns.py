@@ -10,9 +10,10 @@ from xml.sax.saxutils import quoteattr
 
 import pytest
 
+from astra_sumo.core.car_network import turns
 from astra_sumo.core.car_network.model import Net, Roads
 from astra_sumo.core.car_network.street_map import StreetMap
-from astra_sumo.core.car_network.turns import _Approaches, _without_crossing, apply_the_maps_turns
+from astra_sumo.core.car_network.turns import _Approaches, _without_crossing, apply_the_maps_turns, lanes_across
 from astra_sumo.core.command_runner import run_command
 
 pytestmark = pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
@@ -742,3 +743,67 @@ def test_a_turning_back_stays_if_there_is_no_other_way_to_the_road(tmp_path: Pat
     links = _links("10", (0, "20", 0), (0, "-10", 0)) + _links("40", (0, "20", 0), (0, "-10", 0))
     net, osm = _city(tmp_path, NODES, ways, lights=[1], links=links)
     assert _refused(net, osm, "10") == "no_other_way_to_the_road"
+
+
+# Two roads side by side behind a junction, 30 on the left and 20 on the right.
+BESIDE = {1: (0.0, 0.0), 2: (-300.0, 0.0), 8: (12.0, 8.0), 3: (300.0, 8.0), 9: (12.0, -8.0), 4: (300.0, -8.0)}
+
+
+def _crossing(net: Net, name: str) -> list[list[tuple[str, int, str, int]]]:
+    return [sorted(pair) for pair in lanes_across(net)[0] if next(iter(pair))[0] == name]
+
+
+@pytest.mark.parametrize("left", ["30", "20"])
+@pytest.mark.parametrize("arrows", ["", "through|through"])
+def test_the_left_lane_leads_into_the_road_that_begins_on_the_left(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arrows: str, left: str) -> None:
+    """Two roads that go off in nearly one direction can lie in another order further on than where they begin: here the map says that 20 is the left one."""
+    ways = {10: ([2, 1], {**ONE_WAY, "lanes": "2"}), 18: ([1, 8], ONE_WAY), 19: ([1, 9], ONE_WAY), 30: ([8, 3], ONE_WAY), 20: ([9, 4], ONE_WAY)}
+    links = _links("10", (1, left, 0), (0, "20" if left == "30" else "30", 0))
+    net, osm = _city(tmp_path, BESIDE, ways, join="1 8 9", links=links, paint={10: {"turn:lanes": arrows}} if arrows else None)
+    clockwise = StreetMap.clockwise
+    monkeypatch.setattr(StreetMap, "clockwise", lambda streets, name, other: clockwise(streets, name, {"20": "30", "30": "20"}.get(other, other)))
+    report = apply_the_maps_turns(net, osm)
+    assert _leads_to(net, "10") == {1: {"30"}, 0: {"20"}} and not _crossing(net, "10") and not report["ways_that_cross"]
+
+
+def _drawn_across(monkeypatch: pytest.MonkeyPatch, one: tuple[str | int, ...], other: tuple[str | int, ...]) -> None:
+    """Have two ways cross wherever a network has both; each is a road, a lane, the road it leads to, and the lane there if that counts."""
+    def across(net: Net, known: set[frozenset[tuple[str, int, str, int]]]) -> tuple[set[frozenset[tuple[str, int, str, int]]], set[object]]:
+        links = Roads(net.root).links
+        return {frozenset((a, b)) for a in links for b in links if (a[:len(one)], b[:len(other)]) == (one, other)} - known, set()
+
+    monkeypatch.setattr(turns, "lanes_across", across)
+
+
+@pytest.mark.parametrize("light", [True, False])
+@pytest.mark.parametrize("before", [True, False])
+def test_a_way_back_that_swings_over_the_lane_beside_it_is_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, light: bool, before: bool) -> None:
+    """Where the other half of the street begins ahead of the stop line the way back is a bow over the lanes beside it. The network may have it, or
+    the arrow of the lane would open it."""
+    ways = {name: way for name, way in _divided().items() if name != 30} | {10: ([2, 1], {**ONE_WAY, "lanes": "2"}), 20: ([1, 3], {**ONE_WAY, "lanes": "2"})}
+    links = _links("10", *([(1, "70", 0)] if before else []), (0, "20", 0))
+    net, osm = _city(tmp_path, _carriageways(), ways, join="1 6", lights=[1, 6] if light else [], links=links, paint={10: {"turn:lanes": "left|through"}})
+    _drawn_across(monkeypatch, ("10", 1, "70"), ("10", 0, "20"))
+    report = apply_the_maps_turns(net, osm)
+    assert _leads_to(net, "10") == {1: {"20"}, 0: {"20"}} and not report["ways_that_cross"]
+    assert report["ways_closed"] == ([["10", "70", "the way back cuts across the lane beside it", {"way_of_that_lane": "20"}]] if before else [])
+    assert any(row["rule"] == "ways_do_not_cross" for row in report["turns"])
+
+
+def test_a_lane_keeps_the_one_of_its_two_links_into_a_road_that_does_not_cross(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Where a road begins just behind the stop line, the way to its far lane may cut across that of the lane beside it."""
+    ways = {**_wide(), 30: ([1, 4], {"lanes": "4"})}
+    net, osm = _city(tmp_path, NODES, ways, links=_links("10", (1, "30", 0), (1, "30", 1), (0, "20", 0)), paint={10: {"turn:lanes:forward": "left|through"}})
+    _drawn_across(monkeypatch, ("10", 1, "30", 0), ("10", 0, "20"))
+    report = apply_the_maps_turns(net, osm)
+    assert {link[1:] for link in Roads(net.root).links if link[0] == "10"} == {(1, "30", 1), (0, "20", 0)}
+    assert not report["ways_closed"] and not report["ways_that_cross"]
+
+
+@pytest.mark.parametrize("arrows", ["left|through", ""])
+def test_where_the_arrows_are_against_the_order_of_the_drawing_the_lanes_stay_and_are_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arrows: str) -> None:
+    net, osm = _city(tmp_path, NODES, _wide(), lights=[1], links=_links("10", (1, "30", 0), (0, "20", 0)), paint={10: {"turn:lanes:forward": arrows}} if arrows else None)
+    _drawn_across(monkeypatch, ("10", 1, "30"), ("10", 0, "20"))
+    report = apply_the_maps_turns(net, osm)
+    assert _leads_to(net, "10") == ({1: {"30"}, 0: {"20"}} if arrows else {1: {"20"}, 0: {"30"}})
+    assert report["ways_that_cross"] == ([[["10", 0, "20", 0], ["10", 1, "30", 0]]] if arrows else [])

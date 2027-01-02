@@ -26,7 +26,8 @@ where a turning lane begins on the far side of a bus lane. Where lanes count ove
 they part. A zipper node in front of a road without room to change lanes becomes an ordinary merge, where one lane gives way.
 
 **What is not done.** A way that the map forbids (a turn restriction that runs over the road in between) gets no link, and no way gets a
-link that would open a forbidden one as well. A link that is there for buses only is not opened to cars. Such ways are named in
+link that would open a forbidden one as well. A link that is there for buses only is not opened to cars. And no link lets a lane cut across
+the way of the lane beside it where they are drawn (``turns.lanes_across``): cars of one road do not yield to each other. Such ways are named in
 ``not_offered``, with what could not be mended: a router does not know that no car can drive them. The map is followed from road to road
 (``street_map``), also over the pieces that a joined junction has swallowed.
 """
@@ -43,6 +44,7 @@ from typing import Any, NamedTuple
 from .model import CAR_M, EXAMPLES, Link, Net, Roads
 from .places import LINK_LIMIT, SPAN_M
 from .street_map import ALL, NONE, Ban, StreetMap
+from .turns import lanes_across
 
 # Metres of road for every lane to cross, so that two streams that change lanes against each other get through: two cars behind each other
 # on both lanes. The runs are in the docstring above. In Hamburg, Zurich and Ingolstadt small groups of cars (40 tries a road) stood for
@@ -320,10 +322,15 @@ def _write(net: Net, links: set[Link]) -> set[Link]:
     size = {junction.get("id"): len(junction.findall("request")) for junction in tree.getroot().findall("junction")}
     changed = {link for link in before.keys() | after.keys() if link not in links and before.get(link) != after.get(link)}
     wrong = {roads.end(link[0]) for link in changed | (links - after.keys())} | {name for name in node.values() if size.get(name, 0) > LINK_LIMIT}
-    if not wrong:
+    if wrong:
+        left_out = {link for link in links if node[link] in wrong} or links
+    else:
+        trial = net.copy()
+        trial.take(tree)
+        left_out = links & set().union(*lanes_across(trial, links=links)[0])
+    if not left_out:
         net.take(tree)
         return set()
-    left_out = {link for link in links if node[link] in wrong} or links
     return left_out | (_write(net, links - left_out) if links - left_out else set())
 
 

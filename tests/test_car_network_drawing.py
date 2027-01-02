@@ -11,6 +11,7 @@ import pytest
 from astra_sumo.core.car_network import drawing
 from astra_sumo.core.car_network.model import Net, Roads, line_of, points_of
 from astra_sumo.core.car_network.surface import shared_ground
+from astra_sumo.core.car_network.turns import lanes_across
 from astra_sumo.core.command_runner import run_command
 
 pytestmark = pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
@@ -90,6 +91,13 @@ def test_an_exit_begins_where_its_lane_ends(tmp_path: Path, left_hand: bool) -> 
     roads = Roads(net.root)
     assert roads.links == links and roads.length("exit") == pytest.approx(length, abs=4)
     assert line_of(roads, "exit")[-1] == pytest.approx((400, side * 40), abs=2.5)  # and it ends where it did
+
+
+def test_an_exit_that_crosses_until_it_is_drawn_at_its_lane_gives_no_reason_to_change_lanes(tmp_path: Path) -> None:
+    """The step that deals out the lanes comes before this one. It looks at the ways as they will be (``turns.lanes_across``)."""
+    net = _motorway_exit(tmp_path)
+    for_good, for_now = lanes_across(net)
+    assert not for_good and {link[:3] for pair in for_now for link in pair} == {("trunk", 0, "exit"), ("trunk", 1, "main")}
 
 
 def test_an_entry_ends_where_its_lane_begins(tmp_path: Path) -> None:
