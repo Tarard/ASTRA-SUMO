@@ -200,8 +200,10 @@ def test_a_stream_that_passes_a_joined_place_twice_is_not_cut(tmp_path: Path) ->
     edges: Edges = {"w_a": ("w", "a", 1), "a_b": ("a", "b", 1), "b_a": ("b", "a", 1), "a_e": ("a", "e", 1), "n_b": ("n", "b", 1), "a_z": ("a", "z", 1)}
     links = [("w_a", 0, "a_b", 0), ("a_b", 0, "b_a", 0), ("b_a", 0, "a_e", 0), ("n_b", 0, "b_a", 0), ("b_a", 0, "a_z", 0)]
     net = _net(tmp_path, nodes, edges, links, {"w_a": "-300,0 0,0", "a_b": "0,0 6,0", "b_a": "6,0 12,0", "a_e": "12,0 300,0"})
-    _report, roads = _clean(net)
+    report, roads = _clean(net)
     assert "a_e" in roads.ways["w_a"]
+    # No link of the old light is left, and it has a program all the same.
+    assert roads.lights == {roads.end("w_a")} == {light.get("id") for light in ET.parse(report["file"]).getroot().iter("tlLogic")}
 
 
 # room in front of a light

@@ -491,15 +491,15 @@ def test_a_lane_that_leads_nowhere_goes_with_the_lane_beside_it(tmp_path: Path) 
     assert [row["rule"] for row in report["turns"] if row["approach"] == "10"] == ["every_lane_leads_on"]
 
 
-def test_an_approach_keeps_its_light_where_no_old_link_of_it_would_stay(tmp_path: Path) -> None:
+def test_an_approach_keeps_its_light_where_no_old_link_of_it_stays(tmp_path: Path) -> None:
     """A foot crossing with a light on a one-way street, where only the right lane leads on, and into the left one. netconvert drops a light all of
-    whose links are written anew, and SUMO does not load the network then."""
+    whose links are written anew, and writes a file that nobody can read then."""
     street = {10: ([2, 1], {**ONE_WAY, "lanes": "2"}), 20: ([1, 3], {**ONE_WAY, "lanes": "2"})}
     net, osm = _city(tmp_path, NODES, street, lights=[1], links=_links("10", (0, "20", 1)))
     assert Roads(net.root).lights == {"1"}
-    report = apply_the_maps_turns(net, osm)
-    assert report["status"] == "no_effect" and Roads(net.root).lights == {"1"}
-    assert all(link.get("tl") == "1" for link in net.root.findall("connection") if link.get("from") == "10")
+    assert apply_the_maps_turns(net, osm)["status"] == "measured"
+    assert {link[1::2] for link in Roads(net.root).lit} == {(0, 0), (1, 1)}
+    assert {link.get("tl") for link in net.root.findall("connection") if link.get("from") == "10"} == {light.get("id") for light in net.root.findall("tlLogic")}
 
 
 @pytest.mark.parametrize("light", [True, False])

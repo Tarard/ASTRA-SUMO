@@ -46,11 +46,12 @@ When only the `vehicle` layer is written, the returned `net_file` is cleaned for
 that each mend one kind of fault, place by place: lanes that begin too late before a light are lengthened, the pieces that foot
 crossings, cycle lanes and map tags leave of a road become one edge, roads end where their line on the map ends, the parts of one
 junction become one junction, two roads never lie on the same ground, two cars have room in front of every light, lanes lead where
-turn restrictions and painted arrows say, every way can be driven without a lane change on a road too short for it, and of two ways
-that cross inside a junction one gives way (`prohibition` in the net file) and waits where it stands in nobody's way (`contPos`). Each
-step has its own report there, with the places it left as they were; `steps_blocked` names a step that could not be used as a whole.
-`old_edges_file` says where every edge of the layer went (`shift_m`: new position = `shift_m` + old position). Then its lights are planned
-again for the roads it has (`car_signals`). The layer file itself and a build that writes the `multimodal` layer stay as they are.
+turn restrictions and painted arrows say, an exit begins with as many lanes as one approach leads into it, every way can be driven
+without a lane change on a road too short for it, and of two ways that cross inside a junction one gives way (`prohibition` in the net
+file) and waits where it stands in nobody's way (`contPos`). Each step has its own report there, with the places it left as they were;
+`steps_blocked` names a step that could not be used as a whole. `old_edges_file` says where every edge of the layer went (`shift_m`: new
+position = `shift_m` + old position; `also`: further rows where the road was cut, as behind a widened exit; `inside`: it lies in a junction
+now, and `edge` and `at_m` name the road that stops there). Then its lights are planned again for the roads it has (`car_signals`). The layer file itself and a build that writes the `multimodal` layer stay as they are.
 Primary, secondary and tertiary roads without any speed tag get 50 km/h inside a built-up area instead of netconvert's 80
 or 100 (`build.filter_stats.urban_speeds`); a tagged road keeps its limit, also one given by a word such as `CH:urban`.
 Cars stop at bollards and closed gates and stay out of roads that are `private`, for `delivery`, `agricultural`, `forestry` or

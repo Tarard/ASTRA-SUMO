@@ -24,6 +24,7 @@ SLOW = ("pedestrian", "bicycle", "wheelchair", "scooter")
 # A way back to the place a road came from that bends less than this is a loop round a block, not a turning round (lane_joins).
 TURN_BACK_DEG = 150.0
 _OWN_ENDS = "junctionsEndpointShape"  # of a net file: a road ends where its line ends, not where netconvert would cut it
+_LOST_LIGHT = "dummy"  # netconvert's name for the light of a link that has none, though it should
 _WORKED_OUT = frozenset({"via", "tl", "linkIndex", "linkIndex2", "dir", "state"})  # of a link in a net file, by netconvert
 EXAMPLES = 20
 ONE_POINT_M = 1.0  # roads that end this close together end at one point
@@ -151,7 +152,7 @@ class Roads:
             if start not in self.edges or end not in self.edges:
                 continue
             a, b = int(link.get("fromLane", "0")), int(link.get("toLane", "0"))
-            if link.get("tl", "dummy") != "dummy":  # netconvert's word where it has written a link anew and lost the light
+            if link.get("tl", _LOST_LIGHT) != _LOST_LIGHT:
                 self.lights.add(self.end(start))
                 self.lit.add((start, a, end, b))
             classes = self.lanes[start][a] & self.lanes[end][b]
@@ -496,10 +497,14 @@ class Net:
 
     def convert(self, *options: str, patch: ET.Element | None = None, patch_option: str = "") -> ET.ElementTree | None:
         """The network through netconvert, or None with the reason in ``error``. The own network is not changed."""
-        source, target = self.work.with_suffix(".in.xml"), self.work.with_suffix(".out.xml")
         if self.root.get(_OWN_ENDS):
             self._settle_ends()
-        self.tree.write(source, encoding="utf-8", xml_declaration=True)
+        tree = self._netconvert(self.tree, *options, patch=patch, patch_option=patch_option)
+        return self._with_its_lights(tree) if tree is not None else None
+
+    def _netconvert(self, net: ET.ElementTree, *options: str, patch: ET.Element | None, patch_option: str) -> ET.ElementTree | None:
+        source, target = self.work.with_suffix(".in.xml"), self.work.with_suffix(".out.xml")
+        net.write(source, encoding="utf-8", xml_declaration=True)
         command = ["netconvert", "--sumo-net-file", str(source), *options, "--output.original-names", "true",
                    "--output-file", str(target)]
         written = [source, target]
@@ -517,6 +522,23 @@ class Net:
         for file in written:
             file.unlink(missing_ok=True)
         return tree
+
+    def _with_its_lights(self, tree: ET.ElementTree) -> ET.ElementTree | None:
+        """The network with a new light where netconvert has dropped one.
+
+        Where all links of a light are written anew, as in a join of a stop line with the junction behind it, netconvert 1.27.1 forgets its
+        program. It writes ``tl="dummy"`` on the links then, and neither netconvert nor SUMO reads such a file. Told once more that these links
+        have a light and that there is one at their junction, it makes a program for them."""
+        dark = [link for link in tree.getroot().iter("connection") if link.get("tl") == _LOST_LIGHT]
+        if not dark:
+            return tree
+        ends = {edge.get("id"): edge.get("to", "") for edge in tree.getroot().iter("edge")}
+        patch = ET.Element("connections")
+        for link in dark:
+            for key in ("tl", "linkIndex", "linkIndex2"):
+                link.attrib.pop(key, None)
+            patch.append(ET.Element("connection", {**{key: value for key, value in link.attrib.items() if key not in _WORKED_OUT}, "uncontrolled": "false"}))
+        return self._netconvert(tree, "--tls.set", ",".join(sorted({ends[link.get("from")] for link in dark})), patch=patch, patch_option="--connection-files")
 
     def keep_ends(self) -> None:
         """Let netconvert, now and in every later run, end a road where its line ends."""
