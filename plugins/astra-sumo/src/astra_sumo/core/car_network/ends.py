@@ -18,14 +18,13 @@ The ends are written into the lines of the roads, and ``junctionsEndpointShape``
 """
 from __future__ import annotations
 
-import math
 from collections import defaultdict
 from typing import Any
 
 import shapely
 from shapely.ops import substring
 
-from .model import EXAMPLES, Link, Net, Point, Roads, centre_line, ends_at, line_of, points_of, tell_ends, width_of
+from .model import EXAMPLES, Link, Net, Roads, centre_line, direction_of, ends_at, line_of, points_of, tell_ends, width_of
 
 CUT_M = 5.0  # a road that is cut back by less lost nothing to a road beside it
 # Lanes that go further beyond the end of their line stay as they are: the master has taken the rest of the road into the junction.
@@ -37,14 +36,6 @@ _STEP_M = 0.5
 _TOUCH_M = 0.4  # of its width that a road may lie on others: lines on a map are not that exact
 _SHARED_M2 = 0.15
 _CAR_M = 2.4  # the width of ground a car needs on a link
-_LOOK_M = 12.0
-
-
-def _direction(line: list[Point], last: bool) -> float:
-    """Of a road, pointing away from its node, in degrees."""
-    way = shapely.LineString(line[::-1] if last else line)
-    (x, y), (u, v) = way.coords[0], way.interpolate(min(_LOOK_M, way.length)).coords[0]
-    return math.degrees(math.atan2(v - y, u - x))
 
 
 def _between(first: float, second: float) -> float:
@@ -77,7 +68,7 @@ class _Node:
     def __init__(self, roads: Roads, node: str, links: list[tuple[Link, Any]]) -> None:
         self.roads, self.node, self.links = roads, node, links
         self.ends = {(end.road, end.last): end for end in ends_at(roads, node)}
-        self.points = {key: _direction(line_of(roads, key[0]), key[1]) for key in self.ends}
+        self.points = {key: direction_of(line_of(roads, key[0]), key[1]) for key in self.ends}
         self.ground: dict[tuple[str, bool], Any] = {}
 
     def turn(self, name: str, last: bool) -> float:

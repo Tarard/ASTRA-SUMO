@@ -22,12 +22,13 @@ a step that fails as a whole leaves the network as it was before it. In this ord
 5. ``places`` **One place, one junction.** A piece shorter than a car between two nodes is no road but part of the junction there, and so is
    the gap between two lights of one junction (``map_lights`` tells which). A join moves no stop line, and a road without a light on the
    map gets none; a light that the map has for one direction does not stop the other (``named_lights``). Left apart are the ends of the network, a roundabout, a railway crossing and groups wider than 75 m.
-6. ``surface`` **Two roads never lie on the same ground.**
+6. ``surface`` **Two roads never lie on the same ground.** Once more after the stop lines: later steps move roads, too.
 7. ``room`` **Two cars have room in front of every light**, and where cars come into the network.
 8. ``turns`` **Every lane leads where the map says** (``street_map``): turn restrictions, painted arrows, no turning back at a light.
 9. ``drivable`` **Every way can be driven** by a lane, without a lane change on a road that is too short for it.
 10. ``drawing`` **An exit begins where its lane ends**, and a place where a road only runs on takes no ground.
 11. ``stop_lines`` **The stop line stands where the map has it**, and a road goes on to the first path that crosses its way.
+12. ``right_of_way`` **Two ways that cross know each other**: one of them yields, and they never have green together as if they did not meet.
 
 **The way of every lane stays** through all steps but ``turns`` and ``drivable``. For every lane that leads into a joined junction the
 lanes it reached through the short pieces are worked out, with the classes that may go there, and written as the links of the new
@@ -56,6 +57,7 @@ from .model import CAR_M, Net, Roads, cars_only
 from .named_lights import leave_the_other_direction_free, stop_at_the_own_light
 from .places import join_all_places
 from .pockets import settle_lanes
+from .right_of_way import let_crossing_ways_yield
 from .roads import merge_roads
 from .room import give_room
 from .stop_lines import draw_stop_lines
@@ -66,7 +68,8 @@ __all__ = ["one_road_for_cars"]
 
 
 # What a step may run into on a map or a network that nobody foresaw. It is then left out and named, as when netconvert fails.
-_FAILURES = (ArithmeticError, AttributeError, LookupError, OSError, EOFError, TypeError, ValueError, ET.ParseError, shapely.errors.ShapelyError)
+_FAILURES = (ArithmeticError, AttributeError, LookupError, OSError, EOFError, RuntimeError, StopIteration, TypeError, ValueError, ET.ParseError,
+             shapely.errors.ShapelyError)
 
 
 def one_road_for_cars(net_file: Path, output: Path, *, osm_file: Path | None = None, join_places: bool = True,
@@ -128,7 +131,10 @@ def _clean(net_file: Path, output: Path, street_map: Path | None, join_places: b
         run("stop_lines", draw_stop_lines, street_map)
         if report["stop_lines"]["status"] == "measured":
             run("room_behind_stop_lines", give_room)  # a stop line that moved back needs its room again
+    if keep_apart:
+        run("roads_apart_again", keep_roads_apart)  # the last step that moves roads: what the steps since ``surface`` brought back
     run("ways", draw_the_ways)
+    run("right_of_way", let_crossing_ways_yield)
     blocked = [name for name, step in report.items() if step["status"] == "blocked"]
     if not any(removed.values()) and not any(step["status"] == "measured" for step in report.values()):
         status = {"status": "blocked", "reason": report[blocked[0]]["reason"]} if blocked else {"status": "no_effect"}

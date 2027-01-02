@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import itertools
 from pathlib import Path
 import shutil
 import xml.etree.ElementTree as ET
 
+import numpy as np
 import pytest
+import shapely
 
 from astra_sumo.core.car_network import surface
 from astra_sumo.core.car_network.model import Net, Point, Roads, line_of, points_of, set_line
@@ -49,8 +52,8 @@ def _ended(net: Net, lines: dict[str, list[Point]]) -> Net:
 
 def _apart(net: Net) -> tuple[dict, Roads, Roads]:
     before = Roads(net.copy().root)
-    assert shared_ground(before, beside_only=False), "the roads have to share ground before"
     report = keep_roads_apart(net)
+    assert report["pairs_before"], "the roads have to share ground before"
     after = Roads(net.root)
     assert after.links == before.links and after.lit == before.lit
     return report, before, after
@@ -152,6 +155,60 @@ def test_two_roads_in_a_row_are_taken_back(tmp_path: Path) -> None:
     assert all(before.length(name) - after.length(name) < 9 for name in ("first", "second"))
 
 
+def _side_street(folder: Path, length_m: float, x: float = 100.0) -> Net:
+    """A side street that is drawn on over the road it leads into."""
+    net = _net(folder, {"a": (0, 0, "priority"), "s": (x, length_m, "priority"), "m": (100, 0, "priority"), "b": (200, 0, "priority")},
+               {"main": ("a", "m", 2, f'{CENTRE} priority="9"'), "side": ("s", "m", 1, f'{CENTRE} priority="3"'),
+                "on": ("m", "b", 2, f'{CENTRE} priority="9"')})
+    return _ended(net, {"main": [(0, 0), (103, 0)], "side": [(x, length_m), (x, -1)], "on": [(106, 0), (200, 0)]})
+
+
+def test_a_side_street_ends_before_the_road_it_leads_into(tmp_path: Path) -> None:
+    report, before, after = _apart(_side_street(tmp_path, 100))
+    assert report["m2_before"] > 10 and report["m2_after"] == 0 and report["roads_ended_where_clear"] == ["side"]
+    assert _as_before(before, after, "main") and 3.2 < _lane(after, "side")[-1][1] < 5.0
+
+
+def test_a_side_street_too_short_to_end_earlier_stays(tmp_path: Path) -> None:
+    report, before, after = _apart(_side_street(tmp_path, 9, 94))
+    assert report["status"] == "no_effect" and report["refused"][0][3] == "they cross, and neither can end before the other"
+    assert all(_as_before(before, after, name) for name in before.edges)
+
+
+def test_two_directions_round_a_corner_part_on_both_sides_of_it(tmp_path: Path) -> None:
+    net = _net(tmp_path, {"a": (0, 0, "priority"), "b": (100, -60, "priority"), "c": (100, -58, "priority"), "d": (0, 2, "priority")},
+               {"out": ("a", "b", 1, f'{CENTRE} shape="0,0 50,0 50,-60 100,-60"'),
+                "back": ("c", "d", 1, f'{CENTRE} shape="100,-58 52,-58 52,2 0,2"')})
+    report, before, after = _apart(net)
+    assert report["m2_before"] > 100 and report["m2_after"] == 0 and report["refused"] == []
+    assert all(after.length(name) == pytest.approx(before.length(name), abs=3) for name in ("out", "back"))
+
+
+def test_a_junction_gets_an_outline_where_netconvert_covers_the_roads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    answers = itertools.cycle([99.0, 1.0])  # first for the junction as netconvert drew it, then for the outline
+    monkeypatch.setattr(surface, "_covered_m2", lambda _outline, _roads: next(answers))
+    report, _before, after = _apart(_merge(tmp_path, 3, 1, 4))
+    assert report["junctions_with_an_outline"] == ["m"] and report["m2_after"] == 0 == _shared_m2(after)
+    assert _lane(after, "main")[-1][0] == pytest.approx(297, abs=0.5) and _lane(after, "on")[0][0] == pytest.approx(303, abs=0.5)
+
+
+@pytest.mark.parametrize("at_a_light", [True, False])
+def test_a_road_in_front_of_a_light_keeps_its_length(at_a_light: bool) -> None:
+    """A bend that is moved to its inner side gets shorter; where cars queue the road begins earlier instead."""
+    road = surface._Road(np.array([[0.0, 0.0], [30.0, 0.0], [30.0, -30.0]]), [(0.0, 3.2)], at_a_light)
+    road.aside[:] = 0.8  # to the right, as the road bends
+    assert shapely.LineString(road.drawn()).length == pytest.approx(60.0 if at_a_light else 58.4, abs=0.1)
+    assert road.drawn()[-1] == pytest.approx([29.2, -30.0], abs=0.02)  # the stop line stays where it is
+
+
+def test_two_roads_that_end_at_one_long_junction_can_still_run_beside_each_other(tmp_path: Path) -> None:
+    net = _net(tmp_path, {"a": (0, 0, "priority"), "m": (100, 0, "priority"), "b": (200, 1, "priority"), "c": (100, 80, "priority")},
+               {"east": ("a", "m", 1, CENTRE), "west": ("b", "m", 1, CENTRE), "on": ("m", "c", 1, CENTRE)})
+    report, _before, after = _apart(_ended(net, {"east": [(0, 0), (99, 0)], "west": [(200, 1), (85, 1), (60, 20)], "on": [(104, 6), (100, 80)]}))
+    assert report["m2_before"] > 20 and report["m2_after"] == 0 and report["refused"] == []
+    assert after.length("east") > 95 and after.length("west") > 140
+
+
 def test_roads_without_room_stay_and_another_place_is_settled(tmp_path: Path) -> None:
     """Two times five lanes on one line would have to move 8 m each. Every place is settled or refused by itself."""
     net = _net(tmp_path, {"a": (0, 0, "priority"), "b": (400, 0, "priority"), "c": (400, 1, "priority"), "d": (0, 1, "priority"),
@@ -182,6 +239,16 @@ def test_a_road_that_would_be_spoilt_stays(tmp_path: Path, monkeypatch: pytest.M
     monkeypatch.setattr(surface, limit, value)
     report, before, after = _apart(_two_directions(tmp_path))
     assert report["status"] == "no_effect" and reason in report["refused"][0][3]
+    assert all(_as_before(before, after, name) for name in before.edges)
+
+
+def test_gaps_without_a_solution_count_as_no_room(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def no_end(*_args: object, **_more: object) -> None:
+        raise RuntimeError("Maximum number of iterations reached.")
+
+    monkeypatch.setattr(surface, "nnls", no_end)
+    report, before, after = _apart(_two_directions(tmp_path))
+    assert report["status"] == "no_effect" and "no room beside" in report["refused"][0][3]
     assert all(_as_before(before, after, name) for name in before.edges)
 
 

@@ -26,6 +26,8 @@ _OWN_ENDS = "junctionsEndpointShape"  # of a net file: a road ends where its lin
 EXAMPLES = 20
 ONE_POINT_M = 1.0  # roads that end this close together end at one point
 _TOLD_M = 0.05  # an end this far from its node is the road's own; netconvert cuts the others itself
+_LOOK_M = 12.0  # of a road, to see where it points
+_TIP_M = 1.5  # a shorter first or last step of a line says nothing about its direction, but the stop line would turn with it
 
 Link = tuple[str, int, str, int]  # from edge, lane, to edge, lane
 Point = tuple[float, float]
@@ -218,6 +220,14 @@ def width_of(edge: ET.Element) -> float:
     return sum(float(lane.get("width") or LANE_WIDTH_M) for lane in edge.findall("lane"))
 
 
+def other_direction(roads: Roads, name: str) -> str | None:
+    """The road that leads back beside this one: on the same line of the map, or on one so near that the two would lie on each other with
+    their lanes in the middle of their lines. A road on the other side of an island is a road of its own."""
+    middle = shapely.LineString(line_of(roads, name)).interpolate(0.5, normalized=True)
+    return next((other for other in roads.outgoing.get(roads.end(name), ()) if roads.end(other) == roads.start(name)
+                 and shapely.LineString(line_of(roads, other)).distance(middle) < (width_of(roads.edges[name]) + width_of(roads.edges[other])) / 2), None)
+
+
 def centre_line(roads: Roads, name: str) -> list[Point]:
     """The middle of the lanes of an edge: as they are drawn, and on to the nodes along the line of the map."""
     edge = roads.edges[name]
@@ -243,6 +253,13 @@ def heading_change(before: list[Point], after: list[Point]) -> float:
     (cx, cy), (dx, dy) = after[:2]
     turn = math.degrees(math.atan2(by - ay, bx - ax) - math.atan2(dy - cy, dx - cx))
     return abs((turn + 180.0) % 360.0 - 180.0)
+
+
+def direction_of(line: list[Point], last: bool) -> float:
+    """Of a road at one end, pointing away from the node there, in degrees."""
+    way = shapely.LineString(line[::-1] if last else line)
+    (x, y), (u, v) = way.coords[0], way.interpolate(min(_LOOK_M, way.length)).coords[0]
+    return math.degrees(math.atan2(v - y, u - x))
 
 
 def set_line(edge: ET.Element, line: list[Point]) -> None:
@@ -274,6 +291,11 @@ def ends_at(roads: Roads, node: str) -> list[End]:
     return ends
 
 
+def _with_clear_ends(line: list[Point]) -> list[Point]:
+    """Without the points that lie less than ``_TIP_M`` from an end."""
+    return [line[0], *(point for point in line[1:-1] if min(math.dist(point, line[0]), math.dist(point, line[-1])) >= _TIP_M), line[-1]]
+
+
 def tell_ends(roads: Roads, nodes: Iterable[str], cuts: dict[tuple[str, bool], float] | None = None) -> None:
     """Write the ends of all roads at ``nodes`` into their lines: where ``cuts`` says, else where they are drawn.
 
@@ -285,7 +307,7 @@ def tell_ends(roads: Roads, nodes: Iterable[str], cuts: dict[tuple[str, bool], f
             cut = (cuts or {}).get((end.road, end.last), end.cut_m)
             short[end.road][end.last] = cut if end.told or abs(cut) > _TOLD_M else _TOLD_M
     for name, (begin, end) in short.items():
-        line = line_of(roads, name)
+        line = _with_clear_ends(line_of(roads, name))
         for last, cut in ((False, begin), (True, end)):
             if cut < 0:  # the lanes go on beyond the line, straight on
                 (x, y), (u, v) = line[-2:] if last else line[1::-1]
@@ -295,7 +317,7 @@ def tell_ends(roads: Roads, nodes: Iterable[str], cuts: dict[tuple[str, bool], f
         begin, end = max(begin, 0.0), max(end, 0.0)
         most = max(whole.length - 0.3, 0.0) / (begin + end or 1.0)
         begin, end = (begin, end) if most >= 1.0 else (begin * most, end * most)
-        set_line(roads.edges[name], [(x, y) for x, y in substring(whole, begin, whole.length - end).coords])
+        set_line(roads.edges[name], _with_clear_ends([(x, y) for x, y in substring(whole, begin, whole.length - end).coords]))
 
 
 def _metre_of(line: shapely.LineString, point: Point, about: float, window_m: float = 80.0) -> float:

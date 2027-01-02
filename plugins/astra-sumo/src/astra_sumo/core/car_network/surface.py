@@ -2,29 +2,33 @@
 
 The map draws a road as a line. Where two roads part or meet, where two carriageways run together and where lines are simply drawn
 close to each other, the roads are wider than the space between their lines, and their lanes lie on top of each other. Here every
-road gets a place of its own, in one of three ways:
+road gets a place of its own, in one of four ways:
 
 **Beside each other.** The roads are moved aside until their edges touch. Every metre of road pays for its move and for its bending, and
 the cheapest places that keep the roads apart are taken. A road keeps its side, which is read from where the two lines are apart; two
 lines that never are apart are told by the traffic. Where a single lane begins or ends beside a road that goes straight on, that road
 stays and the other one is drawn in front of its own lane.
 
-**One ends where it is clear.** Two roads that part or meet without a light, and that together are two lanes or more wider than the road
-in front of them, have no room there side by side. The one that turns off ends where it is clear of the other, and the link of the
-junction runs on from there. Two roads that wait at a light beside each other never lose their room to queue this way.
+**One ends where it is clear.** Two roads that part or meet, and that together are two lanes or more wider than the road in front of them,
+have no room there side by side: on the street the lanes come one after the other. The one that turns off ends where it is clear of the
+other, and the link of the junction runs on from there. It gives up a quarter of its length at most; what still lies on the other then is
+drawn beside it. Two roads that meet at a light, where both wait, stay as long as they are.
 
 **One behind the other.** Two roads in a row that share their corner at the node are taken back from each other, first the one that
 was drawn past the end of its own line.
+
+**One before the other.** Of two roads that cross at their node the less important one ends before the ground of the other.
 
 **Why the places are worked out here and not by netconvert.** Left to itself netconvert finds the end of a road from its neighbours.
 Roads that leave a node within 20 degrees of each other are one bundle with one border, and each of them is cut, or drawn on for up to
 100 m, to this border; any other road is cut back to where its edge crosses the edge of its neighbour, and by a radius more. So a
 road that is moved aside by hand is swallowed by the junction or stretched over the road behind it. None of this happens where the
 roads have ends of their own (``ends``): a road then begins and ends where its line does. So the places are settled first, and
-netconvert only draws them.
+netconvert only draws them. Nodes where it does not keep to the ends get an outline.
 
-Every group of roads that has to be settled together is accepted or refused by itself. Short roads that are never clear of each other
-are no roads but part of the junction (``places``).
+Every group of roads that has to be settled together is accepted or refused by itself: no road may move, bend or lose more than the
+limits below, netconvert has to draw it where it was planned, and no other road may come to lie on another for it. Short roads that are
+never clear of each other are no roads but part of the junction (``places``).
 """
 from __future__ import annotations
 
@@ -40,35 +44,37 @@ from scipy.optimize import nnls
 from shapely.ops import substring
 
 from .model import (
-    CAR_M, EXAMPLES, LANE_WIDTH_M, Net, Roads, ends_at, heading_change, line_of, points_of, set_line, side_of, tell_ends,
+    CAR_M, EXAMPLES, LANE_WIDTH_M, Net, Point, Roads, ends_at, heading_change, line_of, points_of, set_line, side_of, tell_ends,
 )
 from .roads import level_of
 
 _TOUCH_M = 0.1  # kept free between two roads
 _SHARED_M2 = 1.0  # less is the rounding of a corner
 _ROUNDING_M2 = 0.3  # and a plan may not add more than this
-_PARALLEL = 0.7  # cosine: roads that cross at a larger angle are a bridge or a junction, not neighbours
-_STEP_M = 2.0  # from one point of a road to the next
+_PARALLEL = 0.7  # cosine: roads that meet at a larger angle do not run beside each other
+_STEP_M, _MOST_POINTS = 2.0, 500  # from one point of a road to the next; longer on a road of more than a kilometre
+_END_M = 3.0  # what is no further from an end lies at this end
 _APART_M = 1.0  # lines that never are further apart than this do not tell which road lies on which side
-_ZONE_M = 40.0  # so far before and behind the shared ground the two roads keep their sides
-_END_M = 3.0
-# How far along a road a move to the side is felt: a road that is pushed 3 m aside at one end is back in its place after 40 m, on
-# bends wider than those of a street. The price of a metre of road is 1 for a metre aside.
-_FADE_M = 12.0
-_MAIN = 4.0  # how many times dearer the road is that goes straight on where a single lane begins or ends beside it
-_LINE_UP = 2.0  # what lining up with the lanes in front is worth, in lengths _FADE_M of road
-_STAY = 50.0  # the same for an end at which nothing forces the road to move: it stays, and so does its junction
-_TURN_DEG = 10.0  # of two roads that part, the one that bends this much more is the one that turns off
 _STRAIGHT, _NEAR_M = 0.94, 15.0  # cosine and distance: lanes in front of a road that go straight on into it
 _BETWEEN_M = 2.0  # room for the links between two roads in a row
 _TIP_M = 1.5  # the first and the last step of a line, at least
 _ROUND = 1.1  # at a sharper bend the outer edge of a road is round, it does not run on into a tip
 _STILL_M = 0.02  # a road that moves less does not move
-_EXACT_M = 1.0  # netconvert draws a road as it is planned, to the centimetre; what differs by more is a node where it does not
+_TURN_DEG = 10.0  # of two roads that part, the one that bends this much more is the one that turns off
+# The price of a move: 1 for a metre of road that lies a metre aside. Little hangs on the exact numbers: with half and with twice of each of
+# the next four all 34 places of Hamburg (January 2027) are settled as well, and the roads move 98 to 105 m in all, against 101 m. Only
+# with half of _ZONE_M one place of 2 m2 stays: a hairpin needs the longer look ahead.
+_FADE_M = 12.0  # how far along a road a move is felt: 3 m aside at one end are gone after 40 m, on bends wider than those of a street
+_MAIN = 4.0  # how many times dearer the road is that goes straight on where a single lane begins or ends beside it
+_LINE_UP = 2.0  # what lining up with the lanes in front is worth, in lengths _FADE_M of road
+_STAY = 50.0  # the same for an end at which nothing forces the road to move: it stays, and so does its junction
+_ZONE_M = 40.0  # so far before and behind the shared ground two roads keep their sides
 # What spoils a road: the same limits as for every other rule of the module.
 _MOST_M = 6.0
 _BEND_DEG = 20.0  # more than before, over _STEP_M
 _LOST_M, _LOST_SHARE = 5.0, 0.25  # shorter by more than both
+_EXACT_M = 1.0  # netconvert draws a road as it is planned, to the centimetre; what differs by more is a node where it does not
+_PATCH_M2 = 20.0  # of its roads that a junction may cover: about a car with its gap
 ROUNDS = 12
 _TRIES = 30
 _BETTER = 0.8  # when the worst gap misses more than this of what it missed before, there is no room
@@ -118,28 +124,42 @@ class Shared(NamedTuple):
     first: str
     second: str
     ground: Any
-    beside: bool  # False: one behind the other, what they share is the corner where they meet
+    kind: str  # beside; in a row: what they share is the corner where they meet; across: they cross at their node
 
     @property
     def pair(self) -> tuple[str, str]:
         return self.first, self.second
 
+    @property
+    def beside(self) -> bool:
+        return self.kind == "beside"
 
-def _in_a_row(roads: Roads, first: str, second: str, along: float) -> bool:
-    """Whether two roads lie on opposite sides of the node they share; ``along`` is the cosine between their directions."""
-    away = [(1 if node == roads.start(first) else -1) * (1 if node == roads.start(second) else -1) * along
-            for node in {roads.start(first), roads.end(first)} & {roads.start(second), roads.end(second)}]
+
+def _in_a_row(roads: Roads, first: str, second: str, along: float, ground: Any) -> bool:
+    """Whether two roads lie on opposite sides of the node they share, with the ground that they share at the ends of both. ``along`` is
+    the cosine between their directions. A joined junction can be long: two roads may end at it and run beside each other before."""
+    away = []
+    for node in {roads.start(first), roads.end(first)} & {roads.start(second), roads.end(second)}:
+        sign = along
+        for name in (first, second):
+            which = 0 if roads.start(name) == node else -1
+            tips = [points_of(lane.get("shape", ""))[which] for lane in roads.edges[name].findall("lane")]
+            if shapely.MultiPoint(tips).distance(ground) > LANE_WIDTH_M + _END_M:
+                break
+            sign *= 1 if which == 0 else -1
+        else:
+            away.append(sign)
     return bool(away) and max(away) < 0
 
 
 def shared_ground(roads: Roads, beside_only: bool = True) -> list[Shared]:
-    """The ground that two roads on one level share, the largest first; of roads that run beside each other, or of all."""
+    """The ground that two roads on one level share, the largest first; of roads that run beside each other, or also of roads in a row."""
     rows = _shared(roads, {name: _ground(edge) for name, edge in roads.edges.items()}, _SHARED_M2)
-    return [row for row in rows if row.beside or not beside_only]
+    return [row for row in rows if row.beside or (row.kind == "in a row" and not beside_only)]
 
 
 def _shared(roads: Roads, grounds: dict[str, Any], least_m2: float, of: Iterable[str] | None = None) -> list[Shared]:
-    """The same for roads that lie on ``grounds``. ``of``: only pairs with one of these roads."""
+    """The same for all roads, at any angle, when they lie on ``grounds``. ``of``: only pairs with one of these roads."""
     names = [name for name, ground in grounds.items() if not ground.is_empty]
     tree = shapely.STRtree([grounds[name] for name in names])
     asked = names if of is None else [name for name in of if not grounds[name].is_empty]
@@ -163,8 +183,8 @@ def _shared(roads: Roads, grounds: dict[str, Any], least_m2: float, of: Iterable
             a, b = line.interpolate(max(at - _STEP_M, 0.0)), line.interpolate(min(at + _STEP_M, line.length))
             ways.append(np.array([b.x - a.x, b.y - a.y]) / (a.distance(b) or 1.0))
         along = float(ways[0] @ ways[1])
-        if abs(along) >= _PARALLEL:
-            rows.append(Shared(round(both.area, 2), first, second, both, not _in_a_row(roads, first, second, along)))
+        kind = "across" if abs(along) < _PARALLEL else "in a row" if _in_a_row(roads, first, second, along, both) else "beside"
+        rows.append(Shared(round(both.area, 2), first, second, both, kind))
     return sorted(rows, key=lambda row: (-row.m2, row.pair))
 
 
@@ -217,12 +237,14 @@ class _Road:
     point. ``which`` names an end, as an index: 0 the begin, -1 the end.
     """
 
-    def __init__(self, middle: np.ndarray, lanes: list[tuple[float, float]]) -> None:
-        self.lanes, self.width, self.cut = lanes, sum(width for _metres, width in lanes), [0.0, 0.0]
+    def __init__(self, middle: np.ndarray, lanes: list[tuple[float, float]], at_a_light: bool) -> None:
+        self.lanes, self.width, self.at_a_light = lanes, sum(width for _metres, width in lanes), at_a_light
+        self.cut = [0.0, 0.0]
         self._lay(middle[_leading_on(middle, _across(middle))])
 
     def _lay(self, points: np.ndarray) -> None:
-        points = shapely.get_coordinates(shapely.segmentize(shapely.LineString(points), _STEP_M))
+        line = shapely.LineString(points)
+        points = shapely.get_coordinates(shapely.segmentize(line, max(_STEP_M, line.length / _MOST_POINTS)))
         self.middle = points[np.append(True, np.hypot(*np.diff(points, axis=0).T) > 0.01)]
         self.at = np.append(0.0, np.cumsum(np.hypot(*np.diff(self.middle, axis=0).T)))
         self.right = _across(self.middle)
@@ -254,10 +276,15 @@ class _Road:
         self.cut[which] += metres
 
     def places(self) -> tuple[np.ndarray, np.ndarray]:
-        """Where the points of the middle are moved to, without those that do not lead on then, and their numbers."""
+        """Where the points of the middle are moved to, without those that do not lead on then, and their numbers. A bend gets shorter when
+        it is moved to its inner side; a road in front of a light then begins earlier, so that as many cars find room on it as before."""
         points = self.middle + self.aside[:, None] * self.right
         number = np.array(_leading_on(points, self.right))
-        return points[number], number
+        points = points[number]
+        less = self.length - float(np.hypot(*np.diff(points, axis=0).T).sum())
+        if self.at_a_light and less > 0.0:
+            points[0] -= min(less, _BETWEEN_M) * _unit(points[1] - points[0])
+        return points, number
 
     def drawn(self) -> np.ndarray:
         """The same as a line for netconvert."""
@@ -410,7 +437,10 @@ def _move(road: dict[str, _Road], names: list[str], gaps: list[tuple[tuple[str, 
         gram = push.T @ push
         gram[np.diag_indices_from(gram)] += 1e-4 * float(np.trace(gram)) / len(gram)
         upper = np.linalg.cholesky(gram).T
-        force = nnls(upper, solve_triangular(upper.T, (missing - need @ unpushed)[pressing], lower=True), maxiter=30 * len(gaps))[0]
+        try:
+            force = nnls(upper, solve_triangular(upper.T, (missing - need @ unpushed)[pressing], lower=True), maxiter=10 * len(upper))[0]
+        except RuntimeError:  # it found no end: the gaps stay as they are, and the roads count as without room
+            break
         aside = unpushed + solve_triangular(root.T, push @ force)
     step = 0.0
     for name in names:
@@ -457,7 +487,7 @@ class _Plan:
 
     def _as_told(self, name: str) -> _Road:
         line, (right_m, lanes) = np.array(line_of(self.told, name)), _lanes_beside(self.roads, name)
-        return _Road(line + right_m * _across(line), lanes)
+        return _Road(line + right_m * _across(line), lanes, self.roads.end(name) in self.roads.lights)
 
     def nodes(self, name: str) -> tuple[str, str]:
         return self.roads.start(name), self.roads.end(name)
@@ -479,6 +509,10 @@ class _Plan:
 
     def moved(self) -> set[str]:
         return {name for name, one in self.road.items() if one.moved}
+
+    def drawn_as(self, name: str) -> _Road:
+        """A road as it will be drawn at a node where another one moves."""
+        return self.road[name] if name in self.road else self._as_told(name)
 
     def groups(self) -> list[set[str]]:
         """Roads that have to be settled together."""
@@ -539,9 +573,10 @@ class _Plan:
         return length - metres >= CAR_M and metres <= max(_LOST_M, _LOST_SHARE * length)
 
     def to_clear(self, name: str, other: str, which: int) -> float:
-        """Metres that one road has to give up at this end to be clear of the other."""
+        """Metres that one road has to give up at this end to be clear of the other, and a metre more: else the two still press on each
+        other with their corners."""
         metres = self.reach(name, which, [shapely.intersection(self.of(name).ground(-_TOUCH_M), self.of(other).ground(-_TOUCH_M))])
-        return metres + _TOUCH_M if metres > 0.0 else 0.0
+        return metres + _BETWEEN_M / 2 if metres > 0.0 else 0.0
 
     def end_where_clear(self, first: str, second: str) -> None:
         """Let the road that gives way end where it is clear of the other, when there is no room for both side by side: two lanes more
@@ -584,15 +619,35 @@ class _Plan:
                 return True
         return False
 
-    def take_back(self, first: str, second: str) -> None:
-        """Part two roads in a row, half a metre at a time, first the one that was drawn further beyond the end of its line."""
-        node = next(node for node in self.nodes(first) if node in self.nodes(second))
+    def end_before(self, first: str, second: str) -> bool:
+        """Let one of two roads that cross at their node end before the ground of the other, at a light too: no stop line lies on another
+        road. The less important one, if half of it is left, and room for a car, or for two in front of a light."""
+        for node in sorted(set(self.nodes(first)) & set(self.nodes(second))):
+            order = sorted((first, second), key=lambda name: (int(self.roads.edges[name].get("priority") or 0), self.of(name).width, name))
+            for name, other in (order, order[::-1]):
+                which = 0 if self.nodes(name)[0] == node else -1
+                metres, left = self.to_clear(name, other, which), (2 if self.nodes(name)[1] in self.roads.lights else 1) * CAR_M
+                if metres and self.of(name).length - metres >= max(left, self.roads.length(name) / 2):
+                    self.of(name).shorten(which, metres)
+                    self.ended.add(name)
+                    return True
+        return False
+
+    def take_back(self, first: str, second: str, ground: Any) -> None:
+        """Part two roads in a row, half a metre at a time, first the one that was drawn further beyond the end of its line, and last a
+        road that has just room for two cars in front of its light."""
+        node = min(set(self.nodes(first)) & set(self.nodes(second)), key=lambda node: (ground.distance(shapely.Point(self.roads.place[node])), node))
         which = {name: 0 if self.nodes(name)[0] == node else -1 for name in (first, second)}
         beyond = {name: self.beyond.get((name, which[name]), 0.0) for name in which}
+
+        def spare(name: str) -> tuple[bool, float, float]:
+            one = self.of(name)
+            return not one.at_a_light or one.length >= 2 * CAR_M + 0.5, round(beyond[name], 1), one.length
+
         for _half_metre in range(80):
             if self.of(first).ground().distance(self.of(second).ground()) >= _BETWEEN_M:
                 break
-            name = max(which, key=lambda name: (round(beyond[name], 1), self.of(name).length))
+            name = max(which, key=spare)
             beyond[name] -= 0.5
             if self.of(name).length > 1.0:
                 self.of(name).shorten(which[name], 0.5)
@@ -605,10 +660,14 @@ class _Plan:
             return
         self.settled.add(row.pair)
         self._stale |= set(row.pair)
-        if row.pair in self.pairs:
+        if row.kind == "across":
+            if not self.end_before(first, second):
+                self.refused[row.pair] = "they cross, and neither can end before the other"
+                self.settled.discard(row.pair)
+        elif row.pair in self.pairs:
             self.pairs[row.pair].append(row.ground)
         elif not row.beside:
-            self.take_back(first, second)
+            self.take_back(first, second, row.ground)
         elif shapely.intersection(self.of(first).ground(_TOUCH_M), self.of(second).ground(_TOUCH_M)).area > _ROUNDING_M2:
             self.end_where_clear(first, second)
             self.pairs[row.pair] = [row.ground]
@@ -717,7 +776,7 @@ class _Plan:
                 self.settle(row)
             self.push()
             moved = self.moved()
-            near = moved | {name for other in moved for node in self.nodes(other) for name in self.at(node)}
+            near = self.road.keys() | {name for other in moved for node in self.nodes(other) for name in self.at(node)}
             rows = _shared(self.roads, self.grounds | {name: self.road[name].ground(_TOUCH_M) for name in moved}, _ROUNDING_M2, near)
             fresh = [row for row in rows if row.pair not in self.refused and row.m2 > before.get(row.pair, 0.0) + _ROUNDING_M2]
             ties = {(a, b) for name in moved for a, b, which in ((name, self._after.get(name), -1), (self._before.get(name), name, 0))
@@ -762,13 +821,18 @@ def _bend(points: np.ndarray) -> float:
     return max((heading_change([tuple(a), tuple(b)], [tuple(b), tuple(c)]) for a, b, c in zip(before, here, behind)), default=0.0)
 
 
-def _outline(plan: _Plan, node: str) -> str:
+def _outline(plan: _Plan, node: str) -> list[Point]:
     """A junction through the corners of all its roads where they are planned, counter-clockwise."""
-    ends = [[one.corner(0, one.width / 2), one.corner(0, -one.width / 2)] for one in map(plan.of, plan.roads.outgoing.get(node, ()))]
-    ends += [[one.corner(-1, -one.width / 2), one.corner(-1, one.width / 2)] for one in map(plan.of, plan.roads.incoming.get(node, ()))]
+    ends = [[one.corner(0, one.width / 2), one.corner(0, -one.width / 2)] for one in map(plan.drawn_as, plan.roads.outgoing.get(node, ()))]
+    ends += [[one.corner(-1, -one.width / 2), one.corner(-1, one.width / 2)] for one in map(plan.drawn_as, plan.roads.incoming.get(node, ()))]
     centre = np.mean(ends, axis=(0, 1))
     ends.sort(key=lambda corners: float(np.arctan2(*(np.mean(corners, axis=0) - centre)[::-1])))
-    return " ".join(f"{x:.2f},{y:.2f}" for corners in ends for x, y in corners)
+    return [(round(float(x), 2), round(float(y), 2)) for corners in ends for x, y in corners]
+
+
+def _covered_m2(outline: list[Point], roads: Iterable[Any]) -> float:
+    """How much ground of its roads a junction covers."""
+    return shapely.make_valid(shapely.Polygon(outline)).intersection(shapely.union_all(list(roads))).area if len(outline) > 2 else 0.0
 
 
 def _drawn(net: Net, plan: _Plan) -> ET.ElementTree | None:
@@ -784,12 +848,12 @@ def _drawn(net: Net, plan: _Plan) -> ET.ElementTree | None:
     tell_ends(roads, sorted(nodes))
     for name in written:
         roads.edges[name].set("spreadType", "center")
-        set_line(roads.edges[name], [(float(x), float(y)) for x, y in plan.of(name).drawn()])
+        set_line(roads.edges[name], [(float(x), float(y)) for x, y in plan.drawn_as(name).drawn()])
     for junction in roads.junctions:
         if junction.get("id") in nodes:  # an outline from before was made for roads that end elsewhere
             junction.attrib.pop("customShape", None)
         if junction.get("id") in nodes & plan.outlined:
-            junction.set("shape", _outline(plan, junction.get("id", "")))
+            junction.set("shape", " ".join(f"{x},{y}" for x, y in _outline(plan, junction.get("id", ""))))
             junction.set("customShape", "1")
     tree = trial.convert()
     net.error = trial.error
@@ -838,8 +902,17 @@ def keep_roads_apart(net: Net) -> dict[str, Any]:
         moved = plan.moved()
         misdrawn = {name: found for name in {name for other in moved for node in plan.nodes(other) for name in plan.at(node)}
                     if (found := _misdrawn(plan, name, after))}
-        # Where a road only goes on in the next one netconvert looks for the ends by itself, whatever the lines say.
-        alone = {node for found in misdrawn.values() for node in found} & {node for name in moved for node in plan.nodes(name)}
+        # Where a road only goes on in the next one netconvert looks for the ends by itself, whatever the lines say. And the corner between
+        # two roads that run side by side it draws as a tip that may reach far over both.
+        touched = {node for name in moved for node in plan.nodes(name)}
+        alone = {node for found in misdrawn.values() for node in found} & touched
+        for junction in after.junctions:
+            node = junction.get("id", "")
+            if node in touched - plan.outlined - alone and len(plan.at(node)) > 1:
+                grounds = [_ground(after.edges[name]) for name in plan.at(node)]
+                covered = _covered_m2(points_of(junction.get("shape", "")), grounds)
+                if covered > _PATCH_M2 and _covered_m2(_outline(plan, node), grounds) < covered / 2:
+                    alone.add(node)
         if alone - plan.outlined:
             plan.outlined |= alone
             continue
@@ -860,5 +933,6 @@ def keep_roads_apart(net: Net) -> dict[str, Any]:
     return {"status": "measured" if moved else "no_effect", **report, "pairs_after": len(left), "m2_after": round(sum(row.m2 for row in left), 1),
             "roads_moved_aside": sum(not any(plan.road[name].cut) for name in moved), "roads_ended_where_clear": sorted(plan.ended)[:EXAMPLES],
             "settled": [[row.m2, *pair] for pair, row in shared.items() if pair not in plan.refused][:EXAMPLES],
-            "refused": [[shared[pair].m2 if pair in shared else 0.0, *pair, reason] for pair, reason in plan.refused.items()][:EXAMPLES],
+            "refused": [[shared[pair].m2, *pair, reason] for pair, reason in plan.refused.items() if pair in shared][:EXAMPLES],
+            "junctions_with_an_outline": sorted(plan.outlined & {node for name in moved for node in plan.nodes(name)})[:EXAMPLES],
             "left": [[row.m2, *row.pair] for row in left[:EXAMPLES]]}

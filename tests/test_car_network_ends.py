@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from astra_sumo.core.car_network import one_road_for_cars
+from astra_sumo.core.car_network import one_road_for_cars, room
 from astra_sumo.core.car_network.ends import BEYOND_M, draw_to_the_ends
 from astra_sumo.core.car_network.model import Net, Roads, ends_at, line_of, points_of, set_line, tell_ends
 from astra_sumo.core.car_network.room import give_room
@@ -223,6 +223,31 @@ def test_a_place_just_before_a_light_is_moved_back(tmp_path: Path, fork: bool) -
     assert roads.length("t_j") >= 15 and roads.length("t_j") < 17
     assert math.dist(_stop_line(roads, "t_j"), _stop_line(before, "t_j")) < 0.3
     assert roads.links == before.links and roads.lit == before.lit and roads.lights == before.lights
+
+
+def _two_lights_and_a_parting(tmp_path: Path) -> Net:
+    """A two-way road parts into two carriageways at p, between the light a in the east and a stop line b in the west, each about 16 m away."""
+    nodes: Nodes = {"o": (-300, -4, PLAIN), "p": (0, 0, PLAIN), "a": (17, 0, LIGHT), "e": (300, 0, PLAIN), "n": (17, 200, PLAIN), "z": (17, -200, PLAIN),
+                    "b": (-16, 4, LIGHT), "v": (-300, 4, PLAIN)}
+    edges: Edges = {"o_p": ("o", "p", 1), "p_a": ("p", "a", 1), "a_p": ("a", "p", 1), "p_b": ("p", "b", 1), "b_v": ("b", "v", 1), "a_e": ("a", "e", 1),
+                    "e_a": ("e", "a", 1), "n_a": ("n", "a", 1), "a_z": ("a", "z", 1)}
+    return _open(_net(tmp_path, nodes, edges, [("o_p", 0, "p_a", 0), ("a_p", 0, "p_b", 0)]))
+
+
+def test_two_lights_that_pull_at_one_place_both_get_room(tmp_path: Path) -> None:
+    net = _two_lights_and_a_parting(tmp_path)
+    assert Roads(net.root).length("p_a") < 15
+    give_room(net)
+    roads = Roads(net.root)
+    assert roads.length("p_a") >= 15 and roads.length("p_b") >= 15
+
+
+def test_a_move_that_takes_room_from_another_light_is_not_made(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    net = _two_lights_and_a_parting(tmp_path)
+    monkeypatch.setattr(room, "_plan", lambda _roads: ({"p": (5.0, "p_b", "a_p")}, []))  # towards a
+    was = ET.tostring(net.root)
+    report = give_room(net)
+    assert report["status"] == "no_effect" and ["p", "a light would have less room"] in report["left"] and ET.tostring(net.root) == was
 
 
 def test_an_end_of_the_network_just_before_a_light_is_moved_outward(tmp_path: Path) -> None:

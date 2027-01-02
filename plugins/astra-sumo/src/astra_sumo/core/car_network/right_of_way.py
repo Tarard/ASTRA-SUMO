@@ -1,0 +1,219 @@
+"""Two ways that cross know each other, and two that do not meet are not drawn across each other.
+
+netconvert reckons from the order of the roads round a junction which ways meet. In a wide junction that was joined from several nodes the
+roads do not stand in a ring, and two ways can cross although that order says they never do. Then nobody yields, both have green at the
+same time, and cars drive through each other without a word of SUMO. In the plain import of three cities (January 2027) this happens at
+105 junctions, 4 of them with a light.
+
+Here the ways are compared as they are drawn: two meet when they cross, or lie on each other for longer than a car is wide. Of two that
+meet and that the right-of-way table knows nothing of
+
+- one or both are drawn with less swing, or more, when they are then clear of each other: the order of the roads was right, and only a
+  curve swung out;
+- else they are told who yields (``prohibition`` in the net file; netconvert keeps it in every later run): at a light the one that turns
+  left, then the one that turns right, then the road with the lower priority; without a light the way that has to yield to others
+  already, then the road with the lower priority, then the one that turns; else the one that comes from the left. No three ways wait for
+  each other in a ring: the order is turned round where it would close one.
+"""
+from __future__ import annotations
+
+import itertools
+import xml.etree.ElementTree as ET
+from collections import defaultdict
+from typing import Any, NamedTuple
+
+import numpy as np
+import shapely
+
+from .drawing import curve_between, write_ways
+from .model import EXAMPLES, Link, Net, Point, Roads, direction_of, line_of, points_of
+
+NEAR_M = 1.2  # two cars whose middles pass closer than this touch (1.8 m wide; a drawn line is not exact to the decimetre)
+OVER_M = 2.5  # and do so over this length: at a right angle they are that near for twice NEAR_M anyway
+_TURNS = {"s": 0, "r": 1, "R": 1, "l": 2, "L": 2, "t": 3}
+_ARMS = (0.5, 0.4, 0.3, 0.6, 0.7, 0.2, 0.1, 0.0)  # of a curve, as drawing.curve_between; the first is what netconvert comes near to
+
+Turn = tuple[str, str]  # from one road into another
+
+
+class _Way(NamedTuple):
+    link: Link
+    node: str
+    index: int  # in the right-of-way table of its junction
+    turn: str
+    state: str  # of the link: M has priority
+    line: list[Point]
+
+    @property
+    def roads(self) -> Turn:
+        return self.link[0], self.link[2]
+
+
+def _ways(root: ET.Element) -> list[_Way]:
+    """The links between two roads that are drawn inside a junction."""
+    inside = {lane.get("id", ""): points_of(lane.get("shape", "")) for edge in root.findall("edge") if edge.get("function") == "internal"
+              for lane in edge.findall("lane")}
+    links = root.findall("connection")
+    onward = {f"{link.get('from')}_{link.get('fromLane')}": link.get("via") for link in links if link.get("from", "").startswith(":")}
+    ways = []
+    for link in links:
+        via = link.get("via")
+        if not via or link.get("from", "").startswith(":"):
+            continue
+        node, first, lane = via[1:].rsplit("_", 2)
+        line: list[Point] = []
+        while via:
+            line += [point for point in inside.get(via, ()) if not line or point != line[-1]]
+            via = onward.get(via)
+        if len(line) > 1:
+            ways.append(_Way((link.get("from", ""), int(link.get("fromLane", "0")), link.get("to", ""), int(link.get("toLane", "0"))), node,
+                             int(first) + int(lane), link.get("dir", "s"), link.get("state", "M"), line))
+    return ways
+
+
+def _yields_to(root: ET.Element) -> dict[str, dict[int, set[int]]]:
+    """Of every junction: way to the ways it yields to, by their number in the table."""
+    return {junction.get("id", ""): {int(row.get("index", "0")): {number for number, bit in enumerate(reversed(row.get("response", ""))) if bit == "1"}
+                                     for row in junction.findall("request")} for junction in root.findall("junction") if junction.get("type") != "internal"}
+
+
+def _meet(one: Any, other: Any) -> Any:
+    """Whether two lines cross or lie on each other, for each pair of two arrays."""
+    return shapely.crosses(one, other) | (shapely.length(shapely.intersection(one, shapely.buffer(other, NEAR_M))) >= OVER_M)
+
+
+def _unseen(ways: list[_Way], yields: dict[str, dict[int, set[int]]]) -> list[tuple[_Way, _Way]]:
+    """Two ways of two roads that meet, and neither yields."""
+    if not ways:
+        return []
+    lines = np.array([shapely.LineString(way.line) for way in ways])
+    first, second = shapely.STRtree(lines).query(lines, predicate="dwithin", distance=NEAR_M)
+    pairs = np.array([(a, b) for a, b in zip(first.tolist(), second.tolist()) if a < b and ways[a].node == ways[b].node
+                      and ways[a].link[0] != ways[b].link[0] and not _known(yields, ways[a], ways[b])], dtype=int).reshape(-1, 2)
+    return [(ways[a], ways[b]) for a, b in pairs[_meet(lines[pairs[:, 0]], lines[pairs[:, 1]])].tolist()]
+
+
+def _known(yields: dict[str, dict[int, set[int]]], one: _Way, other: _Way) -> bool:
+    table = yields.get(one.node, {})
+    return other.index in table.get(one.index, ()) or one.index in table.get(other.index, ())
+
+
+def _drawn_apart(roads: Roads, ways: list[_Way], yields: dict[str, dict[int, set[int]]], unseen: list[tuple[_Way, _Way]]) -> dict[Link, list[Point]]:
+    """Other curves for ways that meet and do not know of it, where that leaves fewer such ways at their junction."""
+    at: dict[str, list[_Way]] = defaultdict(list)
+    for way in ways:
+        at[way.node].append(way)
+    pairs: dict[str, set[tuple[Turn, Turn]]] = defaultdict(set)
+    for one, other in unseen:
+        pairs[one.node].add((min(one.roads, other.roads), max(one.roads, other.roads)))
+    tries = sorted(itertools.product((None, *_ARMS), repeat=2), key=lambda arms: sum(0.15 + abs(arm - 0.5) for arm in arms if arm is not None))[1:]
+    found: dict[Link, list[Point]] = {}
+    for node, turns in sorted(pairs.items()):
+        here = at[node]
+        lines = np.array([shapely.LineString(way.line) for way in here])
+        # ways of one road may not cross either, unless they part or meet in one lane
+        unknown = np.array([[one is not other and not _known(yields, one, other) and one.link[:2] != other.link[:2] and one.link[2:] != other.link[2:]
+                             for other in here] for one in here])
+
+        def meetings(now: Any, numbers: list[int]) -> int:
+            """How many of these ways meet another of the junction that they know nothing of."""
+            rows, others = np.nonzero(unknown[numbers])
+            rows = np.array(numbers)[rows]
+            once = ~np.isin(others, numbers) | (rows < others)
+            return int(np.count_nonzero(_meet(now[rows[once]], now[others[once]])))
+
+        for turn_pair in sorted(turns):
+            mine = [[number for number, way in enumerate(here) if way.roads == turn] for turn in turn_pair]
+            both = mine[0] + mine[1]
+            one, other = (np.array(numbers) for numbers in zip(*itertools.product(*mine)))
+            before = meetings(lines, both) if _meet(lines[one], lines[other]).any() else 0
+            for arms in tries if before else ():
+                now = lines.copy()
+                for numbers, arm in zip(mine, arms):
+                    for number in numbers if arm is not None else ():
+                        now[number] = shapely.LineString(curve_between(roads, here[number].link, arm))
+                if not _meet(now[one], now[other]).any() and meetings(now, both) < before:
+                    found |= {here[number].link: list(now[number].coords) for number in both if now[number] is not lines[number]}
+                    lines = now
+                    break
+    return found
+
+
+def _rank(roads: Roads, way: _Way) -> tuple[int, ...]:
+    """Who goes first: the lower."""
+    turn = _TURNS.get(way.turn, 0)
+    turn = {1: 2, 2: 1}.get(turn, turn) if roads.left_hand else turn
+    priority = -int(roads.edges[way.link[0]].get("priority", "-1"))
+    return (turn, priority) if way.node in roads.lights else (way.state != "M", priority, turn)
+
+
+def _from_the_right(roads: Roads, way: _Way, other: _Way) -> bool:
+    """Whether a road comes from the right of the other, as its driver sees it."""
+    mine, his = (direction_of(line_of(roads, name), True) for name in (way.link[0], other.link[0]))
+    return ((mine - his) % 360.0 < 180.0) != roads.left_hand
+
+
+def _waits_for(waits: dict[Turn, set[Turn]], way: Turn, other: Turn) -> bool:
+    """Whether ``way`` waits for ``other``, or for one that does."""
+    seen, stack = {way}, [way]
+    while stack:
+        for following in waits.get(stack.pop(), ()):
+            if following == other:
+                return True
+            if following not in seen:
+                seen.add(following)
+                stack.append(following)
+    return False
+
+
+def _who_yields(roads: Roads, ways: list[_Way], yields: dict[str, dict[int, set[int]]], unseen: list[tuple[_Way, _Way]]) -> list[tuple[Turn, Turn]]:
+    """For every two ways that meet unseen: the one that goes first, and the one that yields."""
+    turns = {(way.node, way.index): way.roads for way in ways}
+    waits: dict[str, dict[Turn, set[Turn]]] = defaultdict(lambda: defaultdict(set))
+    for node in {one.node for one, _other in unseen}:
+        for index, others in yields[node].items():
+            if (node, index) in turns:
+                waits[node][turns[node, index]] |= {turns[node, number] for number in others if (node, number) in turns}
+    told: dict[tuple[Turn, Turn], None] = {}
+    for one, other in sorted(unseen):
+        ranks = _rank(roads, one), _rank(roads, other)
+        one_first = ranks[0] < ranks[1] or (ranks[0] == ranks[1] and _from_the_right(roads, one, other))
+        first, second = (one.roads, other.roads) if one_first else (other.roads, one.roads)
+        if (first, second) in told or (second, first) in told:
+            continue
+        if _waits_for(waits[one.node], first, second) and not _waits_for(waits[one.node], second, first):
+            first, second = second, first
+        told[first, second] = None
+        waits[one.node][second].add(first)
+    return list(told)
+
+
+def let_crossing_ways_yield(net: Net) -> dict[str, Any]:
+    """Draw ways apart that do not meet, and write who yields where two meet. To be called last. Lanes, links and lights stay as they are."""
+    roads = Roads(net.root)
+    ways, yields = _ways(net.root), _yields_to(net.root)
+    unseen = _unseen(ways, yields)
+    report: dict[str, Any] = {"junctions": len({one.node for one, _other in unseen}),
+                              "junctions_with_a_light": len({one.node for one, _other in unseen} & roads.lights), "pairs_of_ways": len(unseen)}
+    if not unseen:
+        return {"status": "no_effect", **report}
+    curves, not_drawn, reason = write_ways(net, _drawn_apart(roads, ways, yields, unseen))
+    ways, yields = _ways(net.root), _yields_to(net.root)
+    unseen = _unseen(ways, yields)
+    told = _who_yields(roads, ways, yields, unseen)
+    report |= {"ways_drawn_apart": len(curves), "not_drawn": not_drawn[:EXAMPLES], **({"drawing_failed": reason} if reason else {}),
+               "told_who_yields": len(told), "examples": [[*first, *second] for first, second in told[:EXAMPLES]]}
+    if told:
+        patch = ET.Element("connections")
+        for first, second in told:
+            ET.SubElement(patch, "prohibition", prohibitor="->".join(first), prohibited="->".join(second))
+        tree = net.convert(patch=patch, patch_option="--connection-files")
+        if tree is None:
+            return {"status": "blocked", "reason": "netconvert_could_not_write_who_yields", "error": net.error, **report}
+        after = Roads(tree.getroot())
+        if after.links != roads.links or after.lit != roads.lit:
+            return {"status": "blocked", "reason": "a_link_between_two_roads_changed", **report,
+                    "examples": sorted(after.links.keys() ^ roads.links.keys())[:EXAMPLES]}
+        net.take(tree)
+    report["pairs_left"] = len(_unseen(_ways(net.root), _yields_to(net.root)))
+    return {"status": "measured", **report}

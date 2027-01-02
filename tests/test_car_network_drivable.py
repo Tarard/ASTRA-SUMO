@@ -57,13 +57,14 @@ def _net(tmp_path: Path, nodes: dict[str, tuple[float, float]], roads: dict[str,
 
 
 def _map(tmp_path: Path, nodes: dict[str, tuple[float, float]], ways: dict[str, str], *bans: str) -> Path:
-    """A map. ``ways``: the nodes of each one-way road; ``bans`` as in "no_right_turn side mid right": from, over, to."""
+    """A map. ``ways``: the nodes of each one-way road; ``bans`` as in "no_right_turn side mid right": from, over, to; @k is a node."""
     text = "".join('<node id="{}" lon="{:.8f}" lat="{:.8f}"/>'.format(n, *_geo(*place)) for n, place in nodes.items())
     text += "".join(f'<way id="{n}">' + "".join(f'<nd ref="{node}"/>' for node in row.split())
                     + '<tag k="highway" v="primary"/><tag k="oneway" v="yes"/></way>' for n, row in ways.items())
     for number, (kind, start, *over, end) in enumerate(map(str.split, bans)):
         members = [("from", start), *(("via", way) for way in over), ("to", end)]
-        text += f'<relation id="{number}">' + "".join(f'<member type="way" ref="{way}" role="{role}"/>' for role, way in members) + (
+        text += f'<relation id="{number}">' + "".join(
+            f'<member type="{"node" if way[0] == "@" else "way"}" ref="{way.lstrip("@")}" role="{role}"/>' for role, way in members) + (
             f'<tag k="type" v="restriction"/><tag k="restriction" v="{kind}"/></relation>')
     (tmp_path / "map.osm").write_text(f'<osm version="0.6">{text}</osm>')
     return tmp_path / "map.osm"
@@ -133,6 +134,16 @@ def test_a_ban_counts_that_starts_on_a_piece_inside_the_junction(tmp_path: Path,
     assert new == {("in", 1, "mid", 0)}
     assert [(row["way"], row["forbidden_by"]) for row in report["not_offered"]] == [
         (["side", "mid", "right"], {"no": "not stub > mid > right", "only": "only stub > mid > on"}[ban.split("_")[0]])]
+
+
+def test_a_restriction_that_the_network_has_set_aside_does_not_count_on_the_way_there(tmp_path: Path) -> None:
+    """The map allows only ``on`` at the end of ``mid``, and ``mid`` leads to ``right`` all the same, because an arrow on the road names that
+    turn (``turns``). A car that comes from further back has the same right. (The step asks the map only if a restriction on it runs over
+    a road, as one does behind ``on``.)"""
+    osm = _map(tmp_path, {**MID, "f": (500.0, 0.0), "g": (600.0, 0.0)}, {**MID_WAYS, "on2": "e f", "on3": "f g"},
+               "only_straight_on mid @k on", "no_straight_on on on2 on3")
+    report, new = _mended(_behind_a_bus_lane(tmp_path), osm_file=osm)
+    assert new == {("in", 1, "mid", 0), ("side", 0, "mid", 0)} and not report["not_offered"]
 
 
 @pytest.mark.parametrize(("lanes", "line"), [("cbc", False), ("c|cbc", True)])

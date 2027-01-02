@@ -31,7 +31,7 @@ import shapely
 from shapely.ops import substring
 
 from .model import (
-    EXAMPLES, Link, Net, Point, Roads, ends_at, heading_change, line_of, points_of, set_line, side_of, tell_ends, width_of,
+    EXAMPLES, Link, Net, Point, Roads, ends_at, heading_change, line_of, other_direction, points_of, set_line, side_of, tell_ends, width_of,
 )
 from .surface import shared_ground
 
@@ -52,14 +52,6 @@ _BESIDE_ITS_LANE_M = 1.0  # as connection_mode_audit: a way that begins or ends 
 _BEND_DEG = 30.0  # a road that bends more at a place needs the ground to do so
 
 
-def _has_an_other_direction(roads: Roads, name: str) -> bool:
-    """Whether the other direction of this road lies on the same line of the map, or on one so near that the two would lie on each other
-    with their lanes in the middle of their lines."""
-    middle = shapely.LineString(line_of(roads, name)).interpolate(0.5, normalized=True)
-    return any(roads.end(other) == roads.start(name) and shapely.LineString(line_of(roads, other)).distance(middle)
-               < (width_of(roads.edges[name]) + width_of(roads.edges[other])) / 2 for other in roads.outgoing.get(roads.end(name), ()))
-
-
 def on_their_line(root: ET.Element) -> int:
     """Lay the lanes of every one-way road in the middle of its line, where the map has them. Returns how many lay beside it.
 
@@ -69,7 +61,7 @@ def on_their_line(root: ET.Element) -> int:
     566 one-way roads with cycles against the traffic.
     """
     roads = Roads(root)
-    beside = [name for name in roads.edges if roads.edges[name].get("spreadType", "right") != "center" and not _has_an_other_direction(roads, name)]
+    beside = [name for name in roads.edges if roads.edges[name].get("spreadType", "right") != "center" and other_direction(roads, name) is None]
     for name in beside:
         roads.edges[name].set("spreadType", "center")
     return len(beside)
@@ -547,31 +539,55 @@ def _not_as_asked(after: ET.Element, curves: dict[Link, list[Point]]) -> dict[Li
     return {link: wrong[link[0]] for link in curves if link[0] in wrong}
 
 
-def draw_the_ways(net: Net) -> dict[str, Any]:
-    """Draw the ways of one road through a junction so that they do not cross when their lanes lie in the order of the roads they lead to.
-
-    To be called last: a way is drawn from lane to lane, and a stop line that moves later would leave it behind. Every way has to begin and
-    end at its lanes, without a gap. Where one does not, the ways of that road keep the drawing of netconvert and are listed.
-    """
-    before = _Drawn(net.root)
-    curves, left = _ways_that_swing_out(before)
+def write_ways(net: Net, curves: dict[Link, list[Point]]) -> tuple[dict[Link, list[Point]], list[list[Any]], str]:
+    """Have netconvert draw these ways; the network is changed by those that it draws as they were asked for. Returns these, the others with
+    the reason, and why nothing could be written at all."""
+    before, left = Roads(net.root), []
     while curves:
         patch = ET.Element("connections")
-        for (start, a, end, b), curve in sorted(curves.items()):
-            ET.SubElement(patch, "connection", {"from": start, "to": end, "fromLane": str(a), "toLane": str(b),
-                                                "shape": " ".join(f"{x:.2f},{y:.2f}" for x, y in curve)})
+        for link, curve in sorted(curves.items()):
+            start, a, end, b = link
+            row = ET.SubElement(patch, "connection", {"from": start, "to": end, "fromLane": str(a), "toLane": str(b),
+                                                      "shape": " ".join(f"{x:.2f},{y:.2f}" for x, y in curve)})
+            # netconvert forgets what a link that is written anew had of its own
+            if before.links[link] != before.lanes[start][a] & before.lanes[end][b]:
+                row.set("allow", " ".join(sorted(before.links[link])))
+            if before.end(start) in before.lights and link not in before.lit:
+                row.set("uncontrolled", "true")
         trial = net.copy()
         tree = trial.convert(patch=patch, patch_option="--connection-files")
         if tree is None:
-            return {"status": "blocked", "reason": "netconvert_could_not_draw_the_ways", "error": trial.error}
+            net.error = trial.error
+            return {}, left, "netconvert_could_not_draw_the_ways"
         after = Roads(tree.getroot())
-        if after.links != before.roads.links or after.lit != before.roads.lit:
-            return {"status": "blocked", "reason": "a_link_between_two_roads_changed"}
+        if after.links != before.links or after.lit != before.lit:
+            return {}, left, "a_link_between_two_roads_changed"
         wrong = _not_as_asked(tree.getroot(), curves)
         if not wrong:
             net.take(tree)
             break
-        left += [[link[0], link[1], link[2], link[3], reason] for link, reason in sorted(wrong.items())]
+        left += [[*link, reason] for link, reason in sorted(wrong.items())]
         curves = {link: curve for link, curve in curves.items() if link not in wrong}
+    return curves, left, ""
+
+
+def draw_the_ways(net: Net) -> dict[str, Any]:
+    """Draw the ways of one road through a junction so that they do not cross when their lanes lie in the order of the roads they lead to.
+
+    To be called when no stop line moves any more: a way is drawn from lane to lane, and a stop line that moves later would leave it
+    behind. Every way has to begin and end at its lanes, without a gap. Where one does not, the ways of that road keep the drawing of
+    netconvert and are listed.
+    """
+    curves, left = _ways_that_swing_out(_Drawn(net.root))
+    curves, not_drawn, reason = write_ways(net, curves)
+    if reason:
+        return {"status": "blocked", "reason": reason, "error": net.error}
     return {"status": "measured" if curves else "no_effect", "ways": len(curves), "examples": [[*link] for link in sorted(curves)][:EXAMPLES],
-            "left": left[:EXAMPLES]}
+            "left": (left + not_drawn)[:EXAMPLES]}
+
+
+def curve_between(roads: Roads, link: Link, arm: float) -> list[Point]:
+    """The way of a link from its lane to the next, straighter the smaller ``arm`` is; 0: a straight line."""
+    start, a, end, b = link
+    return _curve(_ends_of_lanes(roads, start, True)[a], _heading(_middle(roads, start), True),
+                  _ends_of_lanes(roads, end, False)[b], _heading(_middle(roads, end), False), arm)

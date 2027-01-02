@@ -175,12 +175,14 @@ class Forbidden:
         return self.known[way]
 
     def _driven(self, way: Way, level: int) -> list[str] | None:
-        """The ways of the map, in a row, that a car drives for these roads and through the junctions between them."""
+        """The ways of the map, in a row, that a car drives for these roads and through the junctions between them. A restriction that the
+        network has set aside at one of these junctions (``turns``: an arrow on the road names the turn) does not count there."""
         streets = self.streets
+        levels = [level if len(way) == 2 or self.by(pair) is None else NONE for pair in itertools.pairwise(way)]
         todo: deque[tuple[int, Any, Any]] = deque()
         came: dict[tuple[int, Any, Any], tuple[int, Any, Any] | None] = {}
         for at, _metres in streets.arrivals(way[0]):
-            came[0, at, _already_under(streets, way[0], at[0], level)] = None
+            came[0, at, _already_under(streets, way[0], at[0], levels[0])] = None
         todo.extend(came)
         while todo:
             state = number, at, under = todo.popleft()
@@ -193,7 +195,7 @@ class Forbidden:
                 head = before[:before.index(row[-1])] if row[-1] in before else []
                 return [*head, *(name for place, name in enumerate(row[::-1]) if not place or name != row[::-1][place - 1])]
             end = streets._line[way[number]][-1]
-            for there, _bend, _kinds, then in streets.onward(at, frozenset({CAR}), under, level, 180.0):
+            for there, _bend, _kinds, then in streets.onward(at, frozenset({CAR}), under, levels[number], 180.0):
                 on = streets._edges_to(there) | streets._edges_to(there, streets._starts_on)
                 if way[number + 1] in on:
                     following = number + 1, there, then

@@ -167,15 +167,27 @@ def _plan(roads: Roads) -> tuple[dict[str, tuple[float, str, str | None]], list[
     return moves, left
 
 
-def give_room(net: Net) -> dict[str, Any]:
-    """Move places without a light back until two cars have room between them and the next stop line."""
+def _shorter_before_a_light(before: Roads, after: Roads) -> set[str]:
+    """The places behind stop lines that had room for two cars, or less, and have half a metre less of it now."""
+    places = set()
+    for name in before.edges:
+        if before.end(name) in before.lights and name in after.edges and any("passenger" in lane for lane in before.lanes[name]):
+            was, piece = room_behind(before, name)
+            if room_behind(after, name)[0] < min(was, ROOM_M) - 0.5:
+                places |= {before.start(name), before.end(name), before.start(piece)}
+    return places
+
+
+def _move_places(net: Net, refused: set[str]) -> dict[str, Any]:
+    """Move all places that have to move but those that are ``refused``."""
     moved: dict[str, float] = {}
     ends: set[str] = set()
     left: list[list[Any]] = []
     for _round in range(ROUNDS):  # along a bend a place has to go a little further
         roads = Roads(net.root)
         moves, left = _plan(roads)
-        outward = {place: metres for place, metres in _ends_to_move(roads).items() if place not in moves}
+        outward = {place: metres for place, metres in _ends_to_move(roads).items() if place not in moves.keys() | refused}
+        moves = {place: move for place, move in moves.items() if place not in refused}
         if not moves and not outward:
             break
         trial = net.copy()
@@ -196,7 +208,27 @@ def give_room(net: Net) -> dict[str, Any]:
         ends |= {place for place, move in moves.items() if move[2] is None} | outward.keys()
         for place, metres in [*((place, move[0]) for place, move in moves.items()), *outward.items()]:
             moved[place] = moved.get(place, 0.0) + metres
-    return {"status": "measured" if moved else "no_effect", "places_moved": len(moved.keys() - ends), "ends_of_the_network_moved": len(ends),
+    return {"status": "measured" if moved else "no_effect", "moved": moved, "ends": ends, "left": left}
+
+
+def give_room(net: Net) -> dict[str, Any]:
+    """Move places without a light back until two cars have room between them and the next stop line. A place stays where it is when a
+    light, this one or another, would have less room in the end."""
+    before, refused = Roads(net.root), set()
+    while True:
+        trial = net.copy()
+        result = _move_places(trial, refused)
+        if result["status"] == "blocked":
+            return result
+        wrong = _shorter_before_a_light(before, Roads(trial.root)) & result["moved"].keys()
+        if not wrong:
+            break
+        refused |= wrong
+    if result["moved"]:
+        net.take(trial.tree)
+    moved, ends = result["moved"], result["ends"]
+    left = [*result["left"], *([place, "a light would have less room"] for place in sorted(refused))]
+    return {"status": result["status"], "places_moved": len(moved.keys() - ends), "ends_of_the_network_moved": len(ends),
             "furthest_m": round(max((metres for place, metres in moved.items() if place not in ends), default=0.0), 1), "left": left[:EXAMPLES]}
 
 
