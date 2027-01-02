@@ -21,6 +21,7 @@ EXPECTED_PARAMETERS = (
     "traffic_side",
     "one_stage_lights_keep_cycle",
     "scenario_window",
+    "lane_evidence_file",
 )
 
 
@@ -78,6 +79,7 @@ def test_osm_cleanup_cli_adapter_only_converts_paths(monkeypatch, tmp_path: Path
         "traffic_side": "auto",
         "one_stage_lights_keep_cycle": False,
         "scenario_window": None,
+        "lane_evidence_file": None,
     }
 
 
