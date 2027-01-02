@@ -55,8 +55,9 @@ now, and `edge` and `at_m` name the road that stops there). Then its lights are 
 Primary, secondary and tertiary roads without any speed tag get 50 km/h inside a built-up area instead of netconvert's 80
 or 100 (`build.filter_stats.urban_speeds`); a tagged road keeps its limit, also one given by a word such as `CH:urban`.
 Cars stop at bollards and closed gates and stay out of roads that are `private`, for `delivery`, `agricultural`, `forestry` or
-`military` traffic only; roads for `destination`, `customers`, `residents` or `permit` holders stay open. A street that cars can
-then no longer reach or leave is closed as well (`build.filter_stats.dead_ends`).
+`military` traffic only; roads for `destination`, `customers`, `residents` or `permit` holders stay open, also beside `access=no`.
+Streets that cars can then no longer reach or leave are closed as well, unless a road of class tertiary or above lies among them
+(`build.filter_stats.dead_ends`).
 
 `one_stage_lights_keep_cycle` (`false` by default) lets the lights of the returned `net_file` that have one green
 stage for cars run the seconds of their own plan as a fixed program. As built, SUMO ends such a green at the first gap

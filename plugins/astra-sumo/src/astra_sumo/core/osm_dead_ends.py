@@ -17,7 +17,10 @@ front of it on both sides.
 
 **Streets that are cut off** (``_cut_off``). A one-way street that leads only to a closed one takes cars in and never lets them out, and behind a
 closed one nobody comes in. A place that cars could reach and leave by the one-way tags alone, and cannot any more with what is closed, is
-closed to them as well. Where the roads of the extract end, cars leave and come in.
+closed to them as well. Where the roads of the extract end cars leave and come in: nobody knows what lies beyond the box (``_edge_of``).
+
+Streets that are cut off together are one pocket. A pocket with a main road in it stays open and is named in the report: there the map lacks a
+way out rather than the city (an extract of January 2027 had 777 m behind a secondary road that runs into a piece for buses).
 
 **Turning back beside a bus lane** (``ways_back_at_ends``). netconvert gives the link back at the end of a street to the innermost lane alone. Where that
 is a bus lane, the cars beside it have none (Limmatquai, Zurich). The last compile of the import states it for the lane beside.
@@ -27,12 +30,12 @@ from __future__ import annotations
 import math
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence, Set
 from pathlib import Path
 from typing import NamedTuple
 
 from .osm_access import _ACCESS_KEYS, _CAR_ROADS, _let_in, closed_to_cars
-from .osm_lanes import is_one_way, is_reversed
+from .osm_lanes import MAIN_ROADS, is_one_way, is_reversed
 
 # Long enough that no join of junctions takes the two ends of the piece for one place (split_junctions: 10 m between nodes, 7.5 m of road).
 PIECE_M = 20.0
@@ -44,12 +47,14 @@ _OBSTACLES = frozenset({"bollard", "block", "jersey_barrier", "planter", "log", 
 # The parts of a way that is cut, and the new nodes, are numbered from here on: the number on the map is the rest by this one.
 PART = 10**12
 _CUT_OFF = "cut_off"
+_OUTSIDE = ""  # all that lies beyond the edge of the extract, as one place
 _ON_A_CROSSING = "on_a_crossing"  # the map does not say which of its roads are closed
 _IN_A_ONE_WAY_STREET = "one_way_street_without_a_ban"
 
 Ways = Mapping[str, tuple[Mapping[str, str], Sequence[str]]]
 Places = Mapping[str, tuple[float, float]]  # nodes: lon, lat
 Segment = frozenset[str]  # two nodes that follow each other on a way
+Box = tuple[float, float, float, float]  # west, south, east, north
 
 
 class Piece(NamedTuple):
@@ -65,6 +70,7 @@ class DeadEnds(NamedTuple):
     left_open: dict[str, str]  # the other barriers that would stop cars, and why they do not: ``_ON_A_CROSSING``, ``_IN_A_ONE_WAY_STREET``
     barrier_m: float
     cut_off_m: float
+    pockets_left_open: list[dict[str, object]]  # what is cut off with a main road in it: metres, ways, and its main roads
 
 
 def stops_cars(tags: Mapping[str, str]) -> bool:
@@ -81,13 +87,15 @@ def _metres(first: tuple[float, float], second: tuple[float, float]) -> float:
     return math.hypot((lon2 - lon1) * 111_320.0 * math.cos(math.radians(lat1)), (lat2 - lat1) * 110_574.0)
 
 
-def dead_ends(ways: Ways, places: Places, barriers: Mapping[str, Mapping[str, str]]) -> DeadEnds:
+def dead_ends(ways: Ways, places: Places, barriers: Mapping[str, Mapping[str, str]], box: Box | None = None) -> DeadEnds:
     """The pieces of ways to close to cars: behind barriers, and where what is closed cuts a street off.
 
     ``ways`` maps a way id to its tags and node ids, ``places`` a node id to (lon, lat), ``barriers`` a node with a barrier to its tags.
+    ``box``: west, south, east and north of the area of the build, where it is known.
     """
-    roads = {way_id: (tags, list(nodes)) for way_id, (tags, nodes) in ways.items()
-             if tags.get("highway") in _CAR_ROADS and all(node in places for node in nodes)}
+    roads = {way_id: way for way_id, way in ways.items() if way[0].get("highway") in _CAR_ROADS}
+    edge = _edge_of(roads, places, box)
+    roads = {way_id: (tags, [node for node in nodes if node in places]) for way_id, (tags, nodes) in roads.items()}
     places = dict(places)
     for_cars = {way_id: way for way_id, way in roads.items() if any(_directions(way[0], closed=True))}
     beside: dict[str, list[tuple[str, str]]] = defaultdict(list)  # node: the next nodes on the streets for cars, each with its way
@@ -133,12 +141,18 @@ def dead_ends(ways: Ways, places: Places, barriers: Mapping[str, Mapping[str, st
         if PIECE_M - metres > _SAME_PLACE_M and far in beside[node]:
             metres += close(node, far, PIECE_M - metres)
         barrier_m += metres
-    cut_off = _cut_off(roads, for_cars, closed)
-    cut_off_m = sum(_metres(*(places[node] for node in segment)) for segments in cut_off.values() for segment in segments)
-    for way_id, segments in cut_off.items():
-        closed[way_id].update(dict.fromkeys(segments, _CUT_OFF))
+    cut_off_m, left_open_pockets = 0.0, []
+    for pocket in _cut_off(roads, for_cars, closed, edge):
+        metres = sum(_metres(*(places[node] for node in segment)) for _way_id, segment in pocket)
+        main = sorted({way_id for way_id, _segment in pocket if for_cars[way_id][0]["highway"] in MAIN_ROADS})
+        if main:
+            left_open_pockets.append({"metres": round(metres), "main_roads": main, "ways": sorted({way_id for way_id, _segment in pocket})})
+            continue
+        cut_off_m += metres
+        for way_id, segment in pocket:
+            closed[way_id][segment] = _CUT_OFF
     return DeadEnds(new_nodes, {way_id: _pieces(for_cars[way_id][1], segments) for way_id, segments in sorted(closed.items())},
-                    found, left_open, barrier_m, cut_off_m)
+                    found, left_open, barrier_m, cut_off_m, left_open_pockets)
 
 
 def _directions(tags: Mapping[str, str], closed: bool) -> tuple[bool, bool]:
@@ -161,8 +175,22 @@ def _up_to_the_next_crossing(beside: Mapping[str, list[tuple[str, str]]], places
         node, arm = onward, rest[0]
 
 
-def _cut_off(roads: Ways, for_cars: Ways, closed: Mapping[str, Mapping[Segment, str]]) -> dict[str, set[Segment]]:
-    """The open pieces of road that cars could reach and leave by the one-way tags alone, and cannot with what is closed."""
+def _edge_of(roads: Ways, places: Places, box: Box | None) -> set[str]:
+    """The nodes where the extract ends and a road may go on: the ends of ways outside the box, and the nodes beside one that the file lacks."""
+    found = set()
+    for _tags, nodes in roads.values():
+        known = [node in places for node in nodes]
+        found.update(node for at, node in enumerate(nodes) if known[at] and not all(known[max(at - 1, 0):at + 2]))
+        if box:
+            west, south, east, north = box
+            found.update(node for node in {nodes[0], nodes[-1]} & places.keys()
+                         if not (west <= places[node][0] <= east and south <= places[node][1] <= north))
+    return found
+
+
+def _cut_off(roads: Ways, for_cars: Ways, closed: Mapping[str, Mapping[Segment, str]], edge: Set[str]) -> list[list[tuple[str, Segment]]]:
+    """The open pieces of road that cars could reach and leave by the one-way tags alone, and cannot with what is closed: one list, of ways
+    and their segments, for every pocket that hangs together."""
     def arcs(of: Ways, lawful: bool) -> list[tuple[str, str]]:
         found = []
         for way_id, (tags, nodes) in of.items():
@@ -175,18 +203,32 @@ def _cut_off(roads: Ways, for_cars: Ways, closed: Mapping[str, Mapping[Segment, 
 
     all_arcs = arcs(roads, False)
     entered, left = {end for _start, end in all_arcs}, {start for start, _end in all_arcs}
-    outside = [(node, "") for node in sorted(entered - left)] + [("", node) for node in sorted(left - entered)]
-    before, after = _largest_part(all_arcs + outside), _largest_part(arcs(for_cars, True) + outside)
-    found: dict[str, set[Segment]] = defaultdict(set)
+    ends = edge & (entered | left)
+    outside = [(node, _OUTSIDE) for node in sorted(entered - left | ends)] + [(_OUTSIDE, node) for node in sorted(left - entered | ends)]
+    before, after = _in_the_net(all_arcs + outside), _in_the_net(arcs(for_cars, True) + outside)
+    beside: dict[str, list[tuple[str, Segment]]] = defaultdict(list)  # node that is cut off: what is cut off beside it
     for way_id, (_tags, nodes) in for_cars.items():
-        for pair in zip(nodes, nodes[1:]):
-            if before >= set(pair) and not after >= set(pair) and frozenset(pair) not in closed.get(way_id, {}):
-                found[way_id].add(frozenset(pair))
-    return found
+        for segment in map(frozenset, zip(nodes, nodes[1:])):
+            if before >= segment and not after >= segment and segment not in closed.get(way_id, {}):
+                for node in segment - after:
+                    beside[node].append((way_id, segment))
+    pockets, seen = [], set()
+    for start in beside:
+        todo, pocket = [start], {}
+        while todo:
+            node = todo.pop()
+            if node not in seen:
+                seen.add(node)
+                pocket.update(dict.fromkeys(beside[node]))
+                todo += [other for _way_id, segment in beside[node] for other in segment - after]
+        if pocket:
+            pockets.append(list(pocket))
+    return pockets
 
 
-def _largest_part(arcs: list[tuple[str, str]]) -> set[str]:
-    """The nodes of the largest part of a road graph in which every place can be reached from every other one."""
+def _in_the_net(arcs: list[tuple[str, str]]) -> set[str]:
+    """The nodes of the largest part of a road graph in which every place can be reached from every other one, and those that cars come to from
+    beyond the extract and leave for it again."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
 
@@ -196,8 +238,8 @@ def _largest_part(arcs: list[tuple[str, str]]) -> set[str]:
     starts, ends = zip(*((number[start], number[end]) for start, end in arcs))
     _count, part = connected_components(coo_matrix(([1] * len(arcs), (starts, ends)), shape=(len(number), len(number))), connection="strong")
     sizes = Counter(part.tolist())
-    largest = max(sizes, key=lambda name: (sizes[name], -name))
-    return {node for node, at in number.items() if part[at] == largest}
+    kept = {max(sizes, key=lambda name: (sizes[name], -name)), *(part[at] for node, at in number.items() if node == _OUTSIDE)}
+    return {node for node, at in number.items() if part[at] in kept}
 
 
 def _pieces(nodes: Sequence[str], closed: Mapping[Segment, str]) -> list[Piece]:

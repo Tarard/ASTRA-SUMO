@@ -73,6 +73,8 @@ How the numbers here were measured:
 - A bollard closes 20 m of street, twice the reach of a junction join, so that no join takes its two sides for one place.
 - Two bollards without an access tag stand in a one-way street of Zurich where cars park. Nobody could leave it in front of them, so what their
   kind implies cannot be meant: they stay open. With a ban in so many words such a street is closed from crossing to crossing.
+- On 21 more maps the same rule closed too much: streets that leave the box (a dead end only because the extract ends there), and 777 m behind a
+  secondary road that runs into a piece for buses. And roads with `access=no` and `motor_vehicle=yes` were missing: netconvert reads the first alone.
 - The lanes of a two-way main road without a number: one each way on the photo at 11 of 12. The next piece that has a number is a worse
   witness (the lanes of an approach), and so is the hand-made network of Ingolstadt: it still has the two that netconvert guesses.
 

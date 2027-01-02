@@ -411,10 +411,11 @@ _STATE_URBAN_SPEEDS = True
 _LANE_ACCESS_OPTION = "--osm.lane-access"
 
 
-def _state_way_tags(osm_file: Path, left_hand: bool = False) -> dict[str, Any]:
+def _state_way_tags(osm_file: Path, left_hand: bool = False, bbox: Bbox | None = None) -> dict[str, Any]:
     """Write into the filtered extract (ASTRA's own copy, never the source file) what the map says and netconvert does not read: pieces of
-    road closed by barriers and bans, lane counts, lanes for buses, speed limits by word and the urban speed of main roads without one."""
-    from .osm_access import lane_closures
+    road closed by barriers and bans, roads that ``access=no`` shuts to all but cars, lane counts, lanes for buses, speed limits by word and the
+    urban speed of main roads without one. ``bbox``: the area the extract was cut to."""
+    from .osm_access import access_for_cars, lane_closures
     from .osm_dead_ends import dead_ends, write_dead_ends
     from .osm_lanes import fit_lane_access, idle_exceptions, infer_lane_counts, one_lane_each_way
     from .osm_speeds import URBAN_SPEED_KMH, speed_by_word, urban_speeds
@@ -432,7 +433,7 @@ def _state_way_tags(osm_file: Path, left_hand: bool = False) -> dict[str, Any]:
         return elements, {way_id: ({tag.get("k", ""): tag.get("v", "") for tag in way.findall("tag")},
                                    [node.get("ref", "") for node in way.findall("nd")]) for way_id, way in elements.items()}
 
-    ends = dead_ends(read_ways()[1], positions, barriers)
+    ends = dead_ends(read_ways()[1], positions, barriers, bbox)
     write_dead_ends(root, ends, barriers)
     positions |= ends.nodes
     elements, ways = read_ways()
@@ -452,6 +453,9 @@ def _state_way_tags(osm_file: Path, left_hand: bool = False) -> dict[str, Any]:
             edited.add(way_id)
 
     roads = [way_id for way_id, (tags, _nodes) in ways.items() if tags.get("highway")]
+    let_in = {way_id: changes for way_id in roads if (changes := access_for_cars(ways[way_id][0]))}
+    for way_id, changes in let_in.items():
+        state(way_id, changes)
     # A street without marked lanes: netconvert would build none at all.
     unmarked = [way_id for way_id in roads if re.fullmatch(r"0+", ways[way_id][0].get("lanes", ""))]
     for way_id in unmarked:
@@ -488,11 +492,13 @@ def _state_way_tags(osm_file: Path, left_hand: bool = False) -> dict[str, Any]:
     no_car_lane = sorted(way_id for way_id, row in access.items() if row["no_car_lane"])
     left_out = {way_id: row["left_out"] for way_id, row in access.items() if row["left_out"]}
     return {
-        "dead_ends": {"status": "measured" if ends.ways or ends.left_open else "no_effect", "barriers_that_stop_cars": len(ends.barriers),
+        "dead_ends": {"status": "measured" if ends.ways or ends.left_open or ends.pockets_left_open else "no_effect",
+                      "barriers_that_stop_cars": len(ends.barriers),
                       "barriers": ends.barriers[:_STOP_LINE_CENTRE_LIMIT], "metres_closed_at_barriers": round(ends.barrier_m),
                       "barriers_left_open": dict(sorted(ends.left_open.items())[:_STOP_LINE_CENTRE_LIMIT]),
-                      "metres_cut_off_by_closed_roads": round(ends.cut_off_m), "ways_closed_or_cut": len(ends.ways),
-                      "ways_closed_to_cars": len(shut)},
+                      "metres_cut_off_by_closed_roads": round(ends.cut_off_m), "pockets_left_open": ends.pockets_left_open[:_STOP_LINE_CENTRE_LIMIT],
+                      "ways_closed_or_cut": len(ends.ways), "ways_closed_to_cars": len(shut),
+                      "ways_opened_to_cars_against_access_no": sorted(let_in)[:_STOP_LINE_CENTRE_LIMIT]},
         "lane_inference": {"status": "measured" if inferred or one_each_way else "no_effect", "ways_given_a_lane_count": len(inferred),
                            "ways": dict(sorted(inferred.items())[:_STOP_LINE_CENTRE_LIMIT]),
                            "two_way_roads_given_one_lane_each_way": len(one_each_way),
@@ -2859,21 +2865,18 @@ def build_osm_network(
                     artifacts={"query_file": str(query_file)},
                 )
 
+        selection_bbox = parsed_bbox if clip_source_ways_to_bbox or forced_way_ids is not None else None
         filter_stats = filter_osm_by_highways(
             source_osm,
             filtered_osm,
             allowed,
-            bbox=(
-                parsed_bbox
-                if clip_source_ways_to_bbox or forced_way_ids is not None
-                else None
-            ),
+            bbox=selection_bbox,
             allowed_way_ids=allowed_way_ids,
             forced_way_ids=forced_way_ids,
             include_railway=include_railway,
             allowed_railways=allowed_railways,
         )
-        filter_stats.update(_state_way_tags(filtered_osm, left_hand=normalized_traffic_side == "left"))
+        filter_stats.update(_state_way_tags(filtered_osm, left_hand=normalized_traffic_side == "left", bbox=selection_bbox))
         emergency_rows = emergency_signals.emergency_signal_nodes(filtered_osm)
         source_osm_sha256 = _file_sha256(source_osm)
         filtered_osm_sha256 = _file_sha256(filtered_osm)
@@ -3216,6 +3219,11 @@ def build_osm_network(
         warnings.append("The extract ends these roads outside the box although they go on; every lane turns into the side "
                         "street there. Use an extract that reaches further: "
                         + ", ".join(filter_stats["roads_cut_at_the_box"][:_STOP_LINE_CENTRE_LIMIT]))
+    pockets = filter_stats["dead_ends"]["pockets_left_open"]
+    if pockets:
+        warnings.append("Cars cannot reach and leave these main roads and the streets beside them, for the map closes every other way: "
+                        + ", ".join(f"{', '.join(row['main_roads'])} ({row['metres']} m)" for row in pockets)
+                        + ". See filter_stats.dead_ends.pockets_left_open")
     review_reason = None
     reverted = (access_correction.get("added_class_movements") or {}).get("reverted_by_class") or {}
     if reverted:

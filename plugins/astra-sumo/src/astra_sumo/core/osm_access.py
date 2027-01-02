@@ -259,10 +259,45 @@ def resolve_static_osm_access(tags: Mapping[str, str], attributes: Mapping[str, 
     return {"status": "review_required" if review else "pass", "attributes": corrected, "decisions": decisions, "review": review}
 
 
+def _let_cars_in(tags: Mapping[str, str], direction: str) -> tuple[str, str] | None:
+    """The tag more particular than plain ``access`` that lets cars into one direction of a way: its key without the direction, and its value."""
+    for family in ("motorcar", "motor_vehicle", "vehicle", "access"):
+        for key in (f"{family}:{direction}", *((family,) if family != "access" else ())):
+            value = tags.get(key, "unknown").strip().lower()
+            if value != "unknown":
+                opens = _let_in(value) is None and {part.strip() for part in value.split(";")} <= _ALLOW | _PURPOSE_VALUES
+                return (family, value) if opens else None
+    return None
+
+
 def closed_to_cars(tags: Mapping[str, str], direction: str) -> bool:
     """Whether fixed access tags keep the cars of the public out of one direction (``forward``, ``backward``) of a way."""
-    fixed = resolve_static_osm_access(tags, {}, edge_direction=direction)["attributes"]
-    return tags.get("access") == "no" or "passenger" not in _permission_set(fixed)
+    if tags.get("access") == "no":
+        return _let_cars_in(tags, direction) is None
+    return "passenger" not in _permission_set(resolve_static_osm_access(tags, {}, edge_direction=direction)["attributes"])
+
+
+def _driven(tags: Mapping[str, str]) -> tuple[str, ...]:
+    """The directions of a way that its one-way tags leave."""
+    return ("backward",) if is_reversed(tags) else ("forward",) if is_one_way(tags) else ("forward", "backward")
+
+
+def access_for_cars(tags: Mapping[str, str]) -> dict[str, str]:
+    """The tags that open a road with ``access=no`` to the cars that a more particular tag lets in (``vehicle=destination``); none for any other.
+
+    netconvert reads ``access`` alone and builds such a road without a lane for cars. So ``access`` gets the value that holds for them, and
+    whom the ``no`` shut out besides gets a ban of his own: walkers, and by ``vehicle``, which ``correct_osm_access_permissions`` reads, every
+    vehicle that no tag of its own lets in."""
+    if tags.get("highway") not in _CAR_ROADS or tags.get("access") != "no":
+        return {}
+    let_in = {direction: found for direction in _driven(tags) if (found := _let_cars_in(tags, direction))}
+    if not let_in:
+        return {}
+    families = {family for family, _value in let_in.values()}
+    changes = {"access": next(iter(let_in.values()))[1]}
+    changes |= {f"access:{direction}": "no" for direction in _driven(tags) if direction not in let_in}
+    changes |= {key: "no" for key, unless in (("foot", {"access"}), ("vehicle", {"access", "vehicle"})) if key not in tags and families - unless}
+    return changes
 
 
 def lane_closures(tags: Mapping[str, str]) -> dict[str, str | None]:
@@ -275,8 +310,7 @@ def lane_closures(tags: Mapping[str, str]) -> dict[str, str | None]:
     back in where the word says so."""
     if tags.get("highway") not in _CAR_ROADS or tags.get("access") == "no" or not _has_fixed_ban(tags):
         return {}
-    directions = ("backward",) if is_reversed(tags) else ("forward",) if is_one_way(tags) else ("forward", "backward")
-    closed = [direction for direction in directions if closed_to_cars(tags, direction)]
+    closed = [direction for direction in _driven(tags) if closed_to_cars(tags, direction)]
     # Values beyond the lanes of a road do no harm, and no road class has more than two lanes a direction by default.
     lanes = max(2, *(_count(tags.get(key)) or 0 for key in ("lanes", "lanes:forward", "lanes:backward")))
     changes: dict[str, str | None] = {"vehicle:lanes": None} if closed and "vehicle:lanes" in tags else {}

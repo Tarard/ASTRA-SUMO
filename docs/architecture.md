@@ -148,7 +148,9 @@ Domain packages never import `tools` or `server`. Commands that take a JSON requ
   cannot leave or enter although a road goes on there, and the build warns. The check needs no other network.
 - No car drives into a street and stays there. What closes a road to cars is written into the filtered extract before
   netconvert reads it, so that it lets cars turn back in front. A bollard or a closed gate closes 20 m of its street, and a
-  street that cars can no longer reach or leave is closed with it. `filter_stats.dead_ends` in the build report names them.
+  pocket of streets that cars can no longer reach or leave is closed with it. A road that runs out of the box leads on. A
+  pocket with a road of class tertiary or above stays open, for there the map is more likely incomplete: the build warns,
+  and `filter_stats.dead_ends` in its report names both kinds.
 - A lane that OSM closes to cars (a bus lane: `vehicle:lanes`, `bus:lanes`, `access:lanes` and their like) is closed to
   cars. The tags count cycle lanes that the lane count leaves out; these are taken out first, and tags that still do
   not fit the lanes are not used. `filter_stats.lane_access` in the build report counts the closed lanes and names the

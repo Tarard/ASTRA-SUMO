@@ -16,7 +16,8 @@ from astra_sumo.core.osm_network import build_osm_network
 #            4 --------- 3
 #   9 -- 13 -5 -- 7 -- 8 6
 #            1 --------- 2
-METRES = {1: (0, 0), 2: (400, 0), 3: (400, 300), 4: (0, 300), 5: (0, 150), 6: (400, 150), 7: (200, 150), 8: (300, 150), 9: (-200, 150), 13: (-10, 150)}
+METRES = {1: (0, 0), 2: (400, 0), 3: (400, 300), 4: (0, 300), 5: (0, 150), 6: (400, 150), 7: (200, 150), 8: (300, 150), 9: (-200, 150), 13: (-10, 150),
+          14: (800, 150)}  # beyond the edge in the tests that use it
 STREET = {"highway": "residential"}
 AROUND = {10: ([5, 1, 2, 6], STREET), 11: ([6, 3, 4, 5], STREET), 12: ([9, 13, 5], STREET)}
 
@@ -38,9 +39,9 @@ def _osm(path: Path, ways: dict[int, tuple[list[int], dict[str, str]]], nodes: d
     return path
 
 
-def _build(tmp_path: Path, ways, nodes=(), relations: str = "", **options) -> tuple[sumolib.net.Net, dict]:
+def _build(tmp_path: Path, ways, nodes=(), relations: str = "", bbox: str = "8.4,47.3,8.6,47.5", **options) -> tuple[sumolib.net.Net, dict]:
     nodes = {**dict.fromkeys((5, 13), {"highway": "traffic_signals"}), **dict(nodes)}
-    report = build_osm_network(bbox="8.4,47.3,8.6,47.5", output_dir=tmp_path / "build", prefix="demo", netconvert_profile="multimodal",
+    report = build_osm_network(bbox=bbox, output_dir=tmp_path / "build", prefix="demo", netconvert_profile="multimodal",
                                source_osm_path=_osm(tmp_path / "input.osm.xml", {**AROUND, **ways}, nodes, relations),
                                allowed_highways={"residential", "tertiary", "primary"}, **options)
     assert report["status"] == "pass" and report["netconvert_signal_grouping"]["plain_finish"]["status"] == "pass", report
@@ -213,10 +214,85 @@ def test_a_one_way_road_out_of_the_extract_stays_open() -> None:
     assert dead_ends(given, places, {}).ways == {}
 
 
+def _on_paper(ways: dict[int, tuple[list[int], dict[str, str]]]) -> dict[str, tuple[dict[str, str], list[str]]]:
+    return {str(way): (tags, [str(node) for node in nodes]) for way, (nodes, tags) in {**AROUND, **ways}.items()}
+
+
+def test_a_two_way_street_that_runs_out_of_the_extract_leads_on() -> None:
+    """Nobody knows what lies beyond the edge. Behind the bollard at node 7 the street goes on to the east, out of the box."""
+    places = {str(node): _place(node) for node in METRES}
+    street = {20: ([5, 7, 8], STREET), 21: ([8, 14], STREET)}
+    bollard = {"7": {"barrier": "bollard"}}
+    west, south, _east, north = (*_place(1), *_place(3))
+    box = (west - .01, south - .01, _place(6)[0] + 100 / 75_400, north + .01)
+
+    def closed(ways, box=None) -> set[str]:
+        return {way for way, pieces in dead_ends(_on_paper(ways), places, bollard, box).ways.items() if any(piece.why == "cut_off" for piece in pieces)}
+
+    assert closed(street, box) == set()
+    assert closed(street, (box[0], box[1], box[2] + .01, box[3])) == {"20", "21"}  # the whole street lies inside: it is a pocket
+    # No box is known, and the file lacks the node that the street goes on to.
+    assert closed({**street, 21: ([8, 14, 15], STREET)}) == set() and closed(street) == {"20", "21"}
+
+
+@pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
+@pytest.mark.parametrize("east,metres", [("8.508", 0), ("8.6", 580)])
+def test_the_build_knows_its_own_edge(tmp_path: Path, east, metres) -> None:
+    """The street behind the bollard, 580 m without the piece at the bollard, ends at node 14: out of the first box, inside the second."""
+    _net, report = _build(tmp_path, {20: ([5, 7, 8], STREET), 21: ([8, 14], STREET)}, {7: {"barrier": "bollard"}}, bbox=f"8.4,47.3,{east},47.5")
+    assert report["filter_stats"]["dead_ends"]["metres_cut_off_by_closed_roads"] == pytest.approx(metres, abs=25)
+
+
+def test_a_pocket_with_a_main_road_stays_open_and_is_named() -> None:
+    """A one-way road (30) from the crossing at 6 runs into a piece for buses only (31). A street (32) hangs on it. Another pocket lies elsewhere."""
+    places = {str(node): _place(node) for node in METRES} | {
+        str(node): (_place(6)[0] + x / 75_400, _place(6)[1] + y / 110_574) for node, x, y in ((16, 200, 0), (17, 200, 150), (18, 300, 0))}  # m from 6
+    bus_only = {**STREET, "motor_vehicle": "no", "bus": "yes"}
+
+    def found(highway: str):
+        one_way = {"highway": highway, "oneway": "yes"}
+        return dead_ends(_on_paper({30: ([6, 16], one_way), 31: ([16, 17], bus_only), 32: ([16, 18], STREET), 33: ([17, 3], STREET),
+                                    20: ([5, 7], {**STREET, "oneway": "yes"}), 21: ([7, 8], bus_only), 22: ([8, 6], STREET)}), places, {})
+
+    main = found("secondary")
+    assert set(main.ways) == {"20"} and main.cut_off_m == pytest.approx(200, abs=2)  # decided for each pocket by itself
+    assert main.pockets_left_open == [{"metres": 300, "main_roads": ["30"], "ways": ["30", "32"]}]
+    small = found("residential")
+    assert set(small.ways) == {"20", "30", "32"} and small.pockets_left_open == []
+
+
+@pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
+@pytest.mark.parametrize("tags,there,back", [
+    ({"motor_vehicle": "yes"}, {"passenger", "truck", "bus"}, {"passenger", "truck", "bus"}),
+    ({"vehicle": "destination"}, {"passenger", "truck", "bus", "bicycle"}, {"passenger", "truck", "bus", "bicycle"}),
+    ({"motorcar": "permissive", "foot": "yes", "bus": "yes"}, {"passenger", "bus", "pedestrian"}, {"passenger", "bus", "pedestrian"}),
+    ({"motor_vehicle:forward": "destination", "bicycle": "yes"}, {"passenger", "truck", "bus", "bicycle"}, {"bicycle"}),
+    ({"motor_vehicle": "private"}, set(), set()),
+])
+def test_a_more_particular_tag_opens_a_road_with_access_no(tmp_path: Path, tags, there, back) -> None:
+    """Reishauerstrasse, Zurich: ``access=no`` with ``vehicle=destination``. netconvert reads the first alone."""
+    net, report = _build(tmp_path, {20: ([5, 7], STREET), 21: ([7, 8], {**STREET, "access": "no", **tags}), 22: ([8, 6], STREET)})
+
+    def classes(edge: str) -> set[str]:
+        return {kind for lane in net.getEdge(edge).getLanes() for kind in lane.getPermissions()} & {"passenger", "truck", "bus", "bicycle", "pedestrian"}
+
+    roads = _for_cars(net)
+    if there:
+        assert (classes("21"), classes("-21")) == (there, back)
+        assert report["filter_stats"]["dead_ends"]["ways_opened_to_cars_against_access_no"] == ["21"]
+    assert roads >= {"20", "-20", "22", "-22"} and ("21" in roads) is bool(there)
+    around = {edge for edge in roads if edge.lstrip("-").split("#")[0] in {"10", "11"}}
+    assert all(_reached(net, edge) >= around for edge in roads)  # cars come out of every street
+
+
 @pytest.mark.parametrize("tags,closed", [
     ({"access": "private"}, (True, True)), ({"motor_vehicle:forward": "delivery"}, (True, False)), ({"vehicle": "destination"}, (False, False)),
     ({"access": "customers"}, (False, False)), ({"motor_vehicle": "private;residents"}, (False, False)), ({"motor_vehicle": "permit"}, (False, False)),
     ({"access": "private", "motorcar": "yes"}, (False, False)), ({"access": "no"}, (True, True)), ({}, (False, False)),
+    # The more particular tag holds beside access=no as well, but no word for other vehicles and no condition opens the road.
+    ({"access": "no", "vehicle": "destination"}, (False, False)), ({"access": "no", "motor_vehicle": "yes", "motorcar": "no"}, (True, True)),
+    ({"access": "no", "motor_vehicle:backward": "yes"}, (True, False)), ({"access": "no", "motor_vehicle": "psv"}, (True, True)),
+    ({"access": "no", "motor_vehicle:conditional": "yes @ (Mo-Fr)"}, (True, True)), ({"access": "no", "vehicle": "unknown"}, (True, True)),
 ])
 def test_words_that_close_a_road_to_the_cars_of_the_public(tags, closed) -> None:
     road = {**STREET, **tags}
