@@ -10,7 +10,7 @@ import pytest
 import shapely
 
 from astra_sumo.core.car_network import exits, one_road_for_cars
-from astra_sumo.core.car_network.exits import SEEN_M, WIDE_M, widen_exits
+from astra_sumo.core.car_network.exits import WIDE_M, seen_from, widen_exits
 from astra_sumo.core.car_network.model import Net, Roads, cars_only, points_of
 from astra_sumo.core.command_runner import run_command
 from test_car_network_turns import CROSS, NODES, _city, _links
@@ -95,7 +95,7 @@ def test_two_lanes_into_one_go_on_side_by_side_and_meet_50_m_behind_the_light(tm
     assert _links_of(net, "in") == {(0, "out#begin", 0), (1, "out#begin", 1)}
     assert _links_of(net, "out#begin") == {(0, "out", 0), (1, "out", 0)}
     assert _links_of(net, "out") == {(0, "on", 0), (0, "side", 0)}
-    assert _kind(net, "out#begin") == "zipper" and _seen_from(net, "out#begin") == {SEEN_M}
+    assert _kind(net, "out#begin") == "zipper" and [*_seen_from(net, "out#begin")] == [pytest.approx(13.89 + 13.89 ** 2 / 9 + 5, abs=0.01)]
     assert {(start, lane) for start, lane, _end, _to in roads.lit} == {(start, lane) for start, lane, _end, _to in before.lit}
     # the lane that goes on lies in one line, the new one beside it on the side of the kerb
     (_x, on), (_x, goes_on), (_x, new) = (_lane(net, name).coords[end] for name, end in (("out_0", 0), ("out#begin_1", -1), ("out#begin_0", -1)))
@@ -141,7 +141,24 @@ def test_a_short_exit_gets_its_lanes_up_to_a_road_with_fewer_and_they_meet_there
     net = _net(tmp_path, _street(40.0, side=False))
     assert widen_exits(net)["examples"] == [["in", "out", 1, 2, "on"]]
     assert _links_of(net, "out") == {(0, "on", 0), (1, "on", 0)}
-    assert _kind(net, "m") == "zipper" and _seen_from(net, "out") == {SEEN_M}
+    metres = Roads(net.root).length("out")
+    assert _kind(net, "m") == "zipper"
+    assert [*_seen_from(net, "out")] == [pytest.approx(metres - 5, abs=0.01)]  # not from before the junction
+
+
+@pytest.mark.parametrize("kmh, metres, seen", [(50, 90, 40), (30, 90, 21), (70, 90, 66), (50, 30, 25)])
+def test_cars_see_each_other_from_where_they_can_stop_and_never_from_before_the_junction(kmh: float, metres: float, seen: float) -> None:
+    assert seen_from(kmh / 3.6, metres) == pytest.approx(seen, abs=1)
+
+
+@pytest.mark.parametrize("turn", [True, False])
+def test_cars_that_turn_round_where_the_lanes_end_are_named(tmp_path: Path, turn: bool) -> None:
+    """For netconvert a node is a zipper as a whole: the road that comes the other way lets in those that turn round, too."""
+    nodes, roads, links = _street(40.0, side=False)
+    roads |= {"-on": ("e", "m", "c"), "-out": ("m", "j", "c")}
+    links += [("-on", 0, "-out", 0), ("-out", 0, "off", 0), *([("out", 0, "-out", 0)] if turn else [])]
+    opened = exits._Exit("out", "in", 2, 1, 0.0, "on")
+    assert exits._let_in_as_well(Roads(_net(tmp_path, (nodes, roads, links)).root), [opened]) == ([["out", "-on"]] if turn else [])
 
 
 def _two_lights(metres: float) -> Roadmap:
@@ -222,14 +239,14 @@ def test_the_paint_tells_which_lanes_are_for_the_exit(tmp_path: Path, paint: str
 
 
 def test_a_lane_drop_of_the_map_soon_behind_a_light_is_seen_late_and_one_further_on_is_not(tmp_path: Path) -> None:
-    for metres, seen in ((60.0, {SEEN_M}), (150.0, {0.0})):
+    for metres, seen in ((60.0, 40.3), (150.0, 0.0)):
         nodes, roads, links = _street(metres, out="cc", side=False)
         net = _net(tmp_path, ({**nodes, "m": (metres, 0, "zipper")}, roads, links))
         report = widen_exits(net)
         assert (report["status"], report["zippers"]) == (("measured", ["out"]) if metres < 100 else ("no_effect", []))
         assert (drawn := net.convert()) is not None
         net.take(drawn)
-        assert _seen_from(net, "out") == seen
+        assert [*_seen_from(net, "out")] == [pytest.approx(seen, abs=0.1)]
 
 
 @pytest.mark.parametrize("room_beside", [True, False])
@@ -285,4 +302,4 @@ def test_the_whole_chain_keeps_the_exit_and_a_green_lets_far_more_cars_through(t
         assert done.returncode == 0, done.stderr
         return len(ET.parse(tmp_path / "trips.xml").getroot().findall("tripinfo"))
 
-    assert arrived(tmp_path / "out.net.xml") > 1.6 * arrived(tmp_path / "in.net.xml")
+    assert arrived(tmp_path / "out.net.xml") > 1.4 * arrived(tmp_path / "in.net.xml")

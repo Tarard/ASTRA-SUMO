@@ -24,14 +24,16 @@ An exit stays as it is where cars stand soon behind the end of the lanes, at a s
 **Who enters where.** The lanes of an approach one by one in their order; a turn from the side of the kerb keeps to the kerb, all others keep the
 lanes that go on. Where the added lanes end, the cars let each other in by turns (``zipper``), as at every lane drop (``lane_joins``).
 
-**From where they see each other** (``SEEN_M``). In SUMO the cars on two lanes that meet in a zipper make room for each other from 100 m before it
+**From where they see each other** (``seen_from``). In SUMO the cars on two lanes that meet in a zipper make room for each other from 100 m before it
 on. Less than 100 m behind a light that is before its stop line: they start in one file, and the second lane is worth nothing. Drivers are
-told to go on side by side and to let each other in where the lanes end. Cars through one green of 20 s (SUMO 1.27.1, two full lanes): 8.0
-into one lane, 8.6 with 50 m of two lanes and the sight of SUMO, 16.0 when they see each other from 20 m on, 19.9 with two lanes all along.
-This holds for the zippers that the map has behind a light as well (17 in the three cities), and they get the same.
+told to go on side by side and to let each other in where the lanes end: from as far before it as a car needs to stop there, 40 m at 50 km/h.
+Cars through one green of 20 s (SUMO 1.27.1, two full lanes, 50 km/h): 8.0 into one lane, 8.8 with 50 m of two lanes and the sight of SUMO, 14.8
+with 40 m, 19.9 with two lanes all along. This holds for the zippers that the map has behind a light as well (17 in the three cities), and they
+get the same. A node is a zipper as a whole: where cars turn round at the end of the lanes, those they meet let them in, too (``let_in_as_well``).
 
 **What it brings.** Eight exits of Hamburg and Zurich in the networks with their lights, the roads into them full: 8 % more cars an hour, and 21 %
-more when only the crowded approach is full. The cars that merged inside the junctions ran into each other 150 times in this test, now once.
+more when only the crowded approach is full. The cars that merged inside the junctions ran into each other 150 times in this test, now once. (They
+saw each other from 20 m on there. From 40 m on, two of the exits let through as many cars within 2 %; with the 100 m of SUMO 9 to 29 % fewer.)
 
 Every exit is accepted by itself: the same ways between the roads for every class of vehicles, the same lights, no other road at the
 junction shorter, and no other road on the ground of the new lanes that cannot be moved aside (``surface``). One that fails stays as it was
@@ -62,9 +64,11 @@ LEAST_M = EXIT_M  # of the wide part, and of what follows: two cars
 QUEUE_M = 50.0
 _GROUND_M = 8.0  # of road where lanes begin or end: as much as netconvert takes for it
 _KERB_DEG = 30.0  # an approach that turns by more comes from the side of the kerb, or from the other side (turns)
-# Seen from 10 to 20 m before a zipper most cars get through a green, whatever the length of the wide part (15 to 110 m); from 20 m on also as many
-# as with SUMO's 100 m in a steady flow at 30 and 50 km/h (1,670 against 1,590 cars an hour at 50), from 10 and 15 m on fewer. No car braked hard.
-SEEN_M = 20.0
+# The way to stop for a car at the zipper: a second of thinking, braking as SUMO's cars do, and a car. The later they see each other the more cars get
+# through a green, but below this way some have to brake harder. 50 km/h, seen from 20 / 30 / 40 / 45 / 100 m: 16.1 / 15.3 / 14.8 / 14.0 / 8.8 cars in
+# 20 s of green; of 1,000 cars an hour in a steady flow 10 / 5 / 1 / 0.2 / 0 % brake harder than 4.5 m/s2, up to 8.6 / 6.8 / 6.2 / 5.4; and 1,675 /
+# 1,678 / 1,716 / 1,728 / 1,598 cars an hour get through at most. 30 km/h: 15.1 / 14.1 / 12.8 / 12.1 cars in the green, 0.5 / 0 / 0 / 0 % brake harder.
+_THINK_S, _BRAKE_MPS2, _CAR_M = 1.0, 4.5, 5.0
 _FAR_M = 100.0  # where SUMO lets them see each other
 _SHORTER_M = 1.0
 
@@ -85,6 +89,12 @@ def begin_of(name: str, begins: Mapping[str, str]) -> str:
     cut before; a road can be cut once for each direction."""
     new = f"{name}{'.' if '#' in name else '#'}begin"
     return new if name not in begins else f"{new}.{sum(part.startswith(new) for part in begins.values()) + 1}"
+
+
+def seen_from(speed: float, metres: float) -> float:
+    """From how far before a zipper the cars on its lanes see each other, at this speed in m/s and so many metres behind a light: never from before the
+    junction, where they would start in one file. On an exit of 23 m that is 12.2 cars in 20 s of green instead of 9.5, and 9 % brake harder."""
+    return min(_THINK_S * speed + speed ** 2 / (2 * _BRAKE_MPS2) + _CAR_M, metres - _CAR_M)
 
 
 def _cars(roads: Roads, name: str) -> list[int]:
@@ -290,9 +300,23 @@ def _see_each_other_late(net: Net) -> list[str]:
         if metres < _FAR_M and roads.start(before) in roads.lights and len(set(ends)) < len(ends):
             for link, end in zip(its, ends):
                 if ends.count(end) > 1 and "visibility" not in link.attrib:
-                    link.set("visibility", f"{SEEN_M}")
+                    link.set("visibility", f"{seen_from(float(roads.edges[name].findall('lane')[-1].get('speed', '13.89')), metres):.2f}")
                     found.append(name)
     return list(dict.fromkeys(found))
+
+
+def _let_in_as_well(roads: Roads, exits: list[_Exit]) -> list[list[str]]:
+    """Exits whose lanes end at a node where others meet too, and the roads these come from: cars that turn round there and those they meet. For
+    netconvert a node is a zipper as a whole, so they let each other in by turns as well, where those that turn round gave way before."""
+    found = []
+    for exit in exits:
+        node, into = roads.end(exit.name), defaultdict(set)
+        for start, _lane, end, to in roads.links:
+            if roads.end(start) == node:
+                into[end, to].add(start)
+        if exit.onward and len(_cars(roads, exit.onward)) < exit.lanes:
+            found += [[exit.name, other] for other in sorted(set().union(*(roads_in for roads_in in into.values() if len(roads_in) > 1)) - {exit.name})]
+    return found
 
 
 def _whole(net: Net, name: str) -> str:
@@ -368,7 +392,8 @@ def widen_exits(net: Net, osm_file: Path | None = None) -> dict[str, Any]:
     """Let every exit behind a light begin with as many lanes as one approach leads into it. Status as of every step of ``car_network``.
 
     ``examples``: the approach, the exit, its lanes for cars before and now, and over how many metres, or up to which road. ``left``: the same
-    with the reason why an exit stayed as it was. ``not_known``: approach, exit, the lanes that lead there and those the exit has."""
+    with the reason why an exit stayed as it was. ``not_known``: approach, exit, the lanes that lead there and those the exit has.
+    ``let_in_as_well``: exits whose lanes end at a node where cars turn round, and the road whose cars let these in by turns now, too."""
     done: list[_Exit] = []
     refused: dict[str, list[Any]] = {}
     while True:
@@ -399,7 +424,8 @@ def widen_exits(net: Net, osm_file: Path | None = None) -> dict[str, Any]:
             "examples": [[_whole(net, exit.approach), _whole(net, exit.name), exit.lanes - exit.more, exit.lanes, round(exit.wide_m, 1) or exit.onward]
                          for exit in done][:EXAMPLES],
             "refused": len(refused), "left": list(refused.values())[:EXAMPLES], "not_known": unknown[:EXAMPLES],
-            "zippers_seen_late": len(seen_late), "zippers": seen_late[:EXAMPLES]}
+            "zippers_seen_late": len(seen_late), "zippers": seen_late[:EXAMPLES],
+            "let_in_as_well": _let_in_as_well(Roads(net.root), done)[:EXAMPLES]}
 
 
 def _on_the_map(root: ET.Element) -> bool:

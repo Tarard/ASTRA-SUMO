@@ -124,9 +124,12 @@ How the numbers here were measured:
 - Cause of the first: behind a light the map has the number of lanes of the street further on, and two lanes of an approach lead into one
   (14 / 10 / 12 exits of Hamburg / Zurich / Ingolstadt). Now an exit begins with the lanes of the approach (`car_network/exits.py`).
 - More lanes alone were no cure. In a `zipper` of SUMO the cars make room for each other from 100 m before it on, and that is before the stop line:
-  8.6 cars through 20 s of green instead of 8.0. With `visibility` 20 m on its links 16.0, and 19.9 with two lanes all along. At the eight exits 8 %
-  more cars an hour when all roads into them are full, 21 % when one is, and 1 collision. An exit that ends at a second light or gets narrower within
-  50 m stays: 4 to 9 % fewer cars got through at three such places. The mean of a whole city does not show any of it.
+  8.8 cars through 20 s of green instead of 8.0, and 19.9 with two lanes all along. With `visibility` 20 m on its links 16.1, but then 1 car in 10
+  brakes harder than 4.5 m/s2, up to 8.6. From as far as a car needs to stop there, 40 m at 50 km/h, it is 14.8 and 1 car in 100. A test in a steady
+  flow does not show this: there from 100 m on nearly as many get through (1,598 against 1,716 an hour). At the eight exits 8 % more cars an hour
+  when all roads into them are full, 21 % when one is, and 1 collision (with 20 m; with 40 m two of them gave the same within 2 %). An exit that ends
+  at a second light or gets narrower within 50 m stays: 4 to 9 % fewer cars got through at three such places. The mean of a whole city does not show
+  any of it.
 - Cause of the second: where the main road bends netconvert writes a ring into the right-of-way table. The left turn from the main road waits for the
   car that goes straight on from the south, that one for the one from the east, and that one for the first. A plain crossing with 1,760 cars an
   hour came to a stand in five of five runs, 100 cars in it and 405 to 476 before it; with one order for the three (`prohibition`) all 532 to 592 got
