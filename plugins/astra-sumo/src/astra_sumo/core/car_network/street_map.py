@@ -24,7 +24,7 @@ import numpy as np
 import shapely
 from pyproj import Transformer
 
-from ..lane_joins import MAIN_ROADS
+from ..lane_joins import MAIN_ROADS, STRAIGHT_ON_DEG
 from ..osm_access import _MODE_KEYS, CLOSING_WORDS
 from ..osm_lanes import _lanes_towards, car_lane_arrows, is_one_way, is_reversed, lane_arrows
 from ..split_junctions import _elements
@@ -68,6 +68,18 @@ def _heading(start: Point, end: Point) -> float:
 def _bend(before: float, after: float) -> float:
     """Degrees from one heading to another: to the right positive, to the left negative."""
     return (after - before + 180.0) % 360.0 - 180.0
+
+
+def _first_turn(turned: Sequence[float]) -> float:
+    """The first real turn of a way, from the degrees turned up to each of its nodes: as far as it goes to one side before it turns back to the
+    other by more than it takes for a turn. Without that, all of it."""
+    furthest = 0.0
+    for turn in turned:
+        if abs(furthest) > STRAIGHT_ON_DEG and abs(turn - furthest) > STRAIGHT_ON_DEG and (turn - furthest) * furthest < 0.0:
+            return furthest
+        if abs(turn) > abs(furthest):
+            furthest = turn
+    return turned[-1]
 
 
 def _end_heading(line: Sequence[Point]) -> float:
@@ -217,6 +229,7 @@ class StreetMap:
         self._exits: dict[tuple[str, int], dict[str, Kinds]] = {}
         self._allowed: dict[str, dict[str, Kinds]] = {}
         self._middle: dict[str, Point] = {}
+        self._turned: dict[tuple[str, str], tuple[float, float]] = {}
         self._banned: dict[str, dict[str, tuple[Kinds, dict[str, Any]]]] = {}
 
     # Reading
@@ -290,21 +303,44 @@ class StreetMap:
         bend, place = _bend(self.ends[name], self.starts[other]), self.clockwise(name, other) - 180.0
         return min((bend, bend - 360.0, bend + 360.0), key=lambda turned: abs(turned - place))
 
-    def leads_back(self, name: str, other: str) -> bool:
-        """Whether an edge leads back round by more than 150 degrees on the map, where it meets the other one and over its first metres. One
-        alone does not tell it: a short piece may stand across at the end of a road, and a road may turn off before it leads back. Nor do the
-        ends of the edges: a join may have drawn them round."""
-        front, first = self.front(name), self._first.get(other)
-        if front is None or first is None:
-            return abs(self.bend(name, other)) > TURN_BACK_DEG
-        same_way = first[0] == front[0] and first[1] != front[1]
-        out = _bend(self._heading_out(name, front, False) + 180.0, self._heading_out(other, first, True))
-        return abs(out) > TURN_BACK_DEG and (same_way or abs(_bend(self._heading_to(front), self._heading_to(first))) > TURN_BACK_DEG)
+    def turned(self, name: str, other: str) -> tuple[float, float]:
+        """The degrees from one edge to another on the map: at the node where a car leaves the one road or comes onto the other, and between the
+        last 20 m before and the first 20 m behind. The second is the turn: a short piece may stand across where two roads meet. The ends of
+        the edges do not tell it, for they are cut back from there, and a join may have drawn them round."""
+        if (name, other) not in self._turned:
+            row = self.driven(name, other)
+            last, first = (row[0], row[-1]) if row else (self.front(name), self._first.get(other))
+            if last is None or first is None:
+                self._turned[name, other] = (self.bend(name, other),) * 2
+                return self._turned[name, other]
+            for here, there in itertools.pairwise(row):  # the road may run on inside the junction
+                if there[:2] != here[:2] or there is first:
+                    last = here
+                    break
+            for there, here in itertools.pairwise(row[::-1]):
+                if here[:2] != first[:2] or here is last:
+                    break
+                first = here
+            out = _bend(self._heading_out(name, last, False) + 180.0, self._heading_out(other, first, True))
+            self._turned[name, other] = _bend(self._heading_to(last), self._heading_to(first)), out
+        return self._turned[name, other]
+
+    def driven(self, name: str, other: str) -> list[Arrival]:
+        """The nodes that a car passes on the map from the end of one edge to the first one on another, by the best way there is: a lawful one,
+        else the shortest, else one with very sharp bends; [] without any."""
+        for level, any_way in ((ALL, False), (NONE, False), (NONE, True)):
+            went = Went(CAR, {}, {})
+            self._search(name, level, any_way, went)
+            if other in went.roads:
+                at, last = went.roads[other]
+                return [*went.to(at), last]
+        return []
 
     def turns_back(self, name: str, other: str) -> bool:
-        """Whether an edge leads back on the street that another one comes from: the same name, or both without one."""
+        """Whether an edge leads back on the street that another one comes from: out of one half of a street into the other half of the same
+        one, by the same name, or both without one, and by more than 150 degrees. A sharp turn into another street is a turn."""
         front, first = self.front(name), self._first.get(other)
-        return self.leads_back(name, other) and (front is None or first is None or self.street(front[0]) == self.street(first[0]))
+        return (front is None or first is None or self.street(front[0]) == self.street(first[0])) and abs(self.turned(name, other)[1]) > TURN_BACK_DEG
 
     def _heading_out(self, name: str, at: Arrival, ahead: bool) -> float:
         """The heading from a junction along an edge, over its first metres on the map: ahead from where it begins, or back from its end."""
@@ -321,13 +357,14 @@ class StreetMap:
             drawn = shapely.LineString([self.place[node] for node in line])
         return _heading(self.place[line[0]], shapely.get_coordinates(shapely.line_interpolate_point(drawn, _OUT_M))[0])
 
-    def over_a_link(self, name: str, other: str) -> bool:
-        """Whether the lawful way from one edge to another runs over a link road inside the junction, which the map has for such turns."""
-        went = Went(CAR, {}, {})
-        self._search(name, ALL, went=went)
-        streets = {*self.ways_of[name], *self.ways_of[other]}
-        between = {way for way, *_ in went.to(went.roads[other][0])} - streets if other in went.roads else set()
-        return any(self.tags[way].get("highway", "").endswith("_link") for way in between)
+    def made_for_turning(self, name: str, other: str) -> bool:
+        """Whether the way from one half of a street into the other runs over a link road that is there for that and leads nowhere else."""
+        row, halves = self.driven(name, other), {*self.ways_of[name], *self.ways_of[other]}
+        link = [at for at in row if at[0] not in halves]
+        ways, street = {way for way, *_ in link}, self.street(self._first[other][0]) if other in self._first else ""
+        ends = [(way for way, _number in self._on_node[self.node(at)] if way not in ways) for at in link]
+        return bool(link) and all(self.tags[way].get("highway", "").endswith("_link") for way in ways) and all(
+            at is link[-1] and self.street(way) == street for at, others in zip(link, ends) for way in others)
 
     def street(self, way: str) -> str:
         return self.tags[way].get("name", "")
@@ -654,14 +691,17 @@ class StreetMap:
                 found = found._replace(complete=False)
         return found
 
-    def lines(self, name: str, other: str, first: Paint) -> list[tuple[Paint, float]]:
+    def lines(self, name: str, other: str, first: Paint) -> list[tuple[Paint, float, float]]:
         """The painted lines that a car passes on its lawful way from one road to another, each with the degrees it turns from there to the next
-        one, or from the last one to the road. ``first`` is that of the approach. A joined junction may hold further ones, as between the two
-        carriageways of a road that is crossed; the lanes there, and what is painted on them, are others."""
+        one, or from the last one to the road, and those of the first real turn on that way: at a crossing with an offset one turns left and
+        then right, and ends up straight ahead. ``first`` is the line of the approach. A joined junction may hold further ones, as between
+        the two carriageways of a road that is crossed; the lanes there, and what is painted on them, are others. A way round a restriction
+        is no such way: for it, and for a road that the map has no way to, only the bend of the road itself counts."""
         went = Went(CAR, {}, {})
-        self._search(name, ALL, went=went)
+        if CAR in self.exits(name).get(other, ()):
+            self._search(name, ALL, went=went)
         if other not in went.roads:
-            return [(first, self.bend(name, other))]
+            return [(first, self.bend(name, other), self.bend(name, other))]
         at, last = went.roads[other]
         row, own = [*went.to(at), last], {way for way, _backward in self.stop_line(name)} | set(self.ways_of[name])
         turned = [0.0, *itertools.accumulate(_bend(self._heading_to(here), self._heading_to(there)) for here, there in itertools.pairwise(row))]
@@ -680,9 +720,8 @@ class StreetMap:
             found.append(Paint([], complete, frozenset(itertools.chain(*every)), way, text))
             leaves.append(number)
             enters.append(number)
-        if not enters:
-            return [(first, self.bend(name, other))]
-        return [(line, turned[to] - turned[start]) for line, start, to in zip(found, leaves, [*enters, len(row) - 1])]
+        parts = [[turn - turned[start] for turn in turned[start:to + 1]] for start, to in zip(leaves, [*enters, len(row) - 1])]
+        return [(line, part[-1] if enters else self.bend(name, other), _first_turn(part)) for line, part in zip(found, parts)]
 
     def arrows(self, name: str, lanes: int) -> list[list[str]]:
         """The arrows of the car lanes of an approach, from the left."""

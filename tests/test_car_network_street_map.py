@@ -18,6 +18,13 @@ def _map(net: Net, osm: Path) -> StreetMap:
     return StreetMap(osm, net.root, Roads(net.root))
 
 
+def _draw_over(net: Net, osm: Path, name: str, *nodes: str) -> None:
+    """Draw every lane of a road from node to node of the map."""
+    place = _map(net, osm).place
+    for lane in next(edge for edge in net.root.findall("edge") if edge.get("id") == name).findall("lane"):
+        lane.set("shape", " ".join(f"{x:.2f},{y:.2f}" for x, y in (place[node] for node in nodes)))
+
+
 def test_the_ways_on_from_a_road_by_class(tmp_path: Path) -> None:
     street_map = _map(*_city(tmp_path, NODES, {**CROSS, **RING}, relations=[{**NO_LEFT, "except": "psv"}]))
     assert street_map.front("10") == ("10", False, 1)
@@ -71,11 +78,18 @@ def test_a_short_piece_that_stands_across_makes_no_turning_back(tmp_path: Path) 
     """The last three metres of the road from the west lead to the south-east, as if the road to the north led back."""
     nodes = {**NODES, 9: (-2.0, 2.5), 4: (-100.0, 280.0)}
     net, osm = _city(tmp_path, nodes, {**CROSS, **RING, 10: ([2, 9, 1], {})})
-    place = _map(net, osm).place
-    for lane in next(edge for edge in net.root.findall("edge") if edge.get("id") == "10").findall("lane"):  # up to the node, as a join may draw it
-        lane.set("shape", " ".join(f"{x:.2f},{y:.2f}" for x, y in (place[node] for node in "291")))
+    _draw_over(net, osm, "10", "2", "9", "1")
     street_map = _map(net, osm)
     assert street_map.front("10") == ("10", False, 2) and not street_map.turns_back("10", "30")
+
+
+def test_a_turn_is_measured_from_the_node_and_not_from_where_a_road_is_cut_back(tmp_path: Path) -> None:
+    """The road goes off at 127 degrees and bends on behind its first ten metres, and only there the network has it begin."""
+    nodes = {**NODES, 16: (-6.0, 8.0), 4: (-300.0, 60.0)}
+    net, osm = _city(tmp_path, nodes, {**CROSS, **RING, 30: ([1, 16, 4], {})})
+    _draw_over(net, osm, "30", "16", "4")
+    street_map = _map(net, osm)
+    assert abs(street_map.bend("10", "30")) > 160.0 and not street_map.turns_back("10", "30")
 
 
 def test_a_road_that_begins_on_the_piece_where_the_other_ends_is_a_way_on(tmp_path: Path) -> None:

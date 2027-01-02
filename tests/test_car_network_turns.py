@@ -321,6 +321,16 @@ def test_the_last_painted_line_before_a_turn_tells_whether_it_is_closed(tmp_path
     assert report["ways_closed"] == ([["40", "70", "no arrow names it", {"way": "80", "turn_lanes": second}]] if closed else [])
 
 
+def test_an_arrow_speaks_for_the_first_turn_at_a_crossing_with_an_offset(tmp_path: Path) -> None:
+    """The road ahead goes on twelve metres further left: one turns left onto the cross street and right again, and nobody paints that."""
+    nodes = {1: (0.0, 0.0), 6: (0.0, 12.0), 2: (-300.0, 0.0), 3: (300.0, 12.0), 4: (0.0, 300.0), 5: (0.0, -300.0)}
+    ways = {10: ([2, 1], {"lanes": "4"}), 80: ([1, 6], {}), 20: ([6, 3], {}), 30: ([6, 4], {}), 40: ([1, 5], {}), 51: ([2, 4, 3, 5, 2], {})}
+    links = _links("10", (0, "40", 0), (1, "30", 0), (1, "20", 0))
+    net, osm = _city(tmp_path, nodes, ways, lights=[1, 6], join="1 6", links=links, paint={10: {"turn:lanes:forward": "left|right"}})
+    report = apply_the_maps_turns(net, osm)
+    assert _leads_to(net, "10") == {0: {"40"}, 1: {"20", "30"}} and not report["ways_closed"]
+
+
 def test_a_painted_line_behind_the_turn_opens_nothing(tmp_path: Path) -> None:
     """From the west nobody is told to turn left. The arrows between the carriageways are for those who come from the south."""
     ways = {**_divided(), **TWICE, 10: ([2, 1], {**ONE_WAY, "lanes": "2"}), 20: ([1, 3], {**ONE_WAY, "lanes": "2"})}
@@ -481,6 +491,17 @@ def test_a_lane_that_leads_nowhere_goes_with_the_lane_beside_it(tmp_path: Path) 
     assert [row["rule"] for row in report["turns"] if row["approach"] == "10"] == ["every_lane_leads_on"]
 
 
+def test_an_approach_keeps_its_light_where_no_old_link_of_it_would_stay(tmp_path: Path) -> None:
+    """A foot crossing with a light on a one-way street, where only the right lane leads on, and into the left one. netconvert drops a light all of
+    whose links are written anew, and SUMO does not load the network then."""
+    street = {10: ([2, 1], {**ONE_WAY, "lanes": "2"}), 20: ([1, 3], {**ONE_WAY, "lanes": "2"})}
+    net, osm = _city(tmp_path, NODES, street, lights=[1], links=_links("10", (0, "20", 1)))
+    assert Roads(net.root).lights == {"1"}
+    report = apply_the_maps_turns(net, osm)
+    assert report["status"] == "no_effect" and Roads(net.root).lights == {"1"}
+    assert all(link.get("tl") == "1" for link in net.root.findall("connection") if link.get("from") == "10")
+
+
 @pytest.mark.parametrize("light", [True, False])
 def test_two_lanes_turn_into_one_only_at_a_light(tmp_path: Path, light: bool) -> None:
     net, osm = _city(tmp_path, NODES, {**NARROWS, 30: ([1, 4], {}), 40: ([1, 5, 3], {})}, lights=[1] if light else [], links=_links("10", (0, "40", 0), (0, "30", 0)))
@@ -521,10 +542,10 @@ def test_a_street_of_another_name_that_leads_off_backwards_is_a_turn_like_any_ot
 
 
 @pytest.mark.parametrize(("more", "open_"), [({}, False), ({10: {"turn:lanes": "left|through;right"}}, False), ({10: {"turn:lanes": "reverse;left|through;right"}}, True),
-                                             ({80: {"highway": "primary_link"}}, True), ({70: {"name": "Old Lane"}}, False)])
+                                             ({80: {"highway": "primary_link"}, 30: {"name": "Side Street"}}, False), ({70: {"name": "Old Lane"}}, True)])
 def test_nobody_turns_back_at_a_light_past_another_road_on_the_same_side(tmp_path: Path, more: dict[int, dict[str, str]], open_: bool) -> None:
-    """Wide as the street is. An arrow to that side means the other road, and the name of the street behind does not count. But an arrow for
-    turning back says it, and so does a link road that is there for it."""
+    """Wide as the street is. An arrow to that side means the other road, and a link road that leads into that one as well says nothing. An
+    arrow for turning back does. And a sharp turn into another street is a turn."""
     ways = {**_divided(), 10: ([2, 1], {**ONE_WAY, "lanes": "2"}), 20: ([1, 3], {**ONE_WAY, "lanes": "2"})}
     links = _links("10", (0, "-40", 0), (0, "20", 0), (1, "20", 1), (1, "30", 0), (1, "70", 0))
     net, osm = _city(tmp_path, _carriageways(24.0), ways, lights=[1, 6], join="1 6", links=links, paint=more)
@@ -532,6 +553,27 @@ def test_nobody_turns_back_at_a_light_past_another_road_on_the_same_side(tmp_pat
     assert _leads_to(net, "10")[1] - {"20"} == {"30"} | ({"70"} if open_ else set())
     told = [[*row[:3], row[3].get("other_road")] for row in report["ways_closed"]]
     assert told == ([] if open_ else [["10", "70", "nobody turns back at a light past another road on that side", "30"]])
+
+
+@pytest.mark.parametrize(("link", "side", "open_"), [(True, False, True), (False, False, False), (True, True, False)])
+def test_a_link_road_that_is_there_for_turning_round_keeps_its_turn(tmp_path: Path, link: bool, side: bool, open_: bool) -> None:
+    """Narrow as the middle of the street is. It leads from one half into the other, and nowhere else."""
+    ways = {name: way for name, way in _divided().items() if name not in {30, 40}} | {51: ([2, 7, 8, 3, 2], {}), **({30: ([6, 4, 7], {})} if side else {})}
+    net, osm = _city(tmp_path, _carriageways(8.0), ways, lights=[1, 6], join="1 6", links=_links("10", (0, "20", 0), (0, "70", 0)),
+                     paint={**({80: {"highway": "primary_link"}} if link else {}), **({30: {"name": "Side Street"}} if side else {})})
+    report = apply_the_maps_turns(net, osm)
+    assert ("70" in _leads_to(net, "10")[0]) is open_ and len(report["ways_closed"]) == (not open_)
+
+
+@pytest.mark.parametrize(("arrows", "open_"), [("", False), ("left;through", True), ("through", False)])
+def test_an_arrow_names_the_other_half_of_a_street_where_it_goes_off_like_any_road(tmp_path: Path, arrows: str, open_: bool) -> None:
+    """The half that leads back begins at the same node with a turn of 120 degrees, and only then runs beside the first one."""
+    nodes = {1: (0.0, 0.0), 2: (-300.0, 0.0), 3: (300.0, 0.0), 5: (0.0, -300.0), 16: (-2.5, 4.3), 7: (-300.0, 57.0)}
+    ways = {10: ([2, 1], ONE_WAY), 20: ([1, 3], ONE_WAY), 70: ([1, 16, 7], ONE_WAY), 40: ([5, 1], ONE_WAY), 51: ([3, 7, 2, 5], {})}
+    links = _links("10", (0, "20", 0), (0, "70", 0)) + _links("40", (0, "20", 0), (0, "70", 0))
+    net, osm = _city(tmp_path, nodes, ways, lights=[1], links=links, paint={10: {"turn:lanes": arrows}} if arrows else None)
+    apply_the_maps_turns(net, osm)
+    assert ("70" in _leads_to(net, "10")[0]) is open_
 
 
 def test_a_turn_into_the_other_end_of_a_ring_street_is_no_turning_back(tmp_path: Path) -> None:
