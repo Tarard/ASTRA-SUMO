@@ -225,17 +225,17 @@ def test_a_second_light_without_a_stop_line_on_the_map_is_the_same_light(
     assert ("a_b" in roads.edges) is (lights == 2)
 
 
-@pytest.mark.parametrize(("stop_line_at", "lights"), [(17, 2), (12, 1)])
+@pytest.mark.parametrize(("stop_line_at", "lights"), [(30, 2), (14, 1)])
 def test_a_road_with_room_up_to_its_stop_line_on_the_map_is_a_road(tmp_path: Path, stop_line_at: int, lights: int) -> None:
-    """The ground of two wide junctions 30 m apart covers most of the road between them: 10 m of it are drawn. On the street cars wait on all
-    that lies before the stop line."""
-    net = _net(tmp_path, {"w": (-300, 0, "priority"), "a": (0, 0, "traffic_light"), "b": (30, 0, "traffic_light"), "e": (300, 0, "priority"),
-                          "n": (0, 300, "priority"), "s": (0, -300, "priority"), "m": (30, 300, "priority"), "z": (30, -300, "priority")},
-               {"w_a": ("w", "a", 1, ""), "a_b": ("a", "b", 1, ""), "b_e": ("b", "e", 1, ""),
-                **{f"{a}_{b}": (a, b, 2, "") for a, b in (("n", "a"), ("a", "s"), ("s", "a"), ("a", "n"), ("m", "b"), ("b", "z"), ("z", "b"), ("b", "m"))}})
-    assert Roads(ET.parse(net).getroot()).length("a_b") < 12
+    """A wide street crosses at a flat angle at the second light. Its junction lies over the last third of the road before it, and 12 m are drawn.
+    On the street cars wait on all that lies before the stop line."""
+    net = _net(tmp_path, {"w": (-300, 0, "priority"), "a": (0, 0, "traffic_light"), "b": (36, 0, "traffic_light"), "e": (300, 0, "priority"),
+                          "n": (0, 300, "priority"), "s": (0, -300, "priority"), "m": (282, 172, "priority"), "z": (-210, -172, "priority")},
+               {"w_a": ("w", "a", 1, ""), "a_b": ("a", "b", 1, ""), "b_e": ("b", "e", 1, ""), "n_a": ("n", "a", 1, ""), "a_s": ("a", "s", 1, ""),
+                **{f"{a}_{b}": (a, b, 2, "") for a, b in (("m", "b"), ("b", "z"), ("z", "b"), ("b", "m"))}})
+    assert 10 < Roads(ET.parse(net).getroot()).length("a_b") < 15
     report = one_road_for_cars(net, tmp_path / "out.net.xml", osm_file=_map_of_the_main_road(
-        tmp_path, {-300, 0, 30, 300}, {-9, stop_line_at}, set()))
+        tmp_path, {-300, 0, 36, 300}, {-9, stop_line_at}, set()))
     roads = Roads(ET.parse(report["file"] or net).getroot())
     assert len(roads.lights) == lights and ("a_b" in roads.edges) is (lights == 2)
 

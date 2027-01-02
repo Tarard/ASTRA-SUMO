@@ -8,8 +8,10 @@ from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
+import shapely
+
 from .map_lights import MapLights
-from .model import CAR_M, EXAMPLES, Link, Net, Point, Roads, centre_line, direction_of, heading_change, line_of, set_line, tell_ends
+from .model import CAR_M, EXAMPLES, Link, Net, Point, Roads, centre_line, direction_of, heading_change, line_of, points_of, set_line, tell_ends
 from .pockets import has_lanes_of_its_own
 from .roads import merge_roads
 from .surface import never_apart
@@ -46,7 +48,8 @@ def _lit_places(roads: Roads, around: dict[str, set[str]], group: dict[str, set[
     """Nodes with a light, and the junctions that have theirs just before or just behind them on the map:
 
     - a junction whose every entry passes a light, a stop line among them: the lights stand at the stop lines only;
-    - a fork whose every branch ends at a light: a road with turning lanes that the map draws as several roads.
+    - a fork whose every branch ends at a light with no room for a car before it: a road with turning lanes that the map draws as several
+      roads. With more room the place is moved back (``room``) and the stop lines stay.
 
     ``group``: what is already known to be one place; a light anywhere in it counts. ``limit``: how long a piece may be, ``metres``: how long
     each road is.
@@ -55,21 +58,21 @@ def _lit_places(roads: Roads, around: dict[str, set[str]], group: dict[str, set[
         ways = [direction_of(line_of(roads, name), False) for name in roads.outgoing.get(node, ()) if roads.end(name) not in group[node]]
         return all(abs((one - other + 180.0) % 360.0 - 180.0) <= _FORK_DEG for one, other in itertools.combinations(ways, 2))
 
-    def ends_at_lights(node: str, names: list[str], other_end: Callable[[str], str]) -> list[set[str]]:
+    def ends_at_lights(node: str, names: list[str], other_end: Callable[[str], str], near_m: float) -> list[set[str]]:
         outside = [name for name in names if other_end(name) not in group[node]]
         ends = [group[other_end(name)] for name in outside]
         near = len(ends) > 1 and all(end & roads.lights for end in ends) and all(
-            metres[name] < limit.get(name, GAP_M) for name in outside)
+            metres[name] < limit.get(name, near_m) for name in outside)
         return ends if near else []
 
     lit = set(roads.lights)
     for node in around:
         if node in lit or len(around[node]) < 3:
             continue
-        before = ends_at_lights(node, roads.incoming.get(node, []), roads.start)
+        before = ends_at_lights(node, roads.incoming.get(node, []), roads.start, GAP_M)
         stop_line = any(all(len(around[other]) == 2 for other in end & roads.lights) for end in before)
         if (stop_line and len({id(end) for end in before}) > 1) or (
-                in_one_direction(node) and ends_at_lights(node, roads.outgoing.get(node, []), roads.end)):
+                in_one_direction(node) and ends_at_lights(node, roads.outgoing.get(node, []), roads.end, CAR_M)):
             lit.add(node)
     return lit
 
@@ -118,19 +121,20 @@ def _inside(roads: Roads, around: dict[str, set[str]], node: str) -> set[str]:
 
 
 def _up_to_its_stop_line(roads: Roads, map_lights: MapLights | None, lines: dict[str, list[Point]]) -> dict[str, float]:
-    """Roads with a light and a stop line of their own on the map: metres to it from the node where they begin. ``lines``: of the roads from
-    node to node. netconvert may have drawn such a road much shorter, where the ground of the junctions at its ends lies over it."""
+    """Roads with a light and a stop line of their own on the map: metres to it from where the road begins as it is drawn. ``lines``: of the
+    roads from node to node. netconvert may have ended such a road far before its stop line, where the ground of the next junction begins."""
     found = {}
     for name in {link[0] for link in roads.lit} if map_lights else ():
         line = lines.get(name) or line_of(roads, name)
         own = map_lights.own_stop_line(roads, name, _BEYOND_M, line=line)
         if own is not None:
-            found[name] = sum(itertools.starmap(math.dist, itertools.pairwise(line))) + own
+            way = shapely.LineString(line)
+            found[name] = way.length + own - way.project(shapely.Point(points_of(roads.edges[name].findall("lane")[0].get("shape", ""))[0]))
     return found
 
 
-def _reason_to_stay_apart(roads: Roads, around: dict[str, set[str]], lights: set[str], limit: dict[str, float], spread: dict[str, list[Point]],
-                          behind: dict[str, float], stop_lines: dict[str, float], first: str, second: str, together: set[str]) -> str:
+def _reason_to_stay_apart(roads: Roads, around: dict[str, set[str]], lights: set[str], limit: dict[str, float],
+                          spread: dict[str, list[Point]], behind: dict[str, float], first: str, second: str, together: set[str]) -> str:
     points = [point for node in together for point in spread.get(node, [roads.place[node]])]
     if _road_ends(roads, around, first) or _road_ends(roads, around, second):
         return "the network or the road ends there"
@@ -146,11 +150,9 @@ def _reason_to_stay_apart(roads: Roads, around: dict[str, set[str]], lights: set
                 return "a road without a light would get one"
     if max((math.dist(a, b) for a in points for b in points), default=0.0) > SPAN_M:
         return "too wide"
-    between = [name for node in together for name in roads.outgoing[node] if roads.end(name) in together]
-    if any(roads.length(name) >= limit.get(name, INNER_M) for name in between):
+    if any(roads.length(name) >= limit.get(name, INNER_M) for node in together for name in roads.outgoing[node]
+           if roads.end(name) in together):
         return "a longer road joins the same two places"
-    if any(stop_lines.get(name, 0.0) >= GAP_M for name in between):
-        return "cars have room to wait at a stop line between them"
     return ""
 
 
@@ -216,12 +218,16 @@ def _places_that_are_one(roads: Roads, spread: dict[str, list[Point]], map_light
                 continue
             if not (length < CAR_M or one_surface or len(lit) == 2):
                 continue
+            waiting = [name for name in at_a_light if {id(group[roads.start(name)]), id(group[roads.end(name)])} == {id(group[first]), id(group[second])}]
+            if waiting and all(stop_lines.get(name, 0.0) >= GAP_M for name in waiting):
+                stays["cars have room to wait at a stop line between them"] += 1
+                continue
             if any(roads.start(name) not in roads.lights and has_lanes_of_its_own(roads, name) for name in between[frozenset((first, second))]):
                 stays["a stop line would lose a lane"] += 1
                 continue
             before = {node: room for start, room in no_room.items() for node in group[start]}
             branches = {name: BRANCH_M for start in no_room for name in roads.outgoing[start] if name in at_a_light and roads.end(name) in together}
-            reason = _reason_to_stay_apart(roads, around, lights, branches | limit, spread, behind | before, stop_lines, first, second, together)
+            reason = _reason_to_stay_apart(roads, around, lights, branches | limit, spread, behind | before, first, second, together)
             if reason:
                 stays[reason] += 1
                 continue

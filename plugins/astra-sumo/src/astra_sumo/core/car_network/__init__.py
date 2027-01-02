@@ -20,8 +20,10 @@ a step that fails as a whole leaves the network as it was before it. In this ord
    line, a light, a bridge and a junction stay.
 4. ``ends`` **A road ends where its line on the map ends**, not where netconvert would cut it to draw a junction.
 5. ``places`` **One place, one junction.** A piece shorter than a car between two nodes is no road but part of the junction there, and so is
-   the gap between two lights of one junction (``map_lights`` tells which). A join moves no stop line, and a road without a light on the
-   map gets none; a light that the map has for one direction does not stop the other (``named_lights``). Left apart are the ends of the network, a roundabout, a railway crossing and groups wider than 75 m.
+   the gap between two lights of one junction (``map_lights`` tells which). A road on which two cars have room up to its stop line on the map
+   stays one, however little of it netconvert has drawn. A join moves no stop line, and a road without a light on the map gets none; a light
+   that the map has for one direction does not stop the other (``named_lights``). Left apart are the ends of the network, a roundabout, a
+   railway crossing and groups wider than 75 m.
 6. ``surface`` **Two roads never lie on the same ground.** Once more after the stop lines: later steps move roads, too.
 7. ``room`` **Two cars have room in front of every light**, and where cars come into the network.
 8. ``turns`` **Every lane leads where the map says** (``street_map``): turn restrictions, painted arrows, no turning back at a light.
@@ -39,7 +41,7 @@ one road that lead into one road keep their order. After every step all links be
 Only ``turns`` closes ways, those the map does not have (``turns.ways_closed`` names them), and ``drivable`` opens lanes, never roads.
 
 The report names what was done; ``<output>.old-edges.json`` says where every old edge went, for whatever was bound to one: a position
-on the old edge plus ``shift_m`` is the position on the new one.
+on the old edge plus ``shift_m`` is the position on the new one. Of an edge that lies in a junction now it says which road stops there.
 """
 from __future__ import annotations
 
