@@ -1,4 +1,4 @@
-"""The speed of main roads that OSM gives none, inside a built-up area.
+"""Speed limits that netconvert does not find in the tags: main roads without one inside a built-up area, and limits given by a word.
 
 netconvert gives a way without ``maxspeed`` the speed of its road class: 100 km/h for a primary or secondary road and
 80 km/h for a tertiary one, in the middle of a town as well. At a signal that has a second effect: above
@@ -17,6 +17,11 @@ A way with any speed tag (``maxspeed``, ``maxspeed:type``, ``zone:maxspeed``, ``
 ``traffic_sign`` or ``zone:traffic`` outside towns is never changed,
 and neither are motorways and trunk roads. A road outside a built-up area keeps the speed of its class. The value is the
 limit inside built-up areas in most of Europe; it is a default and no evidence of the limit on the street.
+
+**Limits by word** (``speed_by_word``). ``maxspeed:type=CH:urban`` or ``DE:zone:30`` names the rule that holds and not the number. netconvert 1.27.1 reads
+such words in ``maxspeed``, ``maxspeed:type`` and ``zone:maxspeed``, but it knows few: ``urban`` and ``rural`` for Germany, Austria, France and
+Italy, and zones only as ``DE:zone30`` or ``DE:30``. A way with a word it does not know gets the speed of its class, 80 km/h for the
+tertiary roads of Zurich that are tagged ``CH:urban``; ``source:maxspeed`` it never reads. So the number is written where a way has none.
 """
 from __future__ import annotations
 
@@ -31,6 +36,11 @@ WITNESS_M = 500.0
 _STEP_M = 25.0
 _SAMPLE_M = 100.0
 FAST_BY_DEFAULT = frozenset({"primary", "secondary", "tertiary", "primary_link", "secondary_link", "tertiary_link"})
+# Where a word can stand, the one that states the limit first, and what it says: a country, then a zone with its number or the kind of area.
+_WORDED = ("maxspeed", "maxspeed:type", "zone:maxspeed", "source:maxspeed", "maxspeed:source")
+_WORD = re.compile(r"([A-Z]{2})(?:-[A-Z]+)?:(?:(?:zone:?)?(\d+)|(urban|rural))")
+_RURAL_KMH = {"AT": 100, "CH": 80, "DE": 100, "FR": 80}  # the general limit outside towns; of these netconvert lacks the Swiss one
+_MILES = frozenset({"GB", "US"})
 _STREETS = frozenset({"residential", "living_street"})
 _NO_WITNESS = frozenset({"motorway", "motorway_link", "service"})
 
@@ -40,6 +50,17 @@ def has_speed_tag(tags: Mapping[str, str]) -> bool:
     its neighbours), or a ``zone:traffic`` outside towns."""
     return (any("maxspeed" in key for key in tags) or re.search(r"\b274\b", tags.get("traffic_sign", "")) is not None
             or tags.get("zone:traffic", "").endswith((":rural", ":motorway")))
+
+
+def speed_by_word(tags: Mapping[str, str]) -> int | None:
+    """The limit in km/h that a word in the speed tags of a way stands for, where no number is stated; None for a word without a known one."""
+    if _limit(tags) is not None or "maxspeed" in tags and not _WORD.fullmatch(tags["maxspeed"]):
+        return None
+    for country, zone, area in (found.groups() for key in _WORDED if (found := _WORD.fullmatch(tags.get(key, "")))):
+        number = int(zone) if zone else URBAN_SPEED_KMH if area == "urban" else _RURAL_KMH.get(country)
+        if number and country not in _MILES:
+            return number
+    return None
 
 
 def _limit(tags: Mapping[str, str]) -> int | None:

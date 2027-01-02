@@ -50,12 +50,15 @@ A comparison with a reference network is a separate step after the build
   OSM import, access correction, signal handling, layers, audits, review rendering, command execution.
 - `core/digital_twin*.py`, `core/detector_demand*.py`, `core/route_sampler.py`, `core/cached_detector_demand.py`:
   the observation model, detector mapping, demand fitting and replay of Calibrate and Twin.
-- `core/osm_lanes.py`: lane counts for one-way main roads that OSM gives none, from the roads they continue, and the
-  lane access tags fitted to the lanes, and the painted arrows of the car lanes.
-- `core/osm_speeds.py`: the urban speed limit for main roads without any speed tag inside a built-up area.
+- `core/osm_lanes.py`: lane counts for main roads that OSM gives none, the lane access tags and the counted bus lanes fitted
+  to the lanes, and the painted arrows of the car lanes.
+- `core/osm_speeds.py`: the urban speed limit for main roads without any speed tag inside a built-up area, and the number
+  of a limit that the map gives by a word (`CH:urban`).
 - `core/emergency_signals.py`: map signals that only an emergency vehicle switches on, which get no light.
 - `core/one_stage_lights.py`: lights with one green stage for cars run their planned cycle (option of the build, off).
-- `core/osm_access.py`: fixed bans that netconvert does not read, for cars alone and for one direction too.
+- `core/osm_access.py`: fixed bans that netconvert does not read, for cars alone and for one direction too, and the words
+  that close a road to the cars of the public (`private`, `delivery`, `agricultural`, `forestry`, `military`).
+- `core/osm_dead_ends.py`: bollards and closed gates in a street, and streets that only closed ones lead to.
 - `core/osm_time_bans.py`: bans by day and hour, as a closing file for the modelled hours.
 - `core/car_turns.py`: whether a car may make a turn: both lanes and the turn itself must allow it.
 - `core/osm_border.py`: the roads that go on beyond the box, and those an extract cuts off there.
@@ -137,6 +140,9 @@ Domain packages never import `tools` or `server`. Commands that take a JSON requ
   on from the build of the vehicle roads alone. No turn that OSM forbids is opened.
   `plain_finish.drivable.roads_without_a_way_through` names every road of class tertiary and above that cars still
   cannot leave or enter although a road goes on there, and the build warns. The check needs no other network.
+- No car drives into a street and stays there. What closes a road to cars is written into the filtered extract before
+  netconvert reads it, so that it lets cars turn back in front. A bollard or a closed gate closes 20 m of its street, and a
+  street that cars can no longer reach or leave is closed with it. `filter_stats.dead_ends` in the build report names them.
 - A lane that OSM closes to cars (a bus lane: `vehicle:lanes`, `bus:lanes`, `access:lanes` and their like) is closed to
   cars. The tags count cycle lanes that the lane count leaves out; these are taken out first, and tags that still do
   not fit the lanes are not used. `filter_stats.lane_access` in the build report counts the closed lanes and names the

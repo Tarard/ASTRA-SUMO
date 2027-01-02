@@ -1,4 +1,4 @@
-"""One-way main roads without a lane count take the count of the roads they continue; lanes closed to cars are closed."""
+"""Main roads without a lane count get the one they have on the street; lanes closed to cars are closed."""
 from __future__ import annotations
 
 import gzip
@@ -8,7 +8,7 @@ import shutil
 import pytest
 import sumolib
 
-from astra_sumo.core.osm_lanes import fit_lane_access, idle_exceptions, infer_lane_counts
+from astra_sumo.core.osm_lanes import fit_lane_access, idle_exceptions, infer_lane_counts, one_lane_each_way
 from astra_sumo.core.osm_network import build_osm_network
 
 # A straight west-east street of five ways along latitude 53.55, and a side street going north at node c.
@@ -56,6 +56,22 @@ def test_two_way_roads_minor_roads_and_ways_without_a_tagged_neighbour_are_left_
     assert infer_lane_counts(ways, POSITIONS) == {}
 
 
+def test_lanes_for_buses_and_trams_of_the_road_before_are_no_lanes_for_cars() -> None:
+    # Badenerstrasse, Zurich: of the three lanes one is for cars, one for trams beside it and one for buses against them.
+    before = {**ONE_WAY, "lanes": "3", "lanes:forward": "2", "lanes:backward": "1", "vehicle:lanes:forward": "no|yes", "bus:lanes:backward": "yes"}
+    assert infer_lane_counts({"1": (before, ["a", "b"]), "2": (ONE_WAY, ["b", "c"])}, POSITIONS) == {"2": 1}
+    # A road for buses only says nothing of the lanes for cars.
+    only_buses = {**ONE_WAY, "lanes": "1", "bus:lanes": "designated"}
+    assert infer_lane_counts({"1": (only_buses, ["a", "b"]), "2": (ONE_WAY, ["b", "c"])}, POSITIONS) == {}
+
+
+@pytest.mark.parametrize("tags,one", [({"highway": "primary"}, True), ({"highway": "trunk", "oneway": "no"}, True), ({"highway": "secondary"}, False),
+                                      ({"highway": "primary", "lanes": "4"}, False), ({"highway": "primary", "lanes:forward": "2"}, False),
+                                      ({"highway": "primary", "oneway": "yes"}, False), ({"highway": "primary", "oneway": "-1"}, False)])
+def test_a_wide_two_way_road_has_its_lanes_counted_and_another_one_has_one_each_way(tags, one) -> None:
+    assert one_lane_each_way(tags) is one
+
+
 def _fit(**tags: str) -> tuple[dict, dict, int]:
     row = fit_lane_access({key.replace("__", ":"): value for key, value in tags.items()})
     return row["tags"], row["left_out"], row["closed"]
@@ -93,6 +109,39 @@ def test_tags_that_do_not_fit_the_lanes_are_left_out_and_named() -> None:
     assert _fit(highway="primary", oneway="yes", vehicle__lanes="no|yes|yes") == ({"vehicle:lanes": None}, {"forward": "no_lane_count"}, 0)
     # On a two-way road a tag without a direction does not say whose lanes it lists; netconvert would take the forward ones.
     assert _fit(lanes="2", bus__lanes="|designated") == ({"bus:lanes": None}, {"both": "no_direction"}, 0)
+
+
+def test_a_lane_for_buses_and_bicycles_is_none_for_cars() -> None:
+    # Kasernenstrasse, Zurich.
+    assert _fit(oneway="yes", lanes="2", lanes__bus="1", access__lanes="bus;bicycle|yes") == (
+        {"vehicle:lanes": "no|", "bus:lanes": "designated|", "bicycle:lanes": "yes|"}, {}, 1)
+    assert _fit(oneway="yes", lanes="2", access__lanes="bus;destination|yes")[2] == 0
+
+
+def test_lanes_for_buses_that_are_only_counted_lie_at_the_kerb() -> None:
+    # Stresemannstrasse, Hamburg: the next pieces of the street name the lane, this one counts it.
+    street = {"lanes": "3", "lanes:forward": "1", "lanes:backward": "2", "lanes:bus:backward": "1"}
+    assert fit_lane_access(street)["tags"] == {"vehicle:lanes:backward": "|no", "bus:lanes:backward": "|designated"}
+    assert fit_lane_access(street, left_hand=True)["tags"] == {"vehicle:lanes:backward": "no|", "bus:lanes:backward": "designated|"}
+    assert _fit(oneway="yes", lanes="3", lanes__psv="1") == ({"vehicle:lanes:forward": "||no", "bus:lanes:forward": "||designated"}, {}, 1)
+    # One in each direction; an odd number does not say where; and what other tags close is not closed twice.
+    assert _fit(lanes="4", lanes__bus="2")[2] == 2 and _fit(lanes="3", lanes__bus="1") == ({}, {}, 0)
+    assert _fit(oneway="yes", lanes="2", lanes__bus="1", bus__lanes="designated|") == ({}, {}, 1)
+    # Bahnhofbruecke, Zurich: the bus may use the lane on the right only.
+    assert _fit(oneway="yes", lanes="2", lanes__bus="1", bus__lanes="no|yes") == ({"vehicle:lanes": "|no"}, {}, 1)
+    # A road whose lanes are all for buses keeps them as they are: that is a matter of the road, not of its lanes.
+    assert _fit(oneway="yes", lanes="1", lanes__bus="1") == ({}, {}, 0)
+
+
+def test_a_lane_for_buses_in_the_middle_is_the_innermost_of_one_side() -> None:
+    # Hohlstrasse, Zurich: one lane for cars each way and one in the middle for buses both ways.
+    middle = {"lanes": "3", "lanes:forward": "1", "lanes:backward": "1", "lanes:both_ways": "1", "vehicle:lanes:both_ways": "no",
+              "bus:lanes:both_ways": "designated"}
+    row = fit_lane_access(middle)
+    assert (row["tags"], row["closed"]) == (
+        {"lanes:backward": "2", "vehicle:lanes:backward": "no|", "bus:lanes:backward": "designated|"}, 1)
+    # A lane in the middle for cars that turn left stays what it was.
+    assert _fit(lanes="3", lanes__forward="1", lanes__backward="1", lanes__both_ways="1") == ({}, {}, 0)
 
 
 def test_each_direction_is_fitted_to_its_own_lanes() -> None:
@@ -201,3 +250,33 @@ def test_a_build_without_grouped_signals_says_that_the_lane_rules_did_not_run(tm
     finish = report["netconvert_signal_grouping"]["plain_finish"]
     assert (finish["status"], finish["drivable"]["undrivable_paths"]) == ("not_run", [["10", "20", "40"]])
     assert any("did not run" in warning for warning in report["warnings"])
+
+
+UNREAD_OSM = """<osm version="0.6">
+  <node id="1" lat="51.000" lon="13.700"/><node id="2" lat="51.000" lon="13.702"/><node id="3" lat="51.000" lon="13.704"/>
+  <node id="4" lat="51.000" lon="13.706"/><node id="5" lat="51.000" lon="13.708"/><node id="6" lat="51.000" lon="13.710"/>
+  <way id="10"><nd ref="1"/><nd ref="2"/><tag k="highway" v="residential"/><tag k="lanes" v="0"/></way>
+  <way id="20"><nd ref="2"/><nd ref="3"/><tag k="highway" v="primary"/></way>
+  <way id="30"><nd ref="3"/><nd ref="4"/><tag k="highway" v="primary"/><tag k="lanes" v="3"/><tag k="lanes:backward" v="2"/>
+    <tag k="lanes:forward" v="1"/><tag k="lanes:bus:backward" v="1"/></way>
+  <way id="40"><nd ref="4"/><nd ref="5"/><tag k="highway" v="tertiary"/><tag k="lanes" v="3"/><tag k="lanes:forward" v="1"/>
+    <tag k="lanes:backward" v="1"/><tag k="lanes:both_ways" v="1"/><tag k="vehicle:lanes:both_ways" v="no"/>
+    <tag k="bus:lanes:both_ways" v="designated"/></way>
+  <way id="50"><nd ref="5"/><nd ref="6"/><tag k="highway" v="residential"/><tag k="oneway" v="yes"/><tag k="lanes" v="2"/>
+    <tag k="access:lanes" v="bus;bicycle|yes"/></way>
+</osm>"""
+
+
+@pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
+def test_a_built_network_has_the_lanes_for_cars_that_the_map_counts(tmp_path: Path) -> None:
+    source = tmp_path / "input.osm.xml"
+    source.write_text(UNREAD_OSM, encoding="utf-8")
+    report = build_osm_network(bbox="13.6,50.9,13.9,51.1", output_dir=tmp_path / "build", prefix="demo", source_osm_path=source,
+                               allowed_highways={"primary", "tertiary", "residential"})
+    net = sumolib.net.readNet(report["net_file"])
+    for_cars = {edge.getID(): [lane.allows("passenger") for lane in edge.getLanes()[::-1]] for edge in net.getEdges()}  # from the left
+    assert for_cars == {"10": [True], "-10": [True], "20": [True], "-20": [True], "30": [True], "-30": [True, False],
+                        "40": [True], "-40": [False, True], "50": [False, True]}
+    assert all(lane.allows("bus") for edge in net.getEdges() for lane in edge.getLanes() if edge.getID() != "50" or lane.getIndex() == 1)
+    lanes = report["filter_stats"]["lane_inference"]
+    assert (lanes["ways_without_marked_lanes"], lanes["two_way_roads_given_one_lane_each_way"]) == (["10"], 1)

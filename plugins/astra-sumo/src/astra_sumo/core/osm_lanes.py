@@ -1,6 +1,7 @@
 """What OSM says about the lanes of a way, put in the form netconvert reads: lane counts and lanes closed to cars.
 
-**Lane counts** for one-way main roads that OSM gives none, taken from the roads they continue (``infer_lane_counts``).
+**Lane counts** for main roads that OSM gives none: a one-way road takes that of the roads it continues (``infer_lane_counts``), a two-way road
+has one lane in each direction (``one_lane_each_way``).
 
 netconvert gives a way without ``lanes`` the lane count of its road class: one lane for a one-way secondary road.
 Where such a way continues a two-lane road, two lanes run into one and the junction passes half the traffic: on
@@ -9,8 +10,13 @@ of a 780 m queue. The mapper left the tag out; the road did not lose a lane.
 
 A one-way main-road way without a lane count takes the count of the one-way ways it continues: the widest way
 that ends where it starts and the widest that starts where it ends, each within ``STRAIGHT_ON_DEG`` of its own
-direction, and of the two sides the smaller. Ways named in turn fill a chain of untagged ways. Two-way ways are
-not touched: their tag would have to say how the lanes split between the directions.
+direction, and of the two sides the smaller. Ways named in turn fill a chain of untagged ways. Lanes for buses and trams do not count:
+Badenerstrasse in Zurich got three lanes for cars from a way whose three are one for cars, one for trams and one for buses against them.
+
+A two-way primary or trunk road gets two lanes in each direction from netconvert. That is right for a one-way one; but who maps a wide two-way
+road states its lanes. In Hamburg, Zurich and Ingolstadt (January 2027) 135 two-way ways of these classes have a number, 122 of them three
+lanes or more. The 12 without one are all in Ingolstadt: on the aerial photos 11 have one lane in each direction, and one lies inside a junction.
+The next piece with a number is no better witness: near a junction it has the lanes of the approach.
 
 Where a road parts, its lanes are shared out and not doubled: beside branches with a known count an untagged branch takes
 what they leave of the road before, at least one lane; so does an arm of a merge. A slip road beside the three lanes of an
@@ -23,7 +29,10 @@ whatever the number of values. But the values count every lane on the ground and
 with ``lanes=3`` and ``bicycle:lanes=||designated|`` (a cycle lane between the straight and the right-turn lane) the
 third car lane would become the cycle lane and the turn would be closed. So the values of cycle lanes are taken out
 where that makes the counts equal, and tags that still do not fit the lanes are left out and reported.
-``motorcar:lanes``, ``motor_vehicle:lanes`` and ``access:lanes``, which netconvert does not read, are carried over.
+``motorcar:lanes``, ``motor_vehicle:lanes`` and ``access:lanes``, which netconvert does not read, are carried over. A lane that is for buses and
+bicycles (``bus;bicycle``) is none for cars. ``lanes:bus=1`` counts the lanes for buses without saying which: what no other tag closes lies at the
+kerb. And a lane in the middle for both directions (``lanes:both_ways``) that is closed to cars is the innermost of the backward lanes, where
+netconvert builds it.
 
 **Painted arrows** (``lane_arrows``) for the lanes cars may use: ``turn:lanes`` lists the cycle and bus lanes as well.
 """
@@ -82,7 +91,7 @@ def infer_lane_counts(ways: Mapping[str, tuple[Mapping[str, str], Sequence[str]]
     roads = {way_id: (tags, nodes) for way_id, (tags, nodes) in ways.items()
              if tags.get("highway") in MAIN_ROADS and is_one_way(tags) and len(nodes) >= 2
              and all(node in positions for node in (nodes[0], nodes[1], nodes[-2], nodes[-1]))}
-    known = {way_id: _count(tags.get("lanes")) for way_id, (tags, _nodes) in roads.items()}
+    known = {way_id: _car_lanes(tags) for way_id, (tags, _nodes) in roads.items()}
     starts, ends = defaultdict(list), defaultdict(list)
     for way_id, (_tags, nodes) in roads.items():
         starts[nodes[0]].append(way_id)
@@ -121,10 +130,22 @@ def infer_lane_counts(ways: Mapping[str, tuple[Mapping[str, str], Sequence[str]]
     return inferred
 
 
+def _car_lanes(tags: Mapping[str, str]) -> int | None:
+    """The lanes of a one-way road that cars may use, or None when the map does not count its lanes, or has none for cars."""
+    lanes = _count(tags.get("lanes")) and _lanes_towards(tags, backward=False)
+    return max(0, lanes - fit_lane_access(tags)["closed"]) or None if lanes else None
+
+
+def one_lane_each_way(tags: Mapping[str, str]) -> bool:
+    """Whether a two-way road whose lanes nobody counts gets two in each direction from netconvert (docstring)."""
+    return (tags.get("highway") in {"primary", "trunk"} and not is_one_way(tags) and not is_reversed(tags)
+            and not {"lanes", "lanes:forward", "lanes:backward"} & tags.keys())
+
+
 # The tags that say whether cars may use a lane, the most specific first: it decides where two say different things.
 _CAR_ACCESS = ("motorcar", "motor_vehicle", "vehicle", "access")
 _READ_BY_NETCONVERT = ("vehicle", "bus", "psv", "bicycle")
-_CLOSED_TO_CARS = frozenset({"no", "private", "psv", "bus"})
+_CLOSED_TO_CARS = frozenset({"no", "private", "psv", "bus", "taxi", "bicycle"})
 
 
 def _lanes_towards(tags: Mapping[str, str], backward: bool) -> int | None:
@@ -144,8 +165,29 @@ def _lanes_towards(tags: Mapping[str, str], backward: bool) -> int | None:
     return max(1, total // 2 if backward else (total + 1) // 2)
 
 
-def fit_lane_access(tags: Mapping[str, str]) -> dict[str, Any]:
-    """The lane access tags of a way, fitted to the lanes netconvert gives it.
+def _bus_lanes(tags: Mapping[str, str], direction: str) -> int:
+    """How many lanes for buses the map counts in one direction (``lanes:bus``, ``lanes:psv``)."""
+    own = max(_count(tags.get(f"lanes:{name}:{direction}")) or 0 for name in ("bus", "psv"))
+    both = max(_count(tags.get(f"lanes:{name}")) or 0 for name in ("bus", "psv"))
+    return own or (both if is_one_way(tags) or is_reversed(tags) else both // 2 if both % 2 == 0 else 0)
+
+
+def _with_the_middle_lane(tags: Mapping[str, str]) -> Mapping[str, str]:
+    """The tags with a lane for both directions (``lanes:both_ways``) that is closed to cars as the innermost of the backward lanes."""
+    middle, back = (_count(tags.get(f"lanes:{side}")) or 0 for side in ("both_ways", "backward"))
+    names = [name for name in (*_CAR_ACCESS, "bus", "psv", "bicycle") if f"{name}:lanes:both_ways" in tags]
+    row = {name: tags[f"{name}:lanes:both_ways"].split("|")[0] for name in names}
+    if not middle or not back or is_one_way(tags) or is_reversed(tags) or not _closed_to_cars(_as_netconvert_reads(row, cycle_lanes=True)):
+        return tags
+    changed = {f"{name}:lanes:backward": "|".join([row.get(name, "")] * middle + (tags.get(f"{name}:lanes:backward") or "|" * (back - 1)).split("|"))
+               for name in {*names, *(name for name in (*_CAR_ACCESS, "bus", "psv", "bicycle") if f"{name}:lanes:backward" in tags)}}
+    if "turn:lanes:backward" in tags:
+        changed["turn:lanes:backward"] = "none|" * middle + tags["turn:lanes:backward"]
+    return {**tags, **changed, "lanes:backward": str(back + middle)}
+
+
+def fit_lane_access(tags: Mapping[str, str], left_hand: bool = False) -> dict[str, Any]:
+    """The lane access tags of a way, fitted to the lanes netconvert gives it. ``left_hand``: cars drive on the left.
 
     ``tags`` holds the tags to set (a value) or to take out (None). ``left_out`` names, per direction, why the tags of
     that direction are not used: ``values_differ_in_length``, ``lane_count_differs``, ``no_lane_count`` (netconvert then
@@ -153,7 +195,8 @@ def fit_lane_access(tags: Mapping[str, str]) -> dict[str, Any]:
     direction whose tags name no direction, ``no_direction``. ``closed`` counts the lanes that end up closed to cars, and
     ``no_car_lane`` names the directions that keep none open.
     """
-    changed: dict[str, str | None] = {}
+    stated_tags, tags = tags, _with_the_middle_lane(tags)
+    changed: dict[str, str | None] = {key: value for key, value in tags.items() if stated_tags.get(key) != value}
     left_out: dict[str, str] = {}
     closed = 0
     no_car_lane: list[str] = []
@@ -166,16 +209,17 @@ def fit_lane_access(tags: Mapping[str, str]) -> dict[str, Any]:
     for direction, suffixes in directions:
         stated = {(name, suffix): tags[f"{name}:lanes{suffix}"].split("|") for name in (*_CAR_ACCESS, "bus", "psv", "bicycle")
                   for suffix in suffixes if tags.get(f"{name}:lanes{suffix}")}
-        if not stated:
+        count = _lanes_towards(tags, direction == "backward") if direction else None
+        for_buses = _bus_lanes(tags, direction) if direction else 0
+        if not stated and not (count and 0 < for_buses < count):
             continue
         values = {name: row for (name, _), row in stated.items()}
         old = {f"{name}:lanes{suffix}": None for name, suffix in stated if name in _READ_BY_NETCONVERT}
         lengths = {len(row) for row in values.values()}
         reason = "no_direction" if not direction else "values_differ_in_length" if len(lengths) > 1 else None
-        rows: list[dict[str, str]] = []
-        if reason is None:
+        rows: list[dict[str, str]] = [{} for _lane in range(count or 0)]
+        if reason is None and stated:
             rows = [{name: row[index] for name, row in values.items()} for index in range(lengths.pop())]
-            count = _lanes_towards(tags, direction == "backward")
             if len(rows) != count:
                 on_the_ground = rows
                 rows = [row for row in on_the_ground if not _is_cycle_lane(row)]
@@ -190,15 +234,18 @@ def fit_lane_access(tags: Mapping[str, str]) -> dict[str, Any]:
             changed.update(old)
             continue
         fitted = [_as_netconvert_reads(row, cycle_lanes=cycle_lanes) for row in rows]
+        open_lanes = [row for row in (fitted if left_hand else fitted[::-1]) if not _closed_to_cars(row)]
+        for row in open_lanes[:max(0, for_buses - len(fitted) + len(open_lanes))] if for_buses < len(fitted) else ():
+            row.update(vehicle="no", bus=row["bus"] if row["bus"] in {"yes", "designated"} else "designated")
         shut = sum(_closed_to_cars(row) for row in fitted)
         closed += shut
         if shut == len(fitted):
             no_car_lane.append(direction)
-        suffix = suffixes[-1] if any(end == suffixes[-1] for _, end in stated) else suffixes[0]
+        suffix = suffixes[-1] if not stated or any(end == suffixes[-1] for _, end in stated) else suffixes[0]
         new = {f"{name}:lanes{suffix}": "|".join(row[name] for row in fitted) for name in _READ_BY_NETCONVERT
                if any(row[name] for row in fitted)}
         changed.update({**old, **new})
-    return {"tags": {key: value for key, value in changed.items() if tags.get(key) != value}, "left_out": left_out,
+    return {"tags": {key: value for key, value in changed.items() if stated_tags.get(key) != value}, "left_out": left_out,
             "closed": closed, "no_car_lane": no_car_lane}
 
 
@@ -248,9 +295,10 @@ def _as_netconvert_reads(row: Mapping[str, str], *, cycle_lanes: bool) -> dict[s
     fitted = {name: row.get(name, "") for name in _READ_BY_NETCONVERT}
     if fitted["bicycle"] == "designated" and not car and not cycle_lanes:
         fitted["bicycle"] = "yes"
-    if car in {"psv", "bus"} and not fitted[car]:
-        fitted[car] = "designated"
-    fitted["vehicle"] = ("no" if car in _CLOSED_TO_CARS else
+    let_in = set(car.split(";"))
+    for name in {"psv", "bus", "bicycle"} & let_in:
+        fitted[name] = fitted[name] or ("yes" if name == "bicycle" else "designated")
+    fitted["vehicle"] = ("no" if let_in <= _CLOSED_TO_CARS else
                          "yes" if car and "designated" in {fitted["bus"], fitted["psv"], fitted["bicycle"]} else "")
     return fitted
 

@@ -3,7 +3,12 @@
 SUMO 1.27.1 imports ``access`` and bus/foot/bicycle exceptions but ignores the
 road-level tags vehicle, motor_vehicle and motorcar and every ban for one
 direction. Keep original OSM bytes and correct only source-identified lanes
-with a fixed ``no`` under one of these keys (``CAR_BAN_KEYS``).
+with a fixed ``no`` under one of these keys (``CAR_BAN_KEYS``), or with a word
+that closes the road to the cars of the public (``CLOSING_WORDS``), which
+netconvert does not read under ``access`` either.
+
+The correction comes after the import. What netconvert has to know before, that
+cars cannot go on into a closed road, ``lane_closures`` tells it in lane tags.
 """
 
 from __future__ import annotations
@@ -24,6 +29,7 @@ from .artifact_io import atomic_writer, copy_file_atomic, write_json_atomic
 from .candidate_contracts import file_sha256
 from .command_runner import run_command
 from .connection_mode_audit import _MOTORIZED_MODES
+from .osm_lanes import MAIN_ROADS, _count, is_one_way, is_reversed
 from .sumo_commands import run_sumo_load_audit
 from .xml_stream import DirectChildren, binary_blocks, element_bytes, read_blocks
 
@@ -44,9 +50,17 @@ CAR_BAN_KEYS = ("vehicle", "motor_vehicle", "motorcar",
                   for direction in ("forward", "backward")))
 _ALLOW = {"yes", "designated", "permissive", "official"}
 _ACCESS_KEYS = {"access", "vehicle", "motor_vehicle", *[key for keys in _MODE_KEYS.values() for key in keys]}
-# Values naming who may travel or why. SUMO classes cannot express a trip purpose, so the native permission stays.
+# Words that close a road to the cars of the public, with the SUMO classes that they let in. A car that is there for a delivery, a farm or the
+# owner is no car of the public; SUMO has no class for farm and forest traffic.
+CLOSING_WORDS: dict[str, frozenset[str]] = {
+    "private": frozenset({"private"}), "delivery": frozenset({"delivery"}), "military": frozenset({"army"}),
+    "agricultural": frozenset(), "forestry": frozenset()}
+# Values naming who may travel or why. SUMO classes cannot express a trip purpose, so the native permission stays: who lives, works or shops
+# there drives like everybody else in a city. The words of ``CLOSING_WORDS`` leave only walkers and cycles their native permission.
 _PURPOSE_VALUES = frozenset({"private", "permit", "destination", "customers", "delivery", "agricultural", "forestry",
                              "residents", "employees", "students", "visitors", "military"})
+# The road classes that netconvert opens to cars.
+_CAR_ROADS = MAIN_ROADS | {"unclassified", "residential", "living_street"}
 _CATEGORY_VALUES = frozenset((_ACCESS_KEYS - {"access"}) | {"coach", "disabled"})
 _USER_GROUP_SUFFIXES = frozenset({"disabled", "wheelchair", "residents", "permit", "customers", "students", "employees",
                                   "visitors"})
@@ -98,9 +112,20 @@ def _kept_native_rule(value: str) -> tuple[str, str] | None:
     return None
 
 
+def _let_in(value: str) -> frozenset[str] | None:
+    """The SUMO classes that a value closing a road to the cars of the public lets in; None for a value that does not close it."""
+    parts = {part.strip() for part in value.split(";")}
+    if not parts <= CLOSING_WORDS.keys() | {"no"}:
+        return None
+    return frozenset().union(*(CLOSING_WORDS.get(part, frozenset()) for part in parts))
+
+
 def _has_fixed_ban(tags: Mapping[str, str]) -> bool:
-    """Whether a way has a fixed ``no`` that netconvert does not read (``CAR_BAN_KEYS``)."""
-    return any(str(tags.get(key, "")).strip().lower() == "no" for key in CAR_BAN_KEYS)
+    """Whether a way has a fixed ban that netconvert does not read: a ``no`` under one of ``CAR_BAN_KEYS``, or on a road for cars
+    a closing word under one of them or under ``access``."""
+    values = {key: str(tags[key]).strip().lower() for key in ("access", *CAR_BAN_KEYS) if key in tags}
+    return any(value == "no" for key, value in values.items() if key != "access") or (
+        tags.get("highway", "residential") in _CAR_ROADS and any(value != "no" and _let_in(value) is not None for value in values.values()))
 
 
 def _edge_direction(edge_id: str, way_id: str) -> str | None:
@@ -117,13 +142,16 @@ def resolve_static_osm_access(tags: Mapping[str, str], attributes: Mapping[str, 
 
     Findings are settled by a recorded rule or stay in ``review``. Signage and user-group suffixes are ignored,
     ``unknown`` falls back to the next less specific key, and a ``:forward``/``:backward`` key applies to the
-    matching ``edge_direction`` (stays open when the direction is None). Purpose, dismount, use_sidepath and
-    category values keep the native state. Delivery-only conditions do not grant unspecified-purpose traffic
+    matching ``edge_direction`` (stays open when the direction is None). A closing word (``CLOSING_WORDS``) is a ``no`` for
+    every motor vehicle but those it lets in. Every other purpose, dismount, use_sidepath and
+    category value keeps the native state. Delivery-only conditions do not grant unspecified-purpose traffic
     access, including vehicles merely labeled with SUMO's delivery class. Other time windows stay open, because
     no scenario time exists to evaluate them. Modes in ``keep_modes`` belong to a dedicated lane of the edge and
     keep their state.
     """
     normalized = {str(key): str(value).strip().lower() for key, value in tags.items()}
+    # A road closed lane by lane is one that netconvert has closed (``lane_closures``); the list says nothing more.
+    normalized = {key: value for key, value in normalized.items() if not (key.startswith("vehicle:lanes") and set(value.split("|")) == {"no"})}
     if not _has_fixed_ban(normalized):
         return {"status": "not_applicable", "attributes": dict(attributes), "decisions": [], "review": []}
     suffixed_keys = sorted(key for key in normalized if ":" in key and key.split(":", 1)[0] in _ACCESS_KEYS)
@@ -193,7 +221,7 @@ def resolve_static_osm_access(tags: Mapping[str, str], attributes: Mapping[str, 
                 untimed = bool(clauses) and not any(condition for _, condition in clauses)
                 restrictions = {restriction for restriction, _ in clauses or ()}
                 # A fixed value for this direction was read before its condition and counts like one for the whole road.
-                delivery_only = bool(chosen) and chosen[1] == "no" and restrictions <= {"no", "delivery"}
+                delivery_only = bool(chosen) and _let_in(chosen[1]) is not None and restrictions <= {"no", "delivery"}
                 if delivery_only and (timed or untimed):
                     decisions.append({**row, **static_row,
                                       "rule": "delivery_only_conditional" if timed else "untimed_delivery_conditional",
@@ -209,7 +237,8 @@ def resolve_static_osm_access(tags: Mapping[str, str], attributes: Mapping[str, 
         if unresolved or chosen is None:
             continue
         key, value = chosen
-        if value != "no" and value not in _ALLOW:
+        let_in = _let_in(value) if mode in _MOTOR_MODES else None
+        if value != "no" and value not in _ALLOW and (let_in is None or mode in let_in):
             kept = _kept_native_rule(value)
             if kept is None:
                 review.append({"mode": mode, "key": key, "value": value, "reason": "purpose_or_ambiguous_access_not_evaluated"})
@@ -228,6 +257,30 @@ def resolve_static_osm_access(tags: Mapping[str, str], attributes: Mapping[str, 
     if not corrected.get("disallow", "") and "allow" not in corrected:
         corrected = {}
     return {"status": "review_required" if review else "pass", "attributes": corrected, "decisions": decisions, "review": review}
+
+
+def closed_to_cars(tags: Mapping[str, str], direction: str) -> bool:
+    """Whether fixed access tags keep the cars of the public out of one direction (``forward``, ``backward``) of a way."""
+    fixed = resolve_static_osm_access(tags, {}, edge_direction=direction)["attributes"]
+    return tags.get("access") == "no" or "passenger" not in _permission_set(fixed)
+
+
+def lane_closures(tags: Mapping[str, str]) -> dict[str, str | None]:
+    """The lane tags that close a way to cars while netconvert imports it, where it does not read the ban; None takes a tag out.
+
+    netconvert decides at the import where cars may turn back (``--no-turnarounds.except-deadend``), how the lanes of a junction lead on and
+    what its light is for. A road that is closed only afterwards leaves an end in front of it where cars drive in and never come out
+    (Hamburg 2, Zurich 8, Ingolstadt 3, January 2027). ``vehicle:lanes`` is the one tag that netconvert reads for a direction; it shuts out the
+    classes ``passenger`` and ``private`` and leaves every other to ``correct_osm_access_permissions``. ``write_private_lanes`` lets ``private``
+    back in where the word says so."""
+    if tags.get("highway") not in _CAR_ROADS or tags.get("access") == "no" or not _has_fixed_ban(tags):
+        return {}
+    directions = ("backward",) if is_reversed(tags) else ("forward",) if is_one_way(tags) else ("forward", "backward")
+    closed = [direction for direction in directions if closed_to_cars(tags, direction)]
+    # Values beyond the lanes of a road do no harm, and no road class has more than two lanes a direction by default.
+    lanes = max(2, *(_count(tags.get(key)) or 0 for key in ("lanes", "lanes:forward", "lanes:backward")))
+    changes: dict[str, str | None] = {"vehicle:lanes": None} if closed and "vehicle:lanes" in tags else {}
+    return {**changes, **{f"vehicle:lanes:{direction}": "|".join(["no"] * lanes) for direction in closed}}
 
 
 def _permission_attributes(lane: ET.Element) -> dict[str, str]:
@@ -573,6 +626,35 @@ def _write_edge_patch(path: Path, expected: Mapping[str, Mapping[str, str]], pos
         ET.SubElement(edges[edge_id], "lane", index=str(index), **attrs)
     ET.indent(patch, space="  ")
     ET.ElementTree(patch).write(path, encoding="utf-8", xml_declaration=True)
+
+
+def write_private_lanes(osm_file: Path, net_file: Path, patch_file: Path) -> int:
+    """Write an edge file that opens private roads to SUMO's class ``private``, which netconvert has shut out with passenger cars
+    (``lane_closures``), and return the number of lanes. The last compile reads it: a link inside a junction is open to what both its roads
+    let in."""
+    ways: dict[str, dict[str, str]] = {}
+    with gzip.open(osm_file, "rb") if osm_file.suffix == ".gz" else osm_file.open("rb") as handle:
+        for way in DirectChildren(read_blocks(handle)):
+            tags = {tag.attrib["k"]: tag.attrib["v"] for tag in way.findall("tag")} if way.tag == "way" else {}
+            if lane_closures(tags):
+                ways[way.attrib["id"]] = tags
+    expected: dict[str, dict[str, str]] = {}
+    positions: dict[str, tuple[str, int]] = {}
+    for edge in DirectChildren(binary_blocks(net_file)) if ways else ():
+        if edge.tag != "edge" or edge.get("function"):
+            continue
+        for lane in edge.findall("lane"):
+            ids = {way_id.lstrip("-") for param in lane.findall("param") if param.get("key") == "origId" for way_id in param.get("value", "").split()}
+            [way_id] = ids if len(ids) == 1 else [""]
+            modes = _permission_set(_permission_attributes(lane))
+            if way_id not in ways or not modes & _MOTOR_MODES or modes & {"passenger", "private"}:
+                continue
+            fixed = resolve_static_osm_access(ways[way_id], {}, edge_direction=_edge_direction(edge.attrib["id"], way_id))
+            if "private" in _permission_set(fixed["attributes"]):
+                expected[lane.attrib["id"]] = {"allow": " ".join(sorted(modes | {"private"}))}
+                positions[lane.attrib["id"]] = edge.attrib["id"], int(lane.get("index", "0"))
+    _write_edge_patch(patch_file, expected, positions)
+    return len(expected)
 
 
 def _movement_report(measured: Mapping[str, Any]) -> dict[str, Any]:

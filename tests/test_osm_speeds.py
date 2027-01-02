@@ -1,4 +1,4 @@
-"""Main roads without a speed tag take the urban limit inside a built-up area and nowhere else."""
+"""Main roads without a speed tag take the urban limit inside a built-up area and nowhere else; a limit given by a word is written as a number."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -9,7 +9,7 @@ import sumolib
 
 from astra_sumo.core import osm_network
 from astra_sumo.core.osm_network import build_osm_network
-from astra_sumo.core.osm_speeds import URBAN_SPEED_KMH, urban_speeds
+from astra_sumo.core.osm_speeds import URBAN_SPEED_KMH, speed_by_word, urban_speeds
 
 # A road along latitude 50 in pieces of about 143 m, and 0.86 km of streets 100 m north of its first piece.
 STEP = 0.002
@@ -49,6 +49,31 @@ def test_stated_limits_are_a_witness_only_where_most_of_them_are_urban() -> None
 def test_a_long_way_changes_only_when_half_of_it_lies_in_the_town() -> None:
     assert "road" in urban_speeds(STREETS | {"road": ({"highway": "primary"}, [str(i) for i in range(6)])}, POSITIONS)[0]
     assert "road" in urban_speeds(STREETS | {"road": ({"highway": "primary"}, [str(i) for i in range(40)])}, POSITIONS)[1]
+
+
+@pytest.mark.parametrize("tags,kmh", [
+    ({"maxspeed:type": "CH:urban"}, 50), ({"maxspeed": "CH:urban"}, 50), ({"source:maxspeed": "DE:urban"}, 50), ({"zone:maxspeed": "CH:rural"}, 80),
+    ({"maxspeed:type": "DE:rural"}, 100), ({"maxspeed": "DE:zone:30"}, 30), ({"zone:maxspeed": "CH:zone30"}, 30), ({"zone:maxspeed": "DE:30"}, 30),
+    ({"maxspeed:type": "BE-VLG:urban"}, 50),
+    # A number comes before any word, and a word without a known number says nothing.
+    ({"maxspeed": "30", "maxspeed:type": "CH:urban"}, None), ({"maxspeed": "30 mph", "source:maxspeed": "GB:urban"}, None),
+    ({"maxspeed:forward": "30", "maxspeed:type": "DE:urban"}, None), ({"maxspeed:type": "sign"}, None), ({"maxspeed:type": "GB:zone:20"}, None),
+    ({"maxspeed": "none", "source:maxspeed": "DE:urban"}, None), ({"maxspeed:type": "NL:rural"}, None), ({}, None),
+])
+def test_a_limit_given_by_a_word_has_a_number(tags, kmh) -> None:
+    assert speed_by_word({"highway": "tertiary", **tags}) == kmh
+
+
+@pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")
+def test_the_build_writes_the_number_of_a_word_that_netconvert_does_not_know(tmp_path: Path) -> None:
+    source = tmp_path / "source.osm.xml"
+    source.write_text('<osm version="0.6">' + "".join(f'<node id="{i}" lat="47.38" lon="{8.5 + i * STEP}"/>' for i in range(1, 5)) + "".join(
+        f'<way id="{10 * i}"><nd ref="{i}"/><nd ref="{i + 1}"/><tag k="highway" v="tertiary"/><tag k="{key}" v="{word}"/></way>'
+        for i, (key, word) in enumerate([("maxspeed:type", "CH:urban"), ("maxspeed", "DE:zone:30"), ("zone:maxspeed", "CH:rural")], 1)) + "</osm>")
+    report = build_osm_network(output_dir=tmp_path / "build", bbox="8.4,47.3,8.6,47.5", source_osm_path=source, allowed_highways=["tertiary"])
+    net = sumolib.net.readNet(report["net_file"])
+    assert {name: round(net.getEdge(name).getSpeed() * 3.6) for name in ("10", "-20", "30")} == {"10": 50, "-20": 30, "30": 80}
+    assert report["filter_stats"]["speeds_by_word"]["ways"] == {"10": 50, "20": 30, "30": 80}
 
 
 @pytest.mark.skipif(shutil.which("netconvert") is None, reason="netconvert is not installed")

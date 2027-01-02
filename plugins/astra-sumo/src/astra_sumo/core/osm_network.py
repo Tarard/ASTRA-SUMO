@@ -411,45 +411,75 @@ _STATE_URBAN_SPEEDS = True
 _LANE_ACCESS_OPTION = "--osm.lane-access"
 
 
-def _state_way_tags(osm_file: Path) -> dict[str, Any]:
-    """Write the inferred lane counts, the fitted lane access tags and the urban speed of main roads without a speed tag
-    into the filtered extract (ASTRA's own copy, never the source file)."""
-    from .osm_lanes import fit_lane_access, idle_exceptions, infer_lane_counts
-    from .osm_speeds import URBAN_SPEED_KMH, urban_speeds
+def _state_way_tags(osm_file: Path, left_hand: bool = False) -> dict[str, Any]:
+    """Write into the filtered extract (ASTRA's own copy, never the source file) what the map says and netconvert does not read: pieces of
+    road closed by barriers and bans, lane counts, lanes for buses, speed limits by word and the urban speed of main roads without one."""
+    from .osm_access import lane_closures
+    from .osm_dead_ends import dead_ends, write_dead_ends
+    from .osm_lanes import fit_lane_access, idle_exceptions, infer_lane_counts, one_lane_each_way
+    from .osm_speeds import URBAN_SPEED_KMH, speed_by_word, urban_speeds
 
     with _open_xml(osm_file, "rt") as handle:
         tree = ET.parse(handle)
     root = tree.getroot()
-    elements = {way.get("id", ""): way for way in root.findall("way")}
-    ways = {way_id: ({tag.get("k", ""): tag.get("v", "") for tag in way.findall("tag")},
-                     [node.get("ref", "") for node in way.findall("nd")]) for way_id, way in elements.items()}
     positions = {node.get("id", ""): (float(node.get("lon", "0")), float(node.get("lat", "0")))
                  for node in root.findall("node")}
-    inferred = infer_lane_counts(ways, positions) if _INFER_MISSING_LANE_COUNTS else {}
-    urban, class_speed = urban_speeds(ways, positions) if _STATE_URBAN_SPEEDS else ({}, {})
-    for way_id in urban:
-        ET.SubElement(elements[way_id], "tag", k="maxspeed", v=str(URBAN_SPEED_KMH))
-        ET.SubElement(elements[way_id], "tag", k="astra:maxspeed", v="urban_default")
-    for way_id, lanes in inferred.items():
-        ways[way_id][0]["lanes"] = str(lanes)
-        ET.SubElement(elements[way_id], "tag", k="lanes", v=str(lanes))
-        ET.SubElement(elements[way_id], "tag", k="astra:lanes", v="inferred")
-    access = {way_id: fit_lane_access(tags) for way_id, (tags, _nodes) in ways.items()
-              if tags.get("highway") and any(":lanes" in key for key in tags)}
-    fitted = {way_id: row["tags"] for way_id, row in access.items() if row["tags"]}
-    for way_id, changes in fitted.items():
+    barriers = {node.get("id", ""): tags for node in root.findall("node")
+                if "barrier" in (tags := {tag.get("k", ""): tag.get("v", "") for tag in node.findall("tag")})}
+
+    def read_ways() -> tuple[dict[str, ET.Element], dict[str, tuple[dict[str, str], list[str]]]]:
+        elements = {way.get("id", ""): way for way in root.findall("way")}
+        return elements, {way_id: ({tag.get("k", ""): tag.get("v", "") for tag in way.findall("tag")},
+                                   [node.get("ref", "") for node in way.findall("nd")]) for way_id, way in elements.items()}
+
+    ends = dead_ends(read_ways()[1], positions, barriers)
+    write_dead_ends(root, ends, barriers)
+    positions |= ends.nodes
+    elements, ways = read_ways()
+    edited: set[str] = set(ends.ways)
+
+    def state(way_id: str, changes: Mapping[str, str | None]) -> None:
+        """Set the tags of a way, or take them out (None), in the extract and in ``ways``."""
         for tag in elements[way_id].findall("tag"):
             if tag.get("k") in changes:
                 elements[way_id].remove(tag)
         for key, value in changes.items():
+            ways[way_id][0].pop(key, None)
             if value is not None:
+                ways[way_id][0][key] = value
                 ET.SubElement(elements[way_id], "tag", k=key, v=value)
-    two_way = {way_id: keys for way_id, (tags, _nodes) in ways.items() if tags.get("highway") and (keys := idle_exceptions(tags))}
+        if changes:
+            edited.add(way_id)
+
+    roads = [way_id for way_id, (tags, _nodes) in ways.items() if tags.get("highway")]
+    # A street without marked lanes: netconvert would build none at all.
+    unmarked = [way_id for way_id in roads if re.fullmatch(r"0+", ways[way_id][0].get("lanes", ""))]
+    for way_id in unmarked:
+        state(way_id, {"lanes": None})
+    by_word = {way_id: limit for way_id in roads if (limit := speed_by_word(ways[way_id][0]))}
+    for way_id, limit in by_word.items():
+        state(way_id, {"maxspeed": str(limit), "astra:maxspeed": "by_word"})
+    one_each_way = [way_id for way_id in roads if _INFER_MISSING_LANE_COUNTS and one_lane_each_way(ways[way_id][0])]
+    for way_id in one_each_way:
+        state(way_id, {"lanes": "2", "astra:lanes": "two_way_default"})
+    inferred = infer_lane_counts(ways, positions) if _INFER_MISSING_LANE_COUNTS else {}
+    urban, class_speed = urban_speeds(ways, positions) if _STATE_URBAN_SPEEDS else ({}, {})
+    for way_id in urban:
+        state(way_id, {"maxspeed": str(URBAN_SPEED_KMH), "astra:maxspeed": "urban_default"})
+    for way_id, lanes in inferred.items():
+        state(way_id, {"lanes": str(lanes), "astra:lanes": "inferred"})
+    access = {way_id: fit_lane_access(ways[way_id][0], left_hand) for way_id in roads
+              if any(":lanes" in key or key.startswith(("lanes:bus", "lanes:psv")) for key in ways[way_id][0])}
+    fitted = {way_id: row["tags"] for way_id, row in access.items() if row["tags"]}
+    for way_id, changes in fitted.items():
+        state(way_id, changes)
+    shut = {way_id: changes for way_id in roads if (changes := lane_closures(ways[way_id][0]))}
+    for way_id, changes in shut.items():
+        state(way_id, changes)
+    two_way = {way_id: keys for way_id in roads if (keys := idle_exceptions(ways[way_id][0]))}
     for way_id, keys in two_way.items():
-        for tag in elements[way_id].findall("tag"):
-            if tag.get("k") in keys:
-                elements[way_id].remove(tag)
-    if inferred or fitted or two_way or urban:
+        state(way_id, dict.fromkeys(keys))
+    if edited:
         # The writer stages under a name nothing else has: the source file may lie in the same folder.
         with atomic_writer(osm_file) as raw:
             with (gzip.GzipFile(filename="", mode="wb", fileobj=raw) if osm_file.suffix == ".gz" else nullcontext(raw)) as handle:
@@ -458,14 +488,23 @@ def _state_way_tags(osm_file: Path) -> dict[str, Any]:
     no_car_lane = sorted(way_id for way_id, row in access.items() if row["no_car_lane"])
     left_out = {way_id: row["left_out"] for way_id, row in access.items() if row["left_out"]}
     return {
-        "lane_inference": {"status": "measured" if inferred else "no_effect", "ways_given_a_lane_count": len(inferred),
-                           "ways": dict(sorted(inferred.items())[:_STOP_LINE_CENTRE_LIMIT])}
+        "dead_ends": {"status": "measured" if ends.ways or ends.left_open else "no_effect", "barriers_that_stop_cars": len(ends.barriers),
+                      "barriers": ends.barriers[:_STOP_LINE_CENTRE_LIMIT], "metres_closed_at_barriers": round(ends.barrier_m),
+                      "barriers_left_open": dict(sorted(ends.left_open.items())[:_STOP_LINE_CENTRE_LIMIT]),
+                      "metres_cut_off_by_closed_roads": round(ends.cut_off_m), "ways_closed_or_cut": len(ends.ways),
+                      "ways_closed_to_cars": len(shut)},
+        "lane_inference": {"status": "measured" if inferred or one_each_way else "no_effect", "ways_given_a_lane_count": len(inferred),
+                           "ways": dict(sorted(inferred.items())[:_STOP_LINE_CENTRE_LIMIT]),
+                           "two_way_roads_given_one_lane_each_way": len(one_each_way),
+                           "ways_without_marked_lanes": unmarked[:_STOP_LINE_CENTRE_LIMIT]}
         if _INFER_MISSING_LANE_COUNTS else {"status": "not_run"},
         "urban_speeds": {"status": "measured" if urban else "no_effect", "speed_kmh": URBAN_SPEED_KMH,
                          "ways_given_the_urban_speed": len(urban), "km_given_the_urban_speed": round(sum(urban.values()) / 1000, 2),
                          "ways": sorted(urban, key=lambda way_id: -urban[way_id])[:_STOP_LINE_CENTRE_LIMIT],
                          "ways_left_at_the_speed_of_their_class": len(class_speed)}
         if _STATE_URBAN_SPEEDS else {"status": "not_run"},
+        "speeds_by_word": {"status": "measured" if by_word else "no_effect", "ways_given_a_number": len(by_word),
+                           "ways": dict(sorted(by_word.items())[:_STOP_LINE_CENTRE_LIMIT])},
         "lane_access": {"status": "measured" if closed or left_out else "no_effect",
                         "ways_with_a_lane_closed_to_cars": len(closed), "lanes_closed_to_cars": sum(closed.values()),
                         "ways_without_a_car_lane": no_car_lane[:_STOP_LINE_CENTRE_LIMIT],
@@ -2788,7 +2827,7 @@ def build_osm_network(
             include_railway=include_railway,
             allowed_railways=allowed_railways,
         )
-        filter_stats.update(_state_way_tags(filtered_osm))
+        filter_stats.update(_state_way_tags(filtered_osm, left_hand=normalized_traffic_side == "left"))
         emergency_rows = emergency_signals.emergency_signal_nodes(filtered_osm)
         source_osm_sha256 = _file_sha256(source_osm)
         filtered_osm_sha256 = _file_sha256(filtered_osm)
@@ -3018,17 +3057,21 @@ def build_osm_network(
         )
         if signal_grouping is not None and signal_grouping.get("node_file"):
             from . import split_junctions
+            from .osm_access import write_private_lanes
+            from .osm_dead_ends import ways_back_at_ends
 
             def finish_on_plain(turns: list[tuple[str, str]],
                                 ways_back: Collection[tuple[str, int, str, int]] = ()) -> dict[str, Any]:
+                private_lanes = logs_dir / f"{prefix}_private_lanes.edg.xml"
+                write_private_lanes(filtered_osm, net_file, private_lanes)
                 return _finish_master_on_plain(
                     net_file=net_file, plain_prefix=plain_prefix, turns=turns, netconvert_binary=netconvert_binary,
-                    ways_back=ways_back,
+                    ways_back=[*ways_back, *ways_back_at_ends(net_file, filtered_osm, ways_back)],
                     edited_connections=logs_dir / f"{prefix}_plain_finished.con.xml",
                     staged_net=logs_dir / f"{prefix}_plain_finished.net.xml",
                     lane_join_nodes=logs_dir / f"{prefix}_lane_joins.nod.xml", osm_file=filtered_osm,
                     reference_connections=logs_dir / f"{prefix}_signal_groups" / "vehicle_reference.con.xml",
-                    edge_patches=[lane_width_patch] if lane_width_patch is not None else [],
+                    edge_patches=[*([lane_width_patch] if lane_width_patch is not None else []), private_lanes],
                     options=["--precision", str(effective_precision), "--junctions.internal-link-detail", "25",
                              *traffic_side_options, *turnaround_options, OSM_ORIGINAL_NAME_OUTPUT_OPTION,
                              *(["--walkingareas"] if "--walkingareas" in profile_options else []),

@@ -61,6 +61,21 @@ How the numbers here were measured:
 - The map's limit: of 168 approaches of Hamburg that differed from the city's table, 47 differ because `lanes` in OSM differs from it.
 - Not shown: that a city runs better with it. Same cars on both networks: about as fast, nobody left standing.
 
+### 2027-01-02 Cars drove through bollards, into private roads, and into street ends without a way out
+
+- Symptom: two counts of the networks against the map. Bollards and closed gates were open in 5 streets of Hamburg, 13 of Zurich and 13 of
+  Ingolstadt; 7.5 km of private and farm roads in Ingolstadt and 2.3 km in Zurich carried everybody; cars drove into 13 street ends and never
+  came out; roads tagged `CH:urban` had 80 km/h, 4.3 km of Ingolstadt's main roads twice their lanes, and a street with `lanes=0` was missing.
+- Cause: netconvert reads neither barriers nor these words, and ASTRA closed roads after the import. By then netconvert has decided where cars may
+  turn back. Now all of it stands in ASTRA's copy of the extract before netconvert reads it. `vehicle:lanes:forward=no` is the one tag it
+  reads for a direction, and it lets cars turn back in front of it by itself. After the import all these counts are 0, but for two bollards
+  (next but one). Zurich's network for cars has 3.7 of 284.4 km of lanes less, and no other way from road to road is gone.
+- A bollard closes 20 m of street, twice the reach of a junction join, so that no join takes its two sides for one place.
+- Two bollards without an access tag stand in a one-way street of Zurich where cars park. Nobody could leave it in front of them, so what their
+  kind implies cannot be meant: they stay open. With a ban in so many words such a street is closed from crossing to crossing.
+- The lanes of a two-way main road without a number: one each way on the photo at 11 of 12. The next piece that has a number is a worse
+  witness (the lanes of an approach), and so is the hand-made network of Ingolstadt: it still has the two that netconvert guesses.
+
 ### 2027-01-02 Joining nodes at import took ways from cars
 
 - Symptom: in 18 areas three ways of cars were gone after the import, and on one road the cars on one side of a bus lane stood for

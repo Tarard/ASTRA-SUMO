@@ -25,7 +25,7 @@ import shapely
 from pyproj import Transformer
 
 from ..lane_joins import MAIN_ROADS
-from ..osm_access import _MODE_KEYS
+from ..osm_access import _MODE_KEYS, CLOSING_WORDS
 from ..osm_lanes import _lanes_towards, car_lane_arrows, is_one_way, is_reversed, lane_arrows
 from ..split_junctions import _elements
 from .model import CAR_M, MOTOR, TURN_BACK_DEG, Point, Roads, points_of
@@ -150,7 +150,7 @@ def _open_by_tags(tags: Mapping[str, str], backward: bool) -> Kinds:
     side = ":backward" if backward else ":forward"
 
     def may(kind: str) -> bool:
-        return next((tags[key] for name in reversed(_names_of(kind)) for key in (name + side, name) if key in tags), "") not in _SHUT
+        return next((tags[key] for name in reversed(_names_of(kind)) for key in (name + side, name) if key in tags), "") not in _SHUT | CLOSING_WORDS.keys()
 
     return frozenset() if against else MOTOR if may(CAR) else frozenset(filter(may, MOTOR))
 
