@@ -49,6 +49,36 @@ def test_the_roads_round_a_junction_from_the_left(tmp_path: Path) -> None:
     assert street_map.bend("10", "20") > street_map.bend("10", "30") and street_map.clockwise("10", "20") < street_map.clockwise("10", "30")
 
 
+def test_a_road_on_the_left_is_a_turn_to_the_left_wherever_it_leads(tmp_path: Path) -> None:
+    """A join has left the beginning of the road on the left of the approach, and from there it runs back to the right below it."""
+    net, osm = _city(tmp_path, NODES, {**CROSS, **RING})
+    assert 80.0 < _map(net, osm).bend("10", "40") < 100.0
+    _draw(net, "40", [(-60.0, 320.0), (0.0, 0.0)], whole=True)
+    assert -360.0 < _map(net, osm).bend("10", "40") < -180.0
+
+
+def test_the_map_tells_how_far_round_a_turn_goes(tmp_path: Path) -> None:
+    """A join has drawn the road round the corner, so that it seems to begin backwards; on the map it is a turn of 130 degrees."""
+    nodes = {**NODES, 4: (-230.0, 190.0)}
+    net, osm = _city(tmp_path, nodes, {**CROSS, **RING})
+    _draw(net, "30", [(230.0, 0.0), (0.0, 0.0)], whole=True)
+    street_map = _map(net, osm)
+    assert abs(street_map.bend("10", "30")) > 150.0 and not street_map.turns_back("10", "30")
+    assert street_map.turns_back("10", "-10")
+
+
+def test_a_road_that_begins_on_the_piece_where_the_other_ends_is_a_way_on(tmp_path: Path) -> None:
+    """The network parts the road a little behind a node of the map, so both roads lie on one piece of a way."""
+    net, osm = _city(tmp_path, {**NODES, 9: (-20.0, 0.0)}, {**CROSS, **RING, 10: ([2, 9], {}), 11: ([9, 1], {})})
+    _draw(net, "10", [(8.0, 0.0)])
+    edge = next(edge for edge in net.root.findall("edge") if edge.get("id") == "10")
+    for lane in edge.findall("lane"):
+        for param in lane.findall("param"):
+            param.set("value", "10 11")
+    street_map = _map(net, osm)
+    assert street_map.front("10") == ("11", False, 1) and "passenger" in street_map.exits("10")["11"]
+
+
 def test_to_drive_on_and_come_back_is_no_way_round_a_restriction(tmp_path: Path) -> None:
     """The joined junction holds a small block, and round it a car comes to the forbidden road from the other side."""
     nodes = {**NODES, 11: (22.0, 0.0), 12: (22.0, 22.0), 13: (0.0, 22.0), 14: (-15.0, 15.0)}
@@ -67,7 +97,8 @@ def test_to_drive_on_and_come_back_is_no_way_round_a_restriction(tmp_path: Path)
 ])
 def test_the_arrows_of_the_car_lanes(tmp_path: Path, tags: dict[str, str], arrows: list[list[str]], all_ways: bool) -> None:
     street_map = _map(*_city(tmp_path, NODES, _wide(), lights=[1], paint={10: tags}))
-    assert street_map.arrows("10", 2) == (arrows, all_ways)
+    paint = street_map.paint("10", 2)
+    assert (paint.arrows, paint.complete) == (arrows, all_ways) and street_map.arrows("10", 2) == arrows
 
 
 def test_a_third_arrow_of_a_road_with_three_lanes_is_no_cycle_lane(tmp_path: Path) -> None:
@@ -75,7 +106,7 @@ def test_a_third_arrow_of_a_road_with_three_lanes_is_no_cycle_lane(tmp_path: Pat
     ways = {**_wide(), 10: ([2, 9], {"lanes": "4"}), 11: ([9, 1], {"lanes": "4"})}
     painted = {11: {"lanes": "5", "lanes:forward": "3", "turn:lanes:forward": "through|through|right", "cycleway:right": "lane"}}
     net, osm = _city(tmp_path, {**NODES, 9: (-12.0, 0.0)}, ways, lights=[1], join="1 9", paint=painted)
-    assert _map(net, osm).arrows("10", 2) == ([], False)
+    assert _map(net, osm).arrows("10", 2) == []
 
 
 def test_roads_that_are_closed_to_cars(tmp_path: Path) -> None:
