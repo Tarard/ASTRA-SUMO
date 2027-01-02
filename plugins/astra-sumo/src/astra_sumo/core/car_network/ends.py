@@ -125,6 +125,7 @@ class _Node:
 def draw_to_the_ends(net: Net) -> dict[str, Any]:
     """Give every road the ends it has on the map. Lanes, links and lights stay as they are."""
     roads = Roads(net.root)
+    net.map_lines = {name: line_of(roads, name) for name in roads.edges}
     at: dict[str, list[tuple[Link, Any]]] = defaultdict(list)
     for link, ground in _links_at(net).items():
         at[roads.end(link[0])].append((link, ground))

@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from astra_sumo.core.car_network import one_road_for_cars, roads as road_rules
-from astra_sumo.core.car_network.model import Roads, cars_only
+from astra_sumo.core.car_network.model import Net, Roads, cars_only
 from astra_sumo.core.car_network.places import _has_light, _take_over
 from astra_sumo.core.car_network.roads import levels_of
 from astra_sumo.core.car_network.surface import shared_ground
@@ -124,6 +124,26 @@ def test_the_streets_that_make_one_road_are_named(tmp_path: Path) -> None:
     assert report["roads"]["several_names"] == [{"edges": ["first", "second"], "names": ["Long Street", "Short Street"]}]
 
 
+def test_an_old_edge_is_where_it_lies_now_and_not_where_a_step_put_it(tmp_path: Path) -> None:
+    """Three pieces before a junction and one behind it, and the same street with a wide junction. The last piece before it was merged with the road
+    that now ends 30 m earlier: it has no place on it. The piece behind was taken for the junction's own, but the road out of it lies there."""
+    (tmp_path / "old").mkdir()
+    (tmp_path / "new").mkdir()
+    old = _net(tmp_path / "old", {"a": (0, 0, "priority"), "p": (200, 0, "priority"), "q": (275, 0, "priority"), "j": (300, 0, "priority"),
+                                  "k": (330, 0, "priority"), "b": (600, 0, "priority")},
+               {"r1": ("a", "p", 1, ""), "r2": ("p", "q", 1, ""), "r3": ("q", "j", 1, ""), "x1": ("j", "k", 1, ""), "x2": ("k", "b", 1, "")})
+    new = _net(tmp_path / "new", {"a": (0, 0, "priority"), "j": (270, 0, "priority"), "b": (600, 0, "priority")},
+               {"r1": ("a", "j", 1, ""), "x2": ("j", "b", 1, "")})
+    net = Net(old, tmp_path / "out.net.xml", 60.0)
+    net.start_places(Roads(net.root))
+    net.places |= {"r2": ("r1", 200.0, 275.0), "r3": ("r1", 275.0, 300.0), "x1": None}
+    net.take(ET.parse(new))
+    table = net.old_edges(Roads(net.root))
+    assert table["r2"]["edge"] == "r1" and table["r2"]["from_m"] == pytest.approx(200, abs=1)
+    assert table["r3"] == {"inside": "junction", "edge": "r1", "at_m": pytest.approx(270, abs=0.1)}
+    assert table["x1"]["edge"] == "x2" and (table["x1"]["from_m"], table["x1"]["to_m"]) == pytest.approx((30, 60), abs=0.5)
+
+
 def _crossroads(tmp_path: Path, *, side_street: bool = False, options: tuple[str, ...] = ()) -> Path:
     """A junction j with its light, a stop line s and a crossing x a few metres in front of it on the road from the west."""
     nodes = {"w": (-300, 0, "priority"), "s": (-18, 0, "traffic_light"), "x": (-12, 0, "priority"), "j": (0, 0, "traffic_light"),
@@ -176,34 +196,59 @@ def test_a_join_does_not_reopen_a_turn_that_is_forbidden(tmp_path: Path) -> None
     assert _ways(roads) == {"s_a": {"b_n"}, "w_b": {"a_e", "b_n"}}
 
 
-@pytest.mark.parametrize(("metres", "stop_line_at", "lights"), [(34, 26, 2), (34, None, 1), (50, 73, 2), (50, None, 1), (62, None, 2)])
-def test_a_second_light_without_a_stop_line_on_the_map_is_the_same_light(tmp_path: Path, metres: int, stop_line_at: int | None, lights: int) -> None:
+def _map_of_the_main_road(tmp_path: Path, points: set[int], stop_lines: set[int], crossings: set[int]) -> Path:
+    """A map in metres with one one-way road along y = 0: the signal nodes and the crossings with a light on it."""
+    marks = {**dict.fromkeys(stop_lines, '<tag k="highway" v="traffic_signals"/>'),
+             **dict.fromkeys(crossings, '<tag k="highway" v="crossing"/><tag k="crossing" v="traffic_signals"/>')}
+    nodes = dict(enumerate(sorted(points | marks.keys()), start=1))
+    osm = tmp_path / "map.osm.xml"
+    osm.write_text("<osm>" + "".join(f'<node id="{node}" lon="{x}" lat="0">{marks.get(x, "")}</node>' for node, x in nodes.items())
+                   + '<way id="9">' + "".join(f'<nd ref="{node}"/>' for node in nodes)
+                   + '<tag k="highway" v="primary"/><tag k="oneway" v="yes"/></way></osm>')
+    return osm
+
+
+@pytest.mark.parametrize(("metres", "stop_line_at", "crossing_at", "lights"), [
+    (34, 26, None, 2), (34, None, None, 1), (34, None, 34, 1), (50, 73, None, 2), (50, None, None, 1), (50, None, 50, 2), (62, None, None, 2)])
+def test_a_second_light_without_a_stop_line_on_the_map_is_the_same_light(
+        tmp_path: Path, metres: int, stop_line_at: int | None, crossing_at: int | None, lights: int) -> None:
     """Two lights on one road. Whether they are two or one says the map: it has a stop line for the second one, or none. With 50 m between
-    them the stop line counts that lies 23 m behind the end of the road: the junction may have been drawn over it. 62 m are too far."""
+    them the stop line counts that lies 23 m behind the end of the road: the junction may have been drawn over it. And so far away a crossing
+    with a light has one of its own; nearer it belongs to the junction. 62 m are too far."""
     net = _net(tmp_path, {"w": (-300, 0, "priority"), "a": (0, 0, "traffic_light"), "b": (metres, 0, "traffic_light"), "e": (300, 0, "priority"),
                           "n": (0, 300, "priority"), "m": (metres, 300, "priority")},
                {"w_a": ("w", "a", 1, ""), "a_b": ("a", "b", 1, ""), "b_e": ("b", "e", 1, ""), "n_a": ("n", "a", 1, ""), "m_b": ("m", "b", 1, "")})
-    signals = {-9, *([stop_line_at] if stop_line_at else [])}
-    nodes = {str(number): x for number, x in enumerate(sorted({-300, 0, metres, 300} | signals), start=1)}
-    osm = tmp_path / "map.osm.xml"
-    osm.write_text("<osm>" + "".join(
-        f'<node id="{node}" lon="{x}" lat="0">' + ('<tag k="highway" v="traffic_signals"/>' if x in signals else "") + "</node>"
-        for node, x in nodes.items()) + '<way id="9">' + "".join(f'<nd ref="{node}"/>' for node in nodes)
-        + '<tag k="highway" v="primary"/><tag k="oneway" v="yes"/></way></osm>')
-    root = ET.parse(net).getroot()
-    assert root.find("location").get("projParameter") == "!"  # the map of this test is in metres
-    report = one_road_for_cars(net, tmp_path / "out.net.xml", osm_file=osm)
+    report = one_road_for_cars(net, tmp_path / "out.net.xml", osm_file=_map_of_the_main_road(
+        tmp_path, {-300, 0, metres, 300}, {-9, *([stop_line_at] if stop_line_at else [])}, {crossing_at} if crossing_at else set()))
     roads = Roads(ET.parse(report["file"] or net).getroot())
     assert len(roads.lights) == lights
     assert ("a_b" in roads.edges) is (lights == 2)
 
 
-def test_two_lights_with_a_side_street_between_them_stay_two(tmp_path: Path) -> None:
-    """16.6 m of road from light to light, and a side street that belongs to the second one: no single piece is as long as that."""
+@pytest.mark.parametrize(("stop_line_at", "lights"), [(17, 2), (12, 1)])
+def test_a_road_with_room_up_to_its_stop_line_on_the_map_is_a_road(tmp_path: Path, stop_line_at: int, lights: int) -> None:
+    """The ground of two wide junctions 30 m apart covers most of the road between them: 10 m of it are drawn. On the street cars wait on all
+    that lies before the stop line."""
+    net = _net(tmp_path, {"w": (-300, 0, "priority"), "a": (0, 0, "traffic_light"), "b": (30, 0, "traffic_light"), "e": (300, 0, "priority"),
+                          "n": (0, 300, "priority"), "s": (0, -300, "priority"), "m": (30, 300, "priority"), "z": (30, -300, "priority")},
+               {"w_a": ("w", "a", 1, ""), "a_b": ("a", "b", 1, ""), "b_e": ("b", "e", 1, ""),
+                **{f"{a}_{b}": (a, b, 2, "") for a, b in (("n", "a"), ("a", "s"), ("s", "a"), ("a", "n"), ("m", "b"), ("b", "z"), ("z", "b"), ("b", "m"))}})
+    assert Roads(ET.parse(net).getroot()).length("a_b") < 12
+    report = one_road_for_cars(net, tmp_path / "out.net.xml", osm_file=_map_of_the_main_road(
+        tmp_path, {-300, 0, 30, 300}, {-9, stop_line_at}, set()))
+    roads = Roads(ET.parse(report["file"] or net).getroot())
+    assert len(roads.lights) == lights and ("a_b" in roads.edges) is (lights == 2)
+
+
+@pytest.mark.parametrize("both_ways", [False, True])
+def test_two_lights_with_a_side_street_between_them_stay_two(tmp_path: Path, both_ways: bool) -> None:
+    """16.6 m of road from light to light, and a side street that belongs to the second one: no single piece is as long as that. Where cars
+    drive both ways, every road out of the mouth of the side street ends at a light. It is no fork all the same: they leave in two directions."""
     nodes = {"w": (-300, 0, "priority"), "b": (0, 0, "traffic_light"), "p": (24, 0, "priority"), "j": (39, 0, "traffic_light"), "e": (300, 0, "priority"),
              "n1": (0, 200, "priority"), "z1": (0, -200, "priority"), "q": (24, 200, "priority"), "n2": (39, 200, "priority"), "z2": (39, -200, "priority")}
+    main = [("w", "b"), ("b", "p"), ("p", "j"), ("j", "e")]
     net = _net(tmp_path, nodes, {f"{a}_{b}": (a, b, 1, "") for a, b in (
-        ("w", "b"), ("b", "p"), ("p", "j"), ("j", "e"), ("n1", "b"), ("b", "z1"), ("q", "p"), ("n2", "j"), ("j", "z2"))})
+        *main, *(pair[::-1] for pair in main if both_ways), ("n1", "b"), ("b", "z1"), ("q", "p"), ("n2", "j"), ("j", "z2"))})
     before = Roads(ET.parse(net).getroot())
     assert before.length("b_p") < 15 < before.length("b_p") + before.length("p_j")
     _report, roads = _clean(net)
@@ -237,14 +282,15 @@ def test_both_directions_of_a_street_take_a_piece_from_one_side(tmp_path: Path, 
 
 
 def test_a_turn_just_before_a_light_keeps_it_when_nobody_else_drives_there(tmp_path: Path) -> None:
-    """The road bends off at p, 12 m before its light at q. A side street that comes to p has no light: it drives behind the stop line."""
+    """The road bends off at p, 12 m before its light at q. A side street that comes to p has no light: it drives behind the stop line. Unless
+    the map has the stop line between p and q: then it stops there, too."""
     nodes = {"a": (-200, 0, "priority"), "p": (0, 0, "priority"), "q": (0, -12, "traffic_light"), "b": (0, -200, "priority"), "s": (200, 0, "priority")}
     edges = {"road": ("a", "p", 1, ""), "piece": ("p", "q", 1, ""), "on": ("q", "b", 1, "")}
     alone = Roads(ET.parse(_net(tmp_path, nodes, edges)).getroot())
-    assert _has_light(alone, ["road", "piece", "on"])
+    assert _has_light(alone, ["road", "piece", "on"], {})
     shared = Roads(ET.parse(_net(tmp_path, nodes, {**edges, "side": ("s", "p", 1, "")})).getroot())
-    assert not _has_light(shared, ["side", "piece", "on"])
-    assert "on" not in shared.ways["side"] and "side" not in shared.ways["road"]  # asking makes no way
+    assert not _has_light(shared, ["side", "piece", "on"], {})
+    assert _has_light(shared, ["side", "piece", "on"], {"piece": 9.0})
 
 
 def test_a_place_that_no_road_leads_into_is_joined_too(tmp_path: Path) -> None:

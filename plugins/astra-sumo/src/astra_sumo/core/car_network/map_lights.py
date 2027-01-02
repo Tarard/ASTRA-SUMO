@@ -1,7 +1,7 @@
-"""The lights as the map shows them: signal nodes on roads for cars, each with the direction it is for.
+"""The lights as the map shows them: signal nodes on roads for cars, each with the direction it is for, and crossings with a light.
 
 A mapper puts ``highway=traffic_signals`` on the stop line. In Hamburg these nodes stand within 8 m of the city's own stop line at 318 of
-334 approaches (January 2027).
+334 approaches (January 2027). Cars stop at a crossing with a light, too, but near a junction its light goes with that of the junction.
 """
 from __future__ import annotations
 
@@ -32,8 +32,10 @@ class MapLights:
         offset = [float(value) for value in (location.get("netOffset", "0,0") if location is not None else "0,0").split(",")]
         project = Proj(location.get("projParameter", "")) if location is not None and location.get("projParameter", "!") != "!" else None
         self.cells: dict[tuple[int, int], list[tuple[Point, float]]] = defaultdict(list)
+        self.crossings: dict[tuple[int, int], list[tuple[Point, float]]] = defaultdict(list)
         place: dict[str, tuple[float, float]] = {}
         direction: dict[str, str] = {}
+        crossings: set[str] = set()
 
         def at(node: str) -> Point:
             x, y = project(*place[node]) if project else place[node]
@@ -46,8 +48,11 @@ class MapLights:
                 tags = {tag.get("k", ""): tag.get("v", "") for tag in element.findall("tag")}
                 if element.tag == "node":
                     place[element.get("id", "")] = float(element.get("lon", "0")), float(element.get("lat", "0"))
-                    if tags.get("highway") == "traffic_signals":
+                    lit_crossing = tags.get("highway") == "crossing" and (tags.get("crossing") == "traffic_signals" or tags.get("crossing:signals") == "yes")
+                    if tags.get("highway") == "traffic_signals" or lit_crossing:
                         direction[element.get("id", "")] = tags.get("traffic_signals:direction") or tags.get("direction") or "both"
+                    if lit_crossing:
+                        crossings.add(element.get("id", ""))
                 elif element.tag == "way" and tags.get("highway") in _CAR_ROADS:
                     # an extract that is cut at a box names nodes it does not hold
                     nodes = [node.get("ref", "") for node in element.findall("nd") if node.get("ref", "") in place]
@@ -59,19 +64,22 @@ class MapLights:
                         for turned, side in ((0.0, "forward"), (180.0, "backward")):
                             if direction[node] in {side, "both"}:
                                 x, y = at(node)
-                                self.cells[int(x // _CELL_M), int(y // _CELL_M)].append(((x, y), heading + turned))
+                                cells = self.crossings if node in crossings else self.cells
+                                cells[int(x // _CELL_M), int(y // _CELL_M)].append(((x, y), heading + turned))
                 element.clear()
 
-    def own_stop_line(self, roads: Roads, name: str, beyond_m: float = _BEYOND_M) -> float | None:
+    def own_stop_line(self, roads: Roads, name: str, beyond_m: float = _BEYOND_M, crossings: bool = False, line: list[Point] | None = None) -> float | None:
         """Metres from the end of the line of a road to its stop line on the map, negative before it; None without one. ``beyond_m``: how
-        far beyond its end it is looked for."""
-        line = line_of(roads, name)
+        far beyond its end it is looked for. ``crossings``: to a crossing with a light instead. ``line``: of the road, where it has another
+        one now."""
+        line = line or line_of(roads, name)
         (ax, ay), (x, y) = line[-2:]
         length = sum(math.dist(a, b) for a, b in zip(line, line[1:]))
         heading = math.atan2(y - ay, x - ax)
         cos, sin, beside = math.cos(heading), math.sin(heading), width_of(roads.edges[name]) / 2 + _BESIDE_M
         cell, found = (int(x // _CELL_M), int(y // _CELL_M)), []
-        for (u, v), way in (light for i in (-1, 0, 1) for j in (-1, 0, 1) for light in self.cells.get((cell[0] + i, cell[1] + j), ())):
+        for (u, v), way in (light for i in (-1, 0, 1) for j in (-1, 0, 1) for light in (
+                self.crossings if crossings else self.cells).get((cell[0] + i, cell[1] + j), ())):
             along, away = (u - x) * cos + (v - y) * sin, abs((u - x) * sin - (v - y) * cos)
             turned = abs((math.degrees(heading) - way + 180.0) % 360.0 - 180.0)
             if _BEGIN_M - length < along < beyond_m and away < beside and turned < _ALONG_DEG:
