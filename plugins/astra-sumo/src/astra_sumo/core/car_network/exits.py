@@ -30,7 +30,8 @@ into one lane, 8.6 with 50 m of two lanes and the sight of SUMO, 16.0 when they 
 This holds for the zippers that the map has behind a light as well (17 in the three cities), and they get the same.
 
 Every exit is accepted by itself: the same ways between the roads for every class of vehicles, the same lights, no other road at the
-junction shorter. One that fails stays as it was and is named with the reason.
+junction shorter, and no other road on the ground of the new lanes that cannot be moved aside (``surface``). One that fails stays as it was
+and is named with the reason.
 """
 from __future__ import annotations
 
@@ -47,6 +48,7 @@ from shapely.ops import substring
 from .model import EXAMPLES, LANE_WIDTH_M, Net, Roads, direction_of, line_of, moved_right, other_direction, points_of, set_line, take_out, tell_ends
 from .pockets import EXIT_M, _Links, _only_road
 from .street_map import CAR, StreetMap
+from .surface import keep_roads_apart, shared_ground
 from .turns import _can_mean, _is_fork
 
 WIDE_M = 50.0  # the middle of the 27 places is 56 m; 20 m bring 11 cars through a green of 20 s, 35 m 13, 50 m 16 and 110 m 20
@@ -328,6 +330,20 @@ def _wrong(before: Net, after: Net, exits: list[_Exit]) -> dict[str, str]:
     return wrong
 
 
+def _on_another_road(before: Net, after: Net, exits: list[_Exit]) -> dict[str, str]:
+    """Exits that would lie on another road with their new lanes also when the roads have been moved aside for them (``surface``)."""
+    was, apart = Roads(before.root), after.copy()
+    keep_roads_apart(apart)
+    now = Roads(apart.root)
+    part_of = {part: exit.name for exit in exits for part in (after.begins.get(exit.name), exit.name) if part}
+    known = {frozenset(_whole(before, name) for name in row.pair) for row in shared_ground(was)}
+    wrong = {}
+    for row in shared_ground(now):
+        if (mine := [name for name in row.pair if name in part_of]) and frozenset(_whole(after, name) for name in row.pair) not in known:
+            wrong |= {part_of[name]: f"{next((name for name in row.pair if name not in part_of), row.pair[0])} lies there" for name in mine}
+    return wrong
+
+
 def _widened(net: Net, exits: list[_Exit]) -> Net | None:
     """The network with these exits opened, or None when netconvert fails."""
     trial = net.copy()
@@ -365,7 +381,7 @@ def widen_exits(net: Net, osm_file: Path | None = None) -> dict[str, Any]:
             trial = _widened(net, exits)
             if trial is None:
                 return {"status": "blocked", "reason": "netconvert_could_not_open_the_exits", "error": net.error}
-            wrong = _wrong(net, trial, exits)
+            wrong = _wrong(net, trial, exits) or _on_another_road(net, trial, exits)
             if not wrong:
                 net.take(trial.tree)
                 net.begins = trial.begins

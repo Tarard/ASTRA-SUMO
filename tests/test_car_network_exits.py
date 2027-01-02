@@ -226,6 +226,19 @@ def test_a_lane_drop_of_the_map_soon_behind_a_light_is_seen_late_and_one_further
         assert _seen_from(net, "out") == seen
 
 
+@pytest.mark.parametrize("room_beside", [True, False])
+def test_an_exit_is_opened_only_where_its_lanes_do_not_lie_on_another_road(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, room_beside: bool) -> None:
+    """A street runs 4 m beside the exit. The new lane needs its ground: it can be moved aside, or it cannot."""
+    nodes, roads, links = _street()
+    nodes |= {"b1": (10, -4, "priority"), "b2": (140, -4, "priority")}
+    roads["beside"] = ("b1", "b2", "c")
+    net = _net(tmp_path, (nodes, roads, links))
+    if not room_beside:
+        monkeypatch.setattr(exits, "keep_roads_apart", lambda _net: {"status": "no_effect"})
+    report = widen_exits(net)
+    assert (report["exits"], report["left"]) == ((1, []) if room_beside else (0, [["in", "out", 2, 1, "beside lies there"]]))
+
+
 def test_an_exit_that_would_lose_a_way_stays_and_the_other_one_is_opened(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (nodes, roads, links), far = _street(), 1000.0
     nodes |= {f"{n}2": (x, y + far, kind) for n, (x, y, kind) in nodes.items()}
